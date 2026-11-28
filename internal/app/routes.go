@@ -13,6 +13,7 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/github"
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -45,6 +46,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /tasks", authWrap(a.handleCreateTask))
 		mux.HandleFunc("POST /tasks/{id}/approve", authWrap(a.handleApproveTask))
 		mux.HandleFunc("POST /tasks/{id}/cancel", authWrap(a.handleCancelTask))
+		mux.HandleFunc("POST /tasks/{id}/reopen", authWrap(a.handleReopenTask))
 		mux.HandleFunc("POST /tasks/{id}/publish", authWrap(a.handlePublishTask))
 		mux.HandleFunc("GET /tasks/{id}/diff", authWrap(a.handleTaskDiff))
 		mux.HandleFunc("GET /tasks/{id}/log", authWrap(a.handleTaskLog))
@@ -249,6 +251,13 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
 
+	if !a.Conversation.IsRunning(convID) {
+		// Emit a sync hint if the client connected right as a turn finished, while keeping stream open for new events if triggered immediately.
+		b, _ := json.Marshal(conversation.StreamEvent{Type: "idle"})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		flusher.Flush()
+	}
+
 	keepAlive := time.NewTicker(15 * time.Second)
 	defer keepAlive.Stop()
 
@@ -309,6 +318,7 @@ func (a *Application) handleServeAttachment(w http.ResponseWriter, r *http.Reque
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", att.MimeType)
 	if att.Kind != "image" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", att.SafeName))
@@ -414,6 +424,11 @@ func (a *Application) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
 }
 
+func (a *Application) handleReopenTask(w http.ResponseWriter, r *http.Request) {
+	_, _ = a.Tasks.Transition(r.Context(), r.PathValue("id"), domain.TaskDraft, "reopened for review")
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
 func (a *Application) handlePublishTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	createPR := r.FormValue("create_pr") == "1" || r.FormValue("create_pr") == "on"
@@ -426,6 +441,7 @@ func (a *Application) handlePublishTask(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *Application) handleTaskDiff(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	execs, err := a.Tasks.ListExecutions(r.Context(), r.PathValue("id"))
 	if err != nil || len(execs) == 0 || execs[0].DiffPath == "" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -438,10 +454,11 @@ func (a *Application) handleTaskDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write(data)
+	_, _ = w.Write([]byte(a.Redactor.Redact(string(data))))
 }
 
 func (a *Application) handleTaskLog(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	execs, err := a.Tasks.ListExecutions(r.Context(), r.PathValue("id"))
 	if err != nil || len(execs) == 0 || execs[0].LogPath == "" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -538,10 +555,11 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 
 	a.LLM.Reload(cfg.LLM)
 	a.ASR = speech.NewOpenAIASR(cfg.ASR, a.Redactor)
+	a.GitHub = github.NewClient(cfg.GitHub, a.Redactor)
+	a.Runner.SetGitHubClient(a.GitHub)
+	a.Redactor.AddSecrets(cfg.KnownSecrets()...)
 	if err := cfg.Validate(); err == nil {
-		if a.Config != nil && a.Config.Storage.DataDir != "" {
-			_ = cfg.Save(filepath.Join(a.Config.Storage.DataDir, "akes.runtime.yaml"))
-		}
+		_ = cfg.SaveRuntimeOverrides()
 	}
 	http.Redirect(w, r, "/settings?notice=saved", http.StatusSeeOther)
 }

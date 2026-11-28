@@ -50,4 +50,10 @@ func TestAttachmentValidationDeduplicationAndVisionParts(t *testing.T) {
 	if err != nil || !hasImages || len(parts) != 2 {
 		t.Fatalf("expected 2 multimodal parts with hasImages=true, got %+v hasImages=%v err=%v", parts, hasImages, err)
 	}
+
+	// Enforce total storage quota for new non-deduplicated uploads
+	st.SetStorageQuota(dir, 10)
+	if _, err := st.Save(ctx, "", "", "quota.txt", bytes.NewReader([]byte("exceeds-quota-12345"))); !errors.Is(err, ErrStorageQuotaExceeded) {
+		t.Fatalf("expected ErrStorageQuotaExceeded, got %v", err)
+	}
 }

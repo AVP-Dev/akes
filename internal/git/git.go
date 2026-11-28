@@ -43,7 +43,12 @@ type Client struct{}
 func NewClient() *Client { return &Client{} }
 
 func (c *Client) runGit(ctx context.Context, dir string, args ...string) (string, string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	// Disable repo-local hooks and fsmonitor so untrusted repositories or tampered worktree
+	// metadata can never execute arbitrary commands on the AKES host.
+	safeArgs := make([]string, 0, 6+len(args))
+	safeArgs = append(safeArgs, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "advice.detachedHead=false")
+	safeArgs = append(safeArgs, args...)
+	cmd := exec.CommandContext(ctx, "git", safeArgs...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -57,13 +62,14 @@ func (c *Client) runGit(ctx context.Context, dir string, args ...string) (string
 
 // Status inspects branch, HEAD SHA, ahead/behind counts, dirty files, and conflicts.
 func (c *Client) Status(ctx context.Context, repoDir string) (RepoStatus, error) {
-	out, stderr, err := c.runGit(ctx, repoDir, "status", "--porcelain=v2", "--branch")
+	out, stderr, err := c.runGit(ctx, repoDir, "status", "--porcelain=v2", "--branch", "-z")
 	if err != nil {
 		return RepoStatus{}, fmt.Errorf("git status: %w (%s)", err, strings.TrimSpace(stderr))
 	}
 	st := RepoStatus{}
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimRight(line, "\r")
+	entries := strings.Split(out, "\x00")
+	for i := 0; i < len(entries); i++ {
+		line := entries[i]
 		if line == "" {
 			continue
 		}
@@ -89,12 +95,24 @@ func (c *Client) Status(ctx context.Context, repoDir string) (RepoStatus, error)
 		case strings.HasPrefix(line, "u "):
 			st.Conflicted = true
 			st.Dirty = true
-			parts := strings.Fields(line)
-			st.ChangedList = append(st.ChangedList, parts[len(parts)-1])
-		case strings.HasPrefix(line, "1 ") || strings.HasPrefix(line, "2 ") || strings.HasPrefix(line, "? "):
+			if parts := strings.SplitN(line, " ", 11); len(parts) == 11 {
+				st.ChangedList = append(st.ChangedList, parts[10])
+			}
+		case strings.HasPrefix(line, "2 "):
 			st.Dirty = true
-			parts := strings.Fields(line)
-			st.ChangedList = append(st.ChangedList, parts[len(parts)-1])
+			if parts := strings.SplitN(line, " ", 10); len(parts) == 10 {
+				st.ChangedList = append(st.ChangedList, parts[9])
+			}
+			// -z emits the original path as the next NUL-separated record for renames/copies.
+			i++
+		case strings.HasPrefix(line, "1 "):
+			st.Dirty = true
+			if parts := strings.SplitN(line, " ", 9); len(parts) == 9 {
+				st.ChangedList = append(st.ChangedList, parts[8])
+			}
+		case strings.HasPrefix(line, "? "):
+			st.Dirty = true
+			st.ChangedList = append(st.ChangedList, strings.TrimPrefix(line, "? "))
 		}
 	}
 	return st, nil
@@ -276,7 +294,7 @@ func (c *Client) ChangedFiles(ctx context.Context, worktreePath string) ([]strin
 	return st.ChangedList, nil
 }
 
-// WorktreeDiff returns both tracked diff (against baseSHA or HEAD) and status summary for a worktree.
+// WorktreeDiff returns tracked diff (staged/unstaged/deleted against baseSHA or HEAD) plus untracked new files.
 func (c *Client) WorktreeDiff(ctx context.Context, worktreePath, baseSHA string) (string, error) {
 	args := []string{"diff"}
 	if baseSHA != "" && !strings.HasPrefix(baseSHA, "-") {
@@ -288,19 +306,52 @@ func (c *Client) WorktreeDiff(ctx context.Context, worktreePath, baseSHA string)
 	if err != nil {
 		return "", fmt.Errorf("worktree diff: %w (%s)", err, strings.TrimSpace(stderr))
 	}
-	return out, nil
+	var sb strings.Builder
+	sb.WriteString(out)
+
+	untrackedRaw, _, uErr := c.runGit(ctx, worktreePath, "ls-files", "--others", "--exclude-standard", "-z")
+	if uErr == nil && untrackedRaw != "" {
+		files := strings.Split(untrackedRaw, "\x00")
+		count := 0
+		for _, f := range files {
+			if f == "" || strings.HasPrefix(f, "-") {
+				continue
+			}
+			count++
+			if count > 100 {
+				sb.WriteString("\n# [additional untracked files omitted from diff]\n")
+				break
+			}
+			// `git diff --no-index` exits with code 1 when differences exist.
+			uDiff, _, _ := c.runGit(ctx, worktreePath, "diff", "--no-index", "--", "/dev/null", f)
+			if uDiff != "" {
+				if sb.Len() > 0 && !strings.HasSuffix(sb.String(), "\n") {
+					sb.WriteByte('\n')
+				}
+				sb.WriteString(uDiff)
+			}
+		}
+	}
+	return sb.String(), nil
 }
 
-// CommitAll stages changes inside worktreePath and creates a commit (requires PUBLISH approval).
+// CommitAll stages changes inside worktreePath and creates a commit if anything changed (requires PUBLISH approval).
+// If working tree is already clean and HEAD differs from baseSHA, it returns the current HEAD SHA.
 func (c *Client) CommitAll(ctx context.Context, worktreePath, message string) (string, error) {
 	if strings.TrimSpace(message) == "" {
 		return "", errors.New("commit message is required")
 	}
-	if _, stderr, err := c.runGit(ctx, worktreePath, "add", "-A"); err != nil {
-		return "", fmt.Errorf("git add: %w (%s)", err, strings.TrimSpace(stderr))
+	st, err := c.Status(ctx, worktreePath)
+	if err != nil {
+		return "", err
 	}
-	if _, stderr, err := c.runGit(ctx, worktreePath, "commit", "-m", message); err != nil {
-		return "", fmt.Errorf("git commit: %w (%s)", err, strings.TrimSpace(stderr))
+	if st.Dirty {
+		if _, stderr, err := c.runGit(ctx, worktreePath, "add", "-A"); err != nil {
+			return "", fmt.Errorf("git add: %w (%s)", err, strings.TrimSpace(stderr))
+		}
+		if _, stderr, err := c.runGit(ctx, worktreePath, "commit", "-m", message); err != nil {
+			return "", fmt.Errorf("git commit: %w (%s)", err, strings.TrimSpace(stderr))
+		}
 	}
 	sha, stderr, err := c.runGit(ctx, worktreePath, "rev-parse", "HEAD")
 	if err != nil {

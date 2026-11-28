@@ -56,6 +56,7 @@ type BuildResult struct {
 	EstimatedTokens int
 	TruncatedOld    int
 	NeedsSummary    bool
+	BudgetExceeded  bool
 }
 
 const promptInjectionPreamble = `SECURITY BOUNDARY:
@@ -169,6 +170,7 @@ func Build(in BuildInput) BuildResult {
 		EstimatedTokens: used + toolTokens,
 		TruncatedOld:    truncated,
 		NeedsSummary:    truncated >= 4,
+		BudgetExceeded:  used > budget,
 	}
 }
 

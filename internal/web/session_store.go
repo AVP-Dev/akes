@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -29,12 +30,38 @@ type SessionStore struct {
 }
 
 // NewSessionStore constructs a SQLite-backed session store.
+// When sessionSecret is empty, it persists an auto-generated secret in SQLite settings so restarts keep CSRF consistent.
 func NewSessionStore(db *sql.DB, sessionSecret string, ttlHours int) (*SessionStore, error) {
+	if sessionSecret == "" && db != nil {
+		var rawJSON string
+		if err := db.QueryRow(`SELECT value_json FROM settings WHERE key = 'auth.session_secret'`).Scan(&rawJSON); err == nil {
+			var decoded string
+			if json.Unmarshal([]byte(rawJSON), &decoded) == nil && decoded != "" {
+				sessionSecret = decoded
+			}
+		}
+	}
 	if sessionSecret == "" {
 		var err error
 		sessionSecret, err = security.GenerateRandomToken(32)
 		if err != nil {
 			return nil, err
+		}
+		if db != nil {
+			if b, mErr := json.Marshal(sessionSecret); mErr == nil {
+				_, _ = db.Exec(
+					`INSERT INTO settings(key, value_json, updated_at) VALUES ('auth.session_secret', ?, ?)
+					 ON CONFLICT(key) DO NOTHING`,
+					string(b), time.Now().UTC().Format(time.RFC3339Nano),
+				)
+				var rawJSON string
+				if err := db.QueryRow(`SELECT value_json FROM settings WHERE key = 'auth.session_secret'`).Scan(&rawJSON); err == nil {
+					var decoded string
+					if json.Unmarshal([]byte(rawJSON), &decoded) == nil && decoded != "" {
+						sessionSecret = decoded
+					}
+				}
+			}
 		}
 	}
 	if ttlHours <= 0 {

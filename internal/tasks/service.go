@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/approvals"
@@ -134,6 +135,7 @@ type Service struct {
 	store     *storage.Store
 	approvals *approvals.Service
 	onQueue   func()
+	approveMu sync.Mutex
 }
 
 func NewService(store *storage.Store, apr *approvals.Service) *Service {
@@ -319,8 +321,11 @@ func (s *Service) RequestApproval(ctx context.Context, id string) (Task, error) 
 	return s.Transition(ctx, id, domain.TaskAwaitingApproval, "awaiting human approval")
 }
 
-// ApproveAndEnqueue grants an EXECUTE approval bound to the current SpecHash and queues the task.
+// ApproveAndEnqueue atomically grants an EXECUTE approval bound to the current SpecHash and queues the task.
 func (s *Service) ApproveAndEnqueue(ctx context.Context, id, grantedBy, note string, allowUnisolated bool) (Task, error) {
+	s.approveMu.Lock()
+	defer s.approveMu.Unlock()
+
 	cur, err := s.Get(ctx, id)
 	if err != nil {
 		return Task{}, err

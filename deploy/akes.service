@@ -11,6 +11,7 @@ WorkingDirectory=/opt/akes
 ExecStart=/opt/akes/akes serve --config /opt/akes/akes.yaml
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=20
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

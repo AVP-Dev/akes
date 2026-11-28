@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/AVP-Dev/akes/internal/config"
 	contextbuilder "github.com/AVP-Dev/akes/internal/context"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/llm"
@@ -61,6 +63,7 @@ type Entry struct {
 type SearchFilter struct {
 	Query           string
 	ProjectID       string
+	GlobalOnly      bool
 	Scope           domain.MemoryScope
 	Category        string
 	Status          domain.MemoryStatus // defaults to "active" when empty and IncludeInactive == false
@@ -323,6 +326,8 @@ func (s *Store) Search(ctx context.Context, f SearchFilter) ([]Entry, error) {
 	if f.ProjectID != "" {
 		where = append(where, "m.project_id = ?")
 		args = append(args, f.ProjectID)
+	} else if f.GlobalOnly {
+		where = append(where, "m.project_id IS NULL")
 	}
 	if f.Scope != "" {
 		where = append(where, "m.scope = ?")
@@ -363,16 +368,17 @@ func (s *Store) Search(ctx context.Context, f SearchFilter) ([]Entry, error) {
 			WHERE memory_fts MATCH ? AND ` + strings.Join(where, " AND ") + `
 			ORDER BY rank ASC LIMIT ?`
 		rows, err := s.db.DB().QueryContext(ctx, uSQL, uArgs...)
-		if err == nil {
-			for rows.Next() {
-				var id string
-				var rank float64
-				if rows.Scan(&id, &rank) == nil {
-					scoreMap[id] += (-rank) + 2.0
-				}
-			}
-			_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("memory unicode61 search: %w", err)
 		}
+		for rows.Next() {
+			var id string
+			var rank float64
+			if rows.Scan(&id, &rank) == nil {
+				scoreMap[id] += (-rank) + 2.0
+			}
+		}
+		_ = rows.Close()
 	}
 
 	for _, term := range triTerms {
@@ -385,25 +391,35 @@ func (s *Store) Search(ctx context.Context, f SearchFilter) ([]Entry, error) {
 			WHERE memory_trigram_fts MATCH ? AND ` + strings.Join(where, " AND ") + `
 			ORDER BY rank ASC LIMIT ?`
 		rows, err := s.db.DB().QueryContext(ctx, tSQL, tArgs...)
-		if err == nil {
-			for rows.Next() {
-				var id string
-				var rank float64
-				if rows.Scan(&id, &rank) == nil {
-					scoreMap[id] += (-rank) + 1.0
-				}
-			}
-			_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("memory trigram search: %w", err)
 		}
+		for rows.Next() {
+			var id string
+			var rank float64
+			if rows.Scan(&id, &rank) == nil {
+				scoreMap[id] += (-rank) + 1.0
+			}
+		}
+		_ = rows.Close()
 	}
 
 	if len(scoreMap) == 0 {
-		// Fallback LIKE search for short 1-2 char tokens or exact punctuation identifiers
-		like := "%" + strings.ToLower(q) + "%"
+		// Fallback LIKE search for short 1-2 char tokens or punctuation identifiers
+		toks := splitSearchTokens(q)
+		if len(toks) == 0 {
+			toks = []string{q}
+		}
+		var tokConds []string
 		lArgs := append([]any{}, args...)
-		lArgs = append(lArgs, like, like, like, f.Limit)
+		for _, tok := range toks {
+			like := "%" + strings.ToLower(tok) + "%"
+			tokConds = append(tokConds, "(LOWER(m.title) LIKE ? OR LOWER(m.content) LIKE ? OR LOWER(m.canonical_key) LIKE ?)")
+			lArgs = append(lArgs, like, like, like)
+		}
+		lArgs = append(lArgs, f.Limit)
 		lSQL := `SELECT m.id, m.scope, COALESCE(m.project_id,''), m.category, m.canonical_key, m.title, m.content, m.content_hash, m.status, m.source, m.source_reference, COALESCE(m.supersedes_id,''), m.created_at, m.updated_at, m.last_accessed_at
-			FROM memory_entries m WHERE ` + strings.Join(where, " AND ") + ` AND (LOWER(m.title) LIKE ? OR LOWER(m.content) LIKE ? OR LOWER(m.canonical_key) LIKE ?) ORDER BY m.updated_at DESC LIMIT ?`
+			FROM memory_entries m WHERE ` + strings.Join(where, " AND ") + ` AND (` + strings.Join(tokConds, " OR ") + `) ORDER BY m.updated_at DESC LIMIT ?`
 		return s.scanEntries(ctx, lSQL, lArgs...)
 	}
 
@@ -416,13 +432,12 @@ func (s *Store) Search(ctx context.Context, f SearchFilter) ([]Entry, error) {
 	for id, sc := range scoreMap {
 		ranked = append(ranked, scoredID{id: id, score: sc})
 	}
-	for i := 0; i < len(ranked); i++ {
-		for j := i + 1; j < len(ranked); j++ {
-			if ranked[j].score > ranked[i].score {
-				ranked[i], ranked[j] = ranked[j], ranked[i]
-			}
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].score == ranked[j].score {
+			return ranked[i].id < ranked[j].id
 		}
-	}
+		return ranked[i].score > ranked[j].score
+	})
 	if len(ranked) > f.Limit {
 		ranked = ranked[:f.Limit]
 	}
@@ -576,9 +591,12 @@ func (s *Store) RetrieveRelevant(ctx context.Context, projectID, query string, l
 	if projectID != "" {
 		projHits, _ := s.Search(ctx, SearchFilter{Query: query, ProjectID: projectID, Status: domain.MemoryStatusActive, Limit: limit})
 		add(projHits)
+		globalHits, _ := s.Search(ctx, SearchFilter{Query: query, GlobalOnly: true, Status: domain.MemoryStatusActive, Limit: limit})
+		add(globalHits)
+	} else {
+		globalHits, _ := s.Search(ctx, SearchFilter{Query: query, GlobalOnly: true, Status: domain.MemoryStatusActive, Limit: limit})
+		add(globalHits)
 	}
-	globalHits, _ := s.Search(ctx, SearchFilter{Query: query, Status: domain.MemoryStatusActive, Limit: limit})
-	add(globalHits)
 	return toSnippets(all), nil
 }
 
@@ -664,7 +682,7 @@ func configKeyMissing(p llm.Provider) bool {
 	if strings.HasPrefix(prof.BaseURL, "http://127.0.0.1") || strings.HasPrefix(prof.BaseURL, "http://localhost") {
 		return false
 	}
-	return prof.APIKey == "" && prof.APIKeyEnv == ""
+	return config.ResolveSecret(prof.APIKey, prof.APIKeyEnv) == ""
 }
 
 func toSnippets(entries []Entry) []contextbuilder.MemorySnippet {

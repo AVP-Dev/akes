@@ -152,7 +152,7 @@ func (r *Registry) Execute(ctx context.Context, name string, argsJSON string) Re
 		return r.finishAudit(ctx, name, "invalid_args", Result{
 			ToolName: name,
 			OK:       false,
-			Error:    err.Error(),
+			Error:    r.redactor.Redact(err.Error()),
 			Duration: time.Since(start).Milliseconds(),
 		})
 	}
@@ -161,7 +161,7 @@ func (r *Registry) Execute(ctx context.Context, name string, argsJSON string) Re
 		return r.finishAudit(ctx, name, "denied", Result{
 			ToolName: name,
 			OK:       false,
-			Error:    err.Error(),
+			Error:    r.redactor.Redact(err.Error()),
 			Duration: time.Since(start).Milliseconds(),
 		})
 	}

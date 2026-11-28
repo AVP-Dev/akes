@@ -116,4 +116,16 @@ func TestProjectSyncDirtyProtectionAndFSTools(t *testing.T) {
 	if travRes.OK {
 		t.Fatalf("expected path traversal to fail, got %+v", travRes)
 	}
+
+	// Internal symlink pointing to .env must also be blocked by fs.read and fs.metadata
+	if err := os.Symlink(filepath.Join(repoDir, ".env"), filepath.Join(repoDir, "alias.txt")); err == nil {
+		symRes := reg.Execute(ctx, "fs.read", `{"project_id":"`+p.ID+`","path":"alias.txt"}`)
+		if symRes.OK {
+			t.Fatalf("expected symlink to .env to be blocked, got %+v", symRes)
+		}
+		metaRes := reg.Execute(ctx, "fs.metadata", `{"project_id":"`+p.ID+`","path":"alias.txt"}`)
+		if metaRes.OK {
+			t.Fatalf("expected symlink metadata to .env to be blocked, got %+v", metaRes)
+		}
+	}
 }

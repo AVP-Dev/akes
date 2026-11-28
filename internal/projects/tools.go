@@ -206,7 +206,33 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 				if err != nil {
 					return nil, err
 				}
-				f, err := os.Open(full)
+				realBase, err := filepath.EvalSymlinks(root)
+				if err != nil {
+					realBase = root
+				}
+				if realTarget, err := filepath.EvalSymlinks(full); err == nil {
+					if realRel, relErr := filepath.Rel(realBase, realTarget); relErr != nil || security.IsSensitivePath(realRel) {
+						return nil, security.ErrSensitiveFile
+					}
+					full = realTarget
+				}
+				rootFS, err := os.OpenRoot(realBase)
+				if err != nil {
+					return nil, err
+				}
+				defer rootFS.Close()
+				relFromBase, err := filepath.Rel(realBase, full)
+				if err != nil {
+					return nil, security.ErrPathTraversal
+				}
+				info, err := rootFS.Lstat(relFromBase)
+				if err != nil {
+					return nil, err
+				}
+				if info.Mode()&os.ModeSymlink != 0 {
+					return nil, security.ErrPathTraversal
+				}
+				f, err := rootFS.Open(relFromBase)
 				if err != nil {
 					return nil, err
 				}
@@ -280,6 +306,9 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 						}
 						return nil
 					}
+					if d.Type()&fs.ModeSymlink != 0 {
+						return nil
+					}
 					if d.IsDir() {
 						return nil
 					}
@@ -334,7 +363,26 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 				if err != nil {
 					return nil, err
 				}
-				info, err := os.Stat(full)
+				realBase, err := filepath.EvalSymlinks(root)
+				if err != nil {
+					realBase = root
+				}
+				if realTarget, err := filepath.EvalSymlinks(full); err == nil {
+					if realRel, relErr := filepath.Rel(realBase, realTarget); relErr != nil || security.IsSensitivePath(realRel) {
+						return nil, security.ErrSensitiveFile
+					}
+					full = realTarget
+				}
+				rootFS, err := os.OpenRoot(realBase)
+				if err != nil {
+					return nil, err
+				}
+				defer rootFS.Close()
+				relFromBase, err := filepath.Rel(realBase, full)
+				if err != nil {
+					return nil, security.ErrPathTraversal
+				}
+				info, err := rootFS.Stat(relFromBase)
 				if err != nil {
 					return nil, err
 				}

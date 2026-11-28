@@ -168,3 +168,73 @@ func TestDeduplicationSupersedingAndDeleteProtection(t *testing.T) {
 		t.Fatalf("expected ErrDeletedByUser when agent attempts to resurrect deleted entry, got %v", err)
 	}
 }
+
+func TestRetrieveRelevantProjectIsolationAndUpdateFTS(t *testing.T) {
+	ms, db := newTestMemoryStore(t)
+	ctx := context.Background()
+	insertTestProject(t, db, "proj_x", "ProjectX")
+	insertTestProject(t, db, "proj_y", "ProjectY")
+
+	_, err := ms.Save(ctx, SaveInput{
+		Scope:        domain.MemoryScopeUser,
+		CanonicalKey: "pref_lang",
+		Title:        "Язык ответов",
+		Content:      "Отвечать кратко на русском и проверять auth",
+		Status:       domain.MemoryStatusActive,
+		Source:       "user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eX, err := ms.Save(ctx, SaveInput{
+		Scope:        domain.MemoryScopeProject,
+		ProjectID:    "proj_x",
+		CanonicalKey: "secret_rule",
+		Title:        "Правило ProjectX",
+		Content:      "Использовать TokenValidator в auth",
+		Status:       domain.MemoryStatusActive,
+		Source:       "user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ms.Save(ctx, SaveInput{
+		Scope:        domain.MemoryScopeProject,
+		ProjectID:    "proj_y",
+		CanonicalKey: "secret_rule",
+		Title:        "Секрет ProjectY",
+		Content:      "Другой auth сервис только для ProjectY",
+		Status:       domain.MemoryStatusActive,
+		Source:       "user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// RetrieveRelevant for proj_x must include proj_x and global user memory, never proj_y!
+	snippets, err := ms.RetrieveRelevant(ctx, "proj_x", "auth", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snippets) != 2 {
+		t.Fatalf("expected 2 snippets (proj_x + global), got %+v", snippets)
+	}
+	for _, sn := range snippets {
+		if sn.Title == "Секрет ProjectY" {
+			t.Fatalf("proj_y memory leaked into proj_x RetrieveRelevant: %+v", sn)
+		}
+	}
+
+	// Update eX content and verify FTS5 reflects new term and drops old term.
+	if _, err := ms.Update(ctx, eX.ID, "", "Использовать SessionGuard вместо старого", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	oldHits, err := ms.Search(ctx, SearchFilter{Query: "TokenValidator", ProjectID: "proj_x"})
+	if err != nil || len(oldHits) != 0 {
+		t.Fatalf("expected old FTS term to disappear after update, got %+v err=%v", oldHits, err)
+	}
+	newHits, err := ms.Search(ctx, SearchFilter{Query: "SessionGuard", ProjectID: "proj_x"})
+	if err != nil || len(newHits) != 1 {
+		t.Fatalf("expected new FTS term after update, got %+v err=%v", newHits, err)
+	}
+}

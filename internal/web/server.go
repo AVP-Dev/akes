@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -142,9 +143,40 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if !s.verifySameOrigin(r) {
+				http.Error(w, "cross-origin request denied", http.StatusForbidden)
+				return
+			}
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) verifySameOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	if s.cfg.Server.BaseURL != "" {
+		if baseU, bErr := url.Parse(s.cfg.Server.BaseURL); bErr == nil && baseU.Host != "" && strings.EqualFold(u.Host, baseU.Host) {
+			return true
+		}
+	}
+	if s.cfg.Server.TrustProxy {
+		if fwdHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); fwdHost != "" && strings.EqualFold(u.Host, fwdHost) {
+			return true
+		}
+	}
+	return false
 }
 
 type contextKey string
@@ -321,16 +353,30 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
+	if strings.TrimSpace(s.cfg.Auth.PasswordHash) != "" {
+		s.mu.Unlock()
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
 	if username != "" {
 		s.cfg.Auth.Username = username
 	}
 	s.cfg.Auth.PasswordHash = hash
+	var saveErr error
 	if s.cfgPath != "" {
-		_ = s.cfg.Save(s.cfgPath)
+		saveErr = config.SavePassword(s.cfgPath, s.cfg.Auth.Username, hash)
 	}
+	savedUser := s.cfg.Auth.Username
 	s.mu.Unlock()
+	if saveErr != nil {
+		if s.logger != nil {
+			s.logger.Error(r.Context(), "failed to save initial password to config", "err", saveErr)
+		}
+		http.Error(w, "failed to persist password configuration", http.StatusInternalServerError)
+		return
+	}
 
-	s.store.RecordAudit(r.Context(), "auth", "setup_password", s.cfg.Auth.Username, "auth", "single_user", "ok", nil)
+	s.store.RecordAudit(r.Context(), "auth", "setup_password", savedUser, "auth", "single_user", "ok", nil)
 	s.issueSessionAndRedirect(w, r)
 }
 
@@ -429,8 +475,9 @@ func (s *Server) handleTheme(w http.ResponseWriter, r *http.Request) {
 		Value:    theme,
 		Path:     "/",
 		MaxAge:   86400 * 365,
-		HttpOnly: false,
+		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   s.isSecureRequest(r),
 	})
 	next := safeRedirectPath(r.FormValue("next"))
 	http.Redirect(w, r, next, http.StatusSeeOther)
@@ -446,8 +493,9 @@ func (s *Server) handleLang(w http.ResponseWriter, r *http.Request) {
 		Value:    lang,
 		Path:     "/",
 		MaxAge:   86400 * 365,
-		HttpOnly: false,
+		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   s.isSecureRequest(r),
 	})
 	next := safeRedirectPath(r.FormValue("next"))
 	http.Redirect(w, r, next, http.StatusSeeOther)

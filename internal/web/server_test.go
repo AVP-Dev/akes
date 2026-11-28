@@ -149,8 +149,22 @@ func TestLoginRateLimitCSRFAndLogout(t *testing.T) {
 		t.Fatalf("expected 403 without CSRF, got %d", rec.Code)
 	}
 
+	// POST with foreign Origin must be rejected with 403
+	req = httptest.NewRequest(http.MethodPost, "/ui/theme", strings.NewReader("theme=light&csrf_token="+url.QueryEscape(csrf)))
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(sessCookie)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on foreign Origin, got %d", rec.Code)
+	}
+
 	// POST with valid CSRF succeeds
 	req = httptest.NewRequest(http.MethodPost, "/ui/theme", strings.NewReader("theme=light&csrf_token="+url.QueryEscape(csrf)))
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Origin", "http://127.0.0.1:8080")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(sessCookie)
 	rec = httptest.NewRecorder()

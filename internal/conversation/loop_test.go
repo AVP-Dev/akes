@@ -100,8 +100,8 @@ func TestAgentLoopToolCallAndLoopGuard(t *testing.T) {
 		t.Fatalf("unexpected final response: %q", msg.Content)
 	}
 
-	// Verify FTS5 search over conversation history works
-	found, err := svc.SearchMessagesFTS(context.Background(), "Verified", "", 10)
+	// Verify FTS5 search over conversation history works (including multi-word non-adjacent query)
+	found, err := svc.SearchMessagesFTS(context.Background(), "Verified pong", "", 10)
 	if err != nil || len(found) == 0 {
 		t.Fatalf("expected FTS5 message search hit, got %+v err=%v", found, err)
 	}

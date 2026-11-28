@@ -99,11 +99,11 @@ func TestWorktreeExecutionAndScopeVerification(t *testing.T) {
 
 	runner := NewRunner(cfg, taskSvc, aprSvc, projSvc, agentMgr, gitCli, nil, logger, security.NewRedactor())
 	runCtx, cancel := context.WithCancel(ctx)
+	defer runner.Wait()
 	defer cancel()
 	if err := runner.Start(runCtx); err != nil {
 		t.Fatal(err)
 	}
-	defer runner.Wait()
 
 	allowUniso := security.DetectSandbox("auto") == ""
 	// 1. Happy path inside worktree, main repo stays untouched
@@ -168,5 +168,158 @@ func TestWorktreeExecutionAndScopeVerification(t *testing.T) {
 	if doneT2.Status != domain.TaskBlocked {
 		t.Fatalf("expected out-of-scope edit to block task, got %s", doneT2.Status)
 	}
+
+	// 3. Agent exiting 0 with no workspace changes must NOT mark completed (EX-04)
+	agentMgr.Register(agents.GenericAdapter{
+		AgentName: "mock-noop",
+		Binary:    "sh",
+		ArgTmpl:   []string{"-c", "echo 'did nothing'"},
+	})
+	t3, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
+		ProjectID:     proj.ID,
+		Title:         "Noop check",
+		Description:   "Exits 0 without changing files",
+		BaseCommitSHA: baseSHA,
+		AssignedAgent: "mock-noop",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taskSvc.ApproveAndEnqueue(ctx, t3.ID, "admin", "go", allowUniso); err != nil {
+		t.Fatal(err)
+	}
+	var doneT3 tasks.Task
+	deadline = time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		doneT3, _ = taskSvc.Get(ctx, t3.ID)
+		if doneT3.Status == domain.TaskCompleted || doneT3.Status == domain.TaskFailed || doneT3.Status == domain.TaskBlocked {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if doneT3.Status != domain.TaskFailed {
+		t.Fatalf("expected noop run to fail instead of false completed, got %s", doneT3.Status)
+	}
+
+	// 4. Untracked new file created by agent must appear in diff (EX-04)
+	agentMgr.Register(agents.GenericAdapter{
+		AgentName: "mock-untracked",
+		Binary:    "sh",
+		ArgTmpl:   []string{"-c", "echo 'new file content' > src/new_helper.go"},
+	})
+	t4, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
+		ProjectID:     proj.ID,
+		Title:         "Untracked file check",
+		Description:   "Creates new untracked file",
+		AllowedScope:  []string{"src"},
+		BaseCommitSHA: baseSHA,
+		AssignedAgent: "mock-untracked",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taskSvc.ApproveAndEnqueue(ctx, t4.ID, "admin", "go", allowUniso); err != nil {
+		t.Fatal(err)
+	}
+	var doneT4 tasks.Task
+	deadline = time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		doneT4, _ = taskSvc.Get(ctx, t4.ID)
+		if doneT4.Status == domain.TaskCompleted || doneT4.Status == domain.TaskFailed || doneT4.Status == domain.TaskBlocked {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if doneT4.Status != domain.TaskCompleted {
+		t.Fatalf("expected untracked file task completed, got %s", doneT4.Status)
+	}
+	execs4, _ := taskSvc.ListExecutions(ctx, t4.ID)
+	if len(execs4) == 0 || execs4[0].DiffPath == "" {
+		t.Fatalf("expected diff file for untracked file, got %+v", execs4)
+	}
+	diffBytes, _ := os.ReadFile(execs4[0].DiffPath)
+	if !strings.Contains(string(diffBytes), "new file content") {
+		t.Fatalf("expected untracked file content in diff, got %q", string(diffBytes))
+	}
+
+	// 5. Unborn repo (0 commits) must be diagnosed cleanly (EX-02)
+	unbornDir := t.TempDir()
+	cmdInit := exec.Command("git", "init", "-b", "main")
+	cmdInit.Dir = unbornDir
+	if out, iErr := cmdInit.CombinedOutput(); iErr != nil {
+		t.Fatalf("git init unborn: %v (%s)", iErr, out)
+	}
+	unbornProj, err := projSvc.Register(ctx, projects.RegisterInput{Name: "UnbornDemo", LocalPath: unbornDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t5, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
+		ProjectID:     unbornProj.ID,
+		Title:         "Unborn test",
+		Description:   "Should fail clearly on unborn repo",
+		AssignedAgent: "mock-writer",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taskSvc.ApproveAndEnqueue(ctx, t5.ID, "admin", "go", allowUniso); err != nil {
+		t.Fatal(err)
+	}
+	var doneT5 tasks.Task
+	deadline = time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		doneT5, _ = taskSvc.Get(ctx, t5.ID)
+		if doneT5.Status == domain.TaskCompleted || doneT5.Status == domain.TaskFailed || doneT5.Status == domain.TaskBlocked {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if doneT5.Status != domain.TaskBlocked {
+		t.Fatalf("expected unborn repo task to block cleanly, got %s", doneT5.Status)
+	}
+
+	// 6. Cancel running task must terminate process group promptly without hanging (SEC-08/EX-05)
+	agentMgr.Register(agents.GenericAdapter{
+		AgentName: "mock-sleeper",
+		Binary:    "sh",
+		ArgTmpl:   []string{"-c", "sleep 30 & wait"},
+	})
+	t6, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
+		ProjectID:     proj.ID,
+		Title:         "Cancel sleeper",
+		Description:   "Must terminate child process group on cancel",
+		BaseCommitSHA: baseSHA,
+		AssignedAgent: "mock-sleeper",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taskSvc.ApproveAndEnqueue(ctx, t6.ID, "admin", "go", allowUniso); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		exList, _ := taskSvc.ListExecutions(ctx, t6.ID)
+		if len(exList) > 0 && exList[0].PID > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := runner.CancelTask(ctx, t6.ID); err != nil {
+		t.Fatalf("CancelTask failed: %v", err)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	var doneT6 tasks.Task
+	for time.Now().Before(deadline) {
+		doneT6, _ = taskSvc.Get(ctx, t6.ID)
+		if doneT6.Status == domain.TaskCancelled {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if doneT6.Status != domain.TaskCancelled {
+		t.Fatalf("expected cancelled status after CancelTask, got %s", doneT6.Status)
+	}
+
 	cancel()
 }

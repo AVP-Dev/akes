@@ -24,10 +24,11 @@ import (
 )
 
 var (
-	ErrTooLarge        = errors.New("attachment exceeds maximum allowed size")
-	ErrUnsupportedType = errors.New("unsupported or unsafe attachment file type")
-	ErrNotFound        = errors.New("attachment not found")
-	safeNameRe         = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+	ErrTooLarge             = errors.New("attachment exceeds maximum allowed size")
+	ErrStorageQuotaExceeded = errors.New("storage quota exceeded; delete unused attachments or increase max_storage_bytes")
+	ErrUnsupportedType      = errors.New("unsupported or unsafe attachment file type")
+	ErrNotFound             = errors.New("attachment not found")
+	safeNameRe              = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 )
 
 // Attachment represents a deduplicated uploaded file stored on disk with metadata in SQLite.
@@ -47,9 +48,11 @@ type Attachment struct {
 
 // Store manages safe upload validation, deduplication, and multimodal part building.
 type Store struct {
-	db       *storage.Store
-	dir      string
-	maxBytes int64
+	db              *storage.Store
+	dir             string
+	maxBytes        int64
+	dataDir         string
+	maxStorageBytes int64
 }
 
 func NewStore(db *storage.Store, dir string, maxBytes int64) *Store {
@@ -57,6 +60,12 @@ func NewStore(db *storage.Store, dir string, maxBytes int64) *Store {
 		maxBytes = 25 * 1024 * 1024
 	}
 	return &Store{db: db, dir: dir, maxBytes: maxBytes}
+}
+
+// SetStorageQuota configures a total data_dir byte quota enforced before storing new attachments.
+func (s *Store) SetStorageQuota(dataDir string, maxStorageBytes int64) {
+	s.dataDir = dataDir
+	s.maxStorageBytes = maxStorageBytes
 }
 
 // Save validates magic bytes, enforces maxBytes, deduplicates by SHA-256, and stores the file safely.
@@ -97,6 +106,12 @@ func (s *Store) Save(ctx context.Context, convID, projectID, filename string, r 
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return Attachment{}, err
+	}
+
+	if s.maxStorageBytes > 0 && s.dataDir != "" {
+		if storage.DirSize(s.dataDir)+int64(len(data)) > s.maxStorageBytes {
+			return Attachment{}, ErrStorageQuotaExceeded
+		}
 	}
 
 	id := domain.NewID("att")

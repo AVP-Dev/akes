@@ -193,7 +193,8 @@ func Default() *Config {
 	}
 }
 
-// Load reads YAML config from path (if non-empty and exists), applies env overrides, and fills defaults.
+// Load reads YAML config from path (if non-empty and exists), applies persisted runtime overrides,
+// applies env overrides, and fills defaults.
 func Load(path string) (*Config, error) {
 	cfg := Default()
 	if path != "" {
@@ -208,12 +209,117 @@ func Load(path string) (*Config, error) {
 			}
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("AKES_DATA_DIR")); v != "" {
+		cfg.Storage.DataDir = v
+	}
+	cfg.ResolveStoragePaths()
+	cfg.loadRuntimeOverrides()
 	cfg.applyEnvOverrides()
 	cfg.ResolveStoragePaths()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// RuntimeOverrides stores UI-updated non-secret settings across restarts without touching auth or env secrets.
+type RuntimeOverrides struct {
+	LLM                   LLMConfig `yaml:"llm"`
+	ASR                   ASRConfig `yaml:"asr"`
+	GitHubTokenEnv        string    `yaml:"github_token_env"`
+	SandboxMode           string    `yaml:"sandbox_mode"`
+	AllowUnisolated       bool      `yaml:"allow_unisolated"`
+	AllowNetworkInSandbox bool      `yaml:"allow_network_in_sandbox"`
+}
+
+func (c *Config) runtimeOverridesPath() string {
+	if c.Storage.DataDir == "" {
+		return ""
+	}
+	return filepath.Join(c.Storage.DataDir, "akes.runtime.yaml")
+}
+
+func (c *Config) loadRuntimeOverrides() {
+	p := c.runtimeOverridesPath()
+	if p == "" {
+		return
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var rt RuntimeOverrides
+	if err := yaml.Unmarshal(data, &rt); err != nil {
+		return
+	}
+	if rt.LLM.Chat.BaseURL != "" {
+		c.LLM.Chat.BaseURL = rt.LLM.Chat.BaseURL
+	}
+	if rt.LLM.Chat.ModelID != "" {
+		c.LLM.Chat.ModelID = rt.LLM.Chat.ModelID
+	}
+	if rt.LLM.Chat.APIKeyEnv != "" {
+		c.LLM.Chat.APIKeyEnv = rt.LLM.Chat.APIKeyEnv
+	}
+	if rt.LLM.Chat.ContextLimit > 0 {
+		c.LLM.Chat.ContextLimit = rt.LLM.Chat.ContextLimit
+	}
+	if rt.LLM.Chat.MaxOutputTokens > 0 {
+		c.LLM.Chat.MaxOutputTokens = rt.LLM.Chat.MaxOutputTokens
+	}
+	c.LLM.Chat.SupportsTools = rt.LLM.Chat.SupportsTools
+	c.LLM.Chat.SupportsVision = rt.LLM.Chat.SupportsVision
+	c.LLM.Chat.SupportsStream = rt.LLM.Chat.SupportsStream
+	c.ASR.Enabled = rt.ASR.Enabled
+	if rt.ASR.BaseURL != "" {
+		c.ASR.BaseURL = rt.ASR.BaseURL
+	}
+	if rt.ASR.ModelID != "" {
+		c.ASR.ModelID = rt.ASR.ModelID
+	}
+	if rt.ASR.APIKeyEnv != "" {
+		c.ASR.APIKeyEnv = rt.ASR.APIKeyEnv
+	}
+	if rt.GitHubTokenEnv != "" {
+		c.GitHub.TokenEnv = rt.GitHubTokenEnv
+	}
+	if rt.SandboxMode != "" {
+		c.Execution.SandboxMode = rt.SandboxMode
+	}
+	rt.AllowUnisolated = c.Execution.AllowUnisolated
+	rt.AllowNetworkInSandbox = c.Execution.AllowNetworkInSandbox
+}
+
+// SaveRuntimeOverrides persists UI-edited non-secret settings to DataDir/akes.runtime.yaml.
+func (c *Config) SaveRuntimeOverrides() error {
+	p := c.runtimeOverridesPath()
+	if p == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		return err
+	}
+	chatCopy := c.LLM.Chat
+	chatCopy.APIKey = ""
+	asrCopy := c.ASR
+	asrCopy.APIKey = ""
+	rt := RuntimeOverrides{
+		LLM:                   LLMConfig{Chat: chatCopy},
+		ASR:                   asrCopy,
+		GitHubTokenEnv:        c.GitHub.TokenEnv,
+		SandboxMode:           c.Execution.SandboxMode,
+		AllowUnisolated:       c.Execution.AllowUnisolated,
+		AllowNetworkInSandbox: c.Execution.AllowNetworkInSandbox,
+	}
+	data, err := yaml.Marshal(rt)
+	if err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
 }
 
 func (c *Config) applyEnvOverrides() {
@@ -396,4 +502,22 @@ func (c *Config) Save(path string) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// SavePassword updates only auth.username and auth.password_hash in path with 0600 permissions,
+// avoiding leaking runtime env overrides into the persisted YAML file.
+func SavePassword(path, username, passwordHash string) error {
+	base := Default()
+	if data, err := os.ReadFile(path); err == nil {
+		if err := yaml.Unmarshal(data, base); err != nil {
+			return fmt.Errorf("parse config %s: %w", path, err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read config %s: %w", path, err)
+	}
+	if strings.TrimSpace(username) != "" {
+		base.Auth.Username = strings.TrimSpace(username)
+	}
+	base.Auth.PasswordHash = passwordHash
+	return base.Save(path)
 }

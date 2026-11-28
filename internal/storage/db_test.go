@@ -123,3 +123,53 @@ func TestConcurrentWritesAndBackupRestore(t *testing.T) {
 		t.Fatalf("expected 20 audit events in backup, got %d", restoredCount)
 	}
 }
+
+func TestScale1000MessagesFTSAndIntegrity(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "scale.db")
+	store, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := store.DB().Exec(`INSERT INTO conversations(id, title, language, created_at, updated_at) VALUES ('conv_scale', 'Scale', 'ru', ?, ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := store.DB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO messages(id, conversation_id, role, content, created_at) VALUES (?, 'conv_scale', 'user', ?, ?)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 1000; i++ {
+		id := "msg_" + string(rune('0'+(i/1000)%10)) + string(rune('0'+(i/100)%10)) + string(rune('0'+(i/10)%10)) + string(rune('0'+i%10))
+		content := "Сообщение о тестировании авторизации и целостности базы данных SQLite WAL FTS5 номер " + id
+		if _, err := stmt.Exec(id, content, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Delete 100 messages and verify FTS triggers + integrity_check + foreign_key_check remain clean
+	if _, err := store.DB().Exec(`DELETE FROM messages WHERE id LIKE 'msg_00%'`); err != nil {
+		t.Fatal(err)
+	}
+	var cnt int
+	if err := store.DB().QueryRow(`SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'авторизации'`).Scan(&cnt); err != nil {
+		t.Fatal(err)
+	}
+	if cnt != 900 {
+		t.Fatalf("expected 900 FTS hits after deleting 100 messages, got %d", cnt)
+	}
+	if err := store.IntegrityCheck(context.Background()); err != nil {
+		t.Fatalf("integrity check after scale delete failed: %v", err)
+	}
+}

@@ -1,22 +1,28 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/agents"
 	"github.com/AVP-Dev/akes/internal/app"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/web"
+	"golang.org/x/sys/unix"
 )
 
 func main() {
@@ -35,6 +41,14 @@ func run(args []string) error {
 
 	fs := flag.NewFlagSet("akes "+sub, flag.ContinueOnError)
 	cfgPath := fs.String("config", defaultConfigPath(), "path to akes.yaml")
+	forceFlag := false
+	stdinFlag := false
+	if sub == "backup" {
+		fs.BoolVar(&forceFlag, "force", false, "overwrite destination backup file if it already exists")
+	}
+	if sub == "set-password" {
+		fs.BoolVar(&stdinFlag, "stdin", false, "read new password from stdin without interactive prompt")
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -53,13 +67,13 @@ func run(args []string) error {
 	case "health":
 		return runHealth(cfg)
 	case "backup":
-		return runBackup(cfg, fs.Args())
+		return runBackup(cfg, fs.Args(), forceFlag)
 	case "restore":
 		return runRestore(cfg, fs.Args())
 	case "doctor":
-		return runDoctor(cfg)
+		return runDoctor(cfg, *cfgPath)
 	case "set-password":
-		return runSetPassword(cfg, *cfgPath, fs.Args())
+		return runSetPassword(cfg, *cfgPath, fs.Args(), stdinFlag, os.Stdin)
 	default:
 		return fmt.Errorf("unknown command %q (supported: serve, health, backup, restore, doctor, set-password)", sub)
 	}
@@ -75,7 +89,29 @@ func defaultConfigPath() string {
 	return ""
 }
 
+func acquireInstanceLock(dataDir string) (*os.File, error) {
+	lockPath := filepath.Join(dataDir, "akes.lock")
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open instance lock %s: %w", lockPath, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("another AKES instance appears to be running (lock %s held): %w", lockPath, err)
+	}
+	return f, nil
+}
+
 func runServe(cfg *config.Config, cfgPath string) error {
+	lockFile, err := acquireInstanceLock(cfg.Storage.DataDir)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = lockFile.Close()
+	}()
+
 	application, err := app.New(cfg, cfgPath)
 	if err != nil {
 		return err
@@ -136,7 +172,7 @@ func runHealth(cfg *config.Config) error {
 	return nil
 }
 
-func runBackup(cfg *config.Config, args []string) error {
+func runBackup(cfg *config.Config, args []string, force bool) error {
 	store, err := storage.Open(cfg.Storage.DBPath)
 	if err != nil {
 		return err
@@ -146,10 +182,39 @@ func runBackup(cfg *config.Config, args []string) error {
 	if len(args) > 0 && args[0] != "" {
 		dest = args[0]
 	}
-	if err := store.BackupSnapshot(context.Background(), dest); err != nil {
+
+	if err := checkBackupFreeSpace(cfg.Storage.DBPath, filepath.Dir(dest)); err != nil {
 		return err
 	}
-	fmt.Printf("backup created: %s\n", dest)
+
+	if err := store.BackupSnapshotWithOptions(context.Background(), dest, force); err != nil {
+		return err
+	}
+	fmt.Printf("backup created (SQLite snapshot verified): %s\n", dest)
+	fmt.Printf("note: backup includes conversations, memory, projects metadata, tasks, approvals, and audit.\n")
+	fmt.Printf("note: back up %s, %s, %s, and secret env vars separately for full disaster recovery.\n",
+		cfg.Storage.AttachmentsDir, cfg.Storage.ArtifactsDir, cfg.Storage.RepositoriesDir)
+	return nil
+}
+
+func checkBackupFreeSpace(dbPath, destDir string) error {
+	if err := os.MkdirAll(destDir, 0o750); err != nil {
+		return err
+	}
+	var need int64
+	for _, p := range []string{dbPath, dbPath + "-wal"} {
+		if info, err := os.Stat(p); err == nil {
+			need += info.Size()
+		}
+	}
+	need += 4 * 1024 * 1024 // headroom for VACUUM INTO
+	var st unix.Statfs_t
+	if err := unix.Statfs(destDir, &st); err == nil {
+		avail := int64(st.Bavail) * int64(st.Bsize)
+		if avail > 0 && avail < need {
+			return fmt.Errorf("insufficient disk space in %s: available=%d bytes, required>=%d bytes", destDir, avail, need)
+		}
+	}
 	return nil
 }
 
@@ -157,6 +222,16 @@ func runRestore(cfg *config.Config, args []string) error {
 	if len(args) < 1 || args[0] == "" {
 		return errors.New("usage: akes restore <backup-db-path>")
 	}
+	// Refuse to overwrite database while `akes serve` is active.
+	lockFile, err := acquireInstanceLock(cfg.Storage.DataDir)
+	if err != nil {
+		return fmt.Errorf("cannot restore while AKES server is running; stop the service first (%w)", err)
+	}
+	defer func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = lockFile.Close()
+	}()
+
 	src := args[0]
 	checkStore, err := storage.Open(src)
 	if err != nil {
@@ -167,25 +242,56 @@ func runRestore(cfg *config.Config, args []string) error {
 		return fmt.Errorf("backup integrity check failed: %w", err)
 	}
 	_ = checkStore.Close()
+	_ = os.Remove(src + "-wal")
+	_ = os.Remove(src + "-shm")
 
-	data, err := os.ReadFile(src)
+	srcFile, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	_ = os.Remove(cfg.Storage.DBPath + "-wal")
-	_ = os.Remove(cfg.Storage.DBPath + "-shm")
+	defer srcFile.Close()
+
 	tmp := cfg.Storage.DBPath + ".restore.tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	dstFile, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		_ = dstFile.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := dstFile.Sync(); err != nil {
+		_ = dstFile.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := dstFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+
+	_ = os.Remove(cfg.Storage.DBPath + "-wal")
+	_ = os.Remove(cfg.Storage.DBPath + "-shm")
 	if err := os.Rename(tmp, cfg.Storage.DBPath); err != nil {
 		return err
 	}
-	fmt.Printf("restored database from %s to %s\n", src, cfg.Storage.DBPath)
+
+	restoredStore, err := storage.Open(cfg.Storage.DBPath)
+	if err != nil {
+		return fmt.Errorf("reopen restored db: %w", err)
+	}
+	if err := restoredStore.IntegrityCheck(context.Background()); err != nil {
+		_ = restoredStore.Close()
+		return fmt.Errorf("post-restore integrity check failed: %w", err)
+	}
+	_ = restoredStore.Close()
+
+	fmt.Printf("restored and verified database from %s to %s\n", src, cfg.Storage.DBPath)
 	return nil
 }
 
-func runDoctor(cfg *config.Config) error {
+func runDoctor(cfg *config.Config, cfgPath string) error {
 	store, err := storage.Open(cfg.Storage.DBPath)
 	if err != nil {
 		return err
@@ -195,20 +301,66 @@ func runDoctor(cfg *config.Config) error {
 		return err
 	}
 	sb := security.DetectSandbox(cfg.Execution.SandboxMode)
+	gitOut, _ := exec.Command("git", "--version").Output()
+	agentMgr := agents.NewManager(store, cfg.Execution.GenericAgents)
+	statuses := agentMgr.DetectAll(context.Background())
+	var availAgents []string
+	for _, st := range statuses {
+		if st.Available {
+			availAgents = append(availAgents, st.Name)
+		}
+	}
+
 	fmt.Printf("AKES Doctor v%s\n", web.Version)
 	fmt.Printf("  DB: ok (%s)\n", cfg.Storage.DBPath)
+	if cfgPath != "" {
+		if info, err := os.Stat(cfgPath); err == nil {
+			perm := info.Mode().Perm()
+			permStatus := "ok"
+			if perm&0o077 != 0 {
+				permStatus = fmt.Sprintf("WARNING (mode %04o; recommend chmod 600)", perm)
+			}
+			fmt.Printf("  Config: %s (%s)\n", cfgPath, permStatus)
+		}
+	}
 	fmt.Printf("  Sandbox: %q (allow_unisolated=%v)\n", sb, cfg.Execution.AllowUnisolated)
+	fmt.Printf("  Git: %s\n", strings.TrimSpace(string(gitOut)))
+	fmt.Printf("  Available Agents: %v\n", availAgents)
+	fmt.Printf("  Storage Usage: %d / %d bytes\n", storage.DirSize(cfg.Storage.DataDir), cfg.Storage.MaxStorageBytes)
 	fmt.Printf("  LLM Chat: %s (%s)\n", cfg.LLM.Chat.ModelID, cfg.LLM.Chat.BaseURL)
 	fmt.Printf("  ASR Enabled: %v\n", cfg.ASR.Enabled)
 	fmt.Printf("  Auth Password Set: %v\n", cfg.Auth.PasswordHash != "")
 	return nil
 }
 
-func runSetPassword(cfg *config.Config, cfgPath string, args []string) error {
-	if len(args) < 1 || args[0] == "" {
-		return errors.New("usage: akes set-password <new-password>")
+func runSetPassword(cfg *config.Config, cfgPath string, args []string, fromStdin bool, stdin io.Reader) error {
+	if len(args) > 0 {
+		return errors.New("passing password as a command-line argument is disabled to protect shell history and process list; run without arguments for an interactive prompt or pipe via --stdin")
 	}
-	hash, err := security.HashPassword(args[0])
+
+	var secretInput string
+	if fromStdin {
+		line, err := bufio.NewReader(stdin).ReadString('\n')
+		if err != nil && line == "" {
+			return fmt.Errorf("read password from stdin: %w", err)
+		}
+		secretInput = strings.TrimRight(line, "\r\n")
+	} else {
+		p1, err := readPasswordNoEcho("New password (min 8 chars): ")
+		if err != nil {
+			return fmt.Errorf("read password from tty (use --stdin for non-interactive input): %w", err)
+		}
+		p2, err := readPasswordNoEcho("Confirm password: ")
+		if err != nil {
+			return fmt.Errorf("read password confirmation: %w", err)
+		}
+		if p1 != p2 {
+			return errors.New("passwords do not match")
+		}
+		secretInput = p1
+	}
+
+	hash, err := security.HashPassword(secretInput)
 	if err != nil {
 		return err
 	}
@@ -216,9 +368,9 @@ func runSetPassword(cfg *config.Config, cfgPath string, args []string) error {
 	if cfgPath == "" {
 		cfgPath = "akes.yaml"
 	}
-	if err := cfg.Save(cfgPath); err != nil {
+	if err := config.SavePassword(cfgPath, cfg.Auth.Username, hash); err != nil {
 		return err
 	}
-	fmt.Printf("password hash saved to %s\n", cfgPath)
+	fmt.Printf("password hash saved to %s (mode 0600)\n", cfgPath)
 	return nil
 }

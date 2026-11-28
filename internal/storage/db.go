@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"github.com/AVP-Dev/akes/migrations"
 	_ "modernc.org/sqlite"
 )
+
+var ErrBackupExists = errors.New("backup destination already exists")
 
 // Store wraps the single SQLite database connection with WAL, migrations, audit logging, and backups.
 type Store struct {
@@ -53,6 +56,12 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate sqlite: %w", err)
 	}
+	// Restrict SQLite database and sidecar files to owner-only access.
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if _, stErr := os.Stat(p); stErr == nil {
+			_ = os.Chmod(p, 0o600)
+		}
+	}
 	return s, nil
 }
 
@@ -81,7 +90,7 @@ func (s *Store) CheckpointWAL(ctx context.Context) error {
 	return err
 }
 
-// IntegrityCheck verifies SQLite database integrity and FTS5 availability.
+// IntegrityCheck verifies SQLite database integrity, foreign keys, and FTS5 availability.
 func (s *Store) IntegrityCheck(ctx context.Context) error {
 	var res string
 	if err := s.db.QueryRowContext(ctx, "PRAGMA integrity_check;").Scan(&res); err != nil {
@@ -90,7 +99,15 @@ func (s *Store) IntegrityCheck(ctx context.Context) error {
 	if res != "ok" {
 		return fmt.Errorf("sqlite integrity_check failed: %s", res)
 	}
-	return nil
+	rows, err := s.db.QueryContext(ctx, "PRAGMA foreign_key_check;")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return fmt.Errorf("sqlite foreign_key_check found referential integrity violations")
+	}
+	return rows.Err()
 }
 
 // Migrate applies unapplied embedded SQL migrations inside transactions.
@@ -181,18 +198,49 @@ func (s *Store) RecordAudit(ctx context.Context, category, action, actor, target
 	)
 }
 
-// BackupSnapshot creates a consistent online SQLite backup using VACUUM INTO.
+// BackupSnapshot creates a consistent online SQLite backup using VACUUM INTO via a temporary file
+// and verifies its integrity before moving it to destFile.
 func (s *Store) BackupSnapshot(ctx context.Context, destFile string) error {
+	return s.BackupSnapshotWithOptions(ctx, destFile, true)
+}
+
+// BackupSnapshotWithOptions creates a verified VACUUM INTO snapshot with optional overwrite protection.
+func (s *Store) BackupSnapshotWithOptions(ctx context.Context, destFile string, overwrite bool) error {
 	if err := os.MkdirAll(filepath.Dir(destFile), 0o750); err != nil {
 		return err
 	}
-	_ = os.Remove(destFile)
+	if !overwrite {
+		if _, err := os.Stat(destFile); err == nil {
+			return fmt.Errorf("%w: %s", ErrBackupExists, destFile)
+		}
+	}
+	tmpFile := destFile + ".tmp"
+	_ = os.Remove(tmpFile)
 	// VACUUM INTO creates an atomic, consistent snapshot without blocking WAL readers.
-	escaped := strings.ReplaceAll(destFile, "'", "''")
+	escaped := strings.ReplaceAll(tmpFile, "'", "''")
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("VACUUM INTO '%s';", escaped)); err != nil {
+		_ = os.Remove(tmpFile)
 		return fmt.Errorf("sqlite vacuum into: %w", err)
 	}
-	return os.Chmod(destFile, 0o600)
+	if err := os.Chmod(tmpFile, 0o600); err != nil {
+		_ = os.Remove(tmpFile)
+		return err
+	}
+	// Verify snapshot integrity before committing to final destination.
+	checkStore, err := Open(tmpFile)
+	if err != nil {
+		_ = os.Remove(tmpFile)
+		return fmt.Errorf("verify backup snapshot: %w", err)
+	}
+	checkErr := checkStore.IntegrityCheck(ctx)
+	_ = checkStore.Close()
+	_ = os.Remove(tmpFile + "-wal")
+	_ = os.Remove(tmpFile + "-shm")
+	if checkErr != nil {
+		_ = os.Remove(tmpFile)
+		return fmt.Errorf("backup snapshot failed integrity check: %w", checkErr)
+	}
+	return os.Rename(tmpFile, destFile)
 }
 
 // DirSize returns total bytes inside dir (best-effort).

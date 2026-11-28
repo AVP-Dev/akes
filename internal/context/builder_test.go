@@ -48,4 +48,15 @@ func TestBuildBudgetTrimmingAndAtomicToolGroups(t *testing.T) {
 	if len(res.Messages) > 1 && res.Messages[1].Role == "tool" {
 		t.Fatal("orphan tool message kept without assistant tool_call")
 	}
+
+	// Over-budget single message must flag BudgetExceeded instead of hiding overflow
+	over := Build(BuildInput{
+		SystemInstructions: "Sys",
+		RecentMessages:     []llm.Message{{Role: "user", Content: strings.Repeat("token ", 5000)}},
+		ContextLimit:       2048,
+		MaxOutputTokens:    512,
+	})
+	if !over.BudgetExceeded {
+		t.Fatal("expected BudgetExceeded=true when message exceeds model context budget")
+	}
 }

@@ -11,11 +11,6 @@
     navigator.serviceWorker.register("/sw.js").catch(function () {});
   }
 
-  document.addEventListener("htmx:configRequest", function (evt) {
-    var tok = csrfToken();
-    if (tok) evt.detail.headers["X-CSRF-Token"] = tok;
-  });
-
   window.akesToggleSidebar = function () {
     var sb = document.getElementById("akes-sidebar");
     if (sb) sb.classList.toggle("open");
@@ -71,9 +66,51 @@
   var attHidden = document.getElementById("akes-attachment-ids");
   var attBadges = document.getElementById("akes-attachment-badges");
   var voiceBtn = document.getElementById("akes-voice-btn");
+  var voiceRetryBtn = document.getElementById("akes-voice-retry-btn");
   var streamSource = null;
+  var lastAudioBlob = null;
+  var lastAudioName = "voice.webm";
 
   if (msgList) msgList.scrollTop = msgList.scrollHeight;
+
+  function audioFilenameForMime(mime) {
+    var m = (mime || "").toLowerCase();
+    if (m.indexOf("mp4") !== -1 || m.indexOf("m4a") !== -1) return "voice.m4a";
+    if (m.indexOf("ogg") !== -1) return "voice.ogg";
+    if (m.indexOf("wav") !== -1) return "voice.wav";
+    if (m.indexOf("mpeg") !== -1 || m.indexOf("mp3") !== -1) return "voice.mp3";
+    return "voice.webm";
+  }
+
+  function sendAudioForTranscription(blob, fname) {
+    var fd = new FormData();
+    fd.append("audio", blob, fname);
+    fetch("/api/speech/transcribe", {
+      method: "POST",
+      headers: { "X-CSRF-Token": csrfToken() },
+      body: fd,
+      credentials: "same-origin",
+    })
+      .then(function (r) { if (!r.ok) return r.text().then(function (t) { throw new Error(t); }); return r.json(); })
+      .then(function (res) {
+        lastAudioBlob = null;
+        if (voiceRetryBtn) voiceRetryBtn.hidden = true;
+        if (res.text) {
+          msgInput.value = (msgInput.value ? msgInput.value + " " : "") + res.text;
+          msgInput.focus();
+        }
+      })
+      .catch(function (err) {
+        if (voiceRetryBtn) voiceRetryBtn.hidden = false;
+        alert("ASR error (recording preserved for retry): " + err.message);
+      });
+  }
+
+  if (voiceRetryBtn) {
+    voiceRetryBtn.addEventListener("click", function () {
+      if (lastAudioBlob) sendAudioForTranscription(lastAudioBlob, lastAudioName);
+    });
+  }
 
   if (attInput) {
     attInput.addEventListener("change", function () {
@@ -107,8 +144,12 @@
   // Voice recording via MediaRecorder -> /api/speech/transcribe (populates text field for review)
   var mediaRec = null;
   var audioChunks = [];
-  if (voiceBtn && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  if (voiceBtn) {
     voiceBtn.addEventListener("click", function () {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        alert("Microphone access requires HTTPS (or localhost) and browser MediaDevices support.");
+        return;
+      }
       if (mediaRec && mediaRec.state === "recording") {
         mediaRec.stop();
         return;
@@ -121,29 +162,62 @@
         mediaRec.onstop = function () {
           voiceBtn.classList.remove("btn-recording");
           stream.getTracks().forEach(function (t) { t.stop(); });
-          var blob = new Blob(audioChunks, { type: mediaRec.mimeType || "audio/webm" });
-          var fd = new FormData();
-          fd.append("audio", blob, "voice.webm");
-          fetch("/api/speech/transcribe", {
-            method: "POST",
-            headers: { "X-CSRF-Token": csrfToken() },
-            body: fd,
-            credentials: "same-origin",
-          })
-            .then(function (r) { if (!r.ok) return r.text().then(function (t) { throw new Error(t); }); return r.json(); })
-            .then(function (res) {
-              if (res.text) {
-                msgInput.value = (msgInput.value ? msgInput.value + " " : "") + res.text;
-                msgInput.focus();
-              }
-            })
-            .catch(function (err) { alert("ASR error: " + err.message); });
+          var mime = mediaRec.mimeType || "audio/webm";
+          lastAudioBlob = new Blob(audioChunks, { type: mime });
+          lastAudioName = audioFilenameForMime(mime);
+          sendAudioForTranscription(lastAudioBlob, lastAudioName);
         };
         mediaRec.start();
       }).catch(function (err) {
         alert("Microphone access denied or unavailable: " + err.message);
       });
     });
+  }
+
+  function attachStream(aDiv, aBody, reloadOnIdle) {
+    if (!convId || !window.EventSource) return;
+    if (streamSource) streamSource.close();
+    var accumulated = "";
+    streamSource = new EventSource("/api/conversations/" + convId + "/stream");
+    streamSource.onmessage = function (e) {
+      var ev = JSON.parse(e.data);
+      if (ev.type === "delta") {
+        accumulated += ev.content || "";
+        aBody.innerHTML = renderSafeMarkdown(accumulated);
+        msgList.scrollTop = msgList.scrollHeight;
+      } else if (ev.type === "tool_start") {
+        var tDiv = document.createElement("div");
+        tDiv.className = "msg msg-tool";
+        tDiv.textContent = "⚙ " + ev.tool + " " + (ev.args || "");
+        msgList.insertBefore(tDiv, aDiv);
+      } else if (ev.type === "tool_result") {
+        var rDiv = document.createElement("div");
+        rDiv.className = "msg msg-tool";
+        rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + ": " + (ev.content || "");
+        msgList.insertBefore(rDiv, aDiv);
+      } else if (ev.type === "done") {
+        if (ev.content && !accumulated) aBody.innerHTML = renderSafeMarkdown(ev.content);
+        streamSource.close();
+        sendBtn.disabled = false;
+        if (stopBtn) stopBtn.hidden = true;
+      } else if (ev.type === "idle" && reloadOnIdle) {
+        streamSource.close();
+        window.location.reload();
+      } else if (ev.type === "error") {
+        aBody.textContent = "Error: " + (ev.error || "unknown");
+        streamSource.close();
+        sendBtn.disabled = false;
+        if (stopBtn) stopBtn.hidden = true;
+      }
+    };
+  }
+
+  if (chatForm.getAttribute("data-running") === "1" && window.EventSource) {
+    var reconnDiv = document.createElement("div");
+    reconnDiv.className = "msg msg-assistant";
+    reconnDiv.innerHTML = '<div class="msg-role">assistant</div><div class="msg-body">...</div>';
+    msgList.appendChild(reconnDiv);
+    attachStream(reconnDiv, reconnDiv.querySelector(".msg-body"), true);
   }
 
   if (stopBtn) {
@@ -180,42 +254,12 @@
     aDiv.innerHTML = '<div class="msg-role">assistant</div><div class="msg-body">...</div>';
     msgList.appendChild(aDiv);
     var aBody = aDiv.querySelector(".msg-body");
-    var accumulated = "";
     msgList.scrollTop = msgList.scrollHeight;
 
     sendBtn.disabled = true;
     if (stopBtn) stopBtn.hidden = false;
 
-    if (streamSource) streamSource.close();
-    streamSource = new EventSource("/api/conversations/" + convId + "/stream");
-    streamSource.onmessage = function (e) {
-      var ev = JSON.parse(e.data);
-      if (ev.type === "delta") {
-        accumulated += ev.content || "";
-        aBody.innerHTML = renderSafeMarkdown(accumulated);
-        msgList.scrollTop = msgList.scrollHeight;
-      } else if (ev.type === "tool_start") {
-        var tDiv = document.createElement("div");
-        tDiv.className = "msg msg-tool";
-        tDiv.textContent = "⚙ " + ev.tool + " " + (ev.args || "");
-        msgList.insertBefore(tDiv, aDiv);
-      } else if (ev.type === "tool_result") {
-        var rDiv = document.createElement("div");
-        rDiv.className = "msg msg-tool";
-        rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + ": " + (ev.content || "");
-        msgList.insertBefore(rDiv, aDiv);
-      } else if (ev.type === "done") {
-        if (ev.content && !accumulated) aBody.innerHTML = renderSafeMarkdown(ev.content);
-        streamSource.close();
-        sendBtn.disabled = false;
-        if (stopBtn) stopBtn.hidden = true;
-      } else if (ev.type === "error") {
-        aBody.textContent = "Error: " + (ev.error || "unknown");
-        streamSource.close();
-        sendBtn.disabled = false;
-        if (stopBtn) stopBtn.hidden = true;
-      }
-    };
+    attachStream(aDiv, aBody, false);
 
     var body = new URLSearchParams();
     body.set("content", text);
@@ -227,6 +271,13 @@
       headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
       body: body.toString(),
       credentials: "same-origin",
+    }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t || ("HTTP " + r.status)); });
+    }).catch(function (err) {
+      if (streamSource) streamSource.close();
+      aBody.textContent = "Error: " + err.message;
+      sendBtn.disabled = false;
+      if (stopBtn) stopBtn.hidden = true;
     });
 
     msgInput.value = "";

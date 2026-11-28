@@ -56,7 +56,7 @@
         {{end}}
       </div>
 
-      <form id="akes-chat-form" class="composer" method="post" action="/api/conversations/{{$d.ActiveConv.ID}}/messages" data-conv-id="{{$d.ActiveConv.ID}}">
+      <form id="akes-chat-form" class="composer" method="post" action="/api/conversations/{{$d.ActiveConv.ID}}/messages" data-conv-id="{{$d.ActiveConv.ID}}" data-running="{{if $d.IsRunning}}1{{else}}0{{end}}">
         <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
         <input type="hidden" id="akes-attachment-ids" name="attachment_ids" value="">
         <div id="akes-attachment-badges" class="toolbar-row"></div>
@@ -68,10 +68,11 @@
               <input id="akes-file-input" type="file" multiple accept="image/*,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
             </label>
             <button id="akes-voice-btn" type="button" class="btn btn-sm" {{if not $d.ASREnabled}}title="Configure ASR in Settings"{{end}}>{{call $.T "chat.voice"}}</button>
+            <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
           </div>
           <div class="toolbar-row">
-            <button id="akes-stop-btn" type="button" class="btn btn-danger btn-sm" hidden>{{call $.T "chat.stop"}}</button>
-            <button id="akes-send-btn" type="submit" class="btn btn-primary">{{call $.T "chat.send"}}</button>
+            <button id="akes-stop-btn" type="button" class="btn btn-danger btn-sm" {{if not $d.IsRunning}}hidden{{end}}>{{call $.T "chat.stop"}}</button>
+            <button id="akes-send-btn" type="submit" class="btn btn-primary" {{if $d.IsRunning}}disabled{{end}}>{{call $.T "chat.send"}}</button>
           </div>
         </div>
       </form>
@@ -195,6 +196,12 @@
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
             <label style="font-size:0.8rem"><input type="checkbox" name="create_pr" value="1"> Create PR</label>
             <button type="submit" class="btn btn-sm">Commit &amp; Push</button>
+          </form>
+        {{end}}
+        {{if or (eq (printf "%s" .Task.Status) "blocked") (eq (printf "%s" .Task.Status) "failed") (eq (printf "%s" .Task.Status) "interrupted") (eq (printf "%s" .Task.Status) "cancelled")}}
+          <form method="post" action="/tasks/{{.Task.ID}}/reopen">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button type="submit" class="btn btn-sm">Reopen Draft</button>
           </form>
         {{end}}
       </div>

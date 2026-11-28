@@ -265,6 +265,10 @@ func (s *Service) SyncStatus(ctx context.Context, projectID string) (Project, gi
 	statusLabel := "clean"
 	if syncErr != nil {
 		statusLabel = syncErr.Error()
+	} else if st.Behind > 0 && st.Ahead == 0 {
+		statusLabel = fmt.Sprintf("behind (%d)", st.Behind)
+	} else if st.Ahead > 0 && st.Behind == 0 {
+		statusLabel = fmt.Sprintf("ahead (%d)", st.Ahead)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if st.HeadSHA != "" {

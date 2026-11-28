@@ -2,7 +2,9 @@ package security
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -79,11 +81,20 @@ func TestSafeJoinAndSensitivePaths(t *testing.T) {
 		t.Fatal("expected absolute path to be rejected")
 	}
 
-	if !IsSensitivePath(".env") || !IsSensitivePath("config/id_rsa") || !IsSensitivePath(".git/config") {
-		t.Fatal("expected sensitive paths to be detected")
+	if !IsSensitivePath(".env") || !IsSensitivePath("config/id_rsa") || !IsSensitivePath(".git/config") || !IsSensitivePath(".GIT/config") || !IsSensitivePath(".Env") {
+		t.Fatal("expected sensitive paths to be detected (case-insensitive)")
 	}
 	if IsSensitivePath(".env.example") || IsSensitivePath("internal/auth.go") {
 		t.Fatal("expected safe paths not to be flagged as sensitive")
+	}
+
+	// Symlinked directory pointing outside root must reject nonexistent child paths too.
+	outside := t.TempDir()
+	linkDir := filepath.Join(root, "escape_dir")
+	if err := os.Symlink(outside, linkDir); err == nil {
+		if _, err := SafeJoin(root, "escape_dir/new_secret.txt"); err == nil {
+			t.Fatal("expected symlink escape to nonexistent file to be rejected")
+		}
 	}
 }
 
@@ -120,4 +131,40 @@ func TestSandboxFailClosedByDefault(t *testing.T) {
 		t.Fatalf("expected unisolated mode to succeed when both config and task allow it: %v", err)
 	}
 	res.Cleanup()
+}
+
+func TestSandboxSeatbeltBlocksOutsideWriteAndDataDirRead(t *testing.T) {
+	if runtime.GOOS != "darwin" || DetectSandbox("sandbox-exec") != SandboxSandboxExec {
+		t.Skip("sandbox-exec only available on macOS")
+	}
+	dataDir := t.TempDir()
+	ws := filepath.Join(dataDir, "workspaces", "tsk_1")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secretDB := filepath.Join(dataDir, "akes.db")
+	if err := os.WriteFile(secretDB, []byte("secret-db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(t.TempDir(), "outside.txt")
+
+	// Writing inside workspace succeeds; reading secretDB or writing outside fails.
+	sb, err := WrapCommand(SandboxSpec{
+		Mode:         "sandbox-exec",
+		WorkspaceDir: ws,
+		DataDir:      dataDir,
+		AllowNetwork: false,
+	}, "sh", []string{"-c", "echo ok > " + filepath.Join(ws, "ok.txt") + " && (cat " + secretDB + " >/dev/null 2>&1 && exit 2 || true) && (touch " + outsideFile + " >/dev/null 2>&1 && exit 3 || true)"})
+	if err != nil {
+		t.Fatalf("WrapCommand failed: %v", err)
+	}
+	defer sb.Cleanup()
+	cmd := exec.Command(sb.Binary, sb.Args...)
+	cmd.Env = sb.Env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("sandbox-exec enforcement failed: %v (%s)", err, out)
+	}
+	if _, err := os.Stat(outsideFile); err == nil {
+		t.Fatal("sandbox allowed writing outside workspace")
+	}
 }

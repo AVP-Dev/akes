@@ -28,6 +28,9 @@ type SandboxSpec struct {
 	AllowUnisolated   bool
 	ExplicitTaskAllow bool
 	WorkspaceDir      string
+	DataDir           string
+	ConfigPath        string
+	ExecID            string
 	AllowNetwork      bool
 	MaxMemoryMB       int
 	DockerImage       string
@@ -122,13 +125,41 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		args := []string{
 			"--die-with-parent",
 			"--new-session",
+			"--unshare-pid",
+			"--unshare-ipc",
+			"--cap-drop", "ALL",
 			"--ro-bind", "/", "/",
 			"--dev", "/dev",
 			"--proc", "/proc",
 			"--tmpfs", "/tmp",
-			"--bind", absWorkspace, absWorkspace,
-			"--chdir", absWorkspace,
 		}
+		// Hide AKES runtime data (akes.db, attachments, repositories, logs, backups) and config secrets,
+		// then bind only the approved workspace directory read-write.
+		if spec.DataDir != "" {
+			if absData, dErr := filepath.Abs(spec.DataDir); dErr == nil {
+				args = append(args, "--tmpfs", absData)
+			}
+		}
+		if spec.ConfigPath != "" {
+			if absCfg, cErr := filepath.Abs(spec.ConfigPath); cErr == nil {
+				if _, stErr := os.Stat(absCfg); stErr == nil {
+					args = append(args, "--ro-bind", "/dev/null", absCfg)
+				}
+			}
+		}
+		if home := os.Getenv("HOME"); home != "" {
+			for _, sub := range []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".git-credentials", ".config/gh"} {
+				p := filepath.Join(home, sub)
+				if info, stErr := os.Stat(p); stErr == nil {
+					if info.IsDir() {
+						args = append(args, "--tmpfs", p)
+					} else {
+						args = append(args, "--ro-bind", "/dev/null", p)
+					}
+				}
+			}
+		}
+		args = append(args, "--bind", absWorkspace, absWorkspace, "--chdir", absWorkspace)
 		if !spec.AllowNetwork {
 			args = append(args, "--unshare-net")
 		}
@@ -143,19 +174,34 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		}, nil
 
 	case SandboxSandboxExec:
-		profilePath, err := writeSeatbeltProfile(absWorkspace, spec.AllowNetwork)
+		sbTmpDir, err := os.MkdirTemp("", "akes-sb-tmp-*")
 		if err != nil {
+			return nil, fmt.Errorf("create sandbox tmpdir: %w", err)
+		}
+		realTmp := resolveRealPath(sbTmpDir)
+		profilePath, err := writeSeatbeltProfile(absWorkspace, realTmp, spec.DataDir, spec.ConfigPath, spec.AllowNetwork)
+		if err != nil {
+			_ = os.RemoveAll(sbTmpDir)
 			return nil, fmt.Errorf("create seatbelt profile: %w", err)
 		}
+		// Override TMPDIR to the isolated per-execution temp directory so other /var/folders paths stay protected.
+		sbEnv := make([]string, 0, len(env)+1)
+		for _, kv := range env {
+			if !strings.HasPrefix(kv, "TMPDIR=") {
+				sbEnv = append(sbEnv, kv)
+			}
+		}
+		sbEnv = append(sbEnv, "TMPDIR="+realTmp)
 		args := []string{"-f", profilePath, targetBinary}
 		args = append(args, targetArgs...)
 		return &SandboxResult{
 			Kind:   SandboxSandboxExec,
 			Binary: "sandbox-exec",
 			Args:   args,
-			Env:    env,
+			Env:    sbEnv,
 			Cleanup: func() {
 				_ = os.Remove(profilePath)
+				_ = os.RemoveAll(sbTmpDir)
 			},
 		}, nil
 
@@ -164,12 +210,20 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		if image == "" {
 			image = "alpine:3.20"
 		}
+		containerName := ""
+		if spec.ExecID != "" {
+			containerName = "akes-sb-" + strings.ReplaceAll(spec.ExecID, "_", "-")
+		}
 		args := []string{
 			"run", "--rm", "-i",
 			"--cap-drop=ALL",
 			"--security-opt=no-new-privileges",
+			"--pids-limit=256",
 			"-v", absWorkspace + ":/workspace",
 			"-w", "/workspace",
+		}
+		if containerName != "" {
+			args = append(args, "--name", containerName)
 		}
 		if !spec.AllowNetwork {
 			args = append(args, "--network=none")
@@ -180,11 +234,15 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		args = append(args, image, targetBinary)
 		args = append(args, targetArgs...)
 		return &SandboxResult{
-			Kind:    SandboxDocker,
-			Binary:  "docker",
-			Args:    args,
-			Env:     env,
-			Cleanup: func() {},
+			Kind:   SandboxDocker,
+			Binary: "docker",
+			Args:   args,
+			Env:    env,
+			Cleanup: func() {
+				if containerName != "" {
+					_ = exec.Command("docker", "rm", "-f", containerName).Run()
+				}
+			},
 		}, nil
 
 	default:
@@ -192,22 +250,52 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 	}
 }
 
-func writeSeatbeltProfile(absWorkspace string, allowNetwork bool) (string, error) {
-	escaped := strings.ReplaceAll(absWorkspace, `"`, `\"`)
+func resolveRealPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	return abs
+}
+
+func writeSeatbeltProfile(absWorkspace, realTmpDir, dataDir, configPath string, allowNetwork bool) (string, error) {
+	esc := func(p string) string {
+		return strings.ReplaceAll(p, `"`, `\"`)
+	}
+	realWS := resolveRealPath(absWorkspace)
 	netRule := "(deny network*)\n"
 	if allowNetwork {
 		netRule = "(allow network*)\n"
+	}
+	var denyRules strings.Builder
+	if dataDir != "" {
+		realData := resolveRealPath(dataDir)
+		fmt.Fprintf(&denyRules, "(deny file-read* (subpath \"%s\"))\n", esc(realData))
+		fmt.Fprintf(&denyRules, "(deny file-write* (subpath \"%s\"))\n", esc(realData))
+	}
+	if configPath != "" {
+		realCfg := resolveRealPath(configPath)
+		fmt.Fprintf(&denyRules, "(deny file-read* (literal \"%s\"))\n", esc(realCfg))
+		fmt.Fprintf(&denyRules, "(deny file-write* (literal \"%s\"))\n", esc(realCfg))
+	}
+	if home := os.Getenv("HOME"); home != "" {
+		realHome := resolveRealPath(home)
+		for _, sub := range []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".git-credentials", ".config/gh"} {
+			fmt.Fprintf(&denyRules, "(deny file-read* (subpath \"%s\"))\n", esc(filepath.Join(realHome, sub)))
+		}
 	}
 	profile := fmt.Sprintf(`(version 1)
 (allow default)
 (deny file-write*)
 (allow file-write*
   (subpath "%s")
-  (subpath "/tmp")
-  (subpath "/private/tmp")
-  (subpath "/private/var/folders")
+  (subpath "%s")
   (literal "/dev/null"))
-%s`, escaped, netRule)
+%s(allow file-read* file-write* (subpath "%s"))
+%s`, esc(realWS), esc(realTmpDir), denyRules.String(), esc(realWS), netRule)
 
 	f, err := os.CreateTemp("", "akes-seatbelt-*.sb")
 	if err != nil {

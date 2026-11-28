@@ -3,6 +3,7 @@ package security
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -13,28 +14,49 @@ var (
 )
 
 var sensitiveBasenames = map[string]bool{
-	".env":            true,
-	".npmrc":          true,
-	".netrc":          true,
-	".pypirc":         true,
-	"id_rsa":          true,
-	"id_dsa":          true,
-	"id_ecdsa":        true,
-	"id_ed25519":      true,
-	"credentials":     true,
-	"akes.yaml":       true,
-	"akes.local.yaml": true,
+	".env":             true,
+	".npmrc":           true,
+	".netrc":           true,
+	"_netrc":           true,
+	".pypirc":          true,
+	".git-credentials": true,
+	"id_rsa":           true,
+	"id_dsa":           true,
+	"id_ecdsa":         true,
+	"id_ed25519":       true,
+	"credentials":      true,
+	"credentials.json": true,
+	"secrets.yaml":     true,
+	"secrets.yml":      true,
+	"akes.yaml":        true,
+	"akes.local.yaml":  true,
 }
 
 var sensitiveExtensions = map[string]bool{
-	".pem": true,
-	".key": true,
-	".p12": true,
-	".pfx": true,
-	".kdb": true,
+	".pem":             true,
+	".key":             true,
+	".p12":             true,
+	".pfx":             true,
+	".kdb":             true,
+	".jks":             true,
+	".keystore":        true,
+	".p8":              true,
+	".ppk":             true,
+	".mobileprovision": true,
 }
 
-// SafeJoin resolves rel inside baseRoot and prevents path traversal and symlink escapes.
+var sensitiveDirs = map[string]bool{
+	".git":     true,
+	".secrets": true,
+	".ssh":     true,
+	".aws":     true,
+	".gnupg":   true,
+	".kube":    true,
+	".docker":  true,
+}
+
+// SafeJoin resolves rel inside baseRoot and prevents path traversal and symlink escapes,
+// including when intermediate or leaf path components do not exist yet.
 func SafeJoin(baseRoot, rel string) (string, error) {
 	if strings.ContainsRune(rel, 0) || strings.ContainsRune(baseRoot, 0) {
 		return "", ErrPathTraversal
@@ -55,10 +77,23 @@ func SafeJoin(baseRoot, rel string) (string, error) {
 	if !isWithin(absBase, joined) {
 		return "", ErrPathTraversal
 	}
-	if realJoined, err := filepath.EvalSymlinks(joined); err == nil {
-		if !isWithin(absBase, realJoined) {
+
+	// Verify the deepest existing ancestor does not escape absBase via symlink.
+	checkPath := joined
+	for {
+		if realPath, err := filepath.EvalSymlinks(checkPath); err == nil {
+			if !isWithin(absBase, realPath) {
+				return "", ErrPathTraversal
+			}
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", ErrPathTraversal
 		}
+		parent := filepath.Dir(checkPath)
+		if parent == checkPath || !isWithin(absBase, parent) {
+			break
+		}
+		checkPath = parent
 	}
 	return joined, nil
 }
@@ -79,7 +114,7 @@ func IsSensitivePath(p string) bool {
 	norm := filepath.ToSlash(filepath.Clean(p))
 	parts := strings.Split(norm, "/")
 	for _, part := range parts {
-		if part == ".git" || part == ".secrets" || part == ".ssh" {
+		if sensitiveDirs[strings.ToLower(part)] {
 			return true
 		}
 	}

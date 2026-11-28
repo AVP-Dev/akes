@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/agents"
@@ -28,6 +30,7 @@ import (
 // Runner executes approved, queued tasks via isolated Git worktrees, OS/container sandboxes, and CLI agent adapters.
 type Runner struct {
 	cfg       *config.Config
+	cfgPath   string
 	tasks     *tasks.Service
 	approvals *approvals.Service
 	projects  *projects.Service
@@ -37,10 +40,11 @@ type Runner struct {
 	logger    *observability.Logger
 	redactor  *security.Redactor
 
-	notifyCh chan struct{}
-	mu       sync.Mutex
-	cancels  map[string]context.CancelFunc
-	wg       sync.WaitGroup
+	notifyCh  chan struct{}
+	mu        sync.Mutex
+	publishMu sync.Mutex
+	cancels   map[string]context.CancelFunc
+	wg        sync.WaitGroup
 }
 
 func NewRunner(
@@ -74,6 +78,18 @@ func NewRunner(
 	return r
 }
 
+// SetConfigPath stores the active config file path so sandboxes can mask it.
+func (r *Runner) SetConfigPath(cfgPath string) {
+	r.cfgPath = cfgPath
+}
+
+// SetGitHubClient updates the GitHub client when settings change at runtime.
+func (r *Runner) SetGitHubClient(ghCli *github.Client) {
+	r.publishMu.Lock()
+	defer r.publishMu.Unlock()
+	r.github = ghCli
+}
+
 // Notify wakes up worker goroutines immediately when a task is queued.
 func (r *Runner) Notify() {
 	select {
@@ -88,6 +104,9 @@ func (r *Runner) Start(ctx context.Context) error {
 		return err
 	} else if n > 0 && r.logger != nil {
 		r.logger.Warn(ctx, "recovered interrupted tasks from previous run", "count", n)
+	}
+	if removed := r.CleanupOldWorkspaces(ctx); removed > 0 && r.logger != nil {
+		r.logger.Info(ctx, "cleaned up expired workspaces/artifacts", "count", removed)
 	}
 
 	workers := r.cfg.Execution.MaxConcurrentTasks
@@ -173,6 +192,10 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 	}
 
 	failBlock := func(target domain.TaskStatus, errMsg string) {
+		if errors.Is(taskCtx.Err(), context.Canceled) {
+			target = domain.TaskCancelled
+			errMsg = "execution cancelled by user"
+		}
 		safeErr := r.redactor.Redact(errMsg)
 		ex.Status = string(target)
 		ex.ErrorMessage = safeErr
@@ -234,6 +257,9 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		AllowUnisolated:   r.cfg.Execution.AllowUnisolated,
 		ExplicitTaskAllow: t.AllowUnisolated,
 		WorkspaceDir:      wsDir,
+		DataDir:           r.cfg.Storage.DataDir,
+		ConfigPath:        r.cfgPath,
+		ExecID:            execID,
 		AllowNetwork:      r.cfg.Execution.AllowNetworkInSandbox,
 		DockerImage:       r.cfg.Execution.DockerSandboxImage,
 		MaxMemoryMB:       r.cfg.Execution.MaxMemoryMB,
@@ -256,10 +282,18 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 	_ = r.tasks.SaveExecution(taskCtx, ex)
 	r.tasks.RecordEvent(taskCtx, t.ID, execID, "started", fmt.Sprintf("Started %s in %s sandbox", ad.Name(), sbRes.Kind))
 
-	// 6. Execute subprocess without shell interpolation.
+	// 6. Execute subprocess in its own process group without shell interpolation so cancellation kills all children.
 	cmd := exec.CommandContext(taskCtx, sbRes.Binary, sbRes.Args...)
 	cmd.Dir = spec.WorkDir
 	cmd.Env = sbRes.Env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil && cmd.Process.Pid > 0 {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 3 * time.Second
 	if spec.Stdin != "" {
 		cmd.Stdin = strings.NewReader(spec.Stdin)
 	}
@@ -371,6 +405,16 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		return
 	}
 
+	if isGitRepo && len(changedFiles) == 0 {
+		noChangesErr := "agent exited 0 without producing any workspace changes"
+		ex.Status = "failed"
+		ex.ErrorMessage = noChangesErr
+		_ = r.tasks.SaveExecution(context.Background(), ex)
+		r.tasks.RecordEvent(context.Background(), t.ID, execID, "failed", noChangesErr)
+		_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskFailed, noChangesErr)
+		return
+	}
+
 	ex.Status = "completed"
 	_ = r.tasks.SaveExecution(context.Background(), ex)
 	summary := fmt.Sprintf("Agent %s exited 0; %d file(s) changed in %s", ad.Name(), len(changedFiles), wsDir)
@@ -394,9 +438,14 @@ func (r *Runner) prepareWorkspace(ctx context.Context, t tasks.Task) (wsDir stri
 					if _, wtErr := os.Stat(wsDir); errors.Is(wtErr, os.ErrNotExist) {
 						base := t.BaseCommitSHA
 						if base == "" {
-							if st, sErr := r.git.Status(ctx, p.LocalPath); sErr == nil {
-								base = st.HeadSHA
+							st, sErr := r.git.Status(ctx, p.LocalPath)
+							if sErr != nil {
+								return "", "", true, rules, fmt.Errorf("inspect project git status: %w", sErr)
 							}
+							base = st.HeadSHA
+						}
+						if base == "" {
+							return "", "", true, rules, errors.New("repository has no commits yet (unborn HEAD); create an initial commit before executing tasks")
 						}
 						if err := r.git.WorktreeAdd(ctx, p.LocalPath, wsDir, branchName, base); err != nil {
 							return "", "", true, rules, err
@@ -423,28 +472,50 @@ func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDi
 	})
 
 	if isGitRepo {
-		files, err := r.git.ChangedFiles(ctx, wsDir)
-		if err == nil {
-			changed = files
+		if err := verifyWorktreeGitFile(wsDir); err != nil {
+			scopeViolation = err.Error()
+		} else {
+			files, err := r.git.ChangedFiles(ctx, wsDir)
+			if err == nil {
+				changed = files
+			}
+			diff, dErr := r.git.WorktreeDiff(ctx, wsDir, t.BaseCommitSHA)
+			if dErr == nil && diff != "" {
+				diffPath = filepath.Join(r.cfg.Storage.ArtifactsDir, fmt.Sprintf("diff-%s.patch", execID))
+				_ = os.WriteFile(diffPath, []byte(r.redactor.Redact(diff)), 0o600)
+			}
 		}
-		diff, dErr := r.git.WorktreeDiff(ctx, wsDir, t.BaseCommitSHA)
-		if dErr == nil && diff != "" {
-			diffPath = filepath.Join(r.cfg.Storage.ArtifactsDir, fmt.Sprintf("diff-%s.patch", execID))
-			_ = os.WriteFile(diffPath, []byte(r.redactor.Redact(diff)), 0o600)
-		}
+	} else {
+		_ = filepath.WalkDir(wsDir, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() {
+				return nil
+			}
+			if rel, rErr := filepath.Rel(wsDir, p); rErr == nil {
+				changed = append(changed, filepath.ToSlash(rel))
+			}
+			return nil
+		})
 	}
 
 	// Scope & sensitive path verification
-	for _, f := range changed {
-		if security.IsSensitivePath(f) {
-			scopeViolation = fmt.Sprintf("sensitive file modified outside policy: %s", f)
-			break
-		}
-		if len(t.AllowedScope) > 0 && !matchesScope(f, t.AllowedScope) {
-			scopeViolation = fmt.Sprintf("changed file %s is outside allowed_scope %v", f, t.AllowedScope)
-			break
+	if scopeViolation == "" {
+		for _, f := range changed {
+			if security.IsSensitivePath(f) {
+				scopeViolation = fmt.Sprintf("sensitive file modified outside policy: %s", f)
+				break
+			}
+			if len(t.AllowedScope) > 0 && !matchesScope(f, t.AllowedScope) {
+				scopeViolation = fmt.Sprintf("changed file %s is outside allowed_scope %v", f, t.AllowedScope)
+				break
+			}
 		}
 	}
+	checks = append(checks, tasks.Check{
+		Name:    "has_changes",
+		Ran:     true,
+		Passed:  !isGitRepo || len(changed) > 0,
+		Details: fmt.Sprintf("changed_files=%d", len(changed)),
+	})
 	checks = append(checks, tasks.Check{
 		Name:    "scope_boundary",
 		Ran:     true,
@@ -454,14 +525,75 @@ func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDi
 	checks = append(checks, tasks.Check{
 		Name:    "project_tests",
 		Ran:     false,
-		Passed:  true,
+		Passed:  false,
 		Details: "Automated project test runner not configured for this task; review diff and run project checks explicitly.",
 	})
 	return checks, changed, diffPath, scopeViolation
 }
 
+// CleanupOldWorkspaces removes old worktrees for cancelled or already-published completed tasks
+// beyond WorkspaceRetentionDays, preserving any unpublished work and user history.
+func (r *Runner) CleanupOldWorkspaces(ctx context.Context) int {
+	days := r.cfg.Storage.WorkspaceRetentionDays
+	if days <= 0 {
+		return 0
+	}
+	cutoff := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
+	list, err := r.tasks.List(ctx, "", "", 200)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, t := range list {
+		if t.WorktreePath == "" {
+			continue
+		}
+		if t.Status != domain.TaskCancelled && !(t.Status == domain.TaskCompleted && t.PRURL != "") {
+			continue
+		}
+		upd, err := time.Parse(time.RFC3339Nano, t.UpdatedAt)
+		if err != nil || upd.After(cutoff) {
+			continue
+		}
+		if _, err := os.Stat(t.WorktreePath); err != nil {
+			continue
+		}
+		if t.ProjectID != "" && r.projects != nil {
+			if p, pErr := r.projects.Get(ctx, t.ProjectID); pErr == nil && p.LocalPath != "" {
+				if r.git.WorktreeRemove(ctx, p.LocalPath, t.WorktreePath, true) == nil {
+					removed++
+					continue
+				}
+			}
+		}
+		if os.RemoveAll(t.WorktreePath) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+func verifyWorktreeGitFile(wsDir string) error {
+	gitPath := filepath.Join(wsDir, ".git")
+	info, err := os.Lstat(gitPath)
+	if err != nil {
+		return fmt.Errorf("worktree .git metadata missing or tampered: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+		return errors.New("worktree .git metadata was replaced with symlink or directory")
+	}
+	raw, err := os.ReadFile(gitPath)
+	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(raw)), "gitdir:") {
+		return errors.New("worktree .git file is invalid")
+	}
+	return nil
+}
+
 // PublishTask commits worktree changes, pushes branch, and optionally opens a PR after explicit PUBLISH approval.
 func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg string, createPR bool, prTitle, prBody string) (string, error) {
+	r.publishMu.Lock()
+	defer r.publishMu.Unlock()
+
 	t, err := r.tasks.Get(ctx, taskID)
 	if err != nil {
 		return "", err
@@ -471,6 +603,12 @@ func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg s
 	}
 	if t.WorktreePath == "" || t.BranchName == "" {
 		return "", errors.New("task has no git worktree branch to publish")
+	}
+	if err := verifyWorktreeGitFile(t.WorktreePath); err != nil {
+		return "", err
+	}
+	if t.PRURL != "" && createPR {
+		return t.PRURL, nil
 	}
 
 	// Grant & verify explicit PUBLISH approval bound to SpecHash
@@ -491,8 +629,8 @@ func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg s
 	if err := r.git.PushBranch(ctx, t.WorktreePath, t.BranchName); err != nil {
 		return sha, err
 	}
-	prURL := ""
-	if createPR && t.ProjectID != "" && r.github != nil {
+	prURL := t.PRURL
+	if createPR && prURL == "" && t.ProjectID != "" && r.github != nil {
 		p, pErr := r.projects.Get(ctx, t.ProjectID)
 		if pErr == nil && p.GitHubFullName != "" {
 			if prTitle == "" {
@@ -502,7 +640,9 @@ func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg s
 			if err != nil {
 				return sha, err
 			}
-			prURL = pr.HTMLURL
+			if strings.HasPrefix(pr.HTMLURL, "https://") || strings.HasPrefix(pr.HTMLURL, "http://") {
+				prURL = pr.HTMLURL
+			}
 		}
 	}
 	r.tasks.UpdateWorkspaceInfo(ctx, t.ID, "", "", "", prURL)

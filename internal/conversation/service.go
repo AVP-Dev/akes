@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	contextbuilder "github.com/AVP-Dev/akes/internal/context"
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -285,7 +286,7 @@ func (s *Service) ListMessages(ctx context.Context, convID string, limit int) ([
 	return out, rows.Err()
 }
 
-// SearchMessagesFTS searches original conversation history via SQLite FTS5.
+// SearchMessagesFTS searches original conversation history via SQLite FTS5 (unicode61 + trigram).
 func (s *Service) SearchMessagesFTS(ctx context.Context, query string, projectID string, limit int) ([]StoredMessage, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -294,7 +295,48 @@ func (s *Service) SearchMessagesFTS(ctx context.Context, query string, projectID
 	if limit <= 0 {
 		limit = 20
 	}
-	safeQ := `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
+	tokens := strings.FieldsFunc(q, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' && r != '.'
+	})
+	var parts []string
+	for _, tok := range tokens {
+		if len([]rune(tok)) >= 3 {
+			parts = append(parts, `"`+strings.ReplaceAll(tok, `"`, `""`)+`"`)
+		}
+	}
+	if len(parts) == 0 {
+		like := "%" + strings.ToLower(q) + "%"
+		var rows *sql.Rows
+		var err error
+		if projectID != "" {
+			rows, err = s.store.DB().QueryContext(ctx, `
+				SELECT m.id, m.conversation_id, m.role, m.content, m.created_at
+				FROM messages m
+				JOIN conversations c ON c.id = m.conversation_id
+				WHERE LOWER(m.content) LIKE ? AND c.project_id = ?
+				ORDER BY m.rowid DESC LIMIT ?`, like, projectID, limit)
+		} else {
+			rows, err = s.store.DB().QueryContext(ctx, `
+				SELECT m.id, m.conversation_id, m.role, m.content, m.created_at
+				FROM messages m
+				WHERE LOWER(m.content) LIKE ?
+				ORDER BY m.rowid DESC LIMIT ?`, like, limit)
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []StoredMessage
+		for rows.Next() {
+			var m StoredMessage
+			if err := rows.Scan(&m.ID, &m.Conversation, &m.Role, &m.Content, &m.CreatedAt); err != nil {
+				return nil, err
+			}
+			out = append(out, m)
+		}
+		return out, rows.Err()
+	}
+	safeQ := strings.Join(parts, " OR ")
 	var rows *sql.Rows
 	var err error
 	if projectID != "" {
@@ -532,6 +574,11 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		if built.NeedsSummary && summary == "" && len(storedMsgs) > 6 {
 			s.trySummarize(runCtx, convID, storedMsgs[:len(storedMsgs)-4])
 			summary, _ = s.GetLatestSummary(runCtx, convID)
+		}
+		if built.BudgetExceeded {
+			err := errors.New("message and system context exceed model context_limit; shorten message or remove large attachments")
+			s.emit(convID, StreamEvent{Type: "error", Error: err.Error()})
+			return finalMsg, err
 		}
 
 		resp, err := provider.Stream(runCtx, llm.ChatRequest{
