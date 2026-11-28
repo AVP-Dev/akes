@@ -55,7 +55,7 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 		BaseURL:             baseURL,
 		ModelID:             r.FormValue("model_id"),
 		APIKeyEnv:           r.FormValue("api_key_env"),
-		RawAPIKey:           r.FormValue("api_key"),
+		SecretValue:         r.FormValue("api_key"),
 		TimeoutSeconds:      timeoutSec,
 		ContextLimit:        ctxLim,
 		MaxOutputTokens:     maxOut,

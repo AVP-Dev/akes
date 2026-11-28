@@ -1,22 +1,16 @@
 # Текущее состояние проекта (Session Ledger) — AKES
 
 ###### Последнее обновление
-Дата: 2026-11-29 (Статус: полностью устранены дефекты независимого аудита `DEF-001`–`DEF-010`, включая доработки повторного аудита по `DEF-008`, `DEF-009` и `DEF-010`; `DEF-011` остаётся открытым обязательством платформенной/live-приёмки)
+Дата: 2026-11-29 (Статус: завершена итерация **G7 (G7.0–G7.7)** — Lightweight Multi-User, RBAC, персональные подключения провайдеров, локальные модели, Onboarding/Settings, переключение моделей/исполнителей в чате, подписки и изолированный CLI HOME, независимые ASR/Vision, учёт Usage и бюджеты, а также crash recovery для Backup/Restore; `DEF-011` остаётся открытым обязательством платформенной/live-приёмки)
 
 **Ключевые результаты последней сессии:**
-1. Выполнена стабилизация v0.1.0 (`cf5847f`, `e8a98dd`) и успешно завершены все согласованные этапы Growth Roadmap (`G1.1 -> G1.2 -> G1.3 -> G2.1 -> G2.2 -> G3 -> G4a -> G5`):
-   - **G1** (`13513bc`, `c65861e`, `3fec27c`): стабильные ID `REQ-XX`/`AC-XX`, `RevisionSnapshot` (`RevisionID`/`PatchSHA256`), привязка публикации к живой ревизии, allowlisted проектные проверки в sandbox, Structured Review Contract и изолированный Critic (`task_reviews`), автоматический корректирующий цикл, `AutonomyBudget`, защита от стагнации/осцилляций `A->B->A`, single-writer lock, восстановление после сбоя и `SwitchExecutor`.
-   - **G2** (`17ab022`, `d9b5442`): изоляция разговорного Agent Loop (`READ+PREPARE`), `WorkspaceToolbox` с `os.OpenRoot`/`AllowedScope`/`expected_sha256`/sandboxed `exec.run`, и `Native Coding Executor` с авто-fallback при отсутствии внешних CLI.
-   - **G3** (`32fda31`): OS process identity (`boot_id` + PID + PGID + start time) перед завершением процессов, фильтрация опасных loader env vars в `BuildCleanEnv`, `ClaudeAdapter`, парсер JSON-событий CLI, `VerificationMatrix` в `/agents`.
-   - **G4a** (`a8cdd50`): усиленный Batch ASR (валидация контейнеров и Safari MP4, retry `429`/`5xx`, RU/EN технический словарь из NYX Vox без секретов, разделение `RawText`/`NormalizedText` с проверкой сохранения чисел и отрицаний).
-   - **G5**: воспроизводимый RU/EN benchmark памяти (`internal/memory/benchmark_test.go`), очистка RU/EN стоп-слов и билингвальные технические алиасы в FTS5, разделение происхождения (`user`/`verified_fact` vs `agent`/`critic` в `candidate` и в `MemorySnippet`), подтверждён 100% hit rate на оценочном наборе и `0%` утечки устаревших/удалённых записей.
-   - Зафиксированы архитектурные решения `ADR-007..ADR-013` в [docs/decisions.md](decisions.md).
+1. **G7.0:** Проверены `DEF-008`, `DEF-009`, `DEF-010`; добавлен crash-safe журнал восстановления (`.restore-journal.json` + `RecoverInterruptedRestore` в `storage.Open` и `RestoreFullBackup`), зафиксированы `ADR-014` и `ADR-015` в [docs/decisions.md](decisions.md), спецификация сохранена в [docs/provider-management.md](provider-management.md).
+2. **G7.1 (Multi-User & RBAC):** Миграция `005_multi_user.sql`, пакет `internal/users/`, роли `admin` и `user`, защита последнего активного администратора, минимальная длина пароля 15 символов, идемпотентная миграция Single-User -> Multi-User, `/account` и минимальная `/admin` панель, строгая изоляция `user_id` в SQL/FTS5/SSE/вложениях/worktrees/artifacts/sandbox `cli_home/<user_id>` (проверено `tests/multiuser_test.go`).
+3. **G7.2–G7.3 (Подключения, Vault, SSRF, Настройки, Чат):** Миграция `006_providers_and_profiles.sql`, `internal/providers/`, `internal/security/vault.go` (AES-256-GCM с мастер-ключом отдельно от SQLite/бэкапов), `internal/security/ssrf.go`, удаление преднастройки NVIDIA из `config.Default()`, онбординг и секции `/settings`, селекторы модели и исполнителя в чате с иерархией `Task -> Conversation -> Project -> User`.
+4. **G7.4–G7.6 (Подписки, CLI Auth, ASR/Vision, Usage & Budgets):** Матрица подписок (`internal/providers/subscriptions.go`), изолированный `user_cli_agents` (`internal/agents/user_auth.go`), независимые профили `asr`/`text_norm`/`vision`, миграция `007_usage_and_quotas.sql` и `internal/usage/`.
 
-**Что остаётся непроверенным / открытые обязательства:**
-- Живые запросы к `integrate.api.nvidia.com`, внешнему ASR API (Whisper/Groq/OpenAI), GitHub API (`GITHUB_TOKEN`) и мобильный HTTPS-тест с реальных iOS/Android браузеров требуют окружения с реальными API-ключами и TLS.
+**Что остаётся непроверенным / открытые обязательства (`DEF-011` + G7 live/platform):**
+- Живые запросы к облачным LLM API, внешним ASR API, GitHub API (`GITHUB_TOKEN`) и мобильный HTTPS-тест с реальных iOS/Android браузеров требуют окружения с реальными API-ключами и TLS (`NOT RUN / BLOCKED`).
 - Живое выполнение Linux `bwrap` и запуск бинарников на целевых `linux/amd64` и `linux/arm64` хостах вне CI-кросс-компиляции требуют Linux-окружения (локальная верификация выполнена на `darwin/arm64` с `sandbox-exec`).
 - Живые платные сессии CLI-агентов (`codex`, `claude`, `opencode`, `pi`, `omp`, `agy`) остаются в списке открытых обязательств (`LiveTested=false` в матрице `/agents`).
 - Этапы `G4b` (Streaming ASR) и `G6` (Preview/Remote/Parallel/Router) отложены согласно плану.
-
-**Следующие шаги:**
-- Подготовка к комплексному независимому аудиту всей системы перед выпуском следующих релизов/тегов.

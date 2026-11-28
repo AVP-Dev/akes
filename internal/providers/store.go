@@ -117,7 +117,7 @@ type CreateConnectionInput struct {
 	BaseURL             string
 	ModelID             string
 	APIKeyEnv           string
-	RawAPIKey           string
+	SecretValue         string
 	TimeoutSeconds      int
 	ContextLimit        int
 	MaxOutputTokens     int
@@ -156,7 +156,7 @@ func (s *Store) CreateConnection(ctx context.Context, in CreateConnectionInput) 
 	if envName := strings.TrimSpace(in.APIKeyEnv); envName != "" {
 		authMode = "env_ref"
 		credRef = "env:" + envName
-	} else if raw := strings.TrimSpace(in.RawAPIKey); raw != "" {
+	} else if raw := strings.TrimSpace(in.SecretValue); raw != "" {
 		if s.vault == nil {
 			return Connection{}, security.ErrVaultUnavailable
 		}
@@ -605,7 +605,7 @@ func (s *Store) MigrateLegacyLLMConfig(ctx context.Context, userID string, cfg *
 		BaseURL:         cfg.LLM.Chat.BaseURL,
 		ModelID:         cfg.LLM.Chat.ModelID,
 		APIKeyEnv:       cfg.LLM.Chat.APIKeyEnv,
-		RawAPIKey:       cfg.LLM.Chat.APIKey,
+		SecretValue:     cfg.LLM.Chat.APIKey,
 		TimeoutSeconds:  cfg.LLM.Chat.TimeoutSeconds,
 		ContextLimit:    cfg.LLM.Chat.ContextLimit,
 		MaxOutputTokens: cfg.LLM.Chat.MaxOutputTokens,

@@ -1,6 +1,6 @@
 # Архитектура AKES (v0.1.0)
 
-AKES построен как модульный монолит на Go (`Single User, Single Binary, Single Database`) по принципам KISS, YAGNI, DRY и строгого разделения исследования и исполнения.
+AKES построен как модульный монолит на Go (`Lightweight Multi-User, Single Binary, Single Database`) по принципам KISS, YAGNI, DRY и строгого разделения исследования и исполнения.
 
 ## Карта пакетов (`internal/` и `cmd/`)
 
@@ -8,7 +8,9 @@ AKES построен как модульный монолит на Go (`Single 
 - `internal/app/` — композиционный корень (`Application`), связывающий подсистемы и HTTP-маршруты.
 - `internal/config/` — загрузка и валидация `akes.yaml` и `AKES_*` env overrides.
 - `internal/domain/` — общие доменные перечисления (`AccessLevel`, `TaskStatus`, `MemoryScope`, `MemoryStatus`), correlation IDs.
-- `internal/storage/` — единая SQLite БД (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL, FK, `busy_timeout`), версионируемые миграции (`migrations/001_initial.sql`), `VACUUM INTO` бэкапы, аудит (`audit_events`).
+- `internal/storage/` — единая SQLite БД (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL, FK, `busy_timeout`), версионируемые миграции (`migrations/001..007`), `VACUUM INTO` и `.tar.gz` бэкапы с crash-safe журналом восстановления, аудит (`audit_events`).
+- `internal/users/` — аккаунты пользователей (`admin` / `user`), идемпотентная миграция Single-User -> Multi-User, управление статусом и паролями.
+- `internal/providers/` + `internal/usage/` — персональные подключения провайдеров (`cloud_api`, `local`, `subscription`), иерархия `role_profiles`, учёт usage, квот и бюджетов.
 - `internal/observability/` — структурированный JSON-логгер на `log/slog` с ротацией файлов и автоматической редакцией секретов.
 - `internal/security/` — аутентификация (PBKDF2-SHA256, rate limiter, CSRF), `Redactor`, `SafeJoin`, фильтр чувствительных файлов, детектор и обёртка OS/container sandbox (`bwrap`, `sandbox-exec`, `docker`).
 - `internal/llm/` — интерфейс `Provider`, OpenAI-compatible HTTP/SSE адаптер (`NVIDIA NIM` по умолчанию), профили `chat`/`vision`/`memory`.

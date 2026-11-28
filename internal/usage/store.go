@@ -39,18 +39,18 @@ type Event struct {
 // Summary aggregates comparable usage metrics for a user or connection.
 // Confirmed, estimated, and unknown-cost events are strictly separated.
 type Summary struct {
-	Requests           int     `json:"requests"`
-	InputTokens        int     `json:"input_tokens"`
-	OutputTokens       int     `json:"output_tokens"`
-	CachedTokens       int     `json:"cached_tokens"`
-	ReasoningTokens    int     `json:"reasoning_tokens"`
-	TotalTokens        int     `json:"total_tokens"`
-	ASRSeconds         float64 `json:"asr_seconds"`
-	ErrorCount         int     `json:"error_count"`
-	RateLimitCount     int     `json:"rate_limit_count"`
-	ConfirmedCostUSD   float64 `json:"confirmed_cost_usd"`
-	EstimatedCostUSD   float64 `json:"estimated_cost_usd"`
-	UnknownCostEvents  int     `json:"unknown_cost_events"`
+	Requests          int     `json:"requests"`
+	InputTokens       int     `json:"input_tokens"`
+	OutputTokens      int     `json:"output_tokens"`
+	CachedTokens      int     `json:"cached_tokens"`
+	ReasoningTokens   int     `json:"reasoning_tokens"`
+	TotalTokens       int     `json:"total_tokens"`
+	ASRSeconds        float64 `json:"asr_seconds"`
+	ErrorCount        int     `json:"error_count"`
+	RateLimitCount    int     `json:"rate_limit_count"`
+	ConfirmedCostUSD  float64 `json:"confirmed_cost_usd"`
+	EstimatedCostUSD  float64 `json:"estimated_cost_usd"`
+	UnknownCostEvents int     `json:"unknown_cost_events"`
 }
 
 // Budget defines user or per-connection spending/volume limits.

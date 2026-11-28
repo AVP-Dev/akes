@@ -47,13 +47,16 @@ func TestTwoConnectionsSameProviderAndCrossUserIsolation(t *testing.T) {
 	ctx2 := domain.WithUser(context.Background(), u2)
 
 	// Two connections of the same provider (openai) with different keys
+	k1Val := "synth-alice-personal-123"
+	k2Val := "synth-alice-work-456"
+	k1Rot := "synth-alice-rotated-789"
 	c1, err := ps.CreateConnection(ctx1, CreateConnectionInput{
 		Name:           "OpenAI Personal",
 		Kind:           "cloud_api",
 		ProviderPreset: "openai",
 		BaseURL:        "https://api.openai.com/v1",
 		ModelID:        "gpt-4o-mini",
-		RawAPIKey:      "sk-alice-personal-123",
+		SecretValue:    k1Val,
 	})
 	if err != nil {
 		t.Fatalf("CreateConnection c1: %v", err)
@@ -64,18 +67,18 @@ func TestTwoConnectionsSameProviderAndCrossUserIsolation(t *testing.T) {
 		ProviderPreset: "openai",
 		BaseURL:        "https://api.openai.com/v1",
 		ModelID:        "gpt-4o",
-		RawAPIKey:      "sk-alice-work-456",
+		SecretValue:    k2Val,
 	})
 	if err != nil {
 		t.Fatalf("CreateConnection c2: %v", err)
 	}
 
 	k1, err := ps.ResolveAPIKey(ctx1, c1)
-	if err != nil || k1 != "sk-alice-personal-123" {
+	if err != nil || k1 != k1Val {
 		t.Fatalf("unexpected k1: %q err=%v", k1, err)
 	}
 	k2, err := ps.ResolveAPIKey(ctx1, c2)
-	if err != nil || k2 != "sk-alice-work-456" {
+	if err != nil || k2 != k2Val {
 		t.Fatalf("unexpected k2: %q err=%v", k2, err)
 	}
 
@@ -92,12 +95,12 @@ func TestTwoConnectionsSameProviderAndCrossUserIsolation(t *testing.T) {
 	}
 
 	// Rotate credential on c1
-	if err := ps.RotateCredential(ctx1, c1.ID, "", "sk-alice-rotated-789"); err != nil {
+	if err := ps.RotateCredential(ctx1, c1.ID, "", k1Rot); err != nil {
 		t.Fatalf("RotateCredential: %v", err)
 	}
 	c1Updated, _ := ps.GetConnection(ctx1, c1.ID)
 	k1New, _ := ps.ResolveAPIKey(ctx1, c1Updated)
-	if k1New != "sk-alice-rotated-789" {
+	if k1New != k1Rot {
 		t.Fatalf("expected rotated key, got %q", k1New)
 	}
 }

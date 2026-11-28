@@ -11,11 +11,11 @@ import (
 
 // UserCLIStatus describes a specific user's isolated CLI authentication state for an agent.
 type UserCLIStatus struct {
-	UserID       string `json:"user_id"`
-	AgentName    string `json:"agent_name"`
-	AuthStatus   string `json:"auth_status"` // "authenticated", "unauthenticated", "unavailable", "unknown"
-	CLIHomeDir   string `json:"cli_home_dir"`
-	LastChecked  string `json:"last_checked_at"`
+	UserID      string `json:"user_id"`
+	AgentName   string `json:"agent_name"`
+	AuthStatus  string `json:"auth_status"` // "authenticated", "unauthenticated", "unavailable", "unknown"
+	CLIHomeDir  string `json:"cli_home_dir"`
+	LastChecked string `json:"last_checked_at"`
 }
 
 // CLIHomeForUser returns the isolated per-user CLI HOME directory under dataDir.

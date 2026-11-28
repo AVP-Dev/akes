@@ -1,21 +1,27 @@
-# Провайдеры LLM и ASR (v0.1.0)
+# Провайдеры LLM, локальные модели, подписки и ASR (G7)
 
-## LLM Provider Manager (`internal/llm/`)
+## Архитектура подключений (`internal/providers/`)
 
-AKES использует единый интерфейс `llm.Provider` с OpenAI-compatible HTTP/SSE адаптером (`OpenAIClient`).
+AKES разделяет:
+- **Пресеты провайдеров** (`cloud_api`: NVIDIA NIM, OpenAI, Gemini, DeepSeek, Qwen, GLM, Kimi/Moonshot, MiniMax, Custom; `local`: Ollama, LM Studio, llama.cpp, Custom Local).
+- **Персональные подключения** (`provider_connections`, принадлежащие `user_id`): одно пользовательское подключение хранит `base_url`, `model_id`, таймауты, политику локальной сети, проверенные возможности (`capabilities_json`) и ссылку на секрет (`env:<VAR>` или `vault:<cred_id>`).
+- **Профили ролей** (`role_profiles`): независимое назначение подключений и моделей для `conversation`, `supervisor`, `writer`, `critic`, `memory`, `vision`, `asr`, `text_norm`, `executor` с иерархией переопределений `Task -> Conversation -> Project -> User defaults`.
 
-Поддерживаются три независимых профиля:
-- `llm.chat` — основной диалог и цикл инструментов. По умолчанию настроен на NVIDIA NIM (`https://integrate.api.nvidia.com/v1`, ключ в `NVIDIA_API_KEY`, модель `meta/llama-3.3-70b-instruct`).
-- `llm.vision` — опциональный профиль для анализа изображений (`supports_vision: true`). Если `chat`-модель не поддерживает изображения и `vision`-профиль не настроен, система возвращает явную ошибку `ErrVisionUnsupported`, не имитируя анализ текста.
-- `llm.memory` — опциональная лёгкая модель для извлечения кандидатов памяти и суммаризации (по умолчанию используется `chat`).
+**Чистая установка:** по умолчанию не активируется ни один провайдер (включая NVIDIA NIM) и не требуется `NVIDIA_API_KEY` для запуска. Существующие single-user конфигурации мигрируются автоматически и идемпотентно для первого администратора.
 
-**Ограничения и устойчивость:**
-- Ограниченные повторы (до 3 попыток) при HTTP `429` (с учётом заголовка `Retry-After`) и `5xx`.
-- Флаг `allow_paid_auto_fallback: false` по умолчанию: автоматического переключения на платного провайдера нет.
+## Локальные модели и SSRF-политика (`internal/security/ssrf.go`)
 
-## ASR Provider (`internal/speech/`)
+- Для `cloud_api` блокируются приватные/loopback адреса и plain HTTP.
+- Для `local` подключений явно разрешается приватная/LAN/WireGuard адресация в пределах политики, но cloud metadata endpoints (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`, `metadata.google.internal`) заблокированы безусловно.
+- На уровне TCP dial проверяется фактически разрешённый IP (защита от DNS rebinding), а при cross-origin редиректах заголовки `Authorization` / `X-API-Key` удаляются.
 
-Голосовой ввод настраивается отдельно от основной LLM через OpenAI-compatible `POST /audio/transcriptions` (например, OpenAI Whisper, Groq Whisper или self-hosted Whisper endpoint).
+## Подписки (`internal/providers/subscriptions.go`)
 
-*Примечание:* облачный каталог NVIDIA NIM (`integrate.api.nvidia.com`) не предоставляет единый drop-in REST `/v1/audio/transcriptions` для произвольных браузерных WebM/Ogg-файлов, поэтому в AKES ASR выделен в отдельный независимый провайдер (`asr.base_url`, `asr.api_key_env`, `asr.model_id`).
-Распознанный голос всегда попадает сначала в поле ввода для проверки пользователем и не считается подтверждением опасных операций.
+- Потребительские подписки (`ChatGPT/Codex`, `Claude Code`) поддерживаются только как **External Writer CLI** через официальную авторизацию в изолированном `cli_home/<user_id>` (если установлен официальный CLI). Они не выдаются за универсальный OpenAI-compatible API.
+- `Google AI Pro`, `Kimi` и `GLM` web-подписки помечены как не предоставляющие серверный API (`api_separate` — требуется отдельный API-ключ соответствующего провайдера).
+
+## ASR и Vision (`internal/speech/`, `internal/app/providers_handlers.go`)
+
+- Профили `asr`, `text_norm` и `vision` настраиваются независимо. Отключение одного профиля не ломает другие.
+- При недоступности `text_norm` возвращается `RawText` (`FormattingFallback=true`).
+- Изображения никогда не отправляются модели с `Capabilities.Vision == unsupported` (`ErrVisionUnsupported`).

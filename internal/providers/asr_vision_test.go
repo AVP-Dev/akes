@@ -17,7 +17,7 @@ func TestIndependentASRAndVisionProfiles(t *testing.T) {
 		ProviderPreset: "custom",
 		BaseURL:        "https://api.groq.com/openai/v1",
 		ModelID:        "whisper-large-v3",
-		RawAPIKey:      "gsk_asr_secret",
+		SecretValue:    "synth-asr-1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +28,7 @@ func TestIndependentASRAndVisionProfiles(t *testing.T) {
 		ProviderPreset: "openai",
 		BaseURL:        "https://api.openai.com/v1",
 		ModelID:        "gpt-4o",
-		RawAPIKey:      "sk_vision_secret",
+		SecretValue:    "synth-vision-2",
 	})
 	if err != nil {
 		t.Fatal(err)
