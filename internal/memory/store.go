@@ -1,0 +1,734 @@
+package memory
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	contextbuilder "github.com/AVP-Dev/akes/internal/context"
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/llm"
+	"github.com/AVP-Dev/akes/internal/storage"
+)
+
+var (
+	ErrNotFound         = errors.New("memory entry not found")
+	ErrDeletedByUser    = errors.New("memory entry was deleted by user and cannot be auto-restored")
+	nonAlnumCanonicalRe = regexp.MustCompile(`[^\p{L}\p{N}_-]+`)
+	multiUnderscoreRe   = regexp.MustCompile(`_+`)
+)
+
+// Source tracks provenance for a memory entry.
+type Source struct {
+	ID         string `json:"id"`
+	MemoryID   string `json:"memory_id"`
+	SourceType string `json:"source_type"`
+	SourceRef  string `json:"source_ref"`
+	Excerpt    string `json:"excerpt"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// Entry represents a persistent memory record in SQLite.
+type Entry struct {
+	ID              string              `json:"id"`
+	Scope           domain.MemoryScope  `json:"scope"`
+	ProjectID       string              `json:"project_id,omitempty"`
+	Category        string              `json:"category"`
+	CanonicalKey    string              `json:"canonical_key"`
+	Title           string              `json:"title"`
+	Content         string              `json:"content"`
+	ContentHash     string              `json:"content_hash"`
+	Status          domain.MemoryStatus `json:"status"`
+	Source          string              `json:"source"`
+	SourceReference string              `json:"source_reference"`
+	SupersedesID    string              `json:"supersedes_id,omitempty"`
+	DeletedAt       string              `json:"deleted_at,omitempty"`
+	CreatedAt       string              `json:"created_at"`
+	UpdatedAt       string              `json:"updated_at"`
+	LastAccessedAt  string              `json:"last_accessed_at"`
+	Sources         []Source            `json:"sources,omitempty"`
+}
+
+// SearchFilter filters memory queries.
+type SearchFilter struct {
+	Query           string
+	ProjectID       string
+	Scope           domain.MemoryScope
+	Category        string
+	Status          domain.MemoryStatus // defaults to "active" when empty and IncludeInactive == false
+	IncludeInactive bool
+	FromTime        string
+	ToTime          string
+	Limit           int
+}
+
+// SaveInput defines parameters for creating, deduplicating, or superseding a memory entry.
+type SaveInput struct {
+	Scope           domain.MemoryScope
+	ProjectID       string
+	Category        string
+	CanonicalKey    string
+	Title           string
+	Content         string
+	Status          domain.MemoryStatus
+	Source          string // "user", "agent", "system"
+	SourceReference string
+	SourceExcerpt   string
+	Supersede       bool
+}
+
+// Store manages long-term memory in SQLite with FTS5 search, deduplication, and superseding.
+type Store struct {
+	db         *storage.Store
+	llmManager *llm.Manager
+}
+
+// NewStore creates a memory store.
+func NewStore(db *storage.Store, llmManager *llm.Manager) *Store {
+	return &Store{db: db, llmManager: llmManager}
+}
+
+// NormalizeKey builds a deterministic canonical key preserving project/scope boundaries.
+func NormalizeKey(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.ReplaceAll(s, " ", "_")
+	s = strings.ReplaceAll(s, "-", "_")
+	s = nonAlnumCanonicalRe.ReplaceAllString(s, "_")
+	s = multiUnderscoreRe.ReplaceAllString(s, "_")
+	s = strings.Trim(s, "_")
+	if s == "" {
+		return "entry"
+	}
+	if len(s) > 96 {
+		s = s[:96]
+	}
+	return s
+}
+
+// ComputeContentHash computes SHA-256 over normalized title and content.
+func ComputeContentHash(title, content string) string {
+	norm := strings.ToLower(strings.Join(strings.Fields(title+" "+content), " "))
+	sum := sha256.Sum256([]byte(norm))
+	return hex.EncodeToString(sum[:])
+}
+
+// Save creates, deduplicates, updates, or supersedes a memory entry.
+func (s *Store) Save(ctx context.Context, in SaveInput) (Entry, error) {
+	if in.Scope == "" {
+		in.Scope = domain.MemoryScopeProject
+	}
+	if in.Category == "" {
+		in.Category = "general"
+	}
+	if in.Status == "" {
+		in.Status = domain.MemoryStatusActive
+	}
+	if in.Source == "" {
+		in.Source = "user"
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	in.Content = strings.TrimSpace(in.Content)
+	if in.Title == "" || in.Content == "" {
+		return Entry{}, errors.New("title and content are required")
+	}
+	keySource := in.CanonicalKey
+	if keySource == "" {
+		keySource = in.Title
+	}
+	canonicalKey := NormalizeKey(keySource)
+	contentHash := ComputeContentHash(in.Title, in.Content)
+	projID := strings.TrimSpace(in.ProjectID)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	tx, err := s.db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return Entry{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Prevent automatic re-creation of entries explicitly deleted by the user.
+	if in.Source != "user" {
+		var delCount int
+		err = tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM memory_entries
+			WHERE scope = ? AND COALESCE(project_id, '') = ? AND (canonical_key = ? OR content_hash = ?) AND deleted_at IS NOT NULL`,
+			string(in.Scope), projID, canonicalKey, contentHash,
+		).Scan(&delCount)
+		if err != nil {
+			return Entry{}, err
+		}
+		if delCount > 0 {
+			return Entry{}, ErrDeletedByUser
+		}
+	}
+
+	// Check exact content hash duplicate within same scope + project.
+	var existingID, existingStatus string
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, status FROM memory_entries
+		WHERE scope = ? AND COALESCE(project_id, '') = ? AND content_hash = ? AND deleted_at IS NULL AND status IN ('active', 'candidate')
+		LIMIT 1`,
+		string(in.Scope), projID, contentHash,
+	).Scan(&existingID, &existingStatus)
+	if err == nil {
+		// Identical content already exists; touch timestamps and add provenance if new.
+		_, err = tx.ExecContext(ctx, `UPDATE memory_entries SET updated_at = ?, last_accessed_at = ? WHERE id = ?`, now, now, existingID)
+		if err != nil {
+			return Entry{}, err
+		}
+		if in.SourceReference != "" {
+			_, _ = tx.ExecContext(ctx,
+				`INSERT INTO memory_sources(id, memory_id, source_type, source_ref, excerpt, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+				domain.NewID("msrc"), existingID, in.Source, in.SourceReference, truncateExcerpt(in.SourceExcerpt, 400), now,
+			)
+		}
+		if err := tx.Commit(); err != nil {
+			return Entry{}, err
+		}
+		return s.Get(ctx, existingID)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return Entry{}, err
+	}
+
+	// Check existing active entry with the same canonical_key inside same scope + project.
+	var prevActiveID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT id FROM memory_entries
+		WHERE scope = ? AND COALESCE(project_id, '') = ? AND canonical_key = ? AND status = 'active' AND deleted_at IS NULL
+		LIMIT 1`,
+		string(in.Scope), projID, canonicalKey,
+	).Scan(&prevActiveID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Entry{}, err
+	}
+
+	var supersedesID string
+	if prevActiveID != "" && in.Status == domain.MemoryStatusActive {
+		if in.Supersede {
+			_, err = tx.ExecContext(ctx, `UPDATE memory_entries SET status = 'superseded', updated_at = ? WHERE id = ?`, now, prevActiveID)
+			if err != nil {
+				return Entry{}, err
+			}
+			supersedesID = prevActiveID
+		} else {
+			// Update existing active record in place instead of creating a duplicate.
+			_, err = tx.ExecContext(ctx, `
+				UPDATE memory_entries
+				SET title = ?, content = ?, content_hash = ?, category = ?, source = ?, source_reference = ?, updated_at = ?, last_accessed_at = ?
+				WHERE id = ?`,
+				in.Title, in.Content, contentHash, in.Category, in.Source, in.SourceReference, now, now, prevActiveID,
+			)
+			if err != nil {
+				return Entry{}, err
+			}
+			if in.SourceReference != "" {
+				_, _ = tx.ExecContext(ctx,
+					`INSERT INTO memory_sources(id, memory_id, source_type, source_ref, excerpt, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+					domain.NewID("msrc"), prevActiveID, in.Source, in.SourceReference, truncateExcerpt(in.SourceExcerpt, 400), now,
+				)
+			}
+			if err := tx.Commit(); err != nil {
+				return Entry{}, err
+			}
+			return s.Get(ctx, prevActiveID)
+		}
+	}
+
+	id := domain.NewID("mem")
+	var projParam any = nil
+	if projID != "" {
+		projParam = projID
+	}
+	var supParam any = nil
+	if supersedesID != "" {
+		supParam = supersedesID
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO memory_entries(id, scope, project_id, category, canonical_key, title, content, content_hash, status, source, source_reference, supersedes_id, created_at, updated_at, last_accessed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, string(in.Scope), projParam, in.Category, canonicalKey, in.Title, in.Content, contentHash, string(in.Status), in.Source, in.SourceReference, supParam, now, now, now,
+	)
+	if err != nil {
+		return Entry{}, err
+	}
+	_, _ = tx.ExecContext(ctx,
+		`INSERT INTO memory_sources(id, memory_id, source_type, source_ref, excerpt, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		domain.NewID("msrc"), id, in.Source, in.SourceReference, truncateExcerpt(in.SourceExcerpt, 400), now,
+	)
+	if err := tx.Commit(); err != nil {
+		return Entry{}, err
+	}
+	s.db.RecordAudit(ctx, "memory", "save", in.Source, "memory", id, "ok", map[string]any{
+		"scope":         in.Scope,
+		"status":        in.Status,
+		"supersedes_id": supersedesID,
+	})
+	return s.Get(ctx, id)
+}
+
+// Get fetches a memory entry and its provenance sources.
+func (s *Store) Get(ctx context.Context, id string) (Entry, error) {
+	var e Entry
+	var projID, supID, delAt sql.NullString
+	err := s.db.DB().QueryRowContext(ctx, `
+		SELECT id, scope, project_id, category, canonical_key, title, content, content_hash, status, source, source_reference, supersedes_id, deleted_at, created_at, updated_at, last_accessed_at
+		FROM memory_entries WHERE id = ?`, id,
+	).Scan(&e.ID, &e.Scope, &projID, &e.Category, &e.CanonicalKey, &e.Title, &e.Content, &e.ContentHash, &e.Status, &e.Source, &e.SourceReference, &supID, &delAt, &e.CreatedAt, &e.UpdatedAt, &e.LastAccessedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Entry{}, ErrNotFound
+	}
+	if err != nil {
+		return Entry{}, err
+	}
+	e.ProjectID = projID.String
+	e.SupersedesID = supID.String
+	e.DeletedAt = delAt.String
+
+	rows, err := s.db.DB().QueryContext(ctx, `SELECT id, memory_id, source_type, source_ref, excerpt, created_at FROM memory_sources WHERE memory_id = ? ORDER BY created_at DESC`, id)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var src Source
+			if scanErr := rows.Scan(&src.ID, &src.MemoryID, &src.SourceType, &src.SourceRef, &src.Excerpt, &src.CreatedAt); scanErr == nil {
+				e.Sources = append(e.Sources, src)
+			}
+		}
+	}
+	return e, nil
+}
+
+// Search performs bilingual (RU/EN) FTS5 (unicode61 + trigram) + SQL filtered search.
+func (s *Store) Search(ctx context.Context, f SearchFilter) ([]Entry, error) {
+	if f.Limit <= 0 {
+		f.Limit = 25
+	}
+	var where []string
+	var args []any
+
+	where = append(where, "m.deleted_at IS NULL")
+	if f.Status != "" {
+		where = append(where, "m.status = ?")
+		args = append(args, string(f.Status))
+	} else if !f.IncludeInactive {
+		where = append(where, "m.status = 'active'")
+	}
+	if f.ProjectID != "" {
+		where = append(where, "m.project_id = ?")
+		args = append(args, f.ProjectID)
+	}
+	if f.Scope != "" {
+		where = append(where, "m.scope = ?")
+		args = append(args, string(f.Scope))
+	}
+	if f.Category != "" {
+		where = append(where, "m.category = ?")
+		args = append(args, f.Category)
+	}
+	if f.FromTime != "" {
+		where = append(where, "m.updated_at >= ?")
+		args = append(args, f.FromTime)
+	}
+	if f.ToTime != "" {
+		where = append(where, "m.updated_at <= ?")
+		args = append(args, f.ToTime)
+	}
+
+	q := strings.TrimSpace(f.Query)
+	if q == "" {
+		sqlStr := `SELECT m.id, m.scope, COALESCE(m.project_id,''), m.category, m.canonical_key, m.title, m.content, m.content_hash, m.status, m.source, m.source_reference, COALESCE(m.supersedes_id,''), m.created_at, m.updated_at, m.last_accessed_at
+		FROM memory_entries m WHERE ` + strings.Join(where, " AND ") + ` ORDER BY m.updated_at DESC LIMIT ?`
+		args = append(args, f.Limit)
+		return s.scanEntries(ctx, sqlStr, args...)
+	}
+
+	// Bilingual FTS5: combine unicode61 prefix match and trigram substring/stem match.
+	uniMatch := buildUnicode61Query(q)
+	triTerms := buildTrigramTerms(q)
+
+	scoreMap := make(map[string]float64)
+	if uniMatch != "" {
+		uArgs := append([]any{uniMatch}, args...)
+		uArgs = append(uArgs, f.Limit*2)
+		uSQL := `SELECT m.id, bm25(memory_fts, 2.0, 1.0, 1.5) AS rank
+			FROM memory_fts f
+			JOIN memory_entries m ON m.id = f.memory_id
+			WHERE memory_fts MATCH ? AND ` + strings.Join(where, " AND ") + `
+			ORDER BY rank ASC LIMIT ?`
+		rows, err := s.db.DB().QueryContext(ctx, uSQL, uArgs...)
+		if err == nil {
+			for rows.Next() {
+				var id string
+				var rank float64
+				if rows.Scan(&id, &rank) == nil {
+					scoreMap[id] += (-rank) + 2.0
+				}
+			}
+			_ = rows.Close()
+		}
+	}
+
+	for _, term := range triTerms {
+		safeTerm := `"` + strings.ReplaceAll(term, `"`, `""`) + `"`
+		tArgs := append([]any{safeTerm}, args...)
+		tArgs = append(tArgs, f.Limit*2)
+		tSQL := `SELECT m.id, bm25(memory_trigram_fts, 2.0, 1.0, 1.5) AS rank
+			FROM memory_trigram_fts f
+			JOIN memory_entries m ON m.id = f.memory_id
+			WHERE memory_trigram_fts MATCH ? AND ` + strings.Join(where, " AND ") + `
+			ORDER BY rank ASC LIMIT ?`
+		rows, err := s.db.DB().QueryContext(ctx, tSQL, tArgs...)
+		if err == nil {
+			for rows.Next() {
+				var id string
+				var rank float64
+				if rows.Scan(&id, &rank) == nil {
+					scoreMap[id] += (-rank) + 1.0
+				}
+			}
+			_ = rows.Close()
+		}
+	}
+
+	if len(scoreMap) == 0 {
+		// Fallback LIKE search for short 1-2 char tokens or exact punctuation identifiers
+		like := "%" + strings.ToLower(q) + "%"
+		lArgs := append([]any{}, args...)
+		lArgs = append(lArgs, like, like, like, f.Limit)
+		lSQL := `SELECT m.id, m.scope, COALESCE(m.project_id,''), m.category, m.canonical_key, m.title, m.content, m.content_hash, m.status, m.source, m.source_reference, COALESCE(m.supersedes_id,''), m.created_at, m.updated_at, m.last_accessed_at
+			FROM memory_entries m WHERE ` + strings.Join(where, " AND ") + ` AND (LOWER(m.title) LIKE ? OR LOWER(m.content) LIKE ? OR LOWER(m.canonical_key) LIKE ?) ORDER BY m.updated_at DESC LIMIT ?`
+		return s.scanEntries(ctx, lSQL, lArgs...)
+	}
+
+	// Sort matched IDs by combined relevance score descending.
+	type scoredID struct {
+		id    string
+		score float64
+	}
+	ranked := make([]scoredID, 0, len(scoreMap))
+	for id, sc := range scoreMap {
+		ranked = append(ranked, scoredID{id: id, score: sc})
+	}
+	for i := 0; i < len(ranked); i++ {
+		for j := i + 1; j < len(ranked); j++ {
+			if ranked[j].score > ranked[i].score {
+				ranked[i], ranked[j] = ranked[j], ranked[i]
+			}
+		}
+	}
+	if len(ranked) > f.Limit {
+		ranked = ranked[:f.Limit]
+	}
+
+	out := make([]Entry, 0, len(ranked))
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, item := range ranked {
+		if e, err := s.Get(ctx, item.id); err == nil && e.DeletedAt == "" {
+			out = append(out, e)
+			_, _ = s.db.DB().ExecContext(ctx, `UPDATE memory_entries SET last_accessed_at = ? WHERE id = ?`, now, e.ID)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) scanEntries(ctx context.Context, query string, args ...any) ([]Entry, error) {
+	rows, err := s.db.DB().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Entry
+	for rows.Next() {
+		var e Entry
+		if err := rows.Scan(&e.ID, &e.Scope, &e.ProjectID, &e.Category, &e.CanonicalKey, &e.Title, &e.Content, &e.ContentHash, &e.Status, &e.Source, &e.SourceReference, &e.SupersedesID, &e.CreatedAt, &e.UpdatedAt, &e.LastAccessedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// Update modifies a memory entry's fields directly (user edit).
+func (s *Store) Update(ctx context.Context, id, title, content, category string, status domain.MemoryStatus) (Entry, error) {
+	cur, err := s.Get(ctx, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	if title = strings.TrimSpace(title); title == "" {
+		title = cur.Title
+	}
+	if content = strings.TrimSpace(content); content == "" {
+		content = cur.Content
+	}
+	if category = strings.TrimSpace(category); category == "" {
+		category = cur.Category
+	}
+	if status == "" {
+		status = cur.Status
+	}
+	hash := ComputeContentHash(title, content)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	tx, err := s.db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return Entry{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if status == domain.MemoryStatusActive && cur.Status != domain.MemoryStatusActive {
+		// Supersede any existing active entry with same canonical key inside same scope+project
+		_, _ = tx.ExecContext(ctx, `
+			UPDATE memory_entries SET status = 'superseded', updated_at = ?
+			WHERE scope = ? AND COALESCE(project_id, '') = ? AND canonical_key = ? AND status = 'active' AND id != ? AND deleted_at IS NULL`,
+			now, string(cur.Scope), cur.ProjectID, cur.CanonicalKey, id,
+		)
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		UPDATE memory_entries SET title = ?, content = ?, content_hash = ?, category = ?, status = ?, updated_at = ?
+		WHERE id = ? AND deleted_at IS NULL`,
+		title, content, hash, category, string(status), now, id,
+	)
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Entry{}, err
+	}
+	s.db.RecordAudit(ctx, "memory", "update", "user", "memory", id, "ok", map[string]any{"status": status})
+	return s.Get(ctx, id)
+}
+
+// Archive transitions a memory entry to archived.
+func (s *Store) Archive(ctx context.Context, id string) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.DB().ExecContext(ctx, `UPDATE memory_entries SET status = 'archived', updated_at = ? WHERE id = ? AND deleted_at IS NULL`, now, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	s.db.RecordAudit(ctx, "memory", "archive", "user", "memory", id, "ok", nil)
+	return nil
+}
+
+// Delete soft-deletes a memory entry and removes it from FTS indexes so it cannot be returned or auto-restored.
+func (s *Store) Delete(ctx context.Context, id string) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tx, err := s.db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `UPDATE memory_entries SET deleted_at = ?, status = 'archived', updated_at = ? WHERE id = ? AND deleted_at IS NULL`, now, now, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	_, _ = tx.ExecContext(ctx, `DELETE FROM memory_fts WHERE memory_id = ?`, id)
+	_, _ = tx.ExecContext(ctx, `DELETE FROM memory_trigram_fts WHERE memory_id = ?`, id)
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.db.RecordAudit(ctx, "memory", "delete", "user", "memory", id, "ok", nil)
+	return nil
+}
+
+// LoadUserPreferences satisfies conversation.MemoryHook.
+func (s *Store) LoadUserPreferences(ctx context.Context) ([]contextbuilder.MemorySnippet, error) {
+	entries, err := s.Search(ctx, SearchFilter{
+		Scope:  domain.MemoryScopeUser,
+		Status: domain.MemoryStatusActive,
+		Limit:  15,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return toSnippets(entries), nil
+}
+
+// RetrieveRelevant satisfies conversation.MemoryHook.
+func (s *Store) RetrieveRelevant(ctx context.Context, projectID, query string, limit int) ([]contextbuilder.MemorySnippet, error) {
+	if limit <= 0 {
+		limit = 8
+	}
+	var all []Entry
+	seen := make(map[string]bool)
+	add := func(list []Entry) {
+		for _, e := range list {
+			if !seen[e.ID] && len(all) < limit {
+				seen[e.ID] = true
+				all = append(all, e)
+			}
+		}
+	}
+	if projectID != "" {
+		projHits, _ := s.Search(ctx, SearchFilter{Query: query, ProjectID: projectID, Status: domain.MemoryStatusActive, Limit: limit})
+		add(projHits)
+	}
+	globalHits, _ := s.Search(ctx, SearchFilter{Query: query, Status: domain.MemoryStatusActive, Limit: limit})
+	add(globalHits)
+	return toSnippets(all), nil
+}
+
+// ProposeFromTurn extracts candidate memories from a completed turn when a memory LLM is configured.
+func (s *Store) ProposeFromTurn(ctx context.Context, projectID, convID, userMsg, assistantMsg string) {
+	if s.llmManager == nil {
+		return
+	}
+	prov := s.llmManager.Memory()
+	if prov == nil {
+		return
+	}
+	if strings.TrimSpace(userMsg) == "" || strings.TrimSpace(assistantMsg) == "" {
+		return
+	}
+	// Skip network calls if API key is not configured.
+	if configKeyMissing(prov) {
+		return
+	}
+
+	extractCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	prompt := fmt.Sprintf("User: %s\nAssistant: %s", truncateExcerpt(userMsg, 1200), truncateExcerpt(assistantMsg, 1200))
+	resp, err := prov.Chat(extractCtx, llm.ChatRequest{
+		Messages: []llm.Message{
+			{
+				Role: "system",
+				Content: `Extract ONLY durable facts, architectural decisions, user preferences, or lessons learned from this turn.
+Return JSON array of objects: [{"scope":"project|user|decision|idea|experience","category":"...","canonical_key":"...","title":"...","content":"..."}].
+If nothing durable happened, return [].`,
+			},
+			{Role: "user", Content: prompt},
+		},
+		MaxOutputTokens: 600,
+	})
+	if err != nil {
+		return
+	}
+	var candidates []struct {
+		Scope        string `json:"scope"`
+		Category     string `json:"category"`
+		CanonicalKey string `json:"canonical_key"`
+		Title        string `json:"title"`
+		Content      string `json:"content"`
+	}
+	raw := strings.TrimSpace(resp.Content)
+	if start := strings.Index(raw, "["); start >= 0 {
+		if end := strings.LastIndex(raw, "]"); end > start {
+			raw = raw[start : end+1]
+		}
+	}
+	if err := json.Unmarshal([]byte(raw), &candidates); err != nil {
+		return
+	}
+	for _, c := range candidates {
+		if strings.TrimSpace(c.Title) == "" || strings.TrimSpace(c.Content) == "" {
+			continue
+		}
+		scope := domain.MemoryScope(c.Scope)
+		switch scope {
+		case domain.MemoryScopeUser, domain.MemoryScopeProject, domain.MemoryScopeDecision, domain.MemoryScopeIdea, domain.MemoryScopeExperience:
+		default:
+			scope = domain.MemoryScopeProject
+		}
+		_, _ = s.Save(extractCtx, SaveInput{
+			Scope:           scope,
+			ProjectID:       projectID,
+			Category:        c.Category,
+			CanonicalKey:    c.CanonicalKey,
+			Title:           c.Title,
+			Content:         c.Content,
+			Status:          domain.MemoryStatusCandidate, // Unconfirmed assumptions remain candidates!
+			Source:          "agent",
+			SourceReference: convID,
+			SourceExcerpt:   userMsg,
+		})
+	}
+}
+
+func configKeyMissing(p llm.Provider) bool {
+	prof := p.Profile()
+	if strings.HasPrefix(prof.BaseURL, "http://127.0.0.1") || strings.HasPrefix(prof.BaseURL, "http://localhost") {
+		return false
+	}
+	return prof.APIKey == "" && prof.APIKeyEnv == ""
+}
+
+func toSnippets(entries []Entry) []contextbuilder.MemorySnippet {
+	out := make([]contextbuilder.MemorySnippet, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, contextbuilder.MemorySnippet{
+			ID:      e.ID,
+			Scope:   string(e.Scope),
+			Title:   e.Title,
+			Content: e.Content,
+		})
+	}
+	return out
+}
+
+func buildUnicode61Query(q string) string {
+	tokens := splitSearchTokens(q)
+	if len(tokens) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		parts = append(parts, `"`+strings.ReplaceAll(tok, `"`, `""`)+`"*`)
+	}
+	return strings.Join(parts, " OR ")
+}
+
+func buildTrigramTerms(q string) []string {
+	tokens := splitSearchTokens(q)
+	var out []string
+	for _, tok := range tokens {
+		runes := []rune(tok)
+		if len(runes) < 3 {
+			continue
+		}
+		// Trim trailing 1-2 chars on longer Russian words to match inflected case endings.
+		if len(runes) >= 6 && hasCyrillic(tok) {
+			out = append(out, string(runes[:len(runes)-2]))
+		} else {
+			out = append(out, tok)
+		}
+	}
+	return out
+}
+
+func splitSearchTokens(q string) []string {
+	return strings.FieldsFunc(q, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' && r != '.'
+	})
+}
+
+func hasCyrillic(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Cyrillic, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func truncateExcerpt(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
+}
