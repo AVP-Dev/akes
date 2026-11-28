@@ -344,7 +344,22 @@ func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	tr, err := a.ASR.Transcribe(r.Context(), header.Filename, file, r.FormValue("language"))
+	var hints []string
+	if pid := strings.TrimSpace(r.FormValue("project_id")); pid != "" {
+		if p, pErr := a.Projects.Get(r.Context(), pid); pErr == nil {
+			hints = append(hints, p.Name, p.DefaultBranch, p.WorkingBranch)
+		}
+	}
+	normalize := r.FormValue("normalize") != "0"
+
+	tr, err := a.ASR.TranscribeWithOptions(r.Context(), speech.TranscribeOptions{
+		Filename:  header.Filename,
+		Audio:     file,
+		Language:  r.FormValue("language"),
+		Hints:     hints,
+		Normalize: normalize,
+		Formatter: a.LLM.Chat(),
+	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

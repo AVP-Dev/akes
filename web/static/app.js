@@ -73,23 +73,46 @@
 
   if (msgList) msgList.scrollTop = msgList.scrollHeight;
 
+  function pickAudioMimeType() {
+    if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return "";
+    var candidates = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/mp4;codecs=mp4a.40.2",
+      "audio/mp4",
+      "audio/ogg;codecs=opus"
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      if (MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+    }
+    return "";
+  }
+
   function audioFilenameForMime(mime) {
     var m = (mime || "").toLowerCase();
-    if (m.indexOf("mp4") !== -1 || m.indexOf("m4a") !== -1) return "voice.m4a";
+    if (m.indexOf("mp4") !== -1 || m.indexOf("m4a") !== -1 || m.indexOf("aac") !== -1) return "voice.m4a";
     if (m.indexOf("ogg") !== -1) return "voice.ogg";
     if (m.indexOf("wav") !== -1) return "voice.wav";
     if (m.indexOf("mpeg") !== -1 || m.indexOf("mp3") !== -1) return "voice.mp3";
     return "voice.webm";
   }
 
+  var asrAbortCtrl = null;
   function sendAudioForTranscription(blob, fname) {
+    if (asrAbortCtrl) asrAbortCtrl.abort();
+    asrAbortCtrl = new AbortController();
     var fd = new FormData();
     fd.append("audio", blob, fname);
+    fd.append("normalize", "1");
+    var projSel = document.querySelector('form[action*="/project"] select[name="project_id"]');
+    if (projSel && projSel.value) fd.append("project_id", projSel.value);
+
     fetch("/api/speech/transcribe", {
       method: "POST",
       headers: { "X-CSRF-Token": csrfToken() },
       body: fd,
       credentials: "same-origin",
+      signal: asrAbortCtrl.signal,
     })
       .then(function (r) { if (!r.ok) return r.text().then(function (t) { throw new Error(t); }); return r.json(); })
       .then(function (res) {
@@ -97,10 +120,14 @@
         if (voiceRetryBtn) voiceRetryBtn.hidden = true;
         if (res.text) {
           msgInput.value = (msgInput.value ? msgInput.value + " " : "") + res.text;
+          if (res.raw_text && res.raw_text !== res.text) {
+            msgInput.title = "Raw ASR: " + res.raw_text;
+          }
           msgInput.focus();
         }
       })
       .catch(function (err) {
+        if (err && err.name === "AbortError") return;
         if (voiceRetryBtn) voiceRetryBtn.hidden = false;
         alert("ASR error (recording preserved for retry): " + err.message);
       });
@@ -154,20 +181,26 @@
         mediaRec.stop();
         return;
       }
+      var maxRecTimer = null;
       navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
         audioChunks = [];
-        mediaRec = new MediaRecorder(stream);
+        var recMime = pickAudioMimeType();
+        mediaRec = recMime ? new MediaRecorder(stream, { mimeType: recMime }) : new MediaRecorder(stream);
         voiceBtn.classList.add("btn-recording");
         mediaRec.ondataavailable = function (e) { if (e.data.size > 0) audioChunks.push(e.data); };
         mediaRec.onstop = function () {
+          if (maxRecTimer) { clearTimeout(maxRecTimer); maxRecTimer = null; }
           voiceBtn.classList.remove("btn-recording");
           stream.getTracks().forEach(function (t) { t.stop(); });
-          var mime = mediaRec.mimeType || "audio/webm";
+          var mime = mediaRec.mimeType || recMime || "audio/webm";
           lastAudioBlob = new Blob(audioChunks, { type: mime });
           lastAudioName = audioFilenameForMime(mime);
           sendAudioForTranscription(lastAudioBlob, lastAudioName);
         };
         mediaRec.start();
+        maxRecTimer = setTimeout(function () {
+          if (mediaRec && mediaRec.state === "recording") mediaRec.stop();
+        }, 300000);
       }).catch(function (err) {
         alert("Microphone access denied or unavailable: " + err.message);
       });
