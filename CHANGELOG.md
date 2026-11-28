@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added (Growth Roadmap — In Progress)
+- **G1.1 Spec & Revision Identity:** Added migration `002_growth_g1.sql`; normalized stable `REQ-XX` and `AC-XX` identifiers on task requirements/acceptance criteria; added `ForbiddenActions` and `LinkedDecisions` to task specification & `spec_hash`; implemented canonical `RevisionSnapshot` (`RevisionID` + `PatchSHA256`, fail-closed on size cap) in `internal/git/revision.go` (adapted from TALOS); bound `PublishTask` to verified live `RevisionID` (`ErrRevisionMismatch` on post-verification mutation).
+
 ### Fixed & Hardened (Post-v0.1.0 Stabilization)
 - **Security:** Bumped Go toolchain baseline in `go.mod` to `1.26.11` (`govulncheck` clean); enforced `os.OpenRoot` + symlink target checks in `fs.*` tools; hardened `bwrap`, `sandbox-exec` (isolated `TMPDIR` and realpath resolution), and `docker` (`--pids-limit`); disabled Git hooks/fsmonitor (`core.hooksPath=/dev/null`, `core.fsmonitor=false`) and verified `.git` file integrity in worktrees; added `Origin` checks on state-changing HTTP requests; removed external CDN HTMX dependency; persisted auto-generated `auth.session_secret` in SQLite `settings`.
 - **Execution & Memory:** Fixed `memory.RetrieveRelevant` project isolation (`GlobalOnly`); surfaced FTS5 query errors and tokenized `SearchMessagesFTS`; added process-group (`Setpgid`) termination on cancel/timeout; included untracked files in `WorktreeDiff`; prevented false `completed` on zero Git changes; diagnosed unborn `HEAD` clearly; serialized `ApproveAndEnqueue` and `PublishTask`; added `GET` retry/pagination in GitHub client.

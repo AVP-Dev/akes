@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -319,6 +320,39 @@ func TestWorktreeExecutionAndScopeVerification(t *testing.T) {
 	}
 	if doneT6.Status != domain.TaskCancelled {
 		t.Fatalf("expected cancelled status after CancelTask, got %s", doneT6.Status)
+	}
+
+	// 7. Revision binding & tamper detection before PublishTask (G1.1)
+	bareOrigin := t.TempDir()
+	initBare := exec.Command("git", "init", "--bare", bareOrigin)
+	if out, bErr := initBare.CombinedOutput(); bErr != nil {
+		t.Fatalf("git init --bare: %v (%s)", bErr, out)
+	}
+	setOrigin := exec.Command("git", "remote", "add", "origin", bareOrigin)
+	setOrigin.Dir = repoDir
+	if out, rErr := setOrigin.CombinedOutput(); rErr != nil {
+		t.Fatalf("git remote add origin: %v (%s)", rErr, out)
+	}
+
+	execs1, _ := taskSvc.ListExecutions(ctx, t1.ID)
+	if len(execs1) == 0 || !strings.HasPrefix(execs1[0].RevisionID, "sha256:") || !strings.HasPrefix(execs1[0].PatchSHA256, "sha256:") {
+		t.Fatalf("expected execution to persist revision_id and patch_sha256, got %+v", execs1)
+	}
+	if doneT1.LatestRevisionID != execs1[0].RevisionID || doneT1.ApprovedRevisionID != execs1[0].RevisionID {
+		t.Fatalf("expected task revision fields (%s), got latest=%q approved=%q", execs1[0].RevisionID, doneT1.LatestRevisionID, doneT1.ApprovedRevisionID)
+	}
+
+	// Tamper with worktree after verification -> PublishTask MUST fail closed with ErrRevisionMismatch
+	if err := os.WriteFile(filepath.Join(doneT1.WorktreePath, "src", "app.txt"), []byte("tampered-after-verify\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.PublishTask(ctx, t1.ID, "admin", "feat: publish", false, "", ""); !errors.Is(err, git.ErrRevisionMismatch) {
+		t.Fatalf("expected ErrRevisionMismatch when publishing mutated worktree, got %v", err)
+	}
+
+	// Untampered task (t4) publishes cleanly to local bare origin when revision matches
+	if _, err := runner.PublishTask(ctx, t4.ID, "admin", "feat: add helper", false, "", ""); err != nil {
+		t.Fatalf("expected PublishTask on matching revision to succeed, got %v", err)
 	}
 
 	cancel()

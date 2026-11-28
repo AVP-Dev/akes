@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -378,10 +377,12 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		return
 	}
 
-	checks, changedFiles, diffPath, scopeViolation := r.verifyWorkspace(context.Background(), t, execID, wsDir, isGitRepo, exitCode)
+	snap, checks, changedFiles, diffPath, scopeViolation := r.verifyWorkspace(context.Background(), t, execID, wsDir, isGitRepo, exitCode)
 	ex.Checks = checks
 	ex.ChangedFiles = changedFiles
 	ex.DiffPath = diffPath
+	ex.RevisionID = snap.RevisionID
+	ex.PatchSHA256 = snap.PatchSHA256
 	ex.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 
 	if exitCode != 0 {
@@ -389,6 +390,9 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		ex.ErrorMessage = fmt.Sprintf("agent exited with code %d", exitCode)
 		if waitErr != nil {
 			ex.ErrorMessage += ": " + r.redactor.Redact(waitErr.Error())
+		}
+		if snap.RevisionID != "" {
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
 		}
 		_ = r.tasks.SaveExecution(context.Background(), ex)
 		r.tasks.RecordEvent(context.Background(), t.ID, execID, "failed", ex.ErrorMessage)
@@ -399,6 +403,9 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 	if scopeViolation != "" {
 		ex.Status = "blocked"
 		ex.ErrorMessage = scopeViolation
+		if snap.RevisionID != "" {
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+		}
 		_ = r.tasks.SaveExecution(context.Background(), ex)
 		r.tasks.RecordEvent(context.Background(), t.ID, execID, "blocked", scopeViolation)
 		_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskBlocked, scopeViolation)
@@ -409,6 +416,9 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		noChangesErr := "agent exited 0 without producing any workspace changes"
 		ex.Status = "failed"
 		ex.ErrorMessage = noChangesErr
+		if snap.RevisionID != "" {
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+		}
 		_ = r.tasks.SaveExecution(context.Background(), ex)
 		r.tasks.RecordEvent(context.Background(), t.ID, execID, "failed", noChangesErr)
 		_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskFailed, noChangesErr)
@@ -417,7 +427,8 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 
 	ex.Status = "completed"
 	_ = r.tasks.SaveExecution(context.Background(), ex)
-	summary := fmt.Sprintf("Agent %s exited 0; %d file(s) changed in %s", ad.Name(), len(changedFiles), wsDir)
+	r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, snap.RevisionID)
+	summary := fmt.Sprintf("Agent %s exited 0; %d file(s) changed in %s (revision %s)", ad.Name(), len(changedFiles), wsDir, snap.RevisionID)
 	r.tasks.UpdateWorkspaceInfo(context.Background(), t.ID, wsDir, branchName, summary, "")
 	r.tasks.RecordEvent(context.Background(), t.ID, execID, "completed", summary)
 	_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskCompleted, summary)
@@ -463,7 +474,7 @@ func (r *Runner) prepareWorkspace(ctx context.Context, t tasks.Task) (wsDir stri
 	return wsDir, "", false, rules, nil
 }
 
-func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDir string, isGitRepo bool, exitCode int) (checks []tasks.Check, changed []string, diffPath string, scopeViolation string) {
+func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDir string, isGitRepo bool, exitCode int) (snap git.RevisionSnapshot, checks []tasks.Check, changed []string, diffPath string, scopeViolation string) {
 	checks = append(checks, tasks.Check{
 		Name:    "exit_code",
 		Ran:     true,
@@ -471,31 +482,42 @@ func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDi
 		Details: fmt.Sprintf("exit_code=%d", exitCode),
 	})
 
+	var snapErr error
 	if isGitRepo {
 		if err := verifyWorktreeGitFile(wsDir); err != nil {
 			scopeViolation = err.Error()
 		} else {
-			files, err := r.git.ChangedFiles(ctx, wsDir)
-			if err == nil {
-				changed = files
-			}
-			diff, dErr := r.git.WorktreeDiff(ctx, wsDir, t.BaseCommitSHA)
-			if dErr == nil && diff != "" {
-				diffPath = filepath.Join(r.cfg.Storage.ArtifactsDir, fmt.Sprintf("diff-%s.patch", execID))
-				_ = os.WriteFile(diffPath, []byte(r.redactor.Redact(diff)), 0o600)
+			snap, snapErr = r.git.CaptureRevisionSnapshot(ctx, wsDir, t.BaseCommitSHA, git.DefaultMaxPatchBytes)
+			if snapErr != nil {
+				scopeViolation = snapErr.Error()
+			} else {
+				changed = snap.ChangedPaths
+				if snap.Patch != "" {
+					diffPath = filepath.Join(r.cfg.Storage.ArtifactsDir, fmt.Sprintf("diff-%s.patch", execID))
+					_ = os.WriteFile(diffPath, []byte(r.redactor.Redact(snap.Patch)), 0o600)
+				}
 			}
 		}
 	} else {
-		_ = filepath.WalkDir(wsDir, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d.IsDir() {
-				return nil
-			}
-			if rel, rErr := filepath.Rel(wsDir, p); rErr == nil {
-				changed = append(changed, filepath.ToSlash(rel))
-			}
-			return nil
-		})
+		snap, snapErr = git.CaptureDirectorySnapshot(wsDir, git.DefaultMaxPatchBytes)
+		if snapErr != nil {
+			scopeViolation = snapErr.Error()
+		} else {
+			changed = snap.ChangedPaths
+		}
 	}
+
+	checks = append(checks, tasks.Check{
+		Name:   "revision_snapshot",
+		Ran:    true,
+		Passed: snapErr == nil && snap.RevisionID != "",
+		Details: func() string {
+			if snapErr != nil {
+				return snapErr.Error()
+			}
+			return fmt.Sprintf("revision=%s patch_bytes=%d binary=%v", snap.RevisionID, snap.PatchBytes, snap.HasBinaryChange)
+		}(),
+	})
 
 	// Scope & sensitive path verification
 	if scopeViolation == "" {
@@ -528,7 +550,7 @@ func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDi
 		Passed:  false,
 		Details: "Automated project test runner not configured for this task; review diff and run project checks explicitly.",
 	})
-	return checks, changed, diffPath, scopeViolation
+	return snap, checks, changed, diffPath, scopeViolation
 }
 
 // CleanupOldWorkspaces removes old worktrees for cancelled or already-published completed tasks
@@ -611,6 +633,23 @@ func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg s
 		return t.PRURL, nil
 	}
 
+	// Verify live workspace state matches the verified/approved revision snapshot (prevents TOCTOU / unreviewed edits).
+	expectedRev := t.ApprovedRevisionID
+	if expectedRev == "" {
+		expectedRev = t.LatestRevisionID
+	}
+	if expectedRev == "" {
+		return "", errors.New("task has no verified revision snapshot; re-run verification before publishing")
+	}
+	liveSnap, snapErr := r.git.CaptureRevisionSnapshot(ctx, t.WorktreePath, t.BaseCommitSHA, git.DefaultMaxPatchBytes)
+	if snapErr != nil {
+		return "", fmt.Errorf("verify workspace revision before publish: %w", snapErr)
+	}
+	if liveSnap.RevisionID != expectedRev {
+		r.tasks.SetRevisionInfo(ctx, t.ID, liveSnap.RevisionID, "")
+		return "", fmt.Errorf("%w: live=%s verified=%s (workspace modified after verification)", git.ErrRevisionMismatch, liveSnap.RevisionID, expectedRev)
+	}
+
 	// Grant & verify explicit PUBLISH approval bound to SpecHash
 	if _, err := r.approvals.Grant(ctx, t.ID, t.SpecHash, t.ProjectID, domain.AccessPublish, t.AllowedScope, grantedBy, "publish branch/PR"); err != nil {
 		return "", err
@@ -646,7 +685,7 @@ func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg s
 		}
 	}
 	r.tasks.UpdateWorkspaceInfo(ctx, t.ID, "", "", "", prURL)
-	r.tasks.RecordEvent(ctx, t.ID, "", "published", fmt.Sprintf("Committed %s, pushed %s %s", sha, t.BranchName, prURL))
+	r.tasks.RecordEvent(ctx, t.ID, "", "published", fmt.Sprintf("Committed %s (revision %s), pushed %s %s", sha, expectedRev, t.BranchName, prURL))
 	return prURL, nil
 }
 
@@ -664,7 +703,7 @@ func matchesScope(file string, allowed []string) bool {
 func buildAgentPrompt(t tasks.Task, wsDir, projRules string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# Task: %s\n\n", t.Title)
-	fmt.Fprintf(&sb, "Workspace: %s\n", wsDir)
+	fmt.Fprintf(&sb, "Task ID: %s\nSpec Hash: %s\nWorkspace: %s\n", t.ID, t.SpecHash, wsDir)
 	if t.BaseCommitSHA != "" {
 		fmt.Fprintf(&sb, "Base Commit SHA: %s\n", t.BaseCommitSHA)
 	}
@@ -681,6 +720,12 @@ func buildAgentPrompt(t tasks.Task, wsDir, projRules string) string {
 			fmt.Fprintf(&sb, "- %s\n", c)
 		}
 	}
+	if len(t.ForbiddenActions) > 0 {
+		sb.WriteString("\n## Forbidden Actions\n")
+		for _, f := range t.ForbiddenActions {
+			fmt.Fprintf(&sb, "- %s\n", f)
+		}
+	}
 	if len(t.AcceptanceCriteria) > 0 {
 		sb.WriteString("\n## Acceptance Criteria\n")
 		for _, a := range t.AcceptanceCriteria {
@@ -689,6 +734,12 @@ func buildAgentPrompt(t tasks.Task, wsDir, projRules string) string {
 	}
 	if len(t.AllowedScope) > 0 {
 		fmt.Fprintf(&sb, "\n## Allowed Scope\nOnly modify files under: %s\n", strings.Join(t.AllowedScope, ", "))
+	}
+	if len(t.LinkedDecisions) > 0 {
+		sb.WriteString("\n## Linked Architectural Decisions\n")
+		for _, d := range t.LinkedDecisions {
+			fmt.Fprintf(&sb, "- %s\n", d)
+		}
 	}
 	if projRules != "" {
 		fmt.Fprintf(&sb, "\n## Project Rules\n%s\n", projRules)

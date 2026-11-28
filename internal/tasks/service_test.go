@@ -92,3 +92,61 @@ func TestTaskFSMClaimUniquenessApprovalBindingAndRecovery(t *testing.T) {
 		t.Fatalf("expected interrupted status after recovery, got %s", reloaded.Status)
 	}
 }
+
+func TestSpecIDNormalizationAndExtendedSpecFields(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	aprSvc := approvals.NewService(store)
+	taskSvc := NewService(store, aprSvc)
+	ctx := context.Background()
+
+	tsk, err := taskSvc.CreateDraft(ctx, DraftInput{
+		Title:              "Structured spec test",
+		Description:        "Verify REQ/AC IDs and forbidden actions",
+		Requirements:       []string{"Validate tokens", "REQ-05: Custom existing ID"},
+		AcceptanceCriteria: []string{"Unit tests pass"},
+		ForbiddenActions:   []string{"Do not disable auth checks"},
+		LinkedDecisions:    []string{"ADR-007"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tsk.Requirements) != 2 || tsk.Requirements[0] != "REQ-01: Validate tokens" || tsk.Requirements[1] != "REQ-05: Custom existing ID" {
+		t.Fatalf("unexpected normalized requirements: %v", tsk.Requirements)
+	}
+	if len(tsk.AcceptanceCriteria) != 1 || tsk.AcceptanceCriteria[0] != "AC-01: Unit tests pass" {
+		t.Fatalf("unexpected normalized acceptance criteria: %v", tsk.AcceptanceCriteria)
+	}
+	if ExtractSpecItemID(tsk.Requirements[0]) != "REQ-01" || ExtractSpecItemID(tsk.AcceptanceCriteria[0]) != "AC-01" {
+		t.Fatalf("ExtractSpecItemID failed")
+	}
+
+	got, err := taskSvc.Get(ctx, tsk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.ForbiddenActions) != 1 || got.ForbiddenActions[0] != "Do not disable auth checks" {
+		t.Fatalf("expected forbidden actions persisted, got %v", got.ForbiddenActions)
+	}
+	if len(got.LinkedDecisions) != 1 || got.LinkedDecisions[0] != "ADR-007" {
+		t.Fatalf("expected linked decisions persisted, got %v", got.LinkedDecisions)
+	}
+	if got.MaxCorrections != 3 {
+		t.Fatalf("expected default max_corrections=3, got %d", got.MaxCorrections)
+	}
+
+	oldHash := got.SpecHash
+	updated, err := taskSvc.UpdateDraft(ctx, tsk.ID, DraftInput{
+		ForbiddenActions: []string{"Do not disable auth checks", "Do not alter migrations"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.SpecHash == oldHash {
+		t.Fatalf("expected SpecHash to change when ForbiddenActions changed")
+	}
+}

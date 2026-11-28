@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -57,14 +58,20 @@ type Task struct {
 	Description        string            `json:"description"`
 	Requirements       []string          `json:"requirements,omitempty"`
 	Constraints        []string          `json:"constraints,omitempty"`
+	ForbiddenActions   []string          `json:"forbidden_actions,omitempty"`
 	AcceptanceCriteria []string          `json:"acceptance_criteria,omitempty"`
 	AllowedScope       []string          `json:"allowed_scope,omitempty"`
+	LinkedDecisions    []string          `json:"linked_decisions,omitempty"`
 	SpecHash           string            `json:"spec_hash"`
 	BaseCommitSHA      string            `json:"base_commit_sha,omitempty"`
+	ApprovedRevisionID string            `json:"approved_revision_id,omitempty"`
+	LatestRevisionID   string            `json:"latest_revision_id,omitempty"`
 	Status             domain.TaskStatus `json:"status"`
 	Priority           int               `json:"priority"`
 	AssignedAgent      string            `json:"assigned_agent,omitempty"`
 	AllowUnisolated    bool              `json:"allow_unisolated"`
+	MaxCorrections     int               `json:"max_corrections"`
+	CorrectionCount    int               `json:"correction_count"`
 	ApprovalReference  string            `json:"approval_reference,omitempty"`
 	WorktreePath       string            `json:"worktree_path,omitempty"`
 	BranchName         string            `json:"branch_name,omitempty"`
@@ -74,7 +81,7 @@ type Task struct {
 	UpdatedAt          string            `json:"updated_at"`
 }
 
-// Execution models a single attempt to execute a task via an external CLI agent.
+// Execution models a single attempt to execute a task via an external CLI agent or native executor.
 type Execution struct {
 	ID             string   `json:"id"`
 	TaskID         string   `json:"task_id"`
@@ -89,6 +96,8 @@ type Execution struct {
 	ErrorMessage   string   `json:"error_message,omitempty"`
 	LogPath        string   `json:"log_path,omitempty"`
 	DiffPath       string   `json:"diff_path,omitempty"`
+	RevisionID     string   `json:"revision_id,omitempty"`
+	PatchSHA256    string   `json:"patch_sha256,omitempty"`
 	Checks         []Check  `json:"checks,omitempty"`
 	ChangedFiles   []string `json:"changed_files,omitempty"`
 	HeartbeatAt    string   `json:"heartbeat_at"`
@@ -122,12 +131,15 @@ type DraftInput struct {
 	Description        string
 	Requirements       []string
 	Constraints        []string
+	ForbiddenActions   []string
 	AcceptanceCriteria []string
 	AllowedScope       []string
+	LinkedDecisions    []string
 	BaseCommitSHA      string
 	Priority           int
 	AssignedAgent      string
 	AllowUnisolated    bool
+	MaxCorrections     int
 }
 
 // Service manages tasks, state transitions, persistent queue claiming, and recovery.
@@ -146,17 +158,92 @@ func (s *Service) SetQueueNotifier(fn func()) {
 	s.onQueue = fn
 }
 
-// ComputeSpecHash computes a deterministic SHA-256 hash over the immutable task specification.
+var specIDPrefixRe = regexp.MustCompile(`(?i)^(REQ|AC)-(\d+)(?:\s*[:\-]\s*|\s+)(.+)$`)
+
+// NormalizeSpecItems ensures every requirement or acceptance criterion carries a stable ID
+// prefix (e.g., "REQ-01: ..." or "AC-01: ..."), preserving user-supplied IDs when present.
+func NormalizeSpecItems(items []string, prefix string) []string {
+	prefix = strings.ToUpper(strings.TrimSpace(prefix))
+	if prefix == "" {
+		prefix = "REQ"
+	}
+	used := make(map[string]bool)
+	parsed := make([]string, 0, len(items))
+	for _, raw := range items {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if m := specIDPrefixRe.FindStringSubmatch(item); len(m) == 4 && strings.ToUpper(m[1]) == prefix {
+			id := fmt.Sprintf("%s-%s", prefix, m[2])
+			if len(m[2]) == 1 {
+				id = fmt.Sprintf("%s-0%s", prefix, m[2])
+			}
+			used[id] = true
+			parsed = append(parsed, fmt.Sprintf("%s: %s", id, strings.TrimSpace(m[3])))
+		} else {
+			parsed = append(parsed, item)
+		}
+	}
+	nextNum := 1
+	out := make([]string, 0, len(parsed))
+	for _, item := range parsed {
+		if m := specIDPrefixRe.FindStringSubmatch(item); len(m) == 4 && strings.ToUpper(m[1]) == prefix {
+			out = append(out, item)
+			continue
+		}
+		for {
+			candidate := fmt.Sprintf("%s-%02d", prefix, nextNum)
+			nextNum++
+			if !used[candidate] {
+				used[candidate] = true
+				out = append(out, fmt.Sprintf("%s: %s", candidate, item))
+				break
+			}
+		}
+	}
+	return out
+}
+
+// ExtractSpecItemID returns the stable ID prefix ("REQ-01", "AC-02") if present.
+func ExtractSpecItemID(item string) string {
+	if m := specIDPrefixRe.FindStringSubmatch(strings.TrimSpace(item)); len(m) == 4 {
+		num := m[2]
+		if len(num) == 1 {
+			num = "0" + num
+		}
+		return strings.ToUpper(m[1]) + "-" + num
+	}
+	return ""
+}
+
+// ComputeSpecHash computes a deterministic SHA-256 hash over the core task specification.
 func ComputeSpecHash(title, desc string, reqs, cons, crit, scope []string, baseSHA, agent string) string {
+	return ComputeDraftSpecHash(DraftInput{
+		Title:              title,
+		Description:        desc,
+		Requirements:       reqs,
+		Constraints:        cons,
+		AcceptanceCriteria: crit,
+		AllowedScope:       scope,
+		BaseCommitSHA:      baseSHA,
+		AssignedAgent:      agent,
+	})
+}
+
+// ComputeDraftSpecHash computes a deterministic SHA-256 hash over the full immutable task specification.
+func ComputeDraftSpecHash(in DraftInput) string {
 	payload, _ := json.Marshal(map[string]any{
-		"title":        strings.TrimSpace(title),
-		"description":  strings.TrimSpace(desc),
-		"requirements": reqs,
-		"constraints":  cons,
-		"criteria":     crit,
-		"scope":        scope,
-		"base_sha":     strings.TrimSpace(baseSHA),
-		"agent":        strings.TrimSpace(agent),
+		"title":             strings.TrimSpace(in.Title),
+		"description":       strings.TrimSpace(in.Description),
+		"requirements":      in.Requirements,
+		"constraints":       in.Constraints,
+		"forbidden_actions": in.ForbiddenActions,
+		"criteria":          in.AcceptanceCriteria,
+		"scope":             in.AllowedScope,
+		"linked_decisions":  in.LinkedDecisions,
+		"base_sha":          strings.TrimSpace(in.BaseCommitSHA),
+		"agent":             strings.TrimSpace(in.AssignedAgent),
 	})
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
@@ -172,8 +259,14 @@ func (s *Service) CreateDraft(ctx context.Context, in DraftInput) (Task, error) 
 	if in.Priority <= 0 {
 		in.Priority = 100
 	}
+	if in.MaxCorrections <= 0 {
+		in.MaxCorrections = 3
+	}
+	in.Requirements = NormalizeSpecItems(in.Requirements, "REQ")
+	in.AcceptanceCriteria = NormalizeSpecItems(in.AcceptanceCriteria, "AC")
+
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	specHash := ComputeSpecHash(in.Title, in.Description, in.Requirements, in.Constraints, in.AcceptanceCriteria, in.AllowedScope, in.BaseCommitSHA, in.AssignedAgent)
+	specHash := ComputeDraftSpecHash(in)
 
 	t := Task{
 		ID:                 domain.NewID("tsk"),
@@ -183,14 +276,17 @@ func (s *Service) CreateDraft(ctx context.Context, in DraftInput) (Task, error) 
 		Description:        in.Description,
 		Requirements:       in.Requirements,
 		Constraints:        in.Constraints,
+		ForbiddenActions:   in.ForbiddenActions,
 		AcceptanceCriteria: in.AcceptanceCriteria,
 		AllowedScope:       in.AllowedScope,
+		LinkedDecisions:    in.LinkedDecisions,
 		SpecHash:           specHash,
 		BaseCommitSHA:      strings.TrimSpace(in.BaseCommitSHA),
 		Status:             domain.TaskDraft,
 		Priority:           in.Priority,
 		AssignedAgent:      strings.TrimSpace(in.AssignedAgent),
 		AllowUnisolated:    in.AllowUnisolated,
+		MaxCorrections:     in.MaxCorrections,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
@@ -208,11 +304,12 @@ func (s *Service) CreateDraft(ctx context.Context, in DraftInput) (Task, error) 
 	}
 
 	_, err := s.store.DB().ExecContext(ctx, `
-		INSERT INTO tasks(id, project_id, conversation_id, title, description, requirements_json, constraints_json, acceptance_criteria_json, allowed_scope_json, spec_hash, base_commit_sha, status, priority, assigned_agent, allow_unisolated, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO tasks(id, project_id, conversation_id, title, description, requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json, spec_hash, base_commit_sha, status, priority, assigned_agent, allow_unisolated, max_corrections, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, projParam, convParam, t.Title, t.Description,
-		mustJSON(t.Requirements), mustJSON(t.Constraints), mustJSON(t.AcceptanceCriteria), mustJSON(t.AllowedScope),
-		t.SpecHash, t.BaseCommitSHA, string(t.Status), t.Priority, t.AssignedAgent, allowUniso, t.CreatedAt, t.UpdatedAt,
+		mustJSON(t.Requirements), mustJSON(t.Constraints), mustJSON(t.ForbiddenActions),
+		mustJSON(t.AcceptanceCriteria), mustJSON(t.AllowedScope), mustJSON(t.LinkedDecisions),
+		t.SpecHash, t.BaseCommitSHA, string(t.Status), t.Priority, t.AssignedAgent, allowUniso, t.MaxCorrections, t.CreatedAt, t.UpdatedAt,
 	)
 	if err != nil {
 		return Task{}, err
@@ -239,16 +336,22 @@ func (s *Service) UpdateDraft(ctx context.Context, id string, in DraftInput) (Ta
 		cur.Description = strings.TrimSpace(in.Description)
 	}
 	if in.Requirements != nil {
-		cur.Requirements = in.Requirements
+		cur.Requirements = NormalizeSpecItems(in.Requirements, "REQ")
 	}
 	if in.Constraints != nil {
 		cur.Constraints = in.Constraints
 	}
+	if in.ForbiddenActions != nil {
+		cur.ForbiddenActions = in.ForbiddenActions
+	}
 	if in.AcceptanceCriteria != nil {
-		cur.AcceptanceCriteria = in.AcceptanceCriteria
+		cur.AcceptanceCriteria = NormalizeSpecItems(in.AcceptanceCriteria, "AC")
 	}
 	if in.AllowedScope != nil {
 		cur.AllowedScope = in.AllowedScope
+	}
+	if in.LinkedDecisions != nil {
+		cur.LinkedDecisions = in.LinkedDecisions
 	}
 	if in.BaseCommitSHA != "" {
 		cur.BaseCommitSHA = strings.TrimSpace(in.BaseCommitSHA)
@@ -259,21 +362,39 @@ func (s *Service) UpdateDraft(ctx context.Context, id string, in DraftInput) (Ta
 	if in.Priority > 0 {
 		cur.Priority = in.Priority
 	}
+	if in.MaxCorrections > 0 {
+		cur.MaxCorrections = in.MaxCorrections
+	}
 
-	newHash := ComputeSpecHash(cur.Title, cur.Description, cur.Requirements, cur.Constraints, cur.AcceptanceCriteria, cur.AllowedScope, cur.BaseCommitSHA, cur.AssignedAgent)
+	newHash := ComputeDraftSpecHash(DraftInput{
+		Title:              cur.Title,
+		Description:        cur.Description,
+		Requirements:       cur.Requirements,
+		Constraints:        cur.Constraints,
+		ForbiddenActions:   cur.ForbiddenActions,
+		AcceptanceCriteria: cur.AcceptanceCriteria,
+		AllowedScope:       cur.AllowedScope,
+		LinkedDecisions:    cur.LinkedDecisions,
+		BaseCommitSHA:      cur.BaseCommitSHA,
+		AssignedAgent:      cur.AssignedAgent,
+	})
 	if newHash != cur.SpecHash && s.approvals != nil {
 		_ = s.approvals.RevokeAllForTask(ctx, id)
 		cur.ApprovalReference = ""
+		cur.ApprovedRevisionID = ""
+		cur.CorrectionCount = 0
 	}
 	cur.SpecHash = newHash
 	cur.Status = domain.TaskDraft
 	cur.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 
 	_, err = s.store.DB().ExecContext(ctx, `
-		UPDATE tasks SET title = ?, description = ?, requirements_json = ?, constraints_json = ?, acceptance_criteria_json = ?, allowed_scope_json = ?, spec_hash = ?, base_commit_sha = ?, assigned_agent = ?, priority = ?, status = ?, approval_reference = ?, updated_at = ?
+		UPDATE tasks SET title = ?, description = ?, requirements_json = ?, constraints_json = ?, forbidden_actions_json = ?, acceptance_criteria_json = ?, allowed_scope_json = ?, linked_decisions_json = ?, spec_hash = ?, base_commit_sha = ?, assigned_agent = ?, priority = ?, max_corrections = ?, correction_count = ?, approved_revision_id = ?, status = ?, approval_reference = ?, updated_at = ?
 		WHERE id = ?`,
-		cur.Title, cur.Description, mustJSON(cur.Requirements), mustJSON(cur.Constraints), mustJSON(cur.AcceptanceCriteria), mustJSON(cur.AllowedScope),
-		cur.SpecHash, cur.BaseCommitSHA, cur.AssignedAgent, cur.Priority, string(cur.Status), cur.ApprovalReference, cur.UpdatedAt, id,
+		cur.Title, cur.Description, mustJSON(cur.Requirements), mustJSON(cur.Constraints), mustJSON(cur.ForbiddenActions),
+		mustJSON(cur.AcceptanceCriteria), mustJSON(cur.AllowedScope), mustJSON(cur.LinkedDecisions),
+		cur.SpecHash, cur.BaseCommitSHA, cur.AssignedAgent, cur.Priority, cur.MaxCorrections, cur.CorrectionCount, cur.ApprovedRevisionID,
+		string(cur.Status), cur.ApprovalReference, cur.UpdatedAt, id,
 	)
 	if err != nil {
 		return Task{}, err
@@ -438,17 +559,18 @@ func (s *Service) RecoverInterrupted(ctx context.Context) (int, error) {
 // Get fetches a task by ID.
 func (s *Service) Get(ctx context.Context, id string) (Task, error) {
 	var t Task
-	var reqJ, conJ, criJ, scpJ string
+	var reqJ, conJ, forbJ, criJ, scpJ, decJ string
 	var uniso int
 	err := s.store.DB().QueryRowContext(ctx, `
 		SELECT id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
-		       requirements_json, constraints_json, acceptance_criteria_json, allowed_scope_json,
-		       spec_hash, base_commit_sha, status, priority, assigned_agent, allow_unisolated,
-		       approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at
+		       requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json,
+		       spec_hash, base_commit_sha, approved_revision_id, latest_revision_id, status, priority, assigned_agent, allow_unisolated,
+		       max_corrections, correction_count, approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at
 		FROM tasks WHERE id = ?`, id,
 	).Scan(&t.ID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
-		&reqJ, &conJ, &criJ, &scpJ, &t.SpecHash, &t.BaseCommitSHA, &t.Status, &t.Priority,
-		&t.AssignedAgent, &uniso, &t.ApprovalReference, &t.WorktreePath, &t.BranchName, &t.PRURL, &t.Summary, &t.CreatedAt, &t.UpdatedAt)
+		&reqJ, &conJ, &forbJ, &criJ, &scpJ, &decJ,
+		&t.SpecHash, &t.BaseCommitSHA, &t.ApprovedRevisionID, &t.LatestRevisionID, &t.Status, &t.Priority,
+		&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.ApprovalReference, &t.WorktreePath, &t.BranchName, &t.PRURL, &t.Summary, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrTaskNotFound
 	}
@@ -458,8 +580,10 @@ func (s *Service) Get(ctx context.Context, id string) (Task, error) {
 	t.AllowUnisolated = uniso == 1
 	_ = json.Unmarshal([]byte(reqJ), &t.Requirements)
 	_ = json.Unmarshal([]byte(conJ), &t.Constraints)
+	_ = json.Unmarshal([]byte(forbJ), &t.ForbiddenActions)
 	_ = json.Unmarshal([]byte(criJ), &t.AcceptanceCriteria)
 	_ = json.Unmarshal([]byte(scpJ), &t.AllowedScope)
+	_ = json.Unmarshal([]byte(decJ), &t.LinkedDecisions)
 	return t, nil
 }
 
@@ -479,9 +603,9 @@ func (s *Service) List(ctx context.Context, projectID string, status domain.Task
 		args = append(args, string(status))
 	}
 	q := `SELECT id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
-		requirements_json, constraints_json, acceptance_criteria_json, allowed_scope_json,
-		spec_hash, base_commit_sha, status, priority, assigned_agent, allow_unisolated,
-		approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at FROM tasks`
+		requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json,
+		spec_hash, base_commit_sha, approved_revision_id, latest_revision_id, status, priority, assigned_agent, allow_unisolated,
+		max_corrections, correction_count, approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at FROM tasks`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -496,18 +620,21 @@ func (s *Service) List(ctx context.Context, projectID string, status domain.Task
 	var out []Task
 	for rows.Next() {
 		var t Task
-		var reqJ, conJ, criJ, scpJ string
+		var reqJ, conJ, forbJ, criJ, scpJ, decJ string
 		var uniso int
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
-			&reqJ, &conJ, &criJ, &scpJ, &t.SpecHash, &t.BaseCommitSHA, &t.Status, &t.Priority,
-			&t.AssignedAgent, &uniso, &t.ApprovalReference, &t.WorktreePath, &t.BranchName, &t.PRURL, &t.Summary, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			&reqJ, &conJ, &forbJ, &criJ, &scpJ, &decJ,
+			&t.SpecHash, &t.BaseCommitSHA, &t.ApprovedRevisionID, &t.LatestRevisionID, &t.Status, &t.Priority,
+			&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.ApprovalReference, &t.WorktreePath, &t.BranchName, &t.PRURL, &t.Summary, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, err
 		}
 		t.AllowUnisolated = uniso == 1
 		_ = json.Unmarshal([]byte(reqJ), &t.Requirements)
 		_ = json.Unmarshal([]byte(conJ), &t.Constraints)
+		_ = json.Unmarshal([]byte(forbJ), &t.ForbiddenActions)
 		_ = json.Unmarshal([]byte(criJ), &t.AcceptanceCriteria)
 		_ = json.Unmarshal([]byte(scpJ), &t.AllowedScope)
+		_ = json.Unmarshal([]byte(decJ), &t.LinkedDecisions)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -521,6 +648,31 @@ func (s *Service) UpdateWorkspaceInfo(ctx context.Context, taskID, worktreePath,
 	)
 }
 
+// SetRevisionInfo updates the latest observed revision ID and optionally sets or clears approved_revision_id.
+func (s *Service) SetRevisionInfo(ctx context.Context, taskID, latestRevisionID, approvedRevisionID string) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, _ = s.store.DB().ExecContext(ctx,
+		`UPDATE tasks SET latest_revision_id = ?, approved_revision_id = ?, updated_at = ? WHERE id = ?`,
+		latestRevisionID, approvedRevisionID, now, taskID,
+	)
+}
+
+// SetCorrectionState updates correction_count and max_corrections on the task.
+func (s *Service) SetCorrectionState(ctx context.Context, taskID string, correctionCount, maxCorrections int) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if maxCorrections > 0 {
+		_, _ = s.store.DB().ExecContext(ctx,
+			`UPDATE tasks SET correction_count = ?, max_corrections = ?, updated_at = ? WHERE id = ?`,
+			correctionCount, maxCorrections, now, taskID,
+		)
+		return
+	}
+	_, _ = s.store.DB().ExecContext(ctx,
+		`UPDATE tasks SET correction_count = ?, updated_at = ? WHERE id = ?`,
+		correctionCount, now, taskID,
+	)
+}
+
 func (s *Service) SaveExecution(ctx context.Context, ex Execution) error {
 	var exitVal any = nil
 	if ex.ExitCode != nil {
@@ -531,14 +683,16 @@ func (s *Service) SaveExecution(ctx context.Context, ex Execution) error {
 		finVal = ex.FinishedAt
 	}
 	_, err := s.store.DB().ExecContext(ctx, `
-		INSERT INTO task_executions(id, task_id, agent_name, status, attempt, pid, worktree_path, sandbox_type, command_summary, exit_code, error_message, log_path, diff_path, checks_json, changed_files_json, heartbeat_at, started_at, finished_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO task_executions(id, task_id, agent_name, status, attempt, pid, worktree_path, sandbox_type, command_summary, exit_code, error_message, log_path, diff_path, revision_id, patch_sha256, checks_json, changed_files_json, heartbeat_at, started_at, finished_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			status=excluded.status, pid=excluded.pid, exit_code=excluded.exit_code, error_message=excluded.error_message,
-			diff_path=excluded.diff_path, checks_json=excluded.checks_json, changed_files_json=excluded.changed_files_json,
+			diff_path=excluded.diff_path, revision_id=excluded.revision_id, patch_sha256=excluded.patch_sha256,
+			checks_json=excluded.checks_json, changed_files_json=excluded.changed_files_json,
 			heartbeat_at=excluded.heartbeat_at, finished_at=excluded.finished_at`,
 		ex.ID, ex.TaskID, ex.AgentName, ex.Status, ex.Attempt, ex.PID, ex.WorktreePath, ex.SandboxType,
-		ex.CommandSummary, exitVal, ex.ErrorMessage, ex.LogPath, ex.DiffPath, mustJSON(ex.Checks), mustJSON(ex.ChangedFiles),
+		ex.CommandSummary, exitVal, ex.ErrorMessage, ex.LogPath, ex.DiffPath, ex.RevisionID, ex.PatchSHA256,
+		mustJSON(ex.Checks), mustJSON(ex.ChangedFiles),
 		ex.HeartbeatAt, ex.StartedAt, finVal,
 	)
 	return err
@@ -546,7 +700,7 @@ func (s *Service) SaveExecution(ctx context.Context, ex Execution) error {
 
 func (s *Service) ListExecutions(ctx context.Context, taskID string) ([]Execution, error) {
 	rows, err := s.store.DB().QueryContext(ctx, `
-		SELECT id, task_id, agent_name, status, attempt, pid, worktree_path, sandbox_type, command_summary, exit_code, error_message, log_path, diff_path, checks_json, changed_files_json, heartbeat_at, started_at, COALESCE(finished_at,'')
+		SELECT id, task_id, agent_name, status, attempt, pid, worktree_path, sandbox_type, command_summary, exit_code, error_message, log_path, diff_path, revision_id, patch_sha256, checks_json, changed_files_json, heartbeat_at, started_at, COALESCE(finished_at,'')
 		FROM task_executions WHERE task_id = ? ORDER BY started_at DESC`, taskID)
 	if err != nil {
 		return nil, err
@@ -558,7 +712,7 @@ func (s *Service) ListExecutions(ctx context.Context, taskID string) ([]Executio
 		var exitNull sql.NullInt64
 		var chkJ, chgJ string
 		if err := rows.Scan(&ex.ID, &ex.TaskID, &ex.AgentName, &ex.Status, &ex.Attempt, &ex.PID, &ex.WorktreePath, &ex.SandboxType,
-			&ex.CommandSummary, &exitNull, &ex.ErrorMessage, &ex.LogPath, &ex.DiffPath, &chkJ, &chgJ, &ex.HeartbeatAt, &ex.StartedAt, &ex.FinishedAt); err != nil {
+			&ex.CommandSummary, &exitNull, &ex.ErrorMessage, &ex.LogPath, &ex.DiffPath, &ex.RevisionID, &ex.PatchSHA256, &chkJ, &chgJ, &ex.HeartbeatAt, &ex.StartedAt, &ex.FinishedAt); err != nil {
 			return nil, err
 		}
 		if exitNull.Valid {

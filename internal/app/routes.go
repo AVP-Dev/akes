@@ -397,8 +397,10 @@ func (a *Application) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		Description:        r.FormValue("description"),
 		Requirements:       splitLines(r.FormValue("requirements")),
 		Constraints:        splitLines(r.FormValue("constraints")),
+		ForbiddenActions:   splitLines(r.FormValue("forbidden_actions")),
 		AcceptanceCriteria: splitLines(r.FormValue("acceptance_criteria")),
 		AllowedScope:       splitLines(r.FormValue("allowed_scope")),
+		LinkedDecisions:    splitLines(r.FormValue("linked_decisions")),
 		AssignedAgent:      strings.TrimSpace(r.FormValue("assigned_agent")),
 	})
 	if err != nil {

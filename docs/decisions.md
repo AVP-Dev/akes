@@ -72,3 +72,24 @@
 **Последствия:**
 (+) Чистое подключение любого OpenAI-compatible LLM/ASR провайдера через YAML/Settings.
 (-) Для голосового ввода пользователю требуется указать отдельный ASR-эндпоинт/ключ (например, Groq/OpenAI/локальный Whisper endpoint), так как облачный NVIDIA API каталог не даёт универсальный `/v1/audio/transcriptions`.
+
+---
+
+## ADR-007: Неизменяемые ID требований, каноническая идентичность ревизий (Revision ID) и привязка публикации (G1.1)
+
+**Дата:** 2026-11-28  
+**Статус:** Принято
+
+### Контекст
+В v0.1.0 публикация (`PublishTask`) опиралась на `spec_hash`, не проверяя криптографически, что состояние worktree к моменту коммита/push не изменилось после верификации; кроме того, требования и критерии приёмки не имели стабильных идентификаторов, а `tasks` не хранила запрещённые действия и связанные ADR.
+
+### Решение
+1. Добавлена миграция `migrations/002_growth_g1.sql` (расширение `tasks`: `forbidden_actions_json`, `linked_decisions_json`, `approved_revision_id`, `latest_revision_id`, `max_corrections`, `correction_count`; `task_executions`: `revision_id`, `patch_sha256`; `projects`: `checks_json`; таблица `task_reviews` для G1.2).
+2. `internal/tasks` нормализует требования (`REQ-XX`) и критерии приёмки (`AC-XX`) при сохранении черновика, включает `ForbiddenActions` и `LinkedDecisions` в `spec_hash` и сбрасывает `approved_revision_id` при изменении постановки.
+3. Адаптирован паттерн `TALOS` (`AVP-Dev/talos`, commit `e08b8192ce094a39531daa2447014c2609af459d`, `src/revision.rs`): `internal/git/revision.go` строит канонический `RevisionSnapshot` (`--binary --no-ext-diff --no-renames` + отсортированные `--no-index` diff untracked-файлов, `PatchSHA256`, `RevisionID = sha256(manifest)`), с fail-closed остановкой (`ErrPatchTooLarge`) при превышении лимита захвата.
+4. `PublishTask` в `internal/execution` повторно снимает `RevisionSnapshot` перед коммитом/push и отклоняет публикацию (`ErrRevisionMismatch`), если live-ревизия не совпадает с верифицированной/одобренной.
+
+### Последствия
+(+) Исключена гонка/подмена worktree между проверкой и публикацией (TOCTOU).  
+(+) Требования и критерии приёмки адресуются стабильными ID (`REQ-01`, `AC-01`) без отдельной внешней базы знаний.  
+(-) Очень крупные диффы свыше лимита (`2 MiB` по умолчанию) требуют разбиения задачи или изменения лимита, а не молчаливого усечения.
