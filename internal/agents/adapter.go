@@ -113,6 +113,30 @@ func probeBinary(ctx context.Context, binary string, versionArgs ...string) (pat
 	return p, line, nil
 }
 
+func probeCapabilities(ctx context.Context, binary string, subArgs []string, requiredFlags []string) bool {
+	if binary == "" || len(requiredFlags) == 0 {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	args := append([]string(nil), subArgs...)
+	args = append(args, "--help")
+	cmd := exec.CommandContext(probeCtx, binary, args...)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil && out.Len() == 0 {
+		return false
+	}
+	helpText := out.String()
+	for _, flag := range requiredFlags {
+		if !strings.Contains(helpText, flag) {
+			return false
+		}
+	}
+	return true
+}
+
 // CodexAdapter integrates OpenAI Codex CLI (`codex exec`).
 type CodexAdapter struct{ Binary string }
 
@@ -142,6 +166,7 @@ func (a CodexAdapter) ValidateConfiguration() error {
 func (a CodexAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
 	avail := err == nil && p != ""
+	capsOK := avail && probeCapabilities(ctx, p, []string{"exec"}, []string{"--cd", "--sandbox", "--json", "--ephemeral"})
 	st := HealthStatus{
 		Name:         a.Name(),
 		DisplayName:  a.DisplayName(),
@@ -150,7 +175,7 @@ func (a CodexAdapter) Detect(ctx context.Context) HealthStatus {
 		Version:      ver,
 		Available:    avail,
 		Capabilities: a.Capabilities(),
-		Matrix:       buildMatrix(avail, ver, true, true),
+		Matrix:       buildMatrix(avail, ver, capsOK, true),
 		LastChecked:  time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
@@ -212,10 +237,11 @@ func (a OpenCodeAdapter) ValidateConfiguration() error {
 func (a OpenCodeAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
 	avail := err == nil && p != ""
+	capsOK := avail && probeCapabilities(ctx, p, []string{"run"}, []string{"--format", "--auto", "--standalone"})
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
 		CommandPath: p, Version: ver, Available: avail,
-		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, capsOK, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -272,10 +298,11 @@ func (a ClaudeAdapter) ValidateConfiguration() error {
 func (a ClaudeAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
 	avail := err == nil && p != ""
+	capsOK := avail && probeCapabilities(ctx, p, nil, []string{"--print", "--output-format", "--permission-mode", "--resume"})
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
 		CommandPath: p, Version: ver, Available: avail,
-		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, capsOK, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -331,10 +358,11 @@ func (a PiAdapter) ValidateConfiguration() error {
 func (a PiAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
 	avail := err == nil && p != ""
+	capsOK := avail && probeCapabilities(ctx, p, nil, []string{"--print", "--mode", "--no-session"})
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
 		CommandPath: p, Version: ver, Available: avail,
-		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, capsOK, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -387,10 +415,11 @@ func (a OMPAdapter) ValidateConfiguration() error {
 func (a OMPAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
 	avail := err == nil && p != ""
+	capsOK := avail && probeCapabilities(ctx, p, nil, []string{"--print", "--mode", "--no-session", "--cwd"})
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
 		CommandPath: p, Version: ver, Available: avail,
-		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, capsOK, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -443,10 +472,11 @@ func (a AGYAdapter) ValidateConfiguration() error {
 func (a AGYAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
 	avail := err == nil && p != ""
+	capsOK := avail && probeCapabilities(ctx, p, nil, []string{"--print", "--output-format", "--mode"})
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
 		CommandPath: p, Version: ver, Available: avail,
-		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, capsOK, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -517,7 +547,7 @@ func (a GenericAdapter) Detect(ctx context.Context) HealthStatus {
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
 		CommandPath: p, Version: ver, Available: avail,
-		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, false, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()

@@ -109,6 +109,7 @@ func runSingleProjectCheck(
 		AllowUnisolated:   cfg.Execution.AllowUnisolated,
 		ExplicitTaskAllow: allowTaskUnisolated,
 		WorkspaceDir:      wsDir,
+		WorkingDir:        workDir,
 		DataDir:           cfg.Storage.DataDir,
 		ConfigPath:        cfgPath,
 		ExecID:            "chk-" + def.Name,
@@ -136,10 +137,7 @@ func runSingleProjectCheck(
 
 	cmd := exec.CommandContext(chkCtx, sbRes.Binary, sbRes.Args...)
 	if sbRes.Kind == security.SandboxNone || sbRes.Kind == security.SandboxSandboxExec {
-		cmd.Dir = workDir
-	} else if sbRes.Kind == security.SandboxBwrap && workDir != wsDir {
-		// Inside bwrap --chdir defaults to wsDir; wrap working subdir safely without shell by checking cmd.Dir.
-		cmd.Dir = workDir
+		cmd.Dir = sbRes.WorkDir
 	}
 	cmd.Env = sbRes.Env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

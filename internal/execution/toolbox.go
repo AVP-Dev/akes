@@ -190,6 +190,7 @@ func (m *WorkspaceExecManager) run(ctx context.Context, toolName string, args []
 		AllowUnisolated:   m.cfg.Execution.AllowUnisolated,
 		ExplicitTaskAllow: m.task.AllowUnisolated,
 		WorkspaceDir:      m.wsDir,
+		WorkingDir:        workDir,
 		DataDir:           m.cfg.Storage.DataDir,
 		ConfigPath:        m.cfgPath,
 		ExecID:            domain.NewID("wex"),

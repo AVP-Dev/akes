@@ -2,6 +2,8 @@ package agents
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -43,7 +45,16 @@ func TestClaudeAdapterBuildCommandAndResumeMatrix(t *testing.T) {
 	}
 
 	st := ad.Detect(context.Background())
-	if !st.Matrix.CapabilitiesVerified || !st.Matrix.MockTested || st.Matrix.LiveTested {
-		t.Fatalf("expected honest verification matrix (LiveTested must be false), got %+v", st.Matrix)
+	if st.Matrix.CapabilitiesVerified {
+		t.Fatalf("expected sh without claude --help flags to report CapabilitiesVerified=false, got %+v", st.Matrix)
+	}
+
+	fakeBin := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho 'claude 2.1.0 --print --output-format --permission-mode --resume'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stFake := (ClaudeAdapter{Binary: fakeBin}).Detect(context.Background())
+	if !stFake.Matrix.CapabilitiesVerified || !stFake.Matrix.MockTested || stFake.Matrix.LiveTested {
+		t.Fatalf("expected honest verification matrix (LiveTested must be false), got %+v", stFake.Matrix)
 	}
 }

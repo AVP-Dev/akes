@@ -168,3 +168,93 @@ func TestSandboxSeatbeltBlocksOutsideWriteAndDataDirRead(t *testing.T) {
 		t.Fatal("sandbox allowed writing outside workspace")
 	}
 }
+
+func TestSandboxIsolatedHomeAndWorkingDir(t *testing.T) {
+	ws := t.TempDir()
+	subDir := filepath.Join(ws, "sub", "pkg")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	symEscape := filepath.Join(ws, "escape_link")
+	if err := os.Symlink(outside, symEscape); err != nil {
+		t.Fatal(err)
+	}
+
+	// WorkingDir validation: root, nested, escape, symlink escape
+	if res, err := WrapCommand(SandboxSpec{Mode: "none", AllowUnisolated: true, ExplicitTaskAllow: true, WorkspaceDir: ws, WorkingDir: "."}, "true", nil); err != nil {
+		t.Fatalf("root WorkingDir failed: %v", err)
+	} else {
+		res.Cleanup()
+	}
+	if res, err := WrapCommand(SandboxSpec{Mode: "none", AllowUnisolated: true, ExplicitTaskAllow: true, WorkspaceDir: ws, WorkingDir: "sub/pkg"}, "true", nil); err != nil {
+		t.Fatalf("nested WorkingDir failed: %v", err)
+	} else {
+		if !strings.HasSuffix(res.WorkDir, filepath.Join("sub", "pkg")) {
+			t.Fatalf("unexpected WorkDir: %s", res.WorkDir)
+		}
+		res.Cleanup()
+	}
+	if _, err := WrapCommand(SandboxSpec{Mode: "none", AllowUnisolated: true, ExplicitTaskAllow: true, WorkspaceDir: ws, WorkingDir: "../outside"}, "true", nil); err == nil {
+		t.Fatal("expected traversal WorkingDir to fail")
+	}
+	if _, err := WrapCommand(SandboxSpec{Mode: "none", AllowUnisolated: true, ExplicitTaskAllow: true, WorkspaceDir: ws, WorkingDir: "escape_link"}, "true", nil); err == nil {
+		t.Fatal("expected symlink escape WorkingDir to fail")
+	}
+
+	// Isolated HOME and credential isolation on macOS sandbox-exec
+	if runtime.GOOS == "darwin" && DetectSandbox("sandbox-exec") == SandboxSandboxExec {
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		npmCfg := "//registry.npmjs.org/:_auth" + "Token=SYNTHETIC_NPM"
+		if err := os.WriteFile(filepath.Join(fakeHome, ".npmrc"), []byte(npmCfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(fakeHome, ".codex"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fakeHome, ".codex", "auth.json"), []byte(`{"token":"SYNTHETIC_CODEX"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fakeHome, ".claude", "creds.json"), []byte(`{"token":"SYNTHETIC_CLAUDE"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Native / ProjectCheck (AllowedHomePaths=nil) must NOT read .npmrc, .codex, or .claude, and HOME must not be fakeHome
+		sbNative, err := WrapCommand(SandboxSpec{
+			Mode:         "sandbox-exec",
+			WorkspaceDir: ws,
+			WorkingDir:   "sub/pkg",
+		}, "sh", []string{"-c", "test \"$HOME\" != \"" + fakeHome + "\" && (cat " + filepath.Join(fakeHome, ".npmrc") + " >/dev/null 2>&1 && exit 2 || true) && (cat " + filepath.Join(fakeHome, ".codex", "auth.json") + " >/dev/null 2>&1 && exit 3 || true)"})
+		if err != nil {
+			t.Fatalf("WrapCommand sandbox-exec failed: %v", err)
+		}
+		defer sbNative.Cleanup()
+		cmd := exec.Command(sbNative.Binary, sbNative.Args...)
+		cmd.Dir = sbNative.WorkDir
+		cmd.Env = sbNative.Env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("isolated HOME check failed: %v (%s)", err, out)
+		}
+
+		// Codex CLI with AllowedHomePaths=[".codex"] can read $HOME/.codex/auth.json, but STILL cannot read .claude or .npmrc
+		sbCodex, err := WrapCommand(SandboxSpec{
+			Mode:             "sandbox-exec",
+			WorkspaceDir:     ws,
+			AllowedHomePaths: []string{".codex"},
+		}, "sh", []string{"-c", "cat \"$HOME/.codex/auth.json\" >/dev/null && (cat " + filepath.Join(fakeHome, ".claude", "creds.json") + " >/dev/null 2>&1 && exit 2 || true) && (cat " + filepath.Join(fakeHome, ".npmrc") + " >/dev/null 2>&1 && exit 3 || true)"})
+		if err != nil {
+			t.Fatalf("WrapCommand codex failed: %v", err)
+		}
+		defer sbCodex.Cleanup()
+		cmd2 := exec.Command(sbCodex.Binary, sbCodex.Args...)
+		cmd2.Dir = sbCodex.WorkDir
+		cmd2.Env = sbCodex.Env
+		if out, err := cmd2.CombinedOutput(); err != nil {
+			t.Fatalf("codex isolated auth check failed: %v (%s)", err, out)
+		}
+	}
+}
