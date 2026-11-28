@@ -1,23 +1,19 @@
 # Текущее состояние проекта (Session Ledger) — AKES
 
 ###### Последнее обновление
-Дата: 2026-11-28 (Статус: v0.1.0 — Этапы 1–7 завершены)
+Дата: 2026-11-28 (Статус: v0.1.0 — Стабилизация и приёмка)
 
 **Ключевые результаты последней сессии:**
-1. Реализованы все 7 этапов v0.1.0:
-   - Stage 1 (Foundation): `config`, `domain`, `storage` (SQLite WAL + FK + FTS5 `unicode61`/`trigram`), `observability`, `security` (PBKDF2, CSRF, rate limiting, redactor, sandbox), `web` auth/shell, CI.
-   - Stage 2 (Intelligence): `llm` (OpenAI-compatible / NVIDIA NIM, streaming SSE, retry/429, vision guard), `tools` (schema validation, permission gates, timeouts, truncation, audit), `context` (token budgeting, prompt-injection boundary), `conversation` (Agent Loop, duplicate-tool guard, SSE, message FTS5).
-   - Stage 3 (Memory): `memory` (6 scopes, RU/EN FTS5+BM25, canonical dedup, `supersedes_id`, deletion protection).
-   - Stage 4 (Projects): `git`, `github`, `projects` (safe sync, SHA pinning, dirty/diverged checks, read-only `fs.*` blocking `.env`/keys).
-   - Stage 5 (Execution): `approvals` (`spec_hash`-bound), `tasks` (FSM, atomic claim, crash recovery), `agents` (`codex`, `opencode`, `pi`, `omp`, `agy`, `generic`), `execution` (Git worktrees, fail-closed OS/container sandbox, diff/scope verification, gated publish).
-   - Stage 6 (Mobile & Multimodal): `attachments` (magic bytes, SHA-256 dedup, vision parts), `speech` (OpenAI-compatible ASR), `app` composition, full responsive Web UI + PWA.
-   - Stage 7 (Hardening & Docs): `README.md`, `CHANGELOG.md`, `SECURITY.md`, `docs/*`, `release.yml`, binary CLI smoke checks, full `./scripts/verify-project.sh`.
+1. Выполнена стабилизация v0.1.0 и устранены выявленные дефекты:
+   - Безопасность: обновлена версия Go в `go.mod` до `1.26.11` (чистый `govulncheck`), усилена защита от symlink/TOCTOU в `fs.*` через `os.OpenRoot` и проверку реальных путей, усилена изоляция `bwrap`/`sandbox-exec`/`docker` (скрытие `data_dir`, `akes.yaml`, `.ssh`/`.aws`/`.gnupg`/`.kube` и изоляция `TMPDIR`), отключены git hooks/fsmonitor при работе с репозиториями, добавлена проверка `Origin` на мутирующие HTTP-запросы, убрана внешняя CDN-зависимость HTMX.
+   - Исполнение и память: исправлена изоляция `RetrieveRelevant` между проектами, добавлена обработка FTS5-ошибок и многословного поиска `SearchMessagesFTS`, добавлено завершение всей группы процессов при отмене (`Setpgid`), учёт untracked-файлов в `WorktreeDiff`, отказ при `0` изменений в Git-задачах, диагностика unborn HEAD.
+   - Эксплуатация и UI: `set-password` переведён на TTY без echo / `--stdin` (запрещён пароль в `argv`), добавлена блокировка `akes.lock` для `serve`/`restore`, атомарный `backup` с проверкой места и `--force`, квота `max_storage_bytes`, очистка старых worktrees, персистенция `akes.runtime.yaml`, переподключение SSE при перезагрузке страницы и сохранение аудио при ошибке ASR.
 
-**Что сломано / Непроверенные внешние интеграции:**
-- Живые запросы к `integrate.api.nvidia.com`, внешнему ASR API и реальный запуск платных LLM-сессий `codex`/`opencode`/`pi`/`omp`/`agy` не выполнялись в автоматическом прогоне, т.к. в окружении отсутствуют `NVIDIA_API_KEY` и `ASR_API_KEY`. Все протоколы проверены через mock HTTP/CLI серверы и `--help` установленных бинарников.
-- `govulncheck` не установлен локально в офлайн-окружении; включён в `.github/workflows/ci.yml`.
-- На хосте macOS для запуска CLI-агентов обнаружен `sandbox-exec` и `docker`; Linux `bwrap` проверяется в Linux-среде.
+**Что остаётся непроверенным / ограничения окружения:**
+- Живые запросы к `integrate.api.nvidia.com`, внешнему ASR API, GitHub API (`GITHUB_TOKEN`) и мобильный HTTPS-тест по частной сети требуют окружения с ключами и TLS.
+- Живое выполнение Linux `bwrap` и запуск бинарников на целевых `linux/amd64` и `linux/arm64` хостах вне CI-сборки требуют Linux-окружения (локально проверка выполнена на `darwin/arm64` с `sandbox-exec`).
+- Живые платные прогоны CLI-агентов (`codex`, `opencode`, `pi`, `omp`, `agy`) классифицируются согласно отчёту приёмки.
 
 **Следующие шаги:**
-1. Настроить `NVIDIA_API_KEY`, `GITHUB_TOKEN`, при необходимости `ASR_API_KEY` и выполнить живую проверку на целевом Linux-сервере.
-2. Запустить `akes doctor` и `akes serve` с HTTPS reverse proxy (WireGuard).
+- Завершить оставшиеся проверки на целевом Linux-сервере (`bwrap`, `linux/amd64` и `linux/arm64` runtime, `INT-01..INT-05`, `UI-01`) перед выпуском `v0.1.1`.
+- После закрытия стабилизации и согласования этапа перейти к реализации по [docs/growth-roadmap.md](growth-roadmap.md) (начиная с `G1 — Supervisor, Architect и Critic`).

@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed & Hardened (Post-v0.1.0 Stabilization)
+- **Security:** Bumped Go toolchain baseline in `go.mod` to `1.26.11` (`govulncheck` clean); enforced `os.OpenRoot` + symlink target checks in `fs.*` tools; hardened `bwrap`, `sandbox-exec` (isolated `TMPDIR` and realpath resolution), and `docker` (`--pids-limit`); disabled Git hooks/fsmonitor (`core.hooksPath=/dev/null`, `core.fsmonitor=false`) and verified `.git` file integrity in worktrees; added `Origin` checks on state-changing HTTP requests; removed external CDN HTMX dependency; persisted auto-generated `auth.session_secret` in SQLite `settings`.
+- **Execution & Memory:** Fixed `memory.RetrieveRelevant` project isolation (`GlobalOnly`); surfaced FTS5 query errors and tokenized `SearchMessagesFTS`; added process-group (`Setpgid`) termination on cancel/timeout; included untracked files in `WorktreeDiff`; prevented false `completed` on zero Git changes; diagnosed unborn `HEAD` clearly; serialized `ApproveAndEnqueue` and `PublishTask`; added `GET` retry/pagination in GitHub client.
+- **Operations & UI:** Changed `akes set-password` to no-echo TTY / `--stdin` (rejected `argv`); added `akes.lock` (`flock`) to prevent `restore` while `serve` is running; made `backup` atomic via `.tmp` + `Statfs` space check + `--force` conflict guard; enforced `max_storage_bytes` quota and `workspace_retention_days` cleanup; loaded persisted `akes.runtime.yaml` on startup; added SSE auto-reconnect on page reload, MIME-aware ASR filenames with retry preservation, and `Reopen Draft` task button.
+- **Docs:** Added [docs/growth-roadmap.md](docs/growth-roadmap.md) as the unified stabilization and growth plan.
+
 ## [0.1.0] - 2026-11-28
 
 ### Added

@@ -48,8 +48,8 @@ CGO_ENABLED=0 go build -o akes ./cmd/akes
 cp configs/akes.example.yaml akes.yaml
 chmod 600 akes.yaml
 
-# Set admin password (no default passwords exist)
-./akes set-password --config akes.yaml "your-strong-password"
+# Set admin password via interactive TTY prompt (no echo) or stdin (never pass password in argv)
+./akes set-password --config akes.yaml
 
 # Export provider keys (example for NVIDIA NIM & GitHub)
 export NVIDIA_API_KEY="nvapi-..."
@@ -88,10 +88,12 @@ Bind `server.listen_addr` to `127.0.0.1:8080` or your WireGuard interface IP, pl
 ## Backup & Restore
 
 ```bash
-# Consistent online SQLite snapshot (VACUUM INTO)
+# Consistent online SQLite snapshot (VACUUM INTO; verifies integrity, refuses overwrite without --force)
 ./akes backup --config akes.yaml ./data/backups/manual.db
 
-# Restore verified snapshot (stop server first)
+# Note: Back up ./data/attachments, ./data/repositories, ./akes.yaml, and secret env vars separately.
+
+# Restore verified snapshot (refuses if server is running via akes.lock)
 ./akes restore --config akes.yaml ./data/backups/manual.db
 ```
 

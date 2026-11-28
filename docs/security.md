@@ -26,5 +26,6 @@
 
 - Входные тексты из репозиториев, вложений, GitHub и вывода агентов помечены как недоверенные данные и не могут авторизовать инструменты.
 - `security.Redactor` маскирует ключи и токены в логах, результатах инструментов, diff и UI.
-- `security.IsSensitivePath` блокирует доступ инструментов `fs.*` к `.env`, приватным ключам и `.git`.
-- Аутентификация: PBKDF2-SHA256, `HttpOnly`/`SameSite=Lax` cookie, CSRF-токены и rate limiting по IP.
+- `security.IsSensitivePath` и `os.OpenRoot` блокируют доступ инструментов `fs.*` к `.env`, приватным ключам, `.git` и обход через symlinks (включая несуществующие целевые пути).
+- `git.Client` принудительно передаёт `-c core.hooksPath=/dev/null -c core.fsmonitor=false`, а `execution.Runner` проверяет целостность файла `.git` в worktree перед проверкой diff и публикацией.
+- Аутентификация: PBKDF2-SHA256, `HttpOnly`/`SameSite=Lax` cookie, CSRF-токены, проверка `Origin` и rate limiting по IP. Ввод пароля в `akes set-password` разрешён только через TTY без echo или `--stdin` (передача в `argv` отклоняется).
