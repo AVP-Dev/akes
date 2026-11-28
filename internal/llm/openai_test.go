@@ -36,7 +36,10 @@ func TestOpenAIStreamAndToolCalls(t *testing.T) {
 
 	prof := config.Default().LLM.Chat
 	prof.BaseURL = srv.URL + "/v1"
+	prof.ModelID = "meta/llama-3.3-70b-instruct"
 	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.SupportsTools = true
 	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
 
 	var streamed string

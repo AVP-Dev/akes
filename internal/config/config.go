@@ -148,20 +148,11 @@ func Default() *Config {
 		},
 		LLM: LLMConfig{
 			Chat: LLMProfile{
-				Name:            "nvidia-chat",
-				Provider:        "openai-compatible",
-				BaseURL:         "https://integrate.api.nvidia.com/v1",
-				APIKeyEnv:       "NVIDIA_API_KEY",
-				ModelID:         "meta/llama-3.3-70b-instruct",
 				ContextLimit:    32768,
 				MaxOutputTokens: 4096,
 				Temperature:     0.2,
 				UseTemperature:  true,
 				TimeoutSeconds:  120,
-				SupportsTools:   true,
-				SupportsVision:  false,
-				SupportsStream:  true,
-				IsPaid:          false,
 			},
 		},
 		ASR: ASRConfig{
