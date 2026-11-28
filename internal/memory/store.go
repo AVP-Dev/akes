@@ -131,11 +131,15 @@ func (s *Store) Save(ctx context.Context, in SaveInput) (Entry, error) {
 	if in.Category == "" {
 		in.Category = "general"
 	}
-	if in.Status == "" {
-		in.Status = domain.MemoryStatusActive
-	}
 	if in.Source == "" {
 		in.Source = "user"
+	}
+	if in.Status == "" {
+		if in.Source == "critic" || in.Source == "agent" {
+			in.Status = domain.MemoryStatusCandidate
+		} else {
+			in.Status = domain.MemoryStatusActive
+		}
 	}
 	in.Title = strings.TrimSpace(in.Title)
 	in.Content = strings.TrimSpace(in.Content)
@@ -423,18 +427,43 @@ func (s *Store) Search(ctx context.Context, f SearchFilter) ([]Entry, error) {
 		return s.scanEntries(ctx, lSQL, lArgs...)
 	}
 
-	// Sort matched IDs by combined relevance score descending.
-	type scoredID struct {
-		id    string
+	// Load matched candidate rows so we can apply provenance/title boosts before ranking & truncation.
+	type scoredEntry struct {
+		entry Entry
 		score float64
 	}
-	ranked := make([]scoredID, 0, len(scoreMap))
-	for id, sc := range scoreMap {
-		ranked = append(ranked, scoredID{id: id, score: sc})
+	queryTokens := expandSearchTokens(q)
+	ranked := make([]scoredEntry, 0, len(scoreMap))
+	for id, baseScore := range scoreMap {
+		e, err := s.Get(ctx, id)
+		if err != nil || e.DeletedAt != "" {
+			continue
+		}
+		sc := baseScore
+		switch e.Source {
+		case "user", "verified_fact":
+			sc += 2.0
+		case "system":
+			sc += 1.0
+		case "agent", "critic":
+			sc += 0.2
+		}
+		if e.Status == domain.MemoryStatusActive {
+			sc += 1.0
+		} else if e.Status == domain.MemoryStatusCandidate {
+			sc -= 0.5
+		}
+		lowTitleKey := strings.ToLower(e.Title + " " + e.CanonicalKey)
+		for _, tok := range queryTokens {
+			if len([]rune(tok)) >= 3 && strings.Contains(lowTitleKey, strings.ToLower(tok)) {
+				sc += 1.2
+			}
+		}
+		ranked = append(ranked, scoredEntry{entry: e, score: sc})
 	}
 	sort.Slice(ranked, func(i, j int) bool {
 		if ranked[i].score == ranked[j].score {
-			return ranked[i].id < ranked[j].id
+			return ranked[i].entry.UpdatedAt > ranked[j].entry.UpdatedAt
 		}
 		return ranked[i].score > ranked[j].score
 	})
@@ -445,10 +474,8 @@ func (s *Store) Search(ctx context.Context, f SearchFilter) ([]Entry, error) {
 	out := make([]Entry, 0, len(ranked))
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, item := range ranked {
-		if e, err := s.Get(ctx, item.id); err == nil && e.DeletedAt == "" {
-			out = append(out, e)
-			_, _ = s.db.DB().ExecContext(ctx, `UPDATE memory_entries SET last_accessed_at = ? WHERE id = ?`, now, e.ID)
-		}
+		out = append(out, item.entry)
+		_, _ = s.db.DB().ExecContext(ctx, `UPDATE memory_entries SET last_accessed_at = ? WHERE id = ?`, now, item.entry.ID)
 	}
 	return out, nil
 }
@@ -691,6 +718,8 @@ func toSnippets(entries []Entry) []contextbuilder.MemorySnippet {
 		out = append(out, contextbuilder.MemorySnippet{
 			ID:      e.ID,
 			Scope:   string(e.Scope),
+			Source:  e.Source,
+			Status:  string(e.Status),
 			Title:   e.Title,
 			Content: e.Content,
 		})
@@ -698,8 +727,76 @@ func toSnippets(entries []Entry) []contextbuilder.MemorySnippet {
 	return out
 }
 
+var searchStopwords = map[string]bool{
+	"мы": true, "это": true, "этот": true, "эта": true, "эту": true, "эти": true,
+	"почему": true, "какое": true, "какие": true, "какой": true, "какую": true,
+	"данной": true, "было": true, "что": true, "как": true, "где": true, "или": true,
+	"для": true, "при": true, "по": true, "на": true, "в": true, "и": true, "с": true,
+	"раньше": true, "назад": true, "уже": true, "пока": true,
+	"what": true, "why": true, "how": true, "which": true, "when": true,
+	"the": true, "this": true, "that": true, "was": true, "were": true, "with": true, "from": true,
+}
+
+var bilingualAliases = []struct {
+	prefix string
+	extra  []string
+}{
+	{"баз", []string{"sqlite", "postgresql", "database"}},
+	{"бд", []string{"sqlite", "postgresql", "database"}},
+	{"архитектур", []string{"architecture", "adr"}},
+	{"решен", []string{"decision", "adr"}},
+	{"ошибк", []string{"error", "bug", "fix"}},
+	{"авторизац", []string{"auth", "session"}},
+	{"аутентификац", []string{"auth", "session"}},
+	{"песочниц", []string{"sandbox", "bwrap", "seatbelt"}},
+	{"изоляц", []string{"sandbox", "bwrap", "isolation"}},
+	{"память", []string{"memory", "fts5"}},
+	{"тест", []string{"test", "check"}},
+	{"проверк", []string{"check", "test", "verification"}},
+}
+
+func expandSearchTokens(q string) []string {
+	raw := splitSearchTokens(q)
+	if len(raw) == 0 {
+		return nil
+	}
+	var filtered []string
+	for _, tok := range raw {
+		low := strings.ToLower(tok)
+		if !searchStopwords[low] {
+			filtered = append(filtered, tok)
+		}
+	}
+	// If query consisted entirely of stopwords, preserve raw tokens rather than returning empty.
+	if len(filtered) == 0 {
+		filtered = raw
+	}
+	seen := make(map[string]bool, len(filtered)*2)
+	var out []string
+	add := func(t string) {
+		low := strings.ToLower(strings.TrimSpace(t))
+		if low == "" || seen[low] {
+			return
+		}
+		seen[low] = true
+		out = append(out, t)
+	}
+	for _, tok := range filtered {
+		add(tok)
+		low := strings.ToLower(tok)
+		for _, rule := range bilingualAliases {
+			if strings.HasPrefix(low, rule.prefix) {
+				for _, ex := range rule.extra {
+					add(ex)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func buildUnicode61Query(q string) string {
-	tokens := splitSearchTokens(q)
+	tokens := expandSearchTokens(q)
 	if len(tokens) == 0 {
 		return ""
 	}
@@ -711,7 +808,7 @@ func buildUnicode61Query(q string) string {
 }
 
 func buildTrigramTerms(q string) []string {
-	tokens := splitSearchTokens(q)
+	tokens := expandSearchTokens(q)
 	var out []string
 	for _, tok := range tokens {
 		runes := []rune(tok)

@@ -24,6 +24,8 @@ func RegisterTools(reg *tools.Registry, store *Store) error {
 				"scope":      map[string]any{"type": "string", "enum": []string{"user", "project", "episodic", "decision", "idea", "experience"}},
 				"category":   map[string]any{"type": "string"},
 				"status":     map[string]any{"type": "string", "enum": []string{"active", "candidate", "superseded", "archived"}},
+				"from_time":  map[string]any{"type": "string", "description": "Optional RFC3339 lower bound on updated_at"},
+				"to_time":    map[string]any{"type": "string", "description": "Optional RFC3339 upper bound on updated_at"},
 				"limit":      map[string]any{"type": "integer"},
 			},
 		},
@@ -33,6 +35,8 @@ func RegisterTools(reg *tools.Registry, store *Store) error {
 			scope, _ := args["scope"].(string)
 			cat, _ := args["category"].(string)
 			status, _ := args["status"].(string)
+			fromTime, _ := args["from_time"].(string)
+			toTime, _ := args["to_time"].(string)
 			limit := 10
 			if l, ok := args["limit"].(float64); ok && l > 0 {
 				limit = int(l)
@@ -43,6 +47,8 @@ func RegisterTools(reg *tools.Registry, store *Store) error {
 				Scope:     domain.MemoryScope(scope),
 				Category:  cat,
 				Status:    domain.MemoryStatus(status),
+				FromTime:  fromTime,
+				ToTime:    toTime,
 				Limit:     limit,
 			})
 		},

@@ -12,6 +12,8 @@ import (
 type MemorySnippet struct {
 	ID      string
 	Scope   string
+	Source  string
+	Status  string
 	Title   string
 	Content string
 }
@@ -118,7 +120,11 @@ func Build(in BuildInput) BuildResult {
 	if len(in.RelevantMemory) > 0 {
 		sysBuf.WriteString("\n\n## Relevant Long-Term Memory\n")
 		for _, m := range in.RelevantMemory {
-			fmt.Fprintf(&sysBuf, "- [%s|%s] %s: %s\n", m.Scope, m.ID, m.Title, m.Content)
+			prov := m.Source
+			if prov == "" {
+				prov = "unknown"
+			}
+			fmt.Fprintf(&sysBuf, "- [%s|%s|%s] %s: %s\n", m.Scope, prov, m.ID, m.Title, m.Content)
 		}
 	}
 
