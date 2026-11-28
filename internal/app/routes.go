@@ -405,21 +405,23 @@ func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
+	pid := strings.TrimSpace(r.FormValue("project_id"))
 	var hints []string
-	if pid := strings.TrimSpace(r.FormValue("project_id")); pid != "" {
+	if pid != "" {
 		if p, pErr := a.Projects.Get(r.Context(), pid); pErr == nil {
 			hints = append(hints, p.Name, p.DefaultBranch, p.WorkingBranch)
 		}
 	}
 	normalize := r.FormValue("normalize") != "0"
+	asrClient, formatter := a.resolveASRAndFormatter(r.Context(), pid)
 
-	tr, err := a.ASR.TranscribeWithOptions(r.Context(), speech.TranscribeOptions{
+	tr, err := asrClient.TranscribeWithOptions(r.Context(), speech.TranscribeOptions{
 		Filename:  header.Filename,
 		Audio:     file,
 		Language:  r.FormValue("language"),
 		Hints:     hints,
 		Normalize: normalize,
-		Formatter: a.LLM.Chat(),
+		Formatter: formatter,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

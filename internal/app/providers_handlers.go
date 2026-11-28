@@ -3,13 +3,17 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/providers"
+	"github.com/AVP-Dev/akes/internal/speech"
 )
 
 func (a *Application) mountProviderRoutes(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc) {
@@ -213,4 +217,80 @@ func (a *Application) isOnboardingSkipped(ctx context.Context, userID string) bo
 	var raw string
 	err := a.Store.DB().QueryRowContext(ctx, `SELECT value_json FROM user_settings WHERE user_id = ? AND key = 'onboarding.skipped'`, userID).Scan(&raw)
 	return err == nil && raw == "true"
+}
+
+// ResolveRoleClient resolves an llm.Provider for the given role using Task -> Chat -> Project -> User defaults.
+func (a *Application) ResolveRoleClient(ctx context.Context, roleName, projectID, convID, taskID string) (llm.Provider, providers.Connection, error) {
+	rp, ok, err := a.Providers.ResolveEffectiveRole(ctx, roleName, projectID, convID, taskID)
+	if err != nil {
+		return nil, providers.Connection{}, err
+	}
+	if !ok || rp.ConnectionID == "" {
+		return nil, providers.Connection{}, errors.New("provider not configured for role " + roleName)
+	}
+	conn, err := a.Providers.GetConnection(ctx, rp.ConnectionID)
+	if err != nil {
+		return nil, providers.Connection{}, err
+	}
+	if !conn.Enabled {
+		return nil, conn, errors.New("provider connection is disabled: " + conn.Name)
+	}
+	if roleName == "vision" && conn.Capabilities.Vision == providers.CapUnsupported {
+		return nil, conn, llm.ErrVisionUnsupported
+	}
+	apiKey, err := a.Providers.ResolveAPIKey(ctx, conn)
+	if err != nil && conn.AuthMode != "none" {
+		return nil, conn, err
+	}
+	modelID := rp.ModelID
+	if modelID == "" {
+		modelID = conn.ModelID
+	}
+	prof := config.LLMProfile{
+		Name:            conn.Name,
+		Provider:        conn.Protocol,
+		BaseURL:         conn.BaseURL,
+		APIKey:          apiKey,
+		ModelID:         modelID,
+		ContextLimit:    conn.ContextLimit,
+		MaxOutputTokens: conn.MaxOutputTokens,
+		Temperature:     conn.Temperature,
+		UseTemperature:  conn.UseTemperature,
+		TimeoutSeconds:  conn.TimeoutSeconds,
+		SupportsTools:   conn.Capabilities.Tools != providers.CapUnsupported,
+		SupportsVision:  conn.Capabilities.Vision == providers.CapSupported,
+		SupportsStream:  conn.Capabilities.Streaming != providers.CapUnsupported,
+		IsPaid:          conn.IsPaid,
+	}
+	return llm.NewOpenAIClient(prof, a.Redactor), conn, nil
+}
+
+func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID string) (*speech.OpenAIASR, llm.Provider) {
+	asrClient := a.ASR
+	if rp, ok, err := a.Providers.ResolveEffectiveRole(ctx, "asr", projectID, "", ""); err == nil && ok && rp.ConnectionID != "" {
+		if conn, cErr := a.Providers.GetConnection(ctx, rp.ConnectionID); cErr == nil && conn.Enabled {
+			if apiKey, kErr := a.Providers.ResolveAPIKey(ctx, conn); kErr == nil || conn.AuthMode == "none" {
+				modelID := rp.ModelID
+				if modelID == "" {
+					modelID = conn.ModelID
+				}
+				asrClient = speech.NewOpenAIASR(config.ASRConfig{
+					Enabled:        true,
+					Provider:       conn.Protocol,
+					BaseURL:        conn.BaseURL,
+					APIKey:         apiKey,
+					ModelID:        modelID,
+					TimeoutSeconds: conn.TimeoutSeconds,
+				}, a.Redactor)
+			}
+		}
+	}
+	var formatter llm.Provider
+	if a.LLM != nil {
+		formatter = a.LLM.Chat()
+	}
+	if fClient, _, err := a.ResolveRoleClient(ctx, "text_norm", projectID, "", ""); err == nil && fClient != nil {
+		formatter = fClient
+	}
+	return asrClient, formatter
 }
