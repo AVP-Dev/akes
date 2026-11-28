@@ -36,6 +36,8 @@ func initRepoForExecTest(t *testing.T) (string, string) {
 		return strings.TrimSpace(string(out))
 	}
 	run("init", "-b", "main")
+	run("config", "user.name", "Tester")
+	run("config", "user.email", "test@example.com")
 	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
 		t.Fatal(err)
 	}

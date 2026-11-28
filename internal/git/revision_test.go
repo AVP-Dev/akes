@@ -111,3 +111,37 @@ func TestCaptureRevisionSnapshotDeterminismChangesAndCap(t *testing.T) {
 		t.Fatalf("expected ErrPatchTooLarge when exceeding max bytes, got %v", err)
 	}
 }
+
+func TestCommitAllFallbackIdentityWithoutGlobalConfig(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, key := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"} {
+		if prev, ok := os.LookupEnv(key); ok {
+			t.Cleanup(func() { _ = os.Setenv(key, prev) })
+		} else {
+			t.Cleanup(func() { _ = os.Unsetenv(key) })
+		}
+		_ = os.Unsetenv(key)
+	}
+
+	ctx := context.Background()
+	cli := NewClient()
+	dir, _ := initTestRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "pkg", "a.txt"), []byte("updated-without-global-gitconfig\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sha, err := cli.CommitAll(ctx, dir, "feat: commit with fallback identity")
+	if err != nil {
+		t.Fatalf("expected CommitAll to succeed without global/local user.name: %v", err)
+	}
+	if strings.TrimSpace(sha) == "" {
+		t.Fatalf("expected non-empty commit SHA")
+	}
+	logEntries, err := cli.Log(ctx, dir, "", 1)
+	if err != nil || len(logEntries) != 1 {
+		t.Fatalf("expected 1 git log entry, got %v (err=%v)", logEntries, err)
+	}
+	if logEntries[0].Author != "AKES" {
+		t.Fatalf("expected fallback author AKES, got %q", logEntries[0].Author)
+	}
+}

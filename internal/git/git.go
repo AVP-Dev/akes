@@ -349,7 +349,15 @@ func (c *Client) CommitAll(ctx context.Context, worktreePath, message string) (s
 		if _, stderr, err := c.runGit(ctx, worktreePath, "add", "-A"); err != nil {
 			return "", fmt.Errorf("git add: %w (%s)", err, strings.TrimSpace(stderr))
 		}
-		if _, stderr, err := c.runGit(ctx, worktreePath, "commit", "-m", message); err != nil {
+		commitArgs := make([]string, 0, 7)
+		if nameOut, _, err := c.runGit(ctx, worktreePath, "config", "--get", "user.name"); err != nil || strings.TrimSpace(nameOut) == "" {
+			commitArgs = append(commitArgs, "-c", "user.name=AKES")
+		}
+		if emailOut, _, err := c.runGit(ctx, worktreePath, "config", "--get", "user.email"); err != nil || strings.TrimSpace(emailOut) == "" {
+			commitArgs = append(commitArgs, "-c", "user.email=akes@local")
+		}
+		commitArgs = append(commitArgs, "commit", "-m", message)
+		if _, stderr, err := c.runGit(ctx, worktreePath, commitArgs...); err != nil {
 			return "", fmt.Errorf("git commit: %w (%s)", err, strings.TrimSpace(stderr))
 		}
 	}
