@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -25,22 +26,23 @@ var (
 
 // Project represents a managed local or GitHub-backed software project.
 type Project struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Slug           string `json:"slug"`
-	Description    string `json:"description"`
-	GitHubRepoID   int64  `json:"github_repo_id,omitempty"`
-	GitHubFullName string `json:"github_full_name,omitempty"`
-	RemoteURL      string `json:"remote_url,omitempty"`
-	LocalPath      string `json:"local_path,omitempty"`
-	DefaultBranch  string `json:"default_branch"`
-	WorkingBranch  string `json:"working_branch,omitempty"`
-	RulesMD        string `json:"rules_md,omitempty"`
-	PreferredAgent string `json:"preferred_agent,omitempty"`
-	LastSyncSHA    string `json:"last_sync_sha,omitempty"`
-	LastSyncStatus string `json:"last_sync_status"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	Slug           string     `json:"slug"`
+	Description    string     `json:"description"`
+	GitHubRepoID   int64      `json:"github_repo_id,omitempty"`
+	GitHubFullName string     `json:"github_full_name,omitempty"`
+	RemoteURL      string     `json:"remote_url,omitempty"`
+	LocalPath      string     `json:"local_path,omitempty"`
+	DefaultBranch  string     `json:"default_branch"`
+	WorkingBranch  string     `json:"working_branch,omitempty"`
+	RulesMD        string     `json:"rules_md,omitempty"`
+	PreferredAgent string     `json:"preferred_agent,omitempty"`
+	Checks         []CheckDef `json:"checks,omitempty"`
+	LastSyncSHA    string     `json:"last_sync_sha,omitempty"`
+	LastSyncStatus string     `json:"last_sync_status"`
+	CreatedAt      string     `json:"created_at"`
+	UpdatedAt      string     `json:"updated_at"`
 }
 
 // RegisterInput configures a new project registration.
@@ -55,6 +57,7 @@ type RegisterInput struct {
 	WorkingBranch  string
 	RulesMD        string
 	PreferredAgent string
+	Checks         []CheckDef
 	InitLocalDir   bool
 }
 
@@ -118,6 +121,12 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, erro
 		defBranch = "main"
 	}
 
+	if len(in.Checks) > 0 {
+		if err := ValidateCheckDefs(in.Checks); err != nil {
+			return Project{}, err
+		}
+	}
+
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	p := Project{
 		ID:             domain.NewID("proj"),
@@ -132,15 +141,21 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, erro
 		WorkingBranch:  strings.TrimSpace(in.WorkingBranch),
 		RulesMD:        strings.TrimSpace(in.RulesMD),
 		PreferredAgent: strings.TrimSpace(in.PreferredAgent),
+		Checks:         in.Checks,
 		LastSyncStatus: "registered",
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
 
+	checksJSON, _ := json.Marshal(p.Checks)
+	if len(p.Checks) == 0 {
+		checksJSON = []byte("[]")
+	}
+
 	_, err := s.store.DB().ExecContext(ctx, `
-		INSERT INTO projects(id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.Slug, p.Description, p.GitHubRepoID, p.GitHubFullName, p.RemoteURL, p.LocalPath, p.DefaultBranch, p.WorkingBranch, p.RulesMD, p.PreferredAgent, p.LastSyncSHA, p.LastSyncStatus, p.CreatedAt, p.UpdatedAt,
+		INSERT INTO projects(id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, p.Name, p.Slug, p.Description, p.GitHubRepoID, p.GitHubFullName, p.RemoteURL, p.LocalPath, p.DefaultBranch, p.WorkingBranch, p.RulesMD, p.PreferredAgent, string(checksJSON), p.LastSyncSHA, p.LastSyncStatus, p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
 		return Project{}, err
@@ -168,6 +183,30 @@ func (s *Service) RegisterFromGitHub(ctx context.Context, ownerRepo string) (Pro
 	})
 }
 
+// UpdateChecks validates and persists deterministic verification checks for projectID.
+func (s *Service) UpdateChecks(ctx context.Context, projectID string, checks []CheckDef) error {
+	if err := ValidateCheckDefs(checks); err != nil {
+		return err
+	}
+	b, err := json.Marshal(checks)
+	if err != nil {
+		return err
+	}
+	if len(checks) == 0 {
+		b = []byte("[]")
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.store.DB().ExecContext(ctx, `UPDATE projects SET checks_json = ?, updated_at = ? WHERE id = ?`, string(b), now, projectID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrProjectNotFound
+	}
+	return nil
+}
+
 // List returns registered projects ordered by updated_at desc.
 func (s *Service) List(ctx context.Context, query string) ([]Project, error) {
 	q := strings.TrimSpace(query)
@@ -175,12 +214,12 @@ func (s *Service) List(ctx context.Context, query string) ([]Project, error) {
 	var err error
 	if q == "" {
 		rows, err = s.store.DB().QueryContext(ctx, `
-			SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+			SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
 			FROM projects ORDER BY updated_at DESC`)
 	} else {
 		like := "%" + strings.ToLower(q) + "%"
 		rows, err = s.store.DB().QueryContext(ctx, `
-			SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+			SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
 			FROM projects WHERE LOWER(name) LIKE ? OR LOWER(slug) LIKE ? OR LOWER(github_full_name) LIKE ? ORDER BY updated_at DESC`, like, like, like)
 	}
 	if err != nil {
@@ -190,9 +229,11 @@ func (s *Service) List(ctx context.Context, query string) ([]Project, error) {
 	var out []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		var chkJ string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &chkJ, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
+		_ = json.Unmarshal([]byte(chkJ), &p.Checks)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -201,13 +242,15 @@ func (s *Service) List(ctx context.Context, query string) ([]Project, error) {
 // Get fetches a project by exact ID.
 func (s *Service) Get(ctx context.Context, id string) (Project, error) {
 	var p Project
+	var chkJ string
 	err := s.store.DB().QueryRowContext(ctx, `
-		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
 		FROM projects WHERE id = ?`, id,
-	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
+	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &chkJ, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, ErrProjectNotFound
 	}
+	_ = json.Unmarshal([]byte(chkJ), &p.Checks)
 	return p, err
 }
 
@@ -215,26 +258,30 @@ func (s *Service) Get(ctx context.Context, id string) (Project, error) {
 func (s *Service) Find(ctx context.Context, ref string) (Project, error) {
 	ref = strings.TrimSpace(ref)
 	var p Project
+	var chkJ string
 	err := s.store.DB().QueryRowContext(ctx, `
-		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
 		FROM projects WHERE id = ? OR slug = ? OR LOWER(name) = LOWER(?) OR LOWER(github_full_name) = LOWER(?) LIMIT 1`,
 		ref, ref, ref, ref,
-	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
+	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &chkJ, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, ErrProjectNotFound
 	}
+	_ = json.Unmarshal([]byte(chkJ), &p.Checks)
 	return p, err
 }
 
 func (s *Service) FindByGitHubRepoID(ctx context.Context, repoID int64) (Project, error) {
 	var p Project
+	var chkJ string
 	err := s.store.DB().QueryRowContext(ctx, `
-		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
 		FROM projects WHERE github_repo_id = ? LIMIT 1`, repoID,
-	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
+	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &chkJ, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, ErrProjectNotFound
 	}
+	_ = json.Unmarshal([]byte(chkJ), &p.Checks)
 	return p, err
 }
 

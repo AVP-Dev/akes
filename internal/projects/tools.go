@@ -3,6 +3,7 @@ package projects
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -111,6 +112,34 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 					"status":  st,
 					"warning": errString(err),
 				}, nil
+			},
+		},
+		{
+			Name:        "project.set_checks",
+			Description: "Configure allowlisted deterministic verification checks (go, cargo, npm, pytest, make, etc.) for a project.",
+			AccessLevel: domain.AccessPrepare,
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id": map[string]any{"type": "string"},
+					"checks":     map[string]any{"type": "array"},
+				},
+				"required": []string{"project_id", "checks"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				raw, err := json.Marshal(args["checks"])
+				if err != nil {
+					return nil, err
+				}
+				var defs []CheckDef
+				if err := json.Unmarshal(raw, &defs); err != nil {
+					return nil, err
+				}
+				pid := args["project_id"].(string)
+				if err := svc.UpdateChecks(ctx, pid, defs); err != nil {
+					return nil, err
+				}
+				return svc.Get(ctx, pid)
 			},
 		},
 		{

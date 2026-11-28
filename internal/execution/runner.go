@@ -20,8 +20,10 @@ import (
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/git"
 	"github.com/AVP-Dev/akes/internal/github"
+	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/projects"
+	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tasks"
 )
@@ -36,6 +38,7 @@ type Runner struct {
 	agents    *agents.Manager
 	git       *git.Client
 	github    *github.Client
+	critic    *review.Critic
 	logger    *observability.Logger
 	redactor  *security.Redactor
 
@@ -75,6 +78,11 @@ func NewRunner(
 	}
 	taskSvc.SetQueueNotifier(r.Notify)
 	return r
+}
+
+// SetCritic attaches an independent AKES Critic evaluator to verify completed runs.
+func (r *Runner) SetCritic(c *review.Critic) {
+	r.critic = c
 }
 
 // SetConfigPath stores the active config file path so sandboxes can mask it.
@@ -377,7 +385,7 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		return
 	}
 
-	snap, checks, changedFiles, diffPath, scopeViolation := r.verifyWorkspace(context.Background(), t, execID, wsDir, isGitRepo, exitCode)
+	snap, checks, changedFiles, diffPath, scopeViolation, checkFail, detPassed, projRules, touchedTests := r.verifyWorkspace(context.Background(), t, execID, wsDir, isGitRepo, exitCode)
 	ex.Checks = checks
 	ex.ChangedFiles = changedFiles
 	ex.DiffPath = diffPath
@@ -425,9 +433,90 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		return
 	}
 
+	if checkFail != "" {
+		ex.Status = "failed"
+		ex.ErrorMessage = checkFail
+		r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+		_ = r.tasks.SaveExecution(context.Background(), ex)
+		r.tasks.RecordEvent(context.Background(), t.ID, execID, "checks_failed", checkFail)
+		_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskFailed, checkFail)
+		return
+	}
+
+	approvedRev := snap.RevisionID
+	if r.critic != nil {
+		critRes, critErr := r.critic.EvaluateAndSave(context.Background(), review.ReviewInput{
+			Task:                t,
+			ExecutionID:         execID,
+			Snapshot:            snap,
+			Checks:              checks,
+			TestOrConfigTouched: touchedTests,
+			DeterministicPassed: detPassed,
+			ProjectRules:        projRules,
+		})
+		if errors.Is(critErr, llm.ErrAPIKeyMissing) {
+			ex.Checks = append(ex.Checks, tasks.Check{
+				Name:    "project_critic",
+				Ran:     false,
+				Passed:  false,
+				Details: "Critic skipped (LLM API key not configured); human review required.",
+			})
+		} else if critErr != nil {
+			approvedRev = ""
+			ex.Checks = append(ex.Checks, tasks.Check{
+				Name:    "project_critic",
+				Ran:     true,
+				Passed:  false,
+				Details: critErr.Error(),
+			})
+			ex.Status = "blocked"
+			ex.ErrorMessage = "critic review failed validation: " + critErr.Error()
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			_ = r.tasks.SaveExecution(context.Background(), ex)
+			r.tasks.RecordEvent(context.Background(), t.ID, execID, "blocked", ex.ErrorMessage)
+			_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskBlocked, ex.ErrorMessage)
+			return
+		} else {
+			critPassed := critRes.Review.Decision == review.DecisionApprove
+			ex.Checks = append(ex.Checks, tasks.Check{
+				Name:    "project_critic",
+				Ran:     true,
+				Passed:  critPassed,
+				Details: fmt.Sprintf("decision=%s review_id=%s summary=%s", critRes.Review.Decision, critRes.Review.ID, critRes.Review.Summary),
+			})
+			// Re-verify live workspace RevisionID right after Critic review to defeat TOCTOU mutation.
+			postSnap, postErr := r.captureWorkspaceSnapshot(context.Background(), wsDir, t.BaseCommitSHA, isGitRepo)
+			if postErr != nil || postSnap.RevisionID != snap.RevisionID {
+				approvedRev = ""
+				msg := "workspace changed during critic review; approval invalidated"
+				if postErr != nil {
+					msg = fmt.Sprintf("post-review snapshot failed: %v", postErr)
+				}
+				ex.Status = "blocked"
+				ex.ErrorMessage = msg
+				r.tasks.SetRevisionInfo(context.Background(), t.ID, postSnap.RevisionID, "")
+				_ = r.tasks.SaveExecution(context.Background(), ex)
+				r.tasks.RecordEvent(context.Background(), t.ID, execID, "blocked", msg)
+				_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskBlocked, msg)
+				return
+			}
+			if !critPassed {
+				approvedRev = ""
+				msg := fmt.Sprintf("critic verdict=%s (%s): %s", critRes.Review.Decision, critRes.Review.ID, critRes.Review.Summary)
+				ex.Status = "blocked"
+				ex.ErrorMessage = msg
+				r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+				_ = r.tasks.SaveExecution(context.Background(), ex)
+				r.tasks.RecordEvent(context.Background(), t.ID, execID, "critic_rejected", msg)
+				_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskBlocked, msg)
+				return
+			}
+		}
+	}
+
 	ex.Status = "completed"
 	_ = r.tasks.SaveExecution(context.Background(), ex)
-	r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, snap.RevisionID)
+	r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, approvedRev)
 	summary := fmt.Sprintf("Agent %s exited 0; %d file(s) changed in %s (revision %s)", ad.Name(), len(changedFiles), wsDir, snap.RevisionID)
 	r.tasks.UpdateWorkspaceInfo(context.Background(), t.ID, wsDir, branchName, summary, "")
 	r.tasks.RecordEvent(context.Background(), t.ID, execID, "completed", summary)
@@ -474,7 +563,24 @@ func (r *Runner) prepareWorkspace(ctx context.Context, t tasks.Task) (wsDir stri
 	return wsDir, "", false, rules, nil
 }
 
-func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDir string, isGitRepo bool, exitCode int) (snap git.RevisionSnapshot, checks []tasks.Check, changed []string, diffPath string, scopeViolation string) {
+func (r *Runner) captureWorkspaceSnapshot(ctx context.Context, wsDir, baseCommitSHA string, isGitRepo bool) (git.RevisionSnapshot, error) {
+	if isGitRepo {
+		return r.git.CaptureRevisionSnapshot(ctx, wsDir, baseCommitSHA, git.DefaultMaxPatchBytes)
+	}
+	return git.CaptureDirectorySnapshot(wsDir, git.DefaultMaxPatchBytes)
+}
+
+func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDir string, isGitRepo bool, exitCode int) (
+	snap git.RevisionSnapshot,
+	checks []tasks.Check,
+	changed []string,
+	diffPath string,
+	scopeViolation string,
+	checkFailure string,
+	detPassed bool,
+	projRules string,
+	touchedTests []string,
+) {
 	checks = append(checks, tasks.Check{
 		Name:    "exit_code",
 		Ran:     true,
@@ -532,10 +638,11 @@ func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDi
 			}
 		}
 	}
+	hasChanges := !isGitRepo || len(changed) > 0
 	checks = append(checks, tasks.Check{
 		Name:    "has_changes",
 		Ran:     true,
-		Passed:  !isGitRepo || len(changed) > 0,
+		Passed:  hasChanges,
 		Details: fmt.Sprintf("changed_files=%d", len(changed)),
 	})
 	checks = append(checks, tasks.Check{
@@ -544,13 +651,42 @@ func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDi
 		Passed:  scopeViolation == "",
 		Details: fmt.Sprintf("changed_files=%d", len(changed)),
 	})
-	checks = append(checks, tasks.Check{
-		Name:    "project_tests",
-		Ran:     false,
-		Passed:  false,
-		Details: "Automated project test runner not configured for this task; review diff and run project checks explicitly.",
-	})
-	return snap, checks, changed, diffPath, scopeViolation
+
+	touchedTests = DetectTestOrConfigChanges(changed)
+	if len(touchedTests) > 0 {
+		checks = append(checks, tasks.Check{
+			Name:    "test_or_config_modified",
+			Ran:     true,
+			Passed:  true,
+			Details: fmt.Sprintf("files=%v", touchedTests),
+		})
+	}
+
+	var defs []projects.CheckDef
+	if t.ProjectID != "" && r.projects != nil {
+		if p, pErr := r.projects.Get(ctx, t.ProjectID); pErr == nil {
+			defs = p.Checks
+			projRules = p.RulesMD
+		}
+	}
+
+	reqChecksPassed := true
+	if exitCode == 0 && scopeViolation == "" && hasChanges {
+		projChecks, ok, failSummary := RunProjectChecks(ctx, r.cfg, r.cfgPath, wsDir, t.AllowUnisolated, r.redactor, defs)
+		checks = append(checks, projChecks...)
+		reqChecksPassed = ok
+		checkFailure = failSummary
+	} else {
+		checks = append(checks, tasks.Check{
+			Name:    "project_checks",
+			Ran:     false,
+			Passed:  false,
+			Details: "Project checks skipped because execution, scope, or diff preconditions failed.",
+		})
+	}
+
+	detPassed = exitCode == 0 && snapErr == nil && snap.RevisionID != "" && scopeViolation == "" && hasChanges && reqChecksPassed
+	return snap, checks, changed, diffPath, scopeViolation, checkFailure, detPassed, projRules, touchedTests
 }
 
 // CleanupOldWorkspaces removes old worktrees for cancelled or already-published completed tasks
@@ -648,6 +784,15 @@ func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg s
 	if liveSnap.RevisionID != expectedRev {
 		r.tasks.SetRevisionInfo(ctx, t.ID, liveSnap.RevisionID, "")
 		return "", fmt.Errorf("%w: live=%s verified=%s (workspace modified after verification)", git.ErrRevisionMismatch, liveSnap.RevisionID, expectedRev)
+	}
+	if r.critic != nil && r.critic.Store() != nil {
+		revs, rErr := r.critic.Store().ListByTask(ctx, t.ID)
+		if rErr == nil && len(revs) > 0 {
+			latestForRev, revErr := r.critic.Store().LatestForRevision(ctx, t.ID, expectedRev)
+			if revErr != nil || latestForRev.Decision != review.DecisionApprove {
+				return "", fmt.Errorf("cannot publish unapproved revision %s (critic approval missing or rejected)", expectedRev)
+			}
+		}
 	}
 
 	// Grant & verify explicit PUBLISH approval bound to SpecHash

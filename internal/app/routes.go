@@ -50,6 +50,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /tasks/{id}/publish", authWrap(a.handlePublishTask))
 		mux.HandleFunc("GET /tasks/{id}/diff", authWrap(a.handleTaskDiff))
 		mux.HandleFunc("GET /tasks/{id}/log", authWrap(a.handleTaskLog))
+		mux.HandleFunc("GET /tasks/{id}/review", authWrap(a.handleTaskReview))
 
 		// Memory
 		mux.HandleFunc("POST /memory", authWrap(a.handleSaveMemory))
@@ -474,6 +475,23 @@ func (a *Application) handleTaskLog(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(a.Redactor.Redact(string(data))))
+}
+
+func (a *Application) handleTaskReview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if a.Reviews == nil {
+		http.Error(w, "reviews unavailable", http.StatusNotFound)
+		return
+	}
+	revs, err := a.Reviews.ListByTask(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(revs)
 }
 
 func (a *Application) handleSaveMemory(w http.ResponseWriter, r *http.Request) {

@@ -48,6 +48,44 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 	mockAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/chat/completions":
+			var reqBody struct {
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			if len(reqBody.Messages) >= 2 && strings.Contains(reqBody.Messages[0].Content, "AKES Critic") {
+				var taskID, specHash, revID string
+				for _, line := range strings.Split(reqBody.Messages[1].Content, "\n") {
+					line = strings.TrimSpace(line)
+					if strings.HasPrefix(line, "- task_id: ") {
+						taskID = strings.TrimPrefix(line, "- task_id: ")
+					} else if strings.HasPrefix(line, "- spec_hash: ") {
+						specHash = strings.TrimPrefix(line, "- spec_hash: ")
+					} else if strings.HasPrefix(line, "- revision_id: ") {
+						revID = strings.TrimPrefix(line, "- revision_id: ")
+					}
+				}
+				revJSON, _ := json.Marshal(map[string]any{
+					"schema_version": 1,
+					"task_id":        taskID,
+					"spec_hash":      specHash,
+					"revision_id":    revID,
+					"decision":       "approve",
+					"criteria":       []any{},
+					"findings":       []any{},
+					"summary":        "E2E verified",
+				})
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model": "mock-llm",
+					"choices": []map[string]any{{
+						"message":       map[string]any{"content": string(revJSON)},
+						"finish_reason": "stop",
+					}},
+				})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"model": "mock-llm",
 				"choices": []map[string]any{{
@@ -88,11 +126,11 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	defer application.Close()
 	defer cancel()
 	if err := application.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	defer application.Close()
 
 	// Register deterministic mock agent
 	application.Agents.Register(agents.GenericAdapter{
@@ -250,6 +288,17 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 	_ = resp.Body.Close()
 	if !strings.Contains(string(diffBytes), "// fixed") {
 		t.Fatalf("expected diff to contain // fixed, got %q", string(diffBytes))
+	}
+
+	// Verify /tasks/{id}/review returns persisted Critic approval JSON
+	resp, err = cli.Get(ts.URL + "/tasks/" + tList[0].ID + "/review")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get review failed: %v", err)
+	}
+	revBytes, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !strings.Contains(string(revBytes), `"approve"`) {
+		t.Fatalf("expected persisted approve review JSON, got %q", string(revBytes))
 	}
 
 	// Verify PWA manifest and service worker are served cleanly

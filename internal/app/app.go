@@ -16,6 +16,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/projects"
+	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/speech"
 	"github.com/AVP-Dev/akes/internal/storage"
@@ -38,6 +39,8 @@ type Application struct {
 	Projects     *projects.Service
 	Approvals    *approvals.Service
 	Tasks        *tasks.Service
+	Reviews      *review.Store
+	Critic       *review.Critic
 	Agents       *agents.Manager
 	Runner       *execution.Runner
 	Attachments  *attachments.Store
@@ -75,9 +78,12 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	projSvc := projects.NewService(store, gitCli, ghCli, cfg.Storage.RepositoriesDir)
 	aprSvc := approvals.NewService(store)
 	taskSvc := tasks.NewService(store, aprSvc)
+	revStore := review.NewStore(store)
+	critic := review.NewCritic(llmMgr, revStore, redactor)
 	agentMgr := agents.NewManager(store, cfg.Execution.GenericAgents)
 	runner := execution.NewRunner(cfg, taskSvc, aprSvc, projSvc, agentMgr, gitCli, ghCli, logger, redactor)
 	runner.SetConfigPath(cfgPath)
+	runner.SetCritic(critic)
 	attStore := attachments.NewStore(store, cfg.Storage.AttachmentsDir, cfg.Storage.MaxAttachmentBytes)
 	attStore.SetStorageQuota(cfg.Storage.DataDir, cfg.Storage.MaxStorageBytes)
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
@@ -118,6 +124,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		Projects:     projSvc,
 		Approvals:    aprSvc,
 		Tasks:        taskSvc,
+		Reviews:      revStore,
+		Critic:       critic,
 		Agents:       agentMgr,
 		Runner:       runner,
 		Attachments:  attStore,
