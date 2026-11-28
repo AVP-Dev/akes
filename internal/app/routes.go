@@ -16,6 +16,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/github"
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/projects"
+	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/speech"
@@ -76,6 +77,8 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /admin/users/{id}/reset-password", a.Web.RequireAdmin(a.handleAdminResetPassword))
 		mux.HandleFunc("POST /admin/users/{id}/revoke-sessions", a.Web.RequireAdmin(a.handleAdminRevokeSessions))
 		mux.HandleFunc("POST /admin/maintenance/integrity", a.Web.RequireAdmin(a.handleAdminIntegrityCheck))
+
+		a.mountProviderRoutes(mux, authWrap)
 	})
 }
 
@@ -102,14 +105,29 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 				}
 			}
 		}
+		conns, _ := a.Providers.ListConnections(ctx)
+		activeRole, hasRole, _ := a.Providers.ResolveEffectiveRole(ctx, "conversation", activeConv.ProjectID, activeConv.ID, "")
+		activeExec, hasExec, _ := a.Providers.ResolveEffectiveRole(ctx, "executor", activeConv.ProjectID, activeConv.ID, "")
+		execVal := a.Config.Execution.DefaultExecutor
+		if hasExec && activeExec.ExecutorName != "" {
+			execVal = activeExec.ExecutorName
+		}
+		showOnboarding := len(conns) == 0 && !a.isOnboardingSkipped(ctx, domain.UserIDFromContext(ctx))
 		return map[string]any{
-			"Conversations": convs,
-			"ActiveConv":    activeConv,
-			"Messages":      msgs,
-			"Projects":      projs,
-			"RelatedTasks":  relatedTasks,
-			"IsRunning":     a.Conversation.IsRunning(activeConv.ID),
-			"ASREnabled":    a.ASR.Enabled(),
+			"Conversations":     convs,
+			"ActiveConv":        activeConv,
+			"Messages":          msgs,
+			"Projects":          projs,
+			"RelatedTasks":      relatedTasks,
+			"Connections":       conns,
+			"ActiveModelConnID": activeRole.ConnectionID,
+			"HasModelOverride":  hasRole && activeRole.ScopeType == "conversation",
+			"ActiveExecutor":    execVal,
+			"Agents":            a.Agents.DetectAll(ctx),
+			"ShowOnboarding":    showOnboarding,
+			"Presets":           providers.BuiltinPresets,
+			"IsRunning":         a.Conversation.IsRunning(activeConv.ID),
+			"ASREnabled":        a.ASR.Enabled(),
 		}
 
 	case "projects":
@@ -200,8 +218,14 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		}
 
 	case "settings":
+		conns, _ := a.Providers.ListConnections(ctx)
+		roles, _ := a.Providers.ListRoleProfiles(ctx)
 		return map[string]any{
 			"Config":          a.Config,
+			"Connections":     conns,
+			"Presets":         providers.BuiltinPresets,
+			"RoleProfiles":    roles,
+			"Agents":          a.Agents.DetectAll(ctx),
 			"StorageBytes":    storage.DirSize(a.Config.Storage.DataDir),
 			"SandboxDetected": string(security.DetectSandbox(a.Config.Execution.SandboxMode)),
 			"HasLLMKey":       a.Config.LLM.Chat.APIKey != "" || os.Getenv(a.Config.LLM.Chat.APIKeyEnv) != "",

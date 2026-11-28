@@ -1,0 +1,216 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/providers"
+)
+
+func (a *Application) mountProviderRoutes(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("POST /providers", authWrap(a.handleCreateProvider))
+	mux.HandleFunc("POST /providers/{id}/check", authWrap(a.handleCheckProvider))
+	mux.HandleFunc("POST /providers/{id}/toggle", authWrap(a.handleToggleProvider))
+	mux.HandleFunc("POST /providers/{id}/rotate", authWrap(a.handleRotateProvider))
+	mux.HandleFunc("POST /providers/{id}/delete", authWrap(a.handleDeleteProvider))
+	mux.HandleFunc("POST /settings/roles", authWrap(a.handleSaveRoleProfile))
+	mux.HandleFunc("POST /conversations/{id}/model", authWrap(a.handleSwitchConversationModel))
+	mux.HandleFunc("POST /conversations/{id}/executor", authWrap(a.handleSwitchConversationExecutor))
+	mux.HandleFunc("POST /onboarding/skip", authWrap(a.handleSkipOnboarding))
+}
+
+func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
+	kind := strings.TrimSpace(r.FormValue("kind"))
+	if kind == "" {
+		kind = "cloud_api"
+	}
+	preset := strings.TrimSpace(r.FormValue("provider_preset"))
+	baseURL := strings.TrimSpace(r.FormValue("base_url"))
+	if baseURL == "" && preset != "" {
+		if p, ok := providers.FindPreset(preset); ok {
+			baseURL = p.DefaultBaseURL
+		}
+	}
+	ctxLim, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("context_limit")))
+	maxOut, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_output_tokens")))
+	timeoutSec, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("timeout_seconds")))
+	allowPriv := r.FormValue("allow_private_network") == "on" || r.FormValue("allow_private_network") == "1" || kind == "local"
+	isPaid := r.FormValue("is_paid") == "on" || r.FormValue("is_paid") == "1"
+
+	conn, err := a.Providers.CreateConnection(r.Context(), providers.CreateConnectionInput{
+		Name:                r.FormValue("name"),
+		Kind:                kind,
+		ProviderPreset:      preset,
+		BaseURL:             baseURL,
+		ModelID:             r.FormValue("model_id"),
+		APIKeyEnv:           r.FormValue("api_key_env"),
+		RawAPIKey:           r.FormValue("api_key"),
+		TimeoutSeconds:      timeoutSec,
+		ContextLimit:        ctxLim,
+		MaxOutputTokens:     maxOut,
+		IsPaid:              isPaid,
+		AllowPrivateNetwork: allowPriv,
+	})
+	if err != nil {
+		http.Error(w, "failed to create provider connection: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if r.FormValue("make_default") == "1" || r.FormValue("make_default") == "on" {
+		_ = a.Providers.SetRoleProfile(r.Context(), "user", "", "conversation", conn.ID, conn.ModelID, "")
+	}
+	next := strings.TrimSpace(r.FormValue("next"))
+	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		next = "/settings?notice=provider_created"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (a *Application) handleCheckProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	_, _, err := a.Providers.CheckConnection(r.Context(), id)
+	if err != nil {
+		http.Redirect(w, r, "/settings?notice=provider_check_failed", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=provider_checked", http.StatusSeeOther)
+}
+
+func (a *Application) handleToggleProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	conn, err := a.Providers.GetConnection(r.Context(), id)
+	if err != nil {
+		http.Error(w, "connection not found", http.StatusNotFound)
+		return
+	}
+	if err := a.Providers.SetEnabled(r.Context(), id, !conn.Enabled); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=provider_updated", http.StatusSeeOther)
+}
+
+func (a *Application) handleRotateProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := a.Providers.RotateCredential(r.Context(), id, r.FormValue("api_key_env"), r.FormValue("api_key")); err != nil {
+		http.Error(w, "failed to rotate credential: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=credential_rotated", http.StatusSeeOther)
+}
+
+func (a *Application) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := a.Providers.DeleteConnection(r.Context(), id); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=provider_deleted", http.StatusSeeOther)
+}
+
+func (a *Application) handleSaveRoleProfile(w http.ResponseWriter, r *http.Request) {
+	roleName := strings.TrimSpace(r.FormValue("role_name"))
+	scopeType := strings.TrimSpace(r.FormValue("scope_type"))
+	if scopeType == "" {
+		scopeType = "user"
+	}
+	scopeID := strings.TrimSpace(r.FormValue("scope_id"))
+	connID := strings.TrimSpace(r.FormValue("connection_id"))
+	modelID := strings.TrimSpace(r.FormValue("model_id"))
+	execName := strings.TrimSpace(r.FormValue("executor_name"))
+
+	if connID != "" && modelID == "" {
+		if c, err := a.Providers.GetConnection(r.Context(), connID); err == nil {
+			modelID = c.ModelID
+		}
+	}
+	if err := a.Providers.SetRoleProfile(r.Context(), scopeType, scopeID, roleName, connID, modelID, execName); err != nil {
+		http.Error(w, "failed to save role profile: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=role_saved", http.StatusSeeOther)
+}
+
+func (a *Application) handleSwitchConversationModel(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	if _, err := a.Conversation.GetConversation(r.Context(), convID); err != nil {
+		http.Error(w, "conversation not found", http.StatusNotFound)
+		return
+	}
+	mode := strings.TrimSpace(r.FormValue("mode"))
+	connID := strings.TrimSpace(r.FormValue("connection_id"))
+	modelID := strings.TrimSpace(r.FormValue("model_id"))
+	if connID != "" && modelID == "" {
+		if c, err := a.Providers.GetConnection(r.Context(), connID); err == nil {
+			modelID = c.ModelID
+		}
+	}
+
+	switch mode {
+	case "default":
+		_ = a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", "", "", "")
+	case "make_default":
+		if connID != "" {
+			_ = a.Providers.SetRoleProfile(r.Context(), "user", "", "conversation", connID, modelID, "")
+			_ = a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", connID, modelID, "")
+		}
+	default:
+		if err := a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", connID, modelID, ""); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	http.Redirect(w, r, "/?conv="+convID, http.StatusSeeOther)
+}
+
+func (a *Application) handleSwitchConversationExecutor(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	if _, err := a.Conversation.GetConversation(r.Context(), convID); err != nil {
+		http.Error(w, "conversation not found", http.StatusNotFound)
+		return
+	}
+	mode := strings.TrimSpace(r.FormValue("mode"))
+	execName := strings.TrimSpace(r.FormValue("executor_name"))
+
+	switch mode {
+	case "default":
+		_ = a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "executor", "", "", "")
+	case "make_default":
+		if execName != "" {
+			_ = a.Providers.SetRoleProfile(r.Context(), "user", "", "executor", "", "", execName)
+			_ = a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "executor", "", "", execName)
+		}
+	default:
+		if err := a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "executor", "", "", execName); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	http.Redirect(w, r, "/?conv="+convID, http.StatusSeeOther)
+}
+
+func (a *Application) handleSkipOnboarding(w http.ResponseWriter, r *http.Request) {
+	u := domain.UserFromContext(r.Context())
+	if u == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	val, _ := json.Marshal(true)
+	_, _ = a.Store.DB().ExecContext(r.Context(), `
+		INSERT INTO user_settings(user_id, key, value_json, updated_at)
+		VALUES (?, 'onboarding.skipped', ?, ?)
+		ON CONFLICT(user_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+		u.ID, string(val), time.Now().UTC().Format(time.RFC3339Nano),
+	)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (a *Application) isOnboardingSkipped(ctx context.Context, userID string) bool {
+	var raw string
+	err := a.Store.DB().QueryRowContext(ctx, `SELECT value_json FROM user_settings WHERE user_id = ? AND key = 'onboarding.skipped'`, userID).Scan(&raw)
+	return err == nil && raw == "true"
+}

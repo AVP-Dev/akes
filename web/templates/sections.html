@@ -16,18 +16,57 @@
   </div>
 
   <div class="card">
-    {{if $d.ActiveConv.ID}}
-      <div class="toolbar-row" style="justify-content:space-between; margin-bottom:0.75rem">
-        <strong>{{$d.ActiveConv.Title}}</strong>
-        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" class="toolbar-row">
-          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-          <select name="project_id" class="select" style="width:auto; min-width:160px" onchange="this.form.submit()">
-            <option value="">{{call $.T "chat.no_project"}}</option>
-            {{range $d.Projects}}
-              <option value="{{.ID}}" {{if eq .ID $d.ActiveConv.ProjectID}}selected{{end}}>{{.Name}}</option>
-            {{end}}
-          </select>
+    {{if $d.ShowOnboarding}}
+      <div class="alert" style="margin-bottom:0.75rem; border:1px solid var(--border); padding:0.75rem; border-radius:8px">
+        <strong>Setup Wizard:</strong> No AI provider configured yet. Add a Cloud API, Local Model, or Subscription in <a href="/settings">Settings</a>, or skip for now.
+        <form method="post" action="/onboarding/skip" style="display:inline; margin-left:0.5rem">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="btn btn-sm">Skip AI Setup</button>
         </form>
+      </div>
+    {{end}}
+    {{if $d.ActiveConv.ID}}
+      <div class="toolbar-row" style="justify-content:space-between; margin-bottom:0.5rem; flex-wrap:wrap; gap:0.4rem">
+        <strong>{{$d.ActiveConv.Title}}</strong>
+        <div class="toolbar-row" style="flex-wrap:wrap; gap:0.4rem">
+          <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" class="toolbar-row">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <select name="project_id" class="select" style="width:auto; min-width:130px" onchange="this.form.submit()">
+              <option value="">{{call $.T "chat.no_project"}}</option>
+              {{range $d.Projects}}
+                <option value="{{.ID}}" {{if eq .ID $d.ActiveConv.ProjectID}}selected{{end}}>{{.Name}}</option>
+              {{end}}
+            </select>
+          </form>
+          <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/model" class="toolbar-row">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <select name="connection_id" class="select" style="width:auto; min-width:160px" onchange="this.form.submit()">
+              <option value="">Model: {{if $d.Connections}}Default{{else}}Not configured{{end}}</option>
+              {{range $d.Connections}}
+                {{if .Enabled}}
+                <option value="{{.ID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}} ({{.ModelID}}) [{{.Status}}]</option>
+                {{end}}
+              {{end}}
+            </select>
+            {{if $d.HasModelOverride}}
+              <button type="submit" name="mode" value="default" class="btn btn-sm" title="Use default">↺</button>
+            {{end}}
+            {{if $d.ActiveModelConnID}}
+              <button type="submit" name="mode" value="make_default" class="btn btn-sm" title="Make default">★</button>
+            {{end}}
+          </form>
+          <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/executor" class="toolbar-row">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <select name="executor_name" class="select" style="width:auto; min-width:130px" onchange="this.form.submit()">
+              <option value="auto" {{if eq $d.ActiveExecutor "auto"}}selected{{end}}>Exec: auto</option>
+              <option value="native" {{if eq $d.ActiveExecutor "native"}}selected{{end}}>Exec: native</option>
+              {{range $d.Agents}}
+                <option value="{{.Name}}" {{if eq .Name $d.ActiveExecutor}}selected{{end}}>Exec: {{.Name}}{{if not .Available}} (unavailable){{end}}</option>
+              {{end}}
+            </select>
+          </form>
+          <a href="/settings" class="btn btn-sm">Connections</a>
+        </div>
       </div>
 
       {{if $d.RelatedTasks}}
@@ -395,6 +434,89 @@
 {{$d := .Data}}
 {{if $d.Error}}<div class="alert alert-error">Settings error: {{$d.Error}}</div>{{end}}
 {{if $d.Notice}}<div class="alert alert-success">Settings action completed: {{$d.Notice}}</div>{{end}}
+
+<div class="card" id="providers">
+  <h2 style="margin-top:0">API Providers &amp; Local Models</h2>
+  <form method="post" action="/providers" style="margin-bottom:1rem">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="grid-2">
+      <div class="field"><label>Connection Name</label><input class="input" name="name" placeholder="e.g. OpenAI Personal or Local Ollama" required></div>
+      <div class="field"><label>Kind</label><select class="select" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local / LAN Model</option></select></div>
+      <div class="field"><label>Preset</label>
+        <select class="select" name="provider_preset">
+          {{range $d.Presets}}<option value="{{.ID}}">{{.DisplayName}} ({{.Kind}})</option>{{end}}
+        </select>
+      </div>
+      <div class="field"><label>Base URL (optional for presets)</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1"></div>
+      <div class="field"><label>Model ID</label><input class="input" name="model_id" placeholder="gpt-4o-mini or qwen2.5-coder:14b" required></div>
+      <div class="field"><label>API Key Env Var (or leave blank to use Vault)</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
+      <div class="field"><label>API Key (encrypted in server vault; never returned)</label><input class="input" type="password" name="api_key" placeholder="sk-..."></div>
+      <div class="field"><label><input type="checkbox" name="make_default" value="1"> Make default conversation model</label></div>
+    </div>
+    <button type="submit" class="btn btn-primary">Add Connection</button>
+  </form>
+
+  {{range $d.Connections}}
+    <div class="card" style="margin-bottom:0.6rem">
+      <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap">
+        <div>
+          <strong>{{.Name}}</strong>
+          <span class="badge">{{.Kind}}</span>
+          <span class="badge">{{.ProviderPreset}}</span>
+          <span class="badge">{{.Status}}</span>
+          {{if not .Enabled}}<span class="badge badge-err">disabled</span>{{end}}
+        </div>
+        <div class="toolbar-row">
+          <form method="post" action="/providers/{{.ID}}/check"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">Check /models</button></form>
+          <form method="post" action="/providers/{{.ID}}/toggle"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if .Enabled}}Disable{{else}}Enable{{end}}</button></form>
+          <form method="post" action="/providers/{{.ID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm btn-danger">Delete</button></form>
+        </div>
+      </div>
+      <div class="muted" style="font-size:0.85rem; margin-top:0.25rem">
+        Model: <code>{{.ModelID}}</code> (verified={{.ModelVerified}}) · URL: <code>{{.BaseURL}}</code> · Auth: <code>{{.AuthMode}}</code>{{if .LastError}} · Error: <code>{{.LastError}}</code>{{end}}
+      </div>
+    </div>
+  {{else}}
+    <p class="muted">No personal provider connections configured yet.</p>
+  {{end}}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Model Routing &amp; Role Profiles</h2>
+  <form method="post" action="/settings/roles">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="grid-2">
+      <div class="field"><label>Role</label>
+        <select class="select" name="role_name">
+          <option value="conversation">conversation</option>
+          <option value="supervisor">supervisor</option>
+          <option value="writer">writer</option>
+          <option value="critic">critic</option>
+          <option value="memory">memory</option>
+          <option value="vision">vision</option>
+          <option value="asr">asr</option>
+          <option value="text_norm">text_norm</option>
+          <option value="executor">executor</option>
+        </select>
+      </div>
+      <div class="field"><label>Connection</label>
+        <select class="select" name="connection_id">
+          <option value="">(none / inherit)</option>
+          {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
+        </select>
+      </div>
+      <div class="field"><label>Model Override (optional)</label><input class="input" name="model_id"></div>
+      <div class="field"><label>Executor (for role=executor)</label><input class="input" name="executor_name" placeholder="auto, native, codex, claude..."></div>
+    </div>
+    <button type="submit" class="btn btn-sm">Save Role Profile</button>
+  </form>
+  {{if $d.RoleProfiles}}
+    <div style="margin-top:0.6rem">
+      {{range $d.RoleProfiles}}<span class="badge">{{.ScopeType}}:{{.RoleName}} → {{.ModelID}} {{.ExecutorName}}</span> {{end}}
+    </div>
+  {{end}}
+</div>
+
 <div class="card">
   <h1 style="margin:0 0 0.75rem; font-size:1.2rem">{{call .T "settings.title"}}</h1>
   <form method="post" action="/settings">
