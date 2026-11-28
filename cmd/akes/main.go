@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/app"
 	"github.com/AVP-Dev/akes/internal/config"
-	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/web"
@@ -76,42 +76,29 @@ func defaultConfigPath() string {
 }
 
 func runServe(cfg *config.Config, cfgPath string) error {
-	redactor := security.NewRedactor(cfg.KnownSecrets()...)
-	logger, err := observability.NewLogger(
-		filepath.Join(cfg.Storage.LogsDir, "akes.log"),
-		cfg.Storage.LogMaxBytes,
-		cfg.Storage.LogKeepFiles,
-		redactor,
-	)
+	application, err := app.New(cfg, cfgPath)
 	if err != nil {
 		return err
 	}
-	defer logger.Close()
+	defer application.Close()
 
-	store, err := storage.Open(cfg.Storage.DBPath)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
-	srv, err := web.NewServer(cfg, cfgPath, store, logger)
-	if err != nil {
+	if err := application.Start(ctx); err != nil {
 		return err
 	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
-		Handler:           srv.Handler(),
+		Handler:           application.Web.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info(ctx, "AKES server starting",
+		application.Logger.Info(ctx, "AKES server starting",
 			"version", web.Version,
 			"listen_addr", cfg.Server.ListenAddr,
 			"sandbox_detected", string(security.DetectSandbox(cfg.Execution.SandboxMode)),
@@ -126,13 +113,13 @@ func runServe(cfg *config.Config, cfgPath string) error {
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
-		logger.Info(context.Background(), "AKES server shutting down gracefully")
+		application.Logger.Info(context.Background(), "AKES server shutting down gracefully")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
 			return err
 		}
-		return store.CheckpointWAL(context.Background())
+		return application.Store.CheckpointWAL(context.Background())
 	}
 }
 
@@ -171,7 +158,6 @@ func runRestore(cfg *config.Config, args []string) error {
 		return errors.New("usage: akes restore <backup-db-path>")
 	}
 	src := args[0]
-	// Validate backup snapshot integrity before replacing target DB
 	checkStore, err := storage.Open(src)
 	if err != nil {
 		return fmt.Errorf("invalid backup db: %w", err)

@@ -6,78 +6,49 @@
     return meta ? meta.getAttribute("content") : "";
   }
 
-  // Inject CSRF token into HTMX requests if HTMX is loaded.
+  // Register minimal static-only PWA service worker
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(function () {});
+  }
+
   document.addEventListener("htmx:configRequest", function (evt) {
     var tok = csrfToken();
-    if (tok) {
-      evt.detail.headers["X-CSRF-Token"] = tok;
-    }
+    if (tok) evt.detail.headers["X-CSRF-Token"] = tok;
   });
 
-  // Fallback progressive handler for hx-post/hx-get/hx-delete when running offline without CDN HTMX.
-  if (typeof window.htmx === "undefined") {
-    document.addEventListener("click", function (evt) {
-      var el = evt.target.closest("[hx-post],[hx-get],[hx-delete]");
-      if (!el || el.tagName === "FORM") return;
-      var confirmMsg = el.getAttribute("hx-confirm");
-      if (confirmMsg && !window.confirm(confirmMsg)) {
-        evt.preventDefault();
-        return;
-      }
-      evt.preventDefault();
-      var method = el.hasAttribute("hx-post") ? "POST" : (el.hasAttribute("hx-delete") ? "DELETE" : "GET");
-      var url = el.getAttribute("hx-post") || el.getAttribute("hx-delete") || el.getAttribute("hx-get");
-      performSwap(el, method, url, null);
-    });
-
-    document.addEventListener("submit", function (evt) {
-      var form = evt.target.closest("form[hx-post],form[hx-get],form[hx-delete]");
-      if (!form) return;
-      evt.preventDefault();
-      var method = form.hasAttribute("hx-post") ? "POST" : (form.hasAttribute("hx-delete") ? "DELETE" : "GET");
-      var url = form.getAttribute("hx-post") || form.getAttribute("hx-delete") || form.getAttribute("hx-get");
-      var body = method === "GET" ? null : new FormData(form);
-      performSwap(form, method, url, body);
-    });
-  }
-
-  function performSwap(el, method, url, body) {
-    var headers = { "HX-Request": "true" };
-    var tok = csrfToken();
-    if (tok && method !== "GET") {
-      headers["X-CSRF-Token"] = tok;
-    }
-    fetch(url, { method: method, headers: headers, body: body, credentials: "same-origin" })
-      .then(function (resp) { return resp.text().then(function (txt) { return { ok: resp.ok, status: resp.status, html: txt, redirect: resp.headers.get("HX-Redirect") }; }); })
-      .then(function (res) {
-        if (res.redirect) {
-          window.location.href = res.redirect;
-          return;
-        }
-        var targetSel = el.getAttribute("hx-target");
-        var target = targetSel ? (targetSel === "this" ? el : document.querySelector(targetSel)) : el;
-        var swap = el.getAttribute("hx-swap") || "innerHTML";
-        if (!target) return;
-        if (swap === "outerHTML") {
-          target.outerHTML = res.html;
-        } else if (swap === "beforeend") {
-          target.insertAdjacentHTML("beforeend", res.html);
-        } else {
-          target.innerHTML = res.html;
-        }
-      })
-      .catch(function (err) {
-        console.error("AKES request failed:", err);
-      });
-  }
-
-  // Mobile sidebar toggle
   window.akesToggleSidebar = function () {
     var sb = document.getElementById("akes-sidebar");
     if (sb) sb.classList.toggle("open");
   };
 
-  // Code copy helper
+  // Safe lightweight markdown + fenced code block renderer
+  function escapeHTML(str) {
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function renderSafeMarkdown(text) {
+    if (!text) return "";
+    var parts = text.split(/```/);
+    var out = "";
+    for (var i = 0; i < parts.length; i++) {
+      if (i % 2 === 1) {
+        var block = parts[i].replace(/^[a-zA-Z0-9_-]*\n/, "");
+        var cid = "code_" + Math.random().toString(36).slice(2, 9);
+        out += '<div class="code-wrap"><button type="button" class="btn btn-sm copy-btn" data-copy-target="' + cid + '">Copy</button><pre><code id="' + cid + '">' + escapeHTML(block) + "</code></pre></div>";
+      } else {
+        var seg = escapeHTML(parts[i]);
+        seg = seg.replace(/`([^`]+)`/g, "<code>$1</code>");
+        seg = seg.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+        out += seg;
+      }
+    }
+    return out;
+  }
+
+  document.querySelectorAll(".msg-body[data-md='1']").forEach(function (el) {
+    el.innerHTML = renderSafeMarkdown(el.textContent || "");
+  });
+
   document.addEventListener("click", function (evt) {
     var btn = evt.target.closest("[data-copy-target]");
     if (!btn) return;
@@ -85,5 +56,181 @@
     if (!target || !navigator.clipboard) return;
     navigator.clipboard.writeText(target.textContent || "");
     btn.textContent = "✓";
+  });
+
+  // Chat streaming, attachments, and voice recording
+  var chatForm = document.getElementById("akes-chat-form");
+  if (!chatForm) return;
+
+  var convId = chatForm.getAttribute("data-conv-id") || "";
+  var msgInput = document.getElementById("akes-chat-input");
+  var msgList = document.getElementById("akes-messages");
+  var sendBtn = document.getElementById("akes-send-btn");
+  var stopBtn = document.getElementById("akes-stop-btn");
+  var attInput = document.getElementById("akes-file-input");
+  var attHidden = document.getElementById("akes-attachment-ids");
+  var attBadges = document.getElementById("akes-attachment-badges");
+  var voiceBtn = document.getElementById("akes-voice-btn");
+  var streamSource = null;
+
+  if (msgList) msgList.scrollTop = msgList.scrollHeight;
+
+  if (attInput) {
+    attInput.addEventListener("change", function () {
+      if (!attInput.files || attInput.files.length === 0) return;
+      Array.from(attInput.files).forEach(function (file) {
+        var fd = new FormData();
+        fd.append("file", file);
+        fd.append("conversation_id", convId);
+        fetch("/api/attachments", {
+          method: "POST",
+          headers: { "X-CSRF-Token": csrfToken() },
+          body: fd,
+          credentials: "same-origin",
+        })
+          .then(function (r) { if (!r.ok) throw new Error("upload failed"); return r.json(); })
+          .then(function (att) {
+            var ids = attHidden.value ? attHidden.value.split(",") : [];
+            ids.push(att.id);
+            attHidden.value = ids.join(",");
+            var chip = document.createElement("span");
+            chip.className = "badge";
+            chip.textContent = att.safe_name + " (" + att.kind + ")";
+            attBadges.appendChild(chip);
+          })
+          .catch(function (err) { alert("Upload error: " + err.message); });
+      });
+      attInput.value = "";
+    });
+  }
+
+  // Voice recording via MediaRecorder -> /api/speech/transcribe (populates text field for review)
+  var mediaRec = null;
+  var audioChunks = [];
+  if (voiceBtn && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    voiceBtn.addEventListener("click", function () {
+      if (mediaRec && mediaRec.state === "recording") {
+        mediaRec.stop();
+        return;
+      }
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+        audioChunks = [];
+        mediaRec = new MediaRecorder(stream);
+        voiceBtn.classList.add("btn-recording");
+        mediaRec.ondataavailable = function (e) { if (e.data.size > 0) audioChunks.push(e.data); };
+        mediaRec.onstop = function () {
+          voiceBtn.classList.remove("btn-recording");
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          var blob = new Blob(audioChunks, { type: mediaRec.mimeType || "audio/webm" });
+          var fd = new FormData();
+          fd.append("audio", blob, "voice.webm");
+          fetch("/api/speech/transcribe", {
+            method: "POST",
+            headers: { "X-CSRF-Token": csrfToken() },
+            body: fd,
+            credentials: "same-origin",
+          })
+            .then(function (r) { if (!r.ok) return r.text().then(function (t) { throw new Error(t); }); return r.json(); })
+            .then(function (res) {
+              if (res.text) {
+                msgInput.value = (msgInput.value ? msgInput.value + " " : "") + res.text;
+                msgInput.focus();
+              }
+            })
+            .catch(function (err) { alert("ASR error: " + err.message); });
+        };
+        mediaRec.start();
+      }).catch(function (err) {
+        alert("Microphone access denied or unavailable: " + err.message);
+      });
+    });
+  }
+
+  if (stopBtn) {
+    stopBtn.addEventListener("click", function () {
+      if (!convId) return;
+      fetch("/api/conversations/" + convId + "/stop", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken() },
+        credentials: "same-origin",
+      }).finally(function () {
+        if (streamSource) streamSource.close();
+        stopBtn.hidden = true;
+        sendBtn.disabled = false;
+      });
+    });
+  }
+
+  chatForm.addEventListener("submit", function (evt) {
+    if (!convId || !window.EventSource) return; // fallback to normal form POST
+    evt.preventDefault();
+    var text = msgInput.value.trim();
+    var attIds = attHidden.value;
+    if (!text && !attIds) return;
+
+    // Append user bubble immediately
+    var uDiv = document.createElement("div");
+    uDiv.className = "msg msg-user";
+    uDiv.innerHTML = '<div class="msg-role">user</div><div class="msg-body"></div>';
+    uDiv.querySelector(".msg-body").textContent = text;
+    msgList.appendChild(uDiv);
+
+    var aDiv = document.createElement("div");
+    aDiv.className = "msg msg-assistant";
+    aDiv.innerHTML = '<div class="msg-role">assistant</div><div class="msg-body">...</div>';
+    msgList.appendChild(aDiv);
+    var aBody = aDiv.querySelector(".msg-body");
+    var accumulated = "";
+    msgList.scrollTop = msgList.scrollHeight;
+
+    sendBtn.disabled = true;
+    if (stopBtn) stopBtn.hidden = false;
+
+    if (streamSource) streamSource.close();
+    streamSource = new EventSource("/api/conversations/" + convId + "/stream");
+    streamSource.onmessage = function (e) {
+      var ev = JSON.parse(e.data);
+      if (ev.type === "delta") {
+        accumulated += ev.content || "";
+        aBody.innerHTML = renderSafeMarkdown(accumulated);
+        msgList.scrollTop = msgList.scrollHeight;
+      } else if (ev.type === "tool_start") {
+        var tDiv = document.createElement("div");
+        tDiv.className = "msg msg-tool";
+        tDiv.textContent = "⚙ " + ev.tool + " " + (ev.args || "");
+        msgList.insertBefore(tDiv, aDiv);
+      } else if (ev.type === "tool_result") {
+        var rDiv = document.createElement("div");
+        rDiv.className = "msg msg-tool";
+        rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + ": " + (ev.content || "");
+        msgList.insertBefore(rDiv, aDiv);
+      } else if (ev.type === "done") {
+        if (ev.content && !accumulated) aBody.innerHTML = renderSafeMarkdown(ev.content);
+        streamSource.close();
+        sendBtn.disabled = false;
+        if (stopBtn) stopBtn.hidden = true;
+      } else if (ev.type === "error") {
+        aBody.textContent = "Error: " + (ev.error || "unknown");
+        streamSource.close();
+        sendBtn.disabled = false;
+        if (stopBtn) stopBtn.hidden = true;
+      }
+    };
+
+    var body = new URLSearchParams();
+    body.set("content", text);
+    body.set("attachment_ids", attIds);
+    body.set("async", "1");
+    body.set("csrf_token", csrfToken());
+    fetch("/api/conversations/" + convId + "/messages", {
+      method: "POST",
+      headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      credentials: "same-origin",
+    });
+
+    msgInput.value = "";
+    attHidden.value = "";
+    if (attBadges) attBadges.innerHTML = "";
   });
 })();

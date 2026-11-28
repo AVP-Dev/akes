@@ -1,0 +1,556 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AVP-Dev/akes/internal/conversation"
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/memory"
+	"github.com/AVP-Dev/akes/internal/projects"
+	"github.com/AVP-Dev/akes/internal/security"
+	"github.com/AVP-Dev/akes/internal/speech"
+	"github.com/AVP-Dev/akes/internal/storage"
+	"github.com/AVP-Dev/akes/internal/tasks"
+)
+
+func (a *Application) mountWebRoutes() {
+	a.Web.SetPageDataLoader(a.loadPageData)
+	a.Web.RegisterExtraRoutes(func(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc) {
+		// Conversations & Agent Loop
+		mux.HandleFunc("POST /conversations", authWrap(a.handleCreateConversation))
+		mux.HandleFunc("POST /conversations/{id}/project", authWrap(a.handleBindConversationProject))
+		mux.HandleFunc("POST /api/conversations/{id}/messages", authWrap(a.handlePostMessage))
+		mux.HandleFunc("GET /api/conversations/{id}/stream", authWrap(a.handleStreamConversation))
+		mux.HandleFunc("POST /api/conversations/{id}/stop", authWrap(a.handleStopConversation))
+
+		// Attachments & Speech ASR
+		mux.HandleFunc("POST /api/attachments", authWrap(a.handleUploadAttachment))
+		mux.HandleFunc("GET /attachments/{id}", authWrap(a.handleServeAttachment))
+		mux.HandleFunc("POST /api/speech/transcribe", authWrap(a.handleTranscribe))
+
+		// Projects
+		mux.HandleFunc("POST /projects", authWrap(a.handleCreateProject))
+		mux.HandleFunc("POST /projects/github", authWrap(a.handleRegisterGitHubProject))
+		mux.HandleFunc("POST /projects/{id}/sync", authWrap(a.handleSyncProject))
+
+		// Tasks & Approvals
+		mux.HandleFunc("POST /tasks", authWrap(a.handleCreateTask))
+		mux.HandleFunc("POST /tasks/{id}/approve", authWrap(a.handleApproveTask))
+		mux.HandleFunc("POST /tasks/{id}/cancel", authWrap(a.handleCancelTask))
+		mux.HandleFunc("POST /tasks/{id}/publish", authWrap(a.handlePublishTask))
+		mux.HandleFunc("GET /tasks/{id}/diff", authWrap(a.handleTaskDiff))
+		mux.HandleFunc("GET /tasks/{id}/log", authWrap(a.handleTaskLog))
+
+		// Memory
+		mux.HandleFunc("POST /memory", authWrap(a.handleSaveMemory))
+		mux.HandleFunc("POST /memory/{id}/activate", authWrap(a.handleActivateMemory))
+		mux.HandleFunc("POST /memory/{id}/archive", authWrap(a.handleArchiveMemory))
+		mux.HandleFunc("POST /memory/{id}/delete", authWrap(a.handleDeleteMemory))
+
+		// Agents
+		mux.HandleFunc("POST /agents/{name}/check", authWrap(a.handleCheckAgent))
+
+		// Settings & Backup
+		mux.HandleFunc("POST /settings", authWrap(a.handleUpdateSettings))
+		mux.HandleFunc("POST /settings/backup", authWrap(a.handleCreateBackup))
+	})
+}
+
+func (a *Application) loadPageData(ctx context.Context, section string, r *http.Request) any {
+	switch section {
+	case "chat":
+		convs, _ := a.Conversation.ListConversations(ctx, "", 30)
+		projs, _ := a.Projects.List(ctx, "")
+		convID := strings.TrimSpace(r.URL.Query().Get("conv"))
+		if convID == "" && len(convs) > 0 {
+			convID = convs[0].ID
+		}
+		var activeConv conversation.Conversation
+		var msgs []conversation.StoredMessage
+		var relatedTasks []tasks.Task
+		if convID != "" {
+			if c, err := a.Conversation.GetConversation(ctx, convID); err == nil {
+				activeConv = c
+				msgs, _ = a.Conversation.ListMessages(ctx, convID, 200)
+				if c.ProjectID != "" {
+					relatedTasks, _ = a.Tasks.List(ctx, c.ProjectID, "", 10)
+				}
+			}
+		}
+		return map[string]any{
+			"Conversations": convs,
+			"ActiveConv":    activeConv,
+			"Messages":      msgs,
+			"Projects":      projs,
+			"RelatedTasks":  relatedTasks,
+			"IsRunning":     a.Conversation.IsRunning(activeConv.ID),
+			"ASREnabled":    a.ASR.Enabled(),
+		}
+
+	case "projects":
+		q := r.URL.Query().Get("q")
+		projs, _ := a.Projects.List(ctx, q)
+		return map[string]any{
+			"Projects": projs,
+			"Query":    q,
+		}
+
+	case "tasks":
+		st := domain.TaskStatus(r.URL.Query().Get("status"))
+		list, _ := a.Tasks.List(ctx, "", st, 50)
+		projs, _ := a.Projects.List(ctx, "")
+		agentsList := a.Agents.DetectAll(ctx)
+		sbKind := security.DetectSandbox(a.Config.Execution.SandboxMode)
+		type taskView struct {
+			Task       tasks.Task
+			Executions []tasks.Execution
+			Events     []tasks.Event
+		}
+		views := make([]taskView, 0, len(list))
+		for _, t := range list {
+			ex, _ := a.Tasks.ListExecutions(ctx, t.ID)
+			ev, _ := a.Tasks.ListEvents(ctx, t.ID)
+			views = append(views, taskView{Task: t, Executions: ex, Events: ev})
+		}
+		return map[string]any{
+			"Tasks":           views,
+			"Projects":        projs,
+			"Agents":          agentsList,
+			"SandboxDetected": string(sbKind),
+			"AllowUnisolated": a.Config.Execution.AllowUnisolated,
+			"FilterStatus":    string(st),
+		}
+
+	case "memory":
+		q := r.URL.Query().Get("q")
+		scope := domain.MemoryScope(r.URL.Query().Get("scope"))
+		status := domain.MemoryStatus(r.URL.Query().Get("status"))
+		includeInactive := status != "" || q == ""
+		entries, _ := a.Memory.Search(ctx, memory.SearchFilter{
+			Query:           q,
+			Scope:           scope,
+			Status:          status,
+			IncludeInactive: includeInactive,
+			Limit:           60,
+		})
+		projs, _ := a.Projects.List(ctx, "")
+		return map[string]any{
+			"Entries":  entries,
+			"Projects": projs,
+			"Query":    q,
+			"Scope":    string(scope),
+			"Status":   string(status),
+		}
+
+	case "agents":
+		return map[string]any{
+			"Agents":          a.Agents.DetectAll(ctx),
+			"SandboxDetected": string(security.DetectSandbox(a.Config.Execution.SandboxMode)),
+		}
+
+	case "settings":
+		return map[string]any{
+			"Config":          a.Config,
+			"StorageBytes":    storage.DirSize(a.Config.Storage.DataDir),
+			"SandboxDetected": string(security.DetectSandbox(a.Config.Execution.SandboxMode)),
+			"HasLLMKey":       a.Config.LLM.Chat.APIKey != "" || os.Getenv(a.Config.LLM.Chat.APIKeyEnv) != "",
+			"HasGitHubToken":  a.Config.GitHub.Token != "" || os.Getenv(a.Config.GitHub.TokenEnv) != "",
+			"HasASRKey":       a.Config.ASR.APIKey != "" || os.Getenv(a.Config.ASR.APIKeyEnv) != "",
+			"Notice":          r.URL.Query().Get("notice"),
+		}
+	}
+	return nil
+}
+
+func (a *Application) handleCreateConversation(w http.ResponseWriter, r *http.Request) {
+	pid := strings.TrimSpace(r.FormValue("project_id"))
+	title := strings.TrimSpace(r.FormValue("title"))
+	lang := a.Config.UI.DefaultLanguage
+	if c, err := r.Cookie("akes_lang"); err == nil && (c.Value == "ru" || c.Value == "en") {
+		lang = c.Value
+	}
+	conv, err := a.Conversation.CreateConversation(r.Context(), pid, title, lang)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/?conv="+conv.ID, http.StatusSeeOther)
+}
+
+func (a *Application) handleBindConversationProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	pid := strings.TrimSpace(r.FormValue("project_id"))
+	_ = a.Conversation.UpdateConversationProject(r.Context(), id, pid)
+	http.Redirect(w, r, "/?conv="+id, http.StatusSeeOther)
+}
+
+func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	text := r.FormValue("content")
+	attRaw := strings.TrimSpace(r.FormValue("attachment_ids"))
+	var attIDs []string
+	if attRaw != "" {
+		for _, id := range strings.Split(attRaw, ",") {
+			id = strings.TrimSpace(id)
+			if id != "" {
+				attIDs = append(attIDs, id)
+			}
+		}
+	}
+	if convID == "" {
+		conv, err := a.Conversation.CreateConversation(r.Context(), r.FormValue("project_id"), "", a.Config.UI.DefaultLanguage)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		convID = conv.ID
+	}
+
+	async := r.Header.Get("Accept") == "application/json" || r.FormValue("async") == "1"
+	if async {
+		ctx := domain.WithCorrelationID(context.Background(), domain.CorrelationID(r.Context()))
+		go func() {
+			_, _ = a.Conversation.RunTurn(ctx, convID, text, attIDs)
+		}()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"conversation_id": convID, "status": "running"})
+		return
+	}
+
+	if _, err := a.Conversation.RunTurn(r.Context(), convID, text, attIDs); err != nil {
+		a.Logger.Error(r.Context(), "conversation turn error", "conv_id", convID, "err", err)
+	}
+	http.Redirect(w, r, "/?conv="+convID, http.StatusSeeOther)
+}
+
+func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch, unsub := a.Conversation.Subscribe(convID)
+	defer unsub()
+
+	_, _ = fmt.Fprint(w, ": connected\n\n")
+	flusher.Flush()
+
+	keepAlive := time.NewTicker(15 * time.Second)
+	defer keepAlive.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-keepAlive.C:
+			_, _ = fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
+		case evt, open := <-ch:
+			if !open {
+				return
+			}
+			b, _ := json.Marshal(evt)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			flusher.Flush()
+			if evt.Type == "done" || evt.Type == "error" {
+				return
+			}
+		}
+	}
+}
+
+func (a *Application) handleStopConversation(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	stopped := a.Conversation.Stop(convID)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"stopped": stopped})
+}
+
+func (a *Application) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(a.Config.Storage.MaxAttachmentBytes + (1 << 20)); err != nil {
+		http.Error(w, "invalid upload", http.StatusBadRequest)
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		http.Error(w, "file field required", http.StatusBadRequest)
+		return
+	}
+	defer file.Close()
+
+	att, err := a.Attachments.Save(r.Context(), r.FormValue("conversation_id"), r.FormValue("project_id"), header.Filename, file)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(att)
+}
+
+func (a *Application) handleServeAttachment(w http.ResponseWriter, r *http.Request) {
+	att, err := a.Attachments.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", att.MimeType)
+	if att.Kind != "image" {
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", att.SafeName))
+	}
+	http.ServeFile(w, r, att.StoragePath)
+}
+
+func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(26 << 20); err != nil {
+		http.Error(w, "invalid audio form", http.StatusBadRequest)
+		return
+	}
+	file, header, err := r.FormFile("audio")
+	if err != nil {
+		http.Error(w, "audio field required", http.StatusBadRequest)
+		return
+	}
+	defer file.Close()
+
+	tr, err := a.ASR.Transcribe(r.Context(), header.Filename, file, r.FormValue("language"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(tr)
+}
+
+func (a *Application) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.FormValue("name"))
+	localPath := strings.TrimSpace(r.FormValue("local_path"))
+	desc := strings.TrimSpace(r.FormValue("description"))
+	rules := strings.TrimSpace(r.FormValue("rules_md"))
+	_, err := a.Projects.Register(r.Context(), projects.RegisterInput{
+		Name:         name,
+		LocalPath:    localPath,
+		Description:  desc,
+		RulesMD:      rules,
+		InitLocalDir: localPath == "",
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/projects", http.StatusSeeOther)
+}
+
+func (a *Application) handleRegisterGitHubProject(w http.ResponseWriter, r *http.Request) {
+	ownerRepo := strings.TrimSpace(r.FormValue("owner_repo"))
+	if _, err := a.Projects.RegisterFromGitHub(r.Context(), ownerRepo); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/projects", http.StatusSeeOther)
+}
+
+func (a *Application) handleSyncProject(w http.ResponseWriter, r *http.Request) {
+	_, _, _ = a.Projects.SyncStatus(r.Context(), r.PathValue("id"))
+	http.Redirect(w, r, "/projects", http.StatusSeeOther)
+}
+
+func (a *Application) handleCreateTask(w http.ResponseWriter, r *http.Request) {
+	splitLines := func(s string) []string {
+		var out []string
+		for _, line := range strings.Split(s, "\n") {
+			line = strings.TrimSpace(line)
+			if line != "" {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	t, err := a.Tasks.CreateDraft(r.Context(), tasks.DraftInput{
+		ProjectID:          strings.TrimSpace(r.FormValue("project_id")),
+		Title:              r.FormValue("title"),
+		Description:        r.FormValue("description"),
+		Requirements:       splitLines(r.FormValue("requirements")),
+		Constraints:        splitLines(r.FormValue("constraints")),
+		AcceptanceCriteria: splitLines(r.FormValue("acceptance_criteria")),
+		AllowedScope:       splitLines(r.FormValue("allowed_scope")),
+		AssignedAgent:      strings.TrimSpace(r.FormValue("assigned_agent")),
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	_, _ = a.Tasks.RequestApproval(r.Context(), t.ID)
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+func (a *Application) handleApproveTask(w http.ResponseWriter, r *http.Request) {
+	allowUniso := r.FormValue("allow_unisolated") == "1" || r.FormValue("allow_unisolated") == "on"
+	_, err := a.Tasks.ApproveAndEnqueue(r.Context(), r.PathValue("id"), a.Config.Auth.Username, "approved via UI", allowUniso)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+func (a *Application) handleCancelTask(w http.ResponseWriter, r *http.Request) {
+	_ = a.Runner.CancelTask(r.Context(), r.PathValue("id"))
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+func (a *Application) handlePublishTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	createPR := r.FormValue("create_pr") == "1" || r.FormValue("create_pr") == "on"
+	_, err := a.Runner.PublishTask(r.Context(), id, a.Config.Auth.Username, r.FormValue("commit_message"), createPR, r.FormValue("pr_title"), r.FormValue("pr_body"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+func (a *Application) handleTaskDiff(w http.ResponseWriter, r *http.Request) {
+	execs, err := a.Tasks.ListExecutions(r.Context(), r.PathValue("id"))
+	if err != nil || len(execs) == 0 || execs[0].DiffPath == "" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("No diff recorded for this task."))
+		return
+	}
+	data, err := os.ReadFile(execs[0].DiffPath)
+	if err != nil {
+		http.Error(w, "diff unavailable", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write(data)
+}
+
+func (a *Application) handleTaskLog(w http.ResponseWriter, r *http.Request) {
+	execs, err := a.Tasks.ListExecutions(r.Context(), r.PathValue("id"))
+	if err != nil || len(execs) == 0 || execs[0].LogPath == "" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("No log recorded for this task."))
+		return
+	}
+	data, err := os.ReadFile(execs[0].LogPath)
+	if err != nil {
+		http.Error(w, "log unavailable", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(a.Redactor.Redact(string(data))))
+}
+
+func (a *Application) handleSaveMemory(w http.ResponseWriter, r *http.Request) {
+	_, err := a.Memory.Save(r.Context(), memory.SaveInput{
+		Scope:        domain.MemoryScope(r.FormValue("scope")),
+		ProjectID:    r.FormValue("project_id"),
+		Category:     r.FormValue("category"),
+		CanonicalKey: r.FormValue("canonical_key"),
+		Title:        r.FormValue("title"),
+		Content:      r.FormValue("content"),
+		Status:       domain.MemoryStatusActive,
+		Source:       "user",
+		Supersede:    r.FormValue("supersede") == "1" || r.FormValue("supersede") == "on",
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/memory", http.StatusSeeOther)
+}
+
+func (a *Application) handleActivateMemory(w http.ResponseWriter, r *http.Request) {
+	_, _ = a.Memory.Update(r.Context(), r.PathValue("id"), "", "", "", domain.MemoryStatusActive)
+	http.Redirect(w, r, "/memory", http.StatusSeeOther)
+}
+
+func (a *Application) handleArchiveMemory(w http.ResponseWriter, r *http.Request) {
+	_ = a.Memory.Archive(r.Context(), r.PathValue("id"))
+	http.Redirect(w, r, "/memory", http.StatusSeeOther)
+}
+
+func (a *Application) handleDeleteMemory(w http.ResponseWriter, r *http.Request) {
+	_ = a.Memory.Delete(r.Context(), r.PathValue("id"))
+	http.Redirect(w, r, "/memory", http.StatusSeeOther)
+}
+
+func (a *Application) handleCheckAgent(w http.ResponseWriter, r *http.Request) {
+	_, _ = a.Agents.CheckOne(r.Context(), r.PathValue("name"))
+	http.Redirect(w, r, "/agents", http.StatusSeeOther)
+}
+
+func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	cfg := a.Config
+	if v := strings.TrimSpace(r.FormValue("llm_base_url")); v != "" {
+		cfg.LLM.Chat.BaseURL = v
+	}
+	if v := strings.TrimSpace(r.FormValue("llm_model_id")); v != "" {
+		cfg.LLM.Chat.ModelID = v
+	}
+	if v := strings.TrimSpace(r.FormValue("llm_api_key_env")); v != "" {
+		cfg.LLM.Chat.APIKeyEnv = v
+	}
+	if v, err := strconv.Atoi(r.FormValue("llm_context_limit")); err == nil && v >= 2048 {
+		cfg.LLM.Chat.ContextLimit = v
+	}
+	if v, err := strconv.Atoi(r.FormValue("llm_max_output")); err == nil && v >= 256 {
+		cfg.LLM.Chat.MaxOutputTokens = v
+	}
+	cfg.LLM.Chat.SupportsTools = r.FormValue("llm_supports_tools") == "on"
+	cfg.LLM.Chat.SupportsVision = r.FormValue("llm_supports_vision") == "on"
+	cfg.LLM.Chat.SupportsStream = r.FormValue("llm_supports_streaming") == "on"
+
+	cfg.ASR.Enabled = r.FormValue("asr_enabled") == "on"
+	if v := strings.TrimSpace(r.FormValue("asr_base_url")); v != "" {
+		cfg.ASR.BaseURL = v
+	}
+	if v := strings.TrimSpace(r.FormValue("asr_model_id")); v != "" {
+		cfg.ASR.ModelID = v
+	}
+	if v := strings.TrimSpace(r.FormValue("asr_api_key_env")); v != "" {
+		cfg.ASR.APIKeyEnv = v
+	}
+	if v := strings.TrimSpace(r.FormValue("github_token_env")); v != "" {
+		cfg.GitHub.TokenEnv = v
+	}
+	if v := strings.TrimSpace(r.FormValue("sandbox_mode")); v != "" {
+		cfg.Execution.SandboxMode = v
+	}
+	cfg.Execution.AllowUnisolated = r.FormValue("allow_unisolated") == "on"
+	cfg.Execution.AllowNetworkInSandbox = r.FormValue("allow_network_in_sandbox") == "on"
+
+	a.LLM.Reload(cfg.LLM)
+	a.ASR = speech.NewOpenAIASR(cfg.ASR, a.Redactor)
+	if err := cfg.Validate(); err == nil {
+		if a.Config != nil && a.Config.Storage.DataDir != "" {
+			_ = cfg.Save(filepath.Join(a.Config.Storage.DataDir, "akes.runtime.yaml"))
+		}
+	}
+	http.Redirect(w, r, "/settings?notice=saved", http.StatusSeeOther)
+}
+
+func (a *Application) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
+	dest := filepath.Join(a.Config.Storage.BackupsDir, fmt.Sprintf("akes-backup-%s.db", time.Now().UTC().Format("20060102-150405")))
+	if err := a.Store.BackupSnapshot(r.Context(), dest); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=backup_created", http.StatusSeeOther)
+}

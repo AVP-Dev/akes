@@ -23,18 +23,19 @@ const Version = "0.1.0"
 
 // Server implements the HTTP/SSE/HTML server for AKES.
 type Server struct {
-	cfg        *config.Config
-	cfgPath    string
-	store      *storage.Store
-	sessions   *SessionStore
-	limiter    *security.LoginLimiter
-	logger     *observability.Logger
-	templates  *template.Template
-	staticFS   http.Handler
-	mu         sync.RWMutex
-	lang       domain.Language
-	theme      string
-	extraMuxFn func(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc)
+	cfg            *config.Config
+	cfgPath        string
+	store          *storage.Store
+	sessions       *SessionStore
+	limiter        *security.LoginLimiter
+	logger         *observability.Logger
+	templates      *template.Template
+	staticFS       http.Handler
+	mu             sync.RWMutex
+	lang           domain.Language
+	theme          string
+	extraMuxFn     func(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc)
+	pageDataLoader func(ctx context.Context, section string, r *http.Request) any
 }
 
 // NewServer creates the AKES HTTP server.
@@ -78,11 +79,38 @@ func (s *Server) RegisterExtraRoutes(fn func(mux *http.ServeMux, authWrap func(h
 	s.extraMuxFn = fn
 }
 
+// SetPageDataLoader registers a callback to populate view data for HTML sections.
+func (s *Server) SetPageDataLoader(fn func(ctx context.Context, section string, r *http.Request) any) {
+	s.pageDataLoader = fn
+}
+
+// SetLanguageAndTheme updates server default UI language and theme.
+func (s *Server) SetLanguageAndTheme(lang domain.Language, theme string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if lang == domain.LangRU || lang == domain.LangEN {
+		s.lang = lang
+	}
+	if theme == "light" || theme == "dark" {
+		s.theme = theme
+	}
+}
+
 // Handler returns the root http.Handler with correlation IDs and security headers.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.Handle("GET /static/", s.staticFS)
+	mux.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = "/static/manifest.webmanifest"
+		w.Header().Set("Content-Type", "application/manifest+json")
+		s.staticFS.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = "/static/sw.js"
+		w.Header().Set("Content-Type", "application/javascript")
+		s.staticFS.ServeHTTP(w, r)
+	})
 
 	mux.HandleFunc("GET /setup", s.handleSetupPage)
 	mux.HandleFunc("POST /setup", s.handleSetupSubmit)
@@ -207,6 +235,10 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 	if sess, ok := r.Context().Value(sessionCtxKey).(*Session); ok && sess != nil {
 		csrf = sess.CSRFToken
 	}
+	var data any
+	if s.pageDataLoader != nil && activeNav != "" {
+		data = s.pageDataLoader(r.Context(), activeNav, r)
+	}
 	return pageData{
 		AppName:     s.cfg.UI.AppName,
 		PageTitle:   T(lang, titleKey),
@@ -216,6 +248,7 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 		Theme:       theme,
 		CSRFToken:   csrf,
 		Username:    s.cfg.Auth.Username,
+		Data:        data,
 		T:           func(k string) string { return T(lang, k) },
 	}
 }
