@@ -1,0 +1,51 @@
+package contextbuilder
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/AVP-Dev/akes/internal/llm"
+)
+
+func TestBuildBudgetTrimmingAndAtomicToolGroups(t *testing.T) {
+	bigText := strings.Repeat("word ", 600) // ~850 tokens each
+	msgs := []llm.Message{
+		{Role: "user", Content: "old question 1 " + bigText},
+		{Role: "assistant", Content: "old answer 1 " + bigText},
+		{Role: "user", Content: "old question 2 " + bigText},
+		{
+			Role: "assistant",
+			ToolCalls: []llm.ToolCall{{
+				ID:       "call_1",
+				Type:     "function",
+				Function: llm.FunctionCall{Name: "fs.read", Arguments: `{"path":"a.go"}`},
+			}},
+		},
+		{Role: "tool", ToolCallID: "call_1", Name: "fs.read", Content: "package main\n" + bigText},
+		{Role: "user", Content: "latest question"},
+	}
+
+	res := Build(BuildInput{
+		SystemInstructions: "You are AKES.",
+		UserPreferences:    []MemorySnippet{{ID: "m1", Scope: "user", Title: "Language", Content: "Respond in Russian"}},
+		Summary:            "Earlier we discussed auth module design.",
+		RecentMessages:     msgs,
+		ContextLimit:       3000,
+		MaxOutputTokens:    500,
+	})
+
+	if res.TruncatedOld == 0 {
+		t.Fatal("expected older messages to be truncated under tight budget")
+	}
+	if !strings.Contains(res.Messages[0].Content, "Previous Discussion Summary") {
+		t.Fatal("expected summary to remain in system context")
+	}
+	last := res.Messages[len(res.Messages)-1]
+	if last.Content != "latest question" {
+		t.Fatalf("expected latest message preserved, got %q", last.Content)
+	}
+	// Ensure no orphan tool message appears right after system message
+	if len(res.Messages) > 1 && res.Messages[1].Role == "tool" {
+		t.Fatal("orphan tool message kept without assistant tool_call")
+	}
+}
