@@ -23,13 +23,16 @@ import (
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
 	"github.com/AVP-Dev/akes/internal/tools"
+	"github.com/AVP-Dev/akes/internal/users"
 	"github.com/AVP-Dev/akes/internal/web"
 )
 
 // Application wires all AKES modular monolith subsystems together.
 type Application struct {
+	StartedAt    time.Time
 	Config       *config.Config
 	Store        *storage.Store
+	Users        *users.Store
 	Logger       *observability.Logger
 	Redactor     *security.Redactor
 	LLM          *llm.Manager
@@ -69,6 +72,14 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	if err != nil {
 		_ = logger.Close()
 		return nil, err
+	}
+	userStore := users.NewStore(store)
+	if migrated, adminID, mErr := userStore.MigrateSingleUser(context.Background(), cfg); mErr != nil {
+		_ = store.Close()
+		_ = logger.Close()
+		return nil, mErr
+	} else if migrated {
+		store.RecordAudit(context.Background(), "auth", "migrate_single_user", "system", "user", adminID, "ok", nil)
 	}
 
 	llmMgr := llm.NewManager(cfg.LLM, redactor)
@@ -116,8 +127,10 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	}
 
 	app := &Application{
+		StartedAt:    time.Now().UTC(),
 		Config:       cfg,
 		Store:        store,
+		Users:        userStore,
 		Logger:       logger,
 		Redactor:     redactor,
 		LLM:          llmMgr,

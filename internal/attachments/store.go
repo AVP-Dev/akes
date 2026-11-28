@@ -91,14 +91,15 @@ func (s *Store) Save(ctx context.Context, convID, projectID, filename string, r 
 		return Attachment{}, err
 	}
 
+	userID := domain.UserIDFromContext(ctx)
 	sum := sha256.Sum256(data)
 	hashHex := hex.EncodeToString(sum[:])
 
-	// Deduplicate by SHA-256 content hash
+	// Deduplicate by (user_id, sha256) so one user never discovers another user's upload.
 	var existing Attachment
 	err = s.db.DB().QueryRowContext(ctx, `
 		SELECT id, COALESCE(conversation_id,''), COALESCE(project_id,''), filename, safe_name, mime_type, kind, size_bytes, sha256, storage_path, created_at
-		FROM attachments WHERE sha256 = ? LIMIT 1`, hashHex,
+		FROM attachments WHERE user_id = ? AND sha256 = ? LIMIT 1`, userID, hashHex,
 	).Scan(&existing.ID, &existing.ConversationID, &existing.ProjectID, &existing.Filename, &existing.SafeName, &existing.MimeType, &existing.Kind, &existing.SizeBytes, &existing.SHA256, &existing.StoragePath, &existing.CreatedAt)
 	if err == nil {
 		if _, stErr := os.Stat(existing.StoragePath); stErr == nil {
@@ -117,7 +118,14 @@ func (s *Store) Save(ctx context.Context, convID, projectID, filename string, r 
 	id := domain.NewID("att")
 	ext := filepath.Ext(safeName)
 	diskName := hashHex + ext
-	storagePath := filepath.Join(s.dir, diskName)
+	targetDir := s.dir
+	if userID != "" {
+		targetDir = filepath.Join(s.dir, userID)
+		if err := os.MkdirAll(targetDir, 0o750); err != nil {
+			return Attachment{}, err
+		}
+	}
+	storagePath := filepath.Join(targetDir, diskName)
 	if err := os.WriteFile(storagePath, data, 0o600); err != nil {
 		return Attachment{}, err
 	}
@@ -144,9 +152,9 @@ func (s *Store) Save(ctx context.Context, convID, projectID, filename string, r 
 		CreatedAt:      now,
 	}
 	_, err = s.db.DB().ExecContext(ctx, `
-		INSERT INTO attachments(id, conversation_id, project_id, filename, safe_name, mime_type, kind, size_bytes, sha256, storage_path, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		att.ID, convParam, projParam, att.Filename, att.SafeName, att.MimeType, att.Kind, att.SizeBytes, att.SHA256, att.StoragePath, att.CreatedAt,
+		INSERT INTO attachments(id, user_id, conversation_id, project_id, filename, safe_name, mime_type, kind, size_bytes, sha256, storage_path, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		att.ID, userID, convParam, projParam, att.Filename, att.SafeName, att.MimeType, att.Kind, att.SizeBytes, att.SHA256, att.StoragePath, att.CreatedAt,
 	)
 	if err != nil {
 		return Attachment{}, err
@@ -154,12 +162,13 @@ func (s *Store) Save(ctx context.Context, convID, projectID, filename string, r 
 	return att, nil
 }
 
-// Get retrieves attachment metadata by ID.
+// Get retrieves attachment metadata by ID scoped to the current user.
 func (s *Store) Get(ctx context.Context, id string) (Attachment, error) {
+	userID := domain.UserIDFromContext(ctx)
 	var att Attachment
 	err := s.db.DB().QueryRowContext(ctx, `
 		SELECT id, COALESCE(conversation_id,''), COALESCE(project_id,''), filename, safe_name, mime_type, kind, size_bytes, sha256, storage_path, created_at
-		FROM attachments WHERE id = ?`, id,
+		FROM attachments WHERE id = ? AND user_id = ?`, id, userID,
 	).Scan(&att.ID, &att.ConversationID, &att.ProjectID, &att.Filename, &att.SafeName, &att.MimeType, &att.Kind, &att.SizeBytes, &att.SHA256, &att.StoragePath, &att.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Attachment{}, ErrNotFound

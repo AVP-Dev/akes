@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -16,15 +15,20 @@ import (
 )
 
 const (
-	pbkdf2Iterations = 210000
-	pbkdf2SaltBytes  = 16
-	pbkdf2KeyBytes   = 32
+	pbkdf2Iterations  = 210000
+	pbkdf2SaltBytes   = 16
+	pbkdf2KeyBytes    = 32
+	MinPasswordLength = 15
+	MaxPasswordLength = 1024
 )
 
 // HashPassword hashes a plaintext password with PBKDF2-SHA256 and a random salt.
 func HashPassword(password string) (string, error) {
-	if len(password) < 8 {
-		return "", errors.New("password must be at least 8 characters")
+	if len(password) < MinPasswordLength {
+		return "", fmt.Errorf("password must be at least %d characters", MinPasswordLength)
+	}
+	if len(password) > MaxPasswordLength {
+		return "", fmt.Errorf("password must be at most %d bytes", MaxPasswordLength)
 	}
 	salt := make([]byte, pbkdf2SaltBytes)
 	if _, err := rand.Read(salt); err != nil {
@@ -39,6 +43,19 @@ func HashPassword(password string) (string, error) {
 		base64.RawStdEncoding.EncodeToString(salt),
 		base64.RawStdEncoding.EncodeToString(dk),
 	), nil
+}
+
+// NeedsRehash returns true if the stored hash uses fewer iterations than the current policy.
+func NeedsRehash(encodedHash string) bool {
+	parts := strings.Split(encodedHash, "$")
+	if len(parts) != 4 || parts[0] != "pbkdf2_sha256" {
+		return true
+	}
+	iter, err := strconv.Atoi(parts[1])
+	if err != nil || iter < pbkdf2Iterations {
+		return true
+	}
+	return false
 }
 
 // VerifyPassword verifies a plaintext password against a stored pbkdf2_sha256 hash.

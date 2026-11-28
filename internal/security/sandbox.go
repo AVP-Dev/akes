@@ -37,7 +37,8 @@ type SandboxSpec struct {
 	DockerImage       string
 	AllowedEnvVars    []string
 	ExtraEnv          map[string]string
-	AllowedHomePaths  []string // Explicit relative subpaths under real $HOME (only for external CLIs needing official auth)
+	UserCLIHome       string   // Per-user isolated CLI HOME directory (never shared with host $HOME or other users)
+	AllowedHomePaths  []string // Explicit relative subpaths under UserCLIHome (or real $HOME when UserCLIHome is empty)
 }
 
 // SandboxResult holds the wrapped command ready for exec.CommandContext.
@@ -175,9 +176,13 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		}
 		// Bind isolated per-execution HOME and only explicitly allowed CLI auth subpaths (if any).
 		args = append(args, "--bind", sbHome, sbHome)
-		if realHome != "" {
+		authBase := realHome
+		if spec.UserCLIHome != "" {
+			authBase = resolveRealPath(spec.UserCLIHome)
+		}
+		if authBase != "" {
 			for _, relAuth := range sanitizeHomeSubpaths(spec.AllowedHomePaths) {
-				hostAuth := filepath.Join(realHome, relAuth)
+				hostAuth := filepath.Join(authBase, relAuth)
 				if _, stErr := os.Stat(hostAuth); stErr == nil {
 					targetAuth := filepath.Join(sbHome, relAuth)
 					if info, _ := os.Stat(hostAuth); info != nil && info.IsDir() {
@@ -224,15 +229,19 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		realTmp := resolveRealPath(sbTmpDir)
 		realSBHome := resolveRealPath(sbHomeDir)
 		allowedAuth := sanitizeHomeSubpaths(spec.AllowedHomePaths)
-		profilePath, err := writeSeatbeltProfile(realWS, realTmp, realSBHome, spec.DataDir, spec.ConfigPath, spec.AllowNetwork, allowedAuth)
+		profilePath, err := writeSeatbeltProfile(realWS, realTmp, realSBHome, spec.DataDir, spec.ConfigPath, spec.UserCLIHome, spec.AllowNetwork, allowedAuth)
 		if err != nil {
 			_ = os.RemoveAll(sbRoot)
 			return nil, fmt.Errorf("create seatbelt profile: %w", err)
 		}
 		// Symlink only explicitly allowed official CLI auth subpaths into isolated HOME.
-		if realHome := resolveRealPath(os.Getenv("HOME")); realHome != "" {
+		authBase := resolveRealPath(os.Getenv("HOME"))
+		if spec.UserCLIHome != "" {
+			authBase = resolveRealPath(spec.UserCLIHome)
+		}
+		if authBase != "" {
 			for _, relAuth := range allowedAuth {
-				hostAuth := filepath.Join(realHome, relAuth)
+				hostAuth := filepath.Join(authBase, relAuth)
 				if _, stErr := os.Stat(hostAuth); stErr == nil {
 					linkDest := filepath.Join(realSBHome, relAuth)
 					_ = os.MkdirAll(filepath.Dir(linkDest), 0o700)
@@ -377,7 +386,7 @@ func replaceOrAddEnv(env []string, key, value string) []string {
 	return append(out, prefix+value)
 }
 
-func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath string, allowNetwork bool, allowedHomePaths []string) (string, error) {
+func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath, userCLIHome string, allowNetwork bool, allowedHomePaths []string) (string, error) {
 	esc := func(p string) string {
 		return strings.ReplaceAll(p, `"`, `\"`)
 	}
@@ -391,9 +400,20 @@ func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath st
 		realHome := resolveRealPath(home)
 		// Deny reading the entire real $HOME by default so arbitrary dotfiles/credentials are inaccessible.
 		fmt.Fprintf(&denyRules, "(deny file-read* (subpath \"%s\"))\n", esc(realHome))
+		if userCLIHome == "" {
+			for _, relAuth := range allowedHomePaths {
+				hostAuth := resolveRealPath(filepath.Join(realHome, relAuth))
+				if isWithin(realHome, hostAuth) {
+					fmt.Fprintf(&allowRules, "(allow file-read* file-write* (subpath \"%s\"))\n", esc(hostAuth))
+				}
+			}
+		}
+	}
+	if userCLIHome != "" {
+		realCLIHome := resolveRealPath(userCLIHome)
 		for _, relAuth := range allowedHomePaths {
-			hostAuth := resolveRealPath(filepath.Join(realHome, relAuth))
-			if isWithin(realHome, hostAuth) {
+			hostAuth := resolveRealPath(filepath.Join(realCLIHome, relAuth))
+			if isWithin(realCLIHome, hostAuth) {
 				fmt.Fprintf(&allowRules, "(allow file-read* file-write* (subpath \"%s\"))\n", esc(hostAuth))
 			}
 		}

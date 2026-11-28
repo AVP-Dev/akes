@@ -68,11 +68,21 @@ func (a *Application) mountWebRoutes() {
 		// Settings & Backup
 		mux.HandleFunc("POST /settings", authWrap(a.handleUpdateSettings))
 		mux.HandleFunc("POST /settings/backup", authWrap(a.handleCreateBackup))
+
+		// Admin Panel (admin role only)
+		mux.HandleFunc("POST /admin/users", a.Web.RequireAdmin(a.handleAdminCreateUser))
+		mux.HandleFunc("POST /admin/users/{id}/block", a.Web.RequireAdmin(a.handleAdminBlockUser))
+		mux.HandleFunc("POST /admin/users/{id}/unblock", a.Web.RequireAdmin(a.handleAdminUnblockUser))
+		mux.HandleFunc("POST /admin/users/{id}/reset-password", a.Web.RequireAdmin(a.handleAdminResetPassword))
+		mux.HandleFunc("POST /admin/users/{id}/revoke-sessions", a.Web.RequireAdmin(a.handleAdminRevokeSessions))
+		mux.HandleFunc("POST /admin/maintenance/integrity", a.Web.RequireAdmin(a.handleAdminIntegrityCheck))
 	})
 }
 
 func (a *Application) loadPageData(ctx context.Context, section string, r *http.Request) any {
 	switch section {
+	case "admin":
+		return a.loadAdminPageData(ctx)
 	case "chat":
 		convs, _ := a.Conversation.ListConversations(ctx, "", 30)
 		projs, _ := a.Projects.List(ctx, "")
@@ -265,6 +275,10 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 
 func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Request) {
 	convID := r.PathValue("id")
+	if _, err := a.Conversation.GetConversation(r.Context(), convID); err != nil {
+		http.Error(w, "conversation not found", http.StatusNotFound)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
@@ -485,7 +499,11 @@ func (a *Application) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 
 func (a *Application) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 	allowUniso := r.FormValue("allow_unisolated") == "1" || r.FormValue("allow_unisolated") == "on"
-	_, err := a.Tasks.ApproveAndEnqueue(r.Context(), r.PathValue("id"), a.Config.Auth.Username, "approved via UI", allowUniso)
+	actor := "user"
+	if u := domain.UserFromContext(r.Context()); u != nil {
+		actor = u.Username
+	}
+	_, err := a.Tasks.ApproveAndEnqueue(r.Context(), r.PathValue("id"), actor, "approved via UI", allowUniso)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -523,7 +541,11 @@ func (a *Application) handleSwitchExecutor(w http.ResponseWriter, r *http.Reques
 func (a *Application) handlePublishTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	createPR := r.FormValue("create_pr") == "1" || r.FormValue("create_pr") == "on"
-	_, err := a.Runner.PublishTask(r.Context(), id, a.Config.Auth.Username, r.FormValue("commit_message"), createPR, r.FormValue("pr_title"), r.FormValue("pr_body"))
+	actor := "user"
+	if u := domain.UserFromContext(r.Context()); u != nil {
+		actor = u.Username
+	}
+	_, err := a.Runner.PublishTask(r.Context(), id, actor, r.FormValue("commit_message"), createPR, r.FormValue("pr_title"), r.FormValue("pr_body"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

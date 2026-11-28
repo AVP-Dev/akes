@@ -62,10 +62,11 @@ func (s *Service) Grant(ctx context.Context, taskID, specHash, projectID string,
 		Note:         note,
 		CreatedAt:    now,
 	}
+	userID := domain.UserIDFromContext(ctx)
 	_, err := s.store.DB().ExecContext(ctx, `
-		INSERT INTO approvals(id, task_id, spec_hash, project_id, action_type, allowed_scope_json, granted_by, note, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.TaskID, a.SpecHash, a.ProjectID, string(a.ActionType), scopeJSON, a.GrantedBy, a.Note, a.CreatedAt,
+		INSERT INTO approvals(id, user_id, task_id, spec_hash, project_id, action_type, allowed_scope_json, granted_by, note, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, userID, a.TaskID, a.SpecHash, a.ProjectID, string(a.ActionType), scopeJSON, a.GrantedBy, a.Note, a.CreatedAt,
 	)
 	if err != nil {
 		return Approval{}, err
@@ -80,14 +81,15 @@ func (s *Service) Grant(ctx context.Context, taskID, specHash, projectID string,
 
 // Verify checks that an active, unrevoked approval exists for taskID, actionType, and currentSpecHash.
 func (s *Service) Verify(ctx context.Context, taskID, currentSpecHash string, actionType domain.AccessLevel) (Approval, error) {
+	userID := domain.UserIDFromContext(ctx)
 	var a Approval
 	var scopeJSON string
 	err := s.store.DB().QueryRowContext(ctx, `
 		SELECT id, task_id, spec_hash, project_id, action_type, allowed_scope_json, granted_by, note, created_at
 		FROM approvals
-		WHERE task_id = ? AND action_type = ? AND revoked_at IS NULL
+		WHERE task_id = ? AND user_id = ? AND action_type = ? AND revoked_at IS NULL
 		ORDER BY created_at DESC LIMIT 1`,
-		taskID, string(actionType),
+		taskID, userID, string(actionType),
 	).Scan(&a.ID, &a.TaskID, &a.SpecHash, &a.ProjectID, &a.ActionType, &scopeJSON, &a.GrantedBy, &a.Note, &a.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Approval{}, ErrApprovalRequired

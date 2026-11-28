@@ -52,6 +52,7 @@ func CanTransition(from, to domain.TaskStatus) bool {
 // Task models a tracked work item from draft through approval, execution, verification, and publication.
 type Task struct {
 	ID                 string            `json:"id"`
+	UserID             string            `json:"user_id,omitempty"`
 	ProjectID          string            `json:"project_id,omitempty"`
 	ConversationID     string            `json:"conversation_id,omitempty"`
 	Title              string            `json:"title"`
@@ -314,10 +315,11 @@ func (s *Service) CreateDraft(ctx context.Context, in DraftInput) (Task, error) 
 		allowUniso = 1
 	}
 
+	userID := domain.UserIDFromContext(ctx)
 	_, err := s.store.DB().ExecContext(ctx, `
-		INSERT INTO tasks(id, project_id, conversation_id, title, description, requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json, spec_hash, base_commit_sha, status, priority, assigned_agent, allow_unisolated, max_corrections, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, projParam, convParam, t.Title, t.Description,
+		INSERT INTO tasks(id, user_id, project_id, conversation_id, title, description, requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json, spec_hash, base_commit_sha, status, priority, assigned_agent, allow_unisolated, max_corrections, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, userID, projParam, convParam, t.Title, t.Description,
 		mustJSON(t.Requirements), mustJSON(t.Constraints), mustJSON(t.ForbiddenActions),
 		mustJSON(t.AcceptanceCriteria), mustJSON(t.AllowedScope), mustJSON(t.LinkedDecisions),
 		t.SpecHash, t.BaseCommitSHA, string(t.Status), t.Priority, t.AssignedAgent, allowUniso, t.MaxCorrections, t.CreatedAt, t.UpdatedAt,
@@ -539,8 +541,8 @@ func (s *Service) ClaimNextQueued(ctx context.Context) (Task, bool, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var id string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE status = 'queued' ORDER BY priority ASC, created_at ASC LIMIT 1`).Scan(&id)
+	var id, ownerID string
+	err = tx.QueryRowContext(ctx, `SELECT id, user_id FROM tasks WHERE status = 'queued' ORDER BY priority ASC, created_at ASC LIMIT 1`).Scan(&id, &ownerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, false, nil
 	}
@@ -560,11 +562,12 @@ func (s *Service) ClaimNextQueued(ctx context.Context) (Task, bool, error) {
 	if err := tx.Commit(); err != nil {
 		return Task{}, false, err
 	}
-	t, err := s.Get(ctx, id)
+	ownerCtx := domain.WithUser(ctx, &domain.User{ID: ownerID})
+	t, err := s.Get(ownerCtx, id)
 	if err != nil {
 		return Task{}, false, err
 	}
-	s.RecordEvent(ctx, id, "", "claimed", "Worker atomically claimed task")
+	s.RecordEvent(ownerCtx, id, "", "claimed", "Worker atomically claimed task")
 	return t, true, nil
 }
 
@@ -607,15 +610,16 @@ func (s *Service) RecoverInterrupted(ctx context.Context) (int, error) {
 func (s *Service) Get(ctx context.Context, id string) (Task, error) {
 	var t Task
 	var reqJ, conJ, forbJ, criJ, scpJ, decJ string
+	userID := domain.UserIDFromContext(ctx)
 	var uniso, tokUnknown int
 	err := s.store.DB().QueryRowContext(ctx, `
-		SELECT id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
+		SELECT id, user_id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
 		       requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json,
 		       spec_hash, base_commit_sha, approved_revision_id, latest_revision_id, status, priority, assigned_agent, allow_unisolated,
 		       max_corrections, correction_count, llm_calls_used, tokens_used, tokens_unknown, elapsed_seconds,
 		       approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at
-		FROM tasks WHERE id = ?`, id,
-	).Scan(&t.ID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
+		FROM tasks WHERE id = ? AND user_id = ?`, id, userID,
+	).Scan(&t.ID, &t.UserID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
 		&reqJ, &conJ, &forbJ, &criJ, &scpJ, &decJ,
 		&t.SpecHash, &t.BaseCommitSHA, &t.ApprovedRevisionID, &t.LatestRevisionID, &t.Status, &t.Priority,
 		&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.LLMCallsUsed, &t.TokensUsed, &tokUnknown, &t.ElapsedSeconds,
@@ -637,13 +641,14 @@ func (s *Service) Get(ctx context.Context, id string) (Task, error) {
 	return t, nil
 }
 
-// List returns tasks optionally filtered by project or status.
+// List returns tasks optionally filtered by project or status, scoped to the current user.
 func (s *Service) List(ctx context.Context, projectID string, status domain.TaskStatus, limit int) ([]Task, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	var where []string
-	var args []any
+	userID := domain.UserIDFromContext(ctx)
+	where := []string{"user_id = ?"}
+	args := []any{userID}
 	if projectID != "" {
 		where = append(where, "project_id = ?")
 		args = append(args, projectID)
@@ -652,7 +657,7 @@ func (s *Service) List(ctx context.Context, projectID string, status domain.Task
 		where = append(where, "status = ?")
 		args = append(args, string(status))
 	}
-	q := `SELECT id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
+	q := `SELECT id, user_id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
 		requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json,
 		spec_hash, base_commit_sha, approved_revision_id, latest_revision_id, status, priority, assigned_agent, allow_unisolated,
 		max_corrections, correction_count, llm_calls_used, tokens_used, tokens_unknown, elapsed_seconds,
@@ -673,7 +678,7 @@ func (s *Service) List(ctx context.Context, projectID string, status domain.Task
 		var t Task
 		var reqJ, conJ, forbJ, criJ, scpJ, decJ string
 		var uniso, tokUnknown int
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
+		if err := rows.Scan(&t.ID, &t.UserID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
 			&reqJ, &conJ, &forbJ, &criJ, &scpJ, &decJ,
 			&t.SpecHash, &t.BaseCommitSHA, &t.ApprovedRevisionID, &t.LatestRevisionID, &t.Status, &t.Priority,
 			&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.LLMCallsUsed, &t.TokensUsed, &tokUnknown, &t.ElapsedSeconds,

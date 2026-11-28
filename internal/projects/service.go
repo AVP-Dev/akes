@@ -103,7 +103,11 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, erro
 
 	localPath := strings.TrimSpace(in.LocalPath)
 	if localPath == "" && s.repoDir != "" && (in.RemoteURL != "" || in.InitLocalDir) {
-		localPath = filepath.Join(s.repoDir, slug)
+		baseDir := s.repoDir
+		if userID := domain.UserIDFromContext(ctx); userID != "" {
+			baseDir = filepath.Join(s.repoDir, userID)
+		}
+		localPath = filepath.Join(baseDir, slug)
 	}
 	if in.InitLocalDir && localPath != "" {
 		if err := os.MkdirAll(localPath, 0o750); err != nil {
@@ -152,10 +156,11 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, erro
 		checksJSON = []byte("[]")
 	}
 
+	userID := domain.UserIDFromContext(ctx)
 	_, err := s.store.DB().ExecContext(ctx, `
-		INSERT INTO projects(id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.Slug, p.Description, p.GitHubRepoID, p.GitHubFullName, p.RemoteURL, p.LocalPath, p.DefaultBranch, p.WorkingBranch, p.RulesMD, p.PreferredAgent, string(checksJSON), p.LastSyncSHA, p.LastSyncStatus, p.CreatedAt, p.UpdatedAt,
+		INSERT INTO projects(id, user_id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, userID, p.Name, p.Slug, p.Description, p.GitHubRepoID, p.GitHubFullName, p.RemoteURL, p.LocalPath, p.DefaultBranch, p.WorkingBranch, p.RulesMD, p.PreferredAgent, string(checksJSON), p.LastSyncSHA, p.LastSyncStatus, p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
 		return Project{}, err
@@ -195,8 +200,9 @@ func (s *Service) UpdateChecks(ctx context.Context, projectID string, checks []C
 	if len(checks) == 0 {
 		b = []byte("[]")
 	}
+	userID := domain.UserIDFromContext(ctx)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	res, err := s.store.DB().ExecContext(ctx, `UPDATE projects SET checks_json = ?, updated_at = ? WHERE id = ?`, string(b), now, projectID)
+	res, err := s.store.DB().ExecContext(ctx, `UPDATE projects SET checks_json = ?, updated_at = ? WHERE id = ? AND user_id = ?`, string(b), now, projectID, userID)
 	if err != nil {
 		return err
 	}
@@ -219,9 +225,10 @@ func (s *Service) UpdateConfig(ctx context.Context, projectID, preferredAgent st
 	if len(checks) == 0 {
 		b = []byte("[]")
 	}
+	userID := domain.UserIDFromContext(ctx)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	res, err := s.store.DB().ExecContext(ctx, `UPDATE projects SET preferred_agent = ?, checks_json = ?, updated_at = ? WHERE id = ?`,
-		strings.TrimSpace(preferredAgent), string(b), now, projectID)
+	res, err := s.store.DB().ExecContext(ctx, `UPDATE projects SET preferred_agent = ?, checks_json = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		strings.TrimSpace(preferredAgent), string(b), now, projectID, userID)
 	if err != nil {
 		return err
 	}
@@ -234,18 +241,19 @@ func (s *Service) UpdateConfig(ctx context.Context, projectID, preferredAgent st
 
 // List returns registered projects ordered by updated_at desc.
 func (s *Service) List(ctx context.Context, query string) ([]Project, error) {
+	userID := domain.UserIDFromContext(ctx)
 	q := strings.TrimSpace(query)
 	var rows *sql.Rows
 	var err error
 	if q == "" {
 		rows, err = s.store.DB().QueryContext(ctx, `
 			SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
-			FROM projects ORDER BY updated_at DESC`)
+			FROM projects WHERE user_id = ? ORDER BY updated_at DESC`, userID)
 	} else {
 		like := "%" + strings.ToLower(q) + "%"
 		rows, err = s.store.DB().QueryContext(ctx, `
 			SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
-			FROM projects WHERE LOWER(name) LIKE ? OR LOWER(slug) LIKE ? OR LOWER(github_full_name) LIKE ? ORDER BY updated_at DESC`, like, like, like)
+			FROM projects WHERE user_id = ? AND (LOWER(name) LIKE ? OR LOWER(slug) LIKE ? OR LOWER(github_full_name) LIKE ?) ORDER BY updated_at DESC`, userID, like, like, like)
 	}
 	if err != nil {
 		return nil, err
@@ -264,13 +272,14 @@ func (s *Service) List(ctx context.Context, query string) ([]Project, error) {
 	return out, rows.Err()
 }
 
-// Get fetches a project by exact ID.
+// Get fetches a project by exact ID scoped to the current user.
 func (s *Service) Get(ctx context.Context, id string) (Project, error) {
+	userID := domain.UserIDFromContext(ctx)
 	var p Project
 	var chkJ string
 	err := s.store.DB().QueryRowContext(ctx, `
 		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
-		FROM projects WHERE id = ?`, id,
+		FROM projects WHERE id = ? AND user_id = ?`, id, userID,
 	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &chkJ, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, ErrProjectNotFound
@@ -279,15 +288,16 @@ func (s *Service) Get(ctx context.Context, id string) (Project, error) {
 	return p, err
 }
 
-// Find finds a project by ID, slug, name, or GitHub full_name.
+// Find finds a project by ID, slug, name, or GitHub full_name scoped to the current user.
 func (s *Service) Find(ctx context.Context, ref string) (Project, error) {
+	userID := domain.UserIDFromContext(ctx)
 	ref = strings.TrimSpace(ref)
 	var p Project
 	var chkJ string
 	err := s.store.DB().QueryRowContext(ctx, `
 		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
-		FROM projects WHERE id = ? OR slug = ? OR LOWER(name) = LOWER(?) OR LOWER(github_full_name) = LOWER(?) LIMIT 1`,
-		ref, ref, ref, ref,
+		FROM projects WHERE user_id = ? AND (id = ? OR slug = ? OR LOWER(name) = LOWER(?) OR LOWER(github_full_name) = LOWER(?)) LIMIT 1`,
+		userID, ref, ref, ref, ref,
 	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &chkJ, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, ErrProjectNotFound
@@ -297,11 +307,12 @@ func (s *Service) Find(ctx context.Context, ref string) (Project, error) {
 }
 
 func (s *Service) FindByGitHubRepoID(ctx context.Context, repoID int64) (Project, error) {
+	userID := domain.UserIDFromContext(ctx)
 	var p Project
 	var chkJ string
 	err := s.store.DB().QueryRowContext(ctx, `
 		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at
-		FROM projects WHERE github_repo_id = ? LIMIT 1`, repoID,
+		FROM projects WHERE user_id = ? AND github_repo_id = ? LIMIT 1`, userID, repoID,
 	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &chkJ, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, ErrProjectNotFound

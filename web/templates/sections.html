@@ -475,3 +475,108 @@
   </form>
 </div>
 {{end}}
+
+{{define "account_body"}}
+<div class="card">
+  <h2 style="margin-top:0">{{call .T "account.title"}}</h2>
+  <p class="muted">User: <strong>{{.Username}}</strong> (<code>{{.UserID}}</code>){{if .IsAdmin}} · <span class="badge">Admin</span>{{else}} · <span class="badge">User</span>{{end}}</p>
+  <form method="post" action="/account/password" style="margin-top:1rem">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="grid-2">
+      <div class="field"><label>Current password</label><input type="password" name="current_password" required></div>
+      <div class="field"><label>New password (min 15 chars)</label><input type="password" name="new_password" minlength="15" required></div>
+      <div class="field"><label>Confirm new password</label><input type="password" name="confirm_password" minlength="15" required></div>
+    </div>
+    <button type="submit" class="btn btn-primary" style="margin-top:.75rem">Change Password</button>
+  </form>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">Sessions</h3>
+  <p class="muted">Revoke all other active sessions on other devices (requires current password).</p>
+  <form method="post" action="/account/revoke-sessions">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="field"><label>Current password</label><input type="password" name="current_password" required></div>
+    <button type="submit" class="btn" style="margin-top:.5rem">Revoke Other Sessions</button>
+  </form>
+</div>
+{{end}}
+
+{{define "admin_body"}}
+{{$d := .Data}}
+<div class="card">
+  <h2 style="margin-top:0">{{call .T "admin.title"}}</h2>
+  <div class="grid-2">
+    <div>
+      <h3>System</h3>
+      <p class="muted">Version: <code>{{$d.Version}}</code> · Uptime: <code>{{$d.Uptime}}</code></p>
+      <p class="muted">GoHeap: <code>{{$d.MemAllocMB}} MB</code> · Goroutines: <code>{{$d.Goroutines}}</code> · CPU: <code>{{$d.NumCPU}}</code></p>
+      <p class="muted">Storage: <code>{{$d.StorageMB}} MB</code> · SQLite: <code>{{$d.SQLiteStatus}}</code></p>
+    </div>
+    <div>
+      <h3>Aggregate Usage (No Private Content)</h3>
+      <p class="muted">Users: <code>{{$d.TotalUsers}}</code> · Active tasks: <code>{{$d.ActiveTasks}}</code> · Queued: <code>{{$d.QueuedTasks}}</code></p>
+      <p class="muted">Total executions: <code>{{$d.TotalExecutions}}</code> · Audit events: <code>{{$d.TotalAuditEvents}}</code></p>
+      <form method="post" action="/admin/maintenance/integrity" style="margin-top:.5rem">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-sm">Run SQLite Integrity Check</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">Create User</h3>
+  <form method="post" action="/admin/users">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="grid-2">
+      <div class="field"><label>Username</label><input type="text" name="username" required pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}"></div>
+      <div class="field"><label>Role</label><select name="role"><option value="user" selected>user</option><option value="admin">admin</option></select></div>
+      <div class="field"><label>Temporary Password (min 15 chars)</label><input type="password" name="temp_password" minlength="15" required></div>
+      <div class="field"><label>Admin Current Password (re-auth)</label><input type="password" name="admin_password" required></div>
+    </div>
+    <button type="submit" class="btn btn-primary" style="margin-top:.75rem">Create User</button>
+  </form>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">Users</h3>
+  <table class="table">
+    <thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Created</th><th>Last Login</th><th>Actions</th></tr></thead>
+    <tbody>
+    {{range $d.Users}}
+      <tr>
+        <td><strong>{{.Username}}</strong></td>
+        <td><span class="badge">{{.Role}}</span></td>
+        <td><span class="badge">{{.Status}}</span></td>
+        <td class="muted">{{.CreatedAt}}</td>
+        <td class="muted">{{if .LastLoginAt}}{{.LastLoginAt}}{{else}}—{{end}}</td>
+        <td>
+          {{if eq .Status "active"}}
+          <form method="post" action="/admin/users/{{.ID}}/block" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button type="submit" class="btn btn-sm">Block</button>
+          </form>
+          {{else}}
+          <form method="post" action="/admin/users/{{.ID}}/unblock" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button type="submit" class="btn btn-sm">Unblock</button>
+          </form>
+          {{end}}
+          <form method="post" action="/admin/users/{{.ID}}/revoke-sessions" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button type="submit" class="btn btn-sm">Revoke Sessions</button>
+          </form>
+          <form method="post" action="/admin/users/{{.ID}}/reset-password" style="display:inline;margin-left:.25rem">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="password" name="temp_password" minlength="15" placeholder="New temp pass (15+)" required style="width:140px">
+            <input type="password" name="admin_password" placeholder="Admin pass" required style="width:110px">
+            <button type="submit" class="btn btn-sm">Reset PW</button>
+          </form>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}

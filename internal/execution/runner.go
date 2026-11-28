@@ -227,6 +227,9 @@ func (r *Runner) workerLoop(ctx context.Context) {
 
 func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 	runCtx := domain.WithCorrelationID(parentCtx, domain.NewID("run"))
+	if t.UserID != "" {
+		runCtx = domain.WithUser(runCtx, &domain.User{ID: t.UserID})
+	}
 	timeout := time.Duration(r.cfg.Execution.TaskTimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = 15 * time.Minute
@@ -266,9 +269,9 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		ex.Status = string(target)
 		ex.ErrorMessage = safeErr
 		ex.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		_ = r.tasks.SaveExecution(context.Background(), ex)
-		r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, string(target), safeErr)
-		_, _ = r.tasks.Transition(context.Background(), t.ID, target, safeErr)
+		_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), ex)
+		r.tasks.RecordEvent(context.WithoutCancel(taskCtx), t.ID, ex.ID, string(target), safeErr)
+		_, _ = r.tasks.Transition(context.WithoutCancel(taskCtx), t.ID, target, safeErr)
 	}
 
 	// 1. Server-side approval verification bound to exact SpecHash!
@@ -304,10 +307,10 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 	defer r.releaseWriterLock(wsDir)
 
 	// Restore execution/review/budget history (supports crash recovery and executor switch mid-cycle).
-	prevExecs, _ := r.tasks.ListExecutions(context.Background(), t.ID)
+	prevExecs, _ := r.tasks.ListExecutions(context.WithoutCancel(taskCtx), t.ID)
 	var prevReviews []review.StoredReview
 	if r.critic != nil && r.critic.Store() != nil {
-		prevReviews, _ = r.critic.Store().ListByTask(context.Background(), t.ID)
+		prevReviews, _ = r.critic.Store().ListByTask(context.WithoutCancel(taskCtx), t.ID)
 	}
 	budget := newAutonomyBudget(t, r.cfg.Execution.MaxLLMCallsPerTask, r.cfg.Execution.MaxTokensPerTask, timeout)
 	stagnation := seedStagnationFromHistory(prevExecs, prevReviews)
@@ -317,7 +320,7 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 	// If resuming after prior failed checks or Critic feedback, provide restored correction packet immediately.
 	if len(prevReviews) > 0 && prevReviews[0].Decision == review.DecisionRequestChanges {
 		var prevSnap git.RevisionSnapshot
-		if curSnap, sErr := r.captureWorkspaceSnapshot(context.Background(), wsDir, t.BaseCommitSHA, isGitRepo); sErr == nil {
+		if curSnap, sErr := r.captureWorkspaceSnapshot(context.WithoutCancel(taskCtx), wsDir, t.BaseCommitSHA, isGitRepo); sErr == nil {
 			prevSnap = curSnap
 		}
 		var prevChecks []tasks.Check
@@ -327,7 +330,7 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		prompt = buildCorrectionPrompt(t, wsDir, projRules, budget.CorrectionsUsed+1, prevSnap, prevChecks, &prevReviews[0], r.redactor)
 	} else if len(prevExecs) > 0 && prevExecs[0].Status == "checks_failed" {
 		var prevSnap git.RevisionSnapshot
-		if curSnap, sErr := r.captureWorkspaceSnapshot(context.Background(), wsDir, t.BaseCommitSHA, isGitRepo); sErr == nil {
+		if curSnap, sErr := r.captureWorkspaceSnapshot(context.WithoutCancel(taskCtx), wsDir, t.BaseCommitSHA, isGitRepo); sErr == nil {
 			prevSnap = curSnap
 		}
 		prompt = buildCorrectionPrompt(t, wsDir, projRules, budget.CorrectionsUsed+1, prevSnap, prevExecs[0].Checks, nil, r.redactor)
@@ -360,13 +363,13 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		}
 
 		// Transition to verifying phase (independent of writer output claims).
-		if _, err := r.tasks.Transition(context.Background(), t.ID, domain.TaskVerifying, fmt.Sprintf("verifying attempt %d", attempt)); err != nil {
+		if _, err := r.tasks.Transition(context.WithoutCancel(taskCtx), t.ID, domain.TaskVerifying, fmt.Sprintf("verifying attempt %d", attempt)); err != nil {
 			failTask(ex, domain.TaskFailed, err.Error())
 			return
 		}
 
 		snap, checks, changedFiles, diffPath, scopeViolation, checkFail, detPassed, loadedRules, touchedTests :=
-			r.verifyWorkspace(context.Background(), t, ex.ID, wsDir, isGitRepo, exitCode)
+			r.verifyWorkspace(context.WithoutCancel(taskCtx), t, ex.ID, wsDir, isGitRepo, exitCode)
 		if loadedRules != "" {
 			projRules = loadedRules
 		}
@@ -383,34 +386,34 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 				msg += ": " + r.redactor.Redact(waitErr.Error())
 			}
 			if snap.RevisionID != "" {
-				r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+				r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			}
 			failTask(ex, domain.TaskFailed, msg)
 			return
 		}
 		if scopeViolation != "" {
 			if snap.RevisionID != "" {
-				r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+				r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			}
 			failTask(ex, domain.TaskBlocked, scopeViolation)
 			return
 		}
 		if isGitRepo && len(changedFiles) == 0 {
 			if snap.RevisionID != "" {
-				r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+				r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			}
 			failTask(ex, domain.TaskFailed, "agent exited 0 without producing any workspace changes")
 			return
 		}
 
 		if stagReason, ok := stagnation.ObservePatch(snap.PatchSHA256); !ok {
-			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			failTask(ex, domain.TaskBlocked, stagReason)
 			return
 		}
 
 		if checkFail != "" {
-			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			if reason := budget.ExhaustionReason(); reason != "" {
 				target := domain.TaskBlocked
 				if budget.MaxCorrections == 0 {
@@ -420,12 +423,12 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 				return
 			}
 			budget.CorrectionsUsed++
-			r.tasks.SetCorrectionState(context.Background(), t.ID, budget.CorrectionsUsed, 0)
+			r.tasks.SetCorrectionState(context.WithoutCancel(taskCtx), t.ID, budget.CorrectionsUsed, 0)
 			ex.Status = "checks_failed"
 			ex.ErrorMessage = r.redactor.Redact(checkFail)
-			_ = r.tasks.SaveExecution(context.Background(), ex)
-			r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, "correction_scheduled", fmt.Sprintf("Required checks failed; starting correction %d/%d", budget.CorrectionsUsed, budget.MaxCorrections))
-			if _, trErr := r.tasks.Transition(context.Background(), t.ID, domain.TaskRunning, fmt.Sprintf("correction %d/%d after failed checks", budget.CorrectionsUsed, budget.MaxCorrections)); trErr != nil {
+			_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), ex)
+			r.tasks.RecordEvent(context.WithoutCancel(taskCtx), t.ID, ex.ID, "correction_scheduled", fmt.Sprintf("Required checks failed; starting correction %d/%d", budget.CorrectionsUsed, budget.MaxCorrections))
+			if _, trErr := r.tasks.Transition(context.WithoutCancel(taskCtx), t.ID, domain.TaskRunning, fmt.Sprintf("correction %d/%d after failed checks", budget.CorrectionsUsed, budget.MaxCorrections)); trErr != nil {
 				failTask(ex, domain.TaskFailed, trErr.Error())
 				return
 			}
@@ -435,7 +438,7 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 
 		approvedRev := ""
 		if r.critic == nil {
-			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			ex.Checks = append(ex.Checks, tasks.Check{
 				Name:    "project_critic",
 				Ran:     false,
@@ -446,7 +449,7 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 			return
 		}
 
-		critRes, critErr := r.critic.EvaluateAndSave(context.Background(), review.ReviewInput{
+		critRes, critErr := r.critic.EvaluateAndSave(context.WithoutCancel(taskCtx), review.ReviewInput{
 			Task:                t,
 			ExecutionID:         ex.ID,
 			Snapshot:            snap,
@@ -465,12 +468,12 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 				Passed:  false,
 				Details: "Critic skipped (LLM API key not configured); mandatory review required before completion/publication.",
 			})
-			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			ex.Status = "review_pending"
 			ex.ErrorMessage = "critic review required (LLM API key not configured); re-run review once LLM is available"
-			_ = r.tasks.SaveExecution(context.Background(), ex)
-			r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, "blocked", ex.ErrorMessage)
-			_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskBlocked, ex.ErrorMessage)
+			_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), ex)
+			r.tasks.RecordEvent(context.WithoutCancel(taskCtx), t.ID, ex.ID, "blocked", ex.ErrorMessage)
+			_, _ = r.tasks.Transition(context.WithoutCancel(taskCtx), t.ID, domain.TaskBlocked, ex.ErrorMessage)
 			return
 		} else if critErr != nil {
 			ex.Checks = append(ex.Checks, tasks.Check{
@@ -479,7 +482,7 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 				Passed:  false,
 				Details: critErr.Error(),
 			})
-			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			failTask(ex, domain.TaskBlocked, "critic review failed validation: "+critErr.Error())
 			return
 		}
@@ -492,24 +495,24 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 			Details: fmt.Sprintf("decision=%s review_id=%s summary=%s", critRes.Review.Decision, critRes.Review.ID, critRes.Review.Summary),
 		})
 		// Re-verify live workspace RevisionID right after Critic review to defeat TOCTOU mutation.
-		postSnap, postErr := r.captureWorkspaceSnapshot(context.Background(), wsDir, t.BaseCommitSHA, isGitRepo)
+		postSnap, postErr := r.captureWorkspaceSnapshot(context.WithoutCancel(taskCtx), wsDir, t.BaseCommitSHA, isGitRepo)
 		if postErr != nil || postSnap.RevisionID != snap.RevisionID {
 			msg := "workspace changed during critic review; approval invalidated"
 			if postErr != nil {
 				msg = fmt.Sprintf("post-review snapshot failed: %v", postErr)
 			}
-			r.tasks.SetRevisionInfo(context.Background(), t.ID, postSnap.RevisionID, "")
+			r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, postSnap.RevisionID, "")
 			failTask(ex, domain.TaskBlocked, msg)
 			return
 		}
 
 		if critRes.Review.Decision == review.DecisionBlocked {
-			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			failTask(ex, domain.TaskBlocked, fmt.Sprintf("critic verdict=blocked (%s): %s", critRes.Review.ID, critRes.Review.Summary))
 			return
 		}
 		if critRes.Review.Decision == review.DecisionRequestChanges {
-			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, "")
 			if repReason, repOK := stagnation.ObserveFindings(critRes.Review.Findings); !repOK {
 				failTask(ex, domain.TaskBlocked, repReason)
 				return
@@ -519,12 +522,12 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 				return
 			}
 			budget.CorrectionsUsed++
-			r.tasks.SetCorrectionState(context.Background(), t.ID, budget.CorrectionsUsed, 0)
+			r.tasks.SetCorrectionState(context.WithoutCancel(taskCtx), t.ID, budget.CorrectionsUsed, 0)
 			ex.Status = "changes_requested"
 			ex.ErrorMessage = r.redactor.Redact(fmt.Sprintf("critic (%s) requested changes: %s", critRes.Review.ID, critRes.Review.Summary))
-			_ = r.tasks.SaveExecution(context.Background(), ex)
-			r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, "correction_scheduled", fmt.Sprintf("Critic requested changes; starting correction %d/%d (%s)", budget.CorrectionsUsed, budget.MaxCorrections, critRes.Review.Summary))
-			if _, trErr := r.tasks.Transition(context.Background(), t.ID, domain.TaskRunning, fmt.Sprintf("correction %d/%d after Critic review", budget.CorrectionsUsed, budget.MaxCorrections)); trErr != nil {
+			_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), ex)
+			r.tasks.RecordEvent(context.WithoutCancel(taskCtx), t.ID, ex.ID, "correction_scheduled", fmt.Sprintf("Critic requested changes; starting correction %d/%d (%s)", budget.CorrectionsUsed, budget.MaxCorrections, critRes.Review.Summary))
+			if _, trErr := r.tasks.Transition(context.WithoutCancel(taskCtx), t.ID, domain.TaskRunning, fmt.Sprintf("correction %d/%d after Critic review", budget.CorrectionsUsed, budget.MaxCorrections)); trErr != nil {
 				failTask(ex, domain.TaskFailed, trErr.Error())
 				return
 			}
@@ -535,12 +538,12 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		approvedRev = snap.RevisionID
 
 		ex.Status = "completed"
-		_ = r.tasks.SaveExecution(context.Background(), ex)
-		r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, approvedRev)
+		_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), ex)
+		r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, approvedRev)
 		summary := fmt.Sprintf("Agent %s exited 0; %d file(s) changed in %s (revision %s)", executorName, len(changedFiles), wsDir, snap.RevisionID)
-		r.tasks.UpdateWorkspaceInfo(context.Background(), t.ID, wsDir, branchName, summary, "")
-		r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, "completed", summary)
-		_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskCompleted, summary)
+		r.tasks.UpdateWorkspaceInfo(context.WithoutCancel(taskCtx), t.ID, wsDir, branchName, summary, "")
+		r.tasks.RecordEvent(context.WithoutCancel(taskCtx), t.ID, ex.ID, "completed", summary)
+		_, _ = r.tasks.Transition(context.WithoutCancel(taskCtx), t.ID, domain.TaskCompleted, summary)
 		return
 	}
 }
@@ -589,7 +592,12 @@ func (r *Runner) runWriterSubprocess(
 	wsDir string,
 	prompt string,
 ) (exitCode int, waitErr error, launchErr error) {
-	lastMsgFile := filepath.Join(r.cfg.Storage.ArtifactsDir, fmt.Sprintf("lastmsg-%s.txt", ex.ID))
+	artDir := r.cfg.Storage.ArtifactsDir
+	if t.UserID != "" {
+		artDir = filepath.Join(artDir, t.UserID)
+		_ = os.MkdirAll(artDir, 0o750)
+	}
+	lastMsgFile := filepath.Join(artDir, fmt.Sprintf("lastmsg-%s.txt", ex.ID))
 	spec, err := ad.BuildCommand(agents.LaunchRequest{
 		WorkspaceDir: wsDir,
 		Prompt:       prompt,
@@ -597,6 +605,12 @@ func (r *Runner) runWriterSubprocess(
 	})
 	if err != nil {
 		return -1, nil, fmt.Errorf("build agent command: %w", err)
+	}
+
+	userCLIHome := ""
+	if t.UserID != "" && r.cfg.Storage.DataDir != "" {
+		userCLIHome = filepath.Join(r.cfg.Storage.DataDir, "cli_home", t.UserID)
+		_ = os.MkdirAll(userCLIHome, 0o700)
 	}
 
 	sbRes, err := security.WrapCommand(security.SandboxSpec{
@@ -611,6 +625,7 @@ func (r *Runner) runWriterSubprocess(
 		DockerImage:       r.cfg.Execution.DockerSandboxImage,
 		MaxMemoryMB:       r.cfg.Execution.MaxMemoryMB,
 		AllowedEnvVars:    r.cfg.Execution.AllowedEnvVars,
+		UserCLIHome:       userCLIHome,
 		AllowedHomePaths:  adapterAuthSubpaths(ad.AdapterType()),
 	}, spec.Binary, spec.Args)
 	if err != nil {
@@ -676,7 +691,7 @@ func (r *Runner) runWriterSubprocess(
 				return
 			case <-tk.C:
 				ex.HeartbeatAt = time.Now().UTC().Format(time.RFC3339Nano)
-				_ = r.tasks.SaveExecution(context.Background(), *ex)
+				_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), *ex)
 			}
 		}
 	}()
@@ -703,7 +718,7 @@ func (r *Runner) runWriterSubprocess(
 				}
 				if eventCount < 25 && parsed.Summary != "" {
 					eventCount++
-					r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, parsed.EventType, parsed.Summary)
+					r.tasks.RecordEvent(context.WithoutCancel(taskCtx), t.ID, ex.ID, parsed.EventType, parsed.Summary)
 				}
 			}
 			logMu.Unlock()
@@ -731,7 +746,14 @@ func (r *Runner) runWriterSubprocess(
 }
 
 func (r *Runner) prepareWorkspace(ctx context.Context, t tasks.Task) (wsDir string, branchName string, isGitRepo bool, rules string, err error) {
-	wsDir = filepath.Join(r.cfg.Storage.WorkspacesDir, t.ID)
+	if t.UserID != "" {
+		wsDir = filepath.Join(r.cfg.Storage.WorkspacesDir, t.UserID, t.ID)
+	} else {
+		wsDir = filepath.Join(r.cfg.Storage.WorkspacesDir, t.ID)
+	}
+	if mkErr := os.MkdirAll(filepath.Dir(wsDir), 0o750); mkErr != nil {
+		return "", "", false, "", mkErr
+	}
 	branchName = "akes/" + strings.ReplaceAll(t.ID, "_", "-")
 
 	if t.ProjectID != "" && r.projects != nil {

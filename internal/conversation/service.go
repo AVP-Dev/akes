@@ -186,9 +186,10 @@ func (s *Service) CreateConversation(ctx context.Context, projectID, title, lang
 	if conv.ProjectID != "" {
 		projVal = conv.ProjectID
 	}
+	userID := domain.UserIDFromContext(ctx)
 	_, err := s.store.DB().ExecContext(ctx,
-		`INSERT INTO conversations(id, project_id, title, language, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		conv.ID, projVal, conv.Title, conv.Language, conv.CreatedAt, conv.UpdatedAt,
+		`INSERT INTO conversations(id, user_id, project_id, title, language, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		conv.ID, userID, projVal, conv.Title, conv.Language, conv.CreatedAt, conv.UpdatedAt,
 	)
 	return conv, err
 }
@@ -198,17 +199,18 @@ func (s *Service) ListConversations(ctx context.Context, projectID string, limit
 	if limit <= 0 {
 		limit = 50
 	}
+	userID := domain.UserIDFromContext(ctx)
 	var rows *sql.Rows
 	var err error
 	if projectID != "" {
 		rows, err = s.store.DB().QueryContext(ctx,
-			`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at FROM conversations WHERE project_id = ? ORDER BY updated_at DESC LIMIT ?`,
-			projectID, limit,
+			`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at FROM conversations WHERE user_id = ? AND project_id = ? ORDER BY updated_at DESC LIMIT ?`,
+			userID, projectID, limit,
 		)
 	} else {
 		rows, err = s.store.DB().QueryContext(ctx,
-			`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at FROM conversations ORDER BY updated_at DESC LIMIT ?`,
-			limit,
+			`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at FROM conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?`,
+			userID, limit,
 		)
 	}
 	if err != nil {
@@ -228,23 +230,25 @@ func (s *Service) ListConversations(ctx context.Context, projectID string, limit
 
 // GetConversation fetches a conversation by ID.
 func (s *Service) GetConversation(ctx context.Context, id string) (Conversation, error) {
+	userID := domain.UserIDFromContext(ctx)
 	var c Conversation
 	err := s.store.DB().QueryRowContext(ctx,
-		`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at FROM conversations WHERE id = ?`,
-		id,
+		`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at FROM conversations WHERE id = ? AND user_id = ?`,
+		id, userID,
 	).Scan(&c.ID, &c.ProjectID, &c.Title, &c.Language, &c.CreatedAt, &c.UpdatedAt)
 	return c, err
 }
 
 // UpdateConversationProject updates the project bound to a conversation.
 func (s *Service) UpdateConversationProject(ctx context.Context, convID, projectID string) error {
+	userID := domain.UserIDFromContext(ctx)
 	var projVal any = nil
 	if strings.TrimSpace(projectID) != "" {
 		projVal = strings.TrimSpace(projectID)
 	}
 	_, err := s.store.DB().ExecContext(ctx,
-		`UPDATE conversations SET project_id = ?, updated_at = ? WHERE id = ?`,
-		projVal, time.Now().UTC().Format(time.RFC3339Nano), convID,
+		`UPDATE conversations SET project_id = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		projVal, time.Now().UTC().Format(time.RFC3339Nano), convID, userID,
 	)
 	return err
 }
@@ -293,15 +297,18 @@ func (s *Service) AppendMessage(ctx context.Context, m StoredMessage) (StoredMes
 	return m, tx.Commit()
 }
 
-// ListMessages returns messages in chronological order.
+// ListMessages returns messages in chronological order scoped to the current user.
 func (s *Service) ListMessages(ctx context.Context, convID string, limit int) ([]StoredMessage, error) {
 	if limit <= 0 {
 		limit = 200
 	}
+	userID := domain.UserIDFromContext(ctx)
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT id, conversation_id, role, content, tool_calls_json, tool_call_id, tool_name, attachment_ids_json, model_id, token_input, token_output, correlation_id, created_at
-		 FROM messages WHERE conversation_id = ? ORDER BY rowid ASC LIMIT ?`,
-		convID, limit,
+		`SELECT m.id, m.conversation_id, m.role, m.content, m.tool_calls_json, m.tool_call_id, m.tool_name, m.attachment_ids_json, m.model_id, m.token_input, m.token_output, m.correlation_id, m.created_at
+		 FROM messages m
+		 JOIN conversations c ON c.id = m.conversation_id
+		 WHERE m.conversation_id = ? AND c.user_id = ? ORDER BY m.rowid ASC LIMIT ?`,
+		convID, userID, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -339,6 +346,7 @@ func (s *Service) SearchMessagesFTS(ctx context.Context, query string, projectID
 			parts = append(parts, `"`+strings.ReplaceAll(tok, `"`, `""`)+`"`)
 		}
 	}
+	userID := domain.UserIDFromContext(ctx)
 	if len(parts) == 0 {
 		like := "%" + strings.ToLower(q) + "%"
 		var rows *sql.Rows
@@ -348,14 +356,15 @@ func (s *Service) SearchMessagesFTS(ctx context.Context, query string, projectID
 				SELECT m.id, m.conversation_id, m.role, m.content, m.created_at
 				FROM messages m
 				JOIN conversations c ON c.id = m.conversation_id
-				WHERE LOWER(m.content) LIKE ? AND c.project_id = ?
-				ORDER BY m.rowid DESC LIMIT ?`, like, projectID, limit)
+				WHERE c.user_id = ? AND LOWER(m.content) LIKE ? AND c.project_id = ?
+				ORDER BY m.rowid DESC LIMIT ?`, userID, like, projectID, limit)
 		} else {
 			rows, err = s.store.DB().QueryContext(ctx, `
 				SELECT m.id, m.conversation_id, m.role, m.content, m.created_at
 				FROM messages m
-				WHERE LOWER(m.content) LIKE ?
-				ORDER BY m.rowid DESC LIMIT ?`, like, limit)
+				JOIN conversations c ON c.id = m.conversation_id
+				WHERE c.user_id = ? AND LOWER(m.content) LIKE ?
+				ORDER BY m.rowid DESC LIMIT ?`, userID, like, limit)
 		}
 		if err != nil {
 			return nil, err
@@ -380,18 +389,19 @@ func (s *Service) SearchMessagesFTS(ctx context.Context, query string, projectID
 			FROM messages_trigram_fts f
 			JOIN messages m ON m.id = f.message_id
 			JOIN conversations c ON c.id = m.conversation_id
-			WHERE messages_trigram_fts MATCH ? AND c.project_id = ?
+			WHERE messages_trigram_fts MATCH ? AND c.user_id = ? AND c.project_id = ?
 			ORDER BY bm25(messages_trigram_fts) LIMIT ?`,
-			safeQ, projectID, limit,
+			safeQ, userID, projectID, limit,
 		)
 	} else {
 		rows, err = s.store.DB().QueryContext(ctx, `
 			SELECT m.id, m.conversation_id, m.role, m.content, m.created_at
 			FROM messages_trigram_fts f
 			JOIN messages m ON m.id = f.message_id
-			WHERE messages_trigram_fts MATCH ?
+			JOIN conversations c ON c.id = m.conversation_id
+			WHERE messages_trigram_fts MATCH ? AND c.user_id = ?
 			ORDER BY bm25(messages_trigram_fts) LIMIT ?`,
-			safeQ, limit,
+			safeQ, userID, limit,
 		)
 	}
 	if err != nil {

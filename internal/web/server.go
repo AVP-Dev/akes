@@ -2,8 +2,8 @@ package web
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"io/fs"
 	"net"
@@ -17,6 +17,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
+	"github.com/AVP-Dev/akes/internal/users"
 	webassets "github.com/AVP-Dev/akes/web"
 )
 
@@ -27,6 +28,7 @@ type Server struct {
 	cfg            *config.Config
 	cfgPath        string
 	store          *storage.Store
+	users          *users.Store
 	sessions       *SessionStore
 	limiter        *security.LoginLimiter
 	logger         *observability.Logger
@@ -65,6 +67,7 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 		cfg:       cfg,
 		cfgPath:   cfgPath,
 		store:     store,
+		users:     users.NewStore(store),
 		sessions:  sessions,
 		limiter:   security.NewLoginLimiter(cfg.Auth.MaxLoginTries, cfg.Auth.LockoutSeconds),
 		logger:    logger,
@@ -128,12 +131,34 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /memory", s.requireAuth(s.handleMemory))
 	mux.HandleFunc("GET /agents", s.requireAuth(s.handleAgents))
 	mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettings))
+	mux.HandleFunc("GET /account", s.requireAuth(s.handleAccount))
+	mux.HandleFunc("POST /account/password", s.requireAuth(s.handleChangeOwnPassword))
+	mux.HandleFunc("POST /account/revoke-sessions", s.requireAuth(s.handleRevokeOwnSessions))
+	mux.HandleFunc("GET /admin", s.RequireAdmin(s.handleAdmin))
 
 	if s.extraMuxFn != nil {
 		s.extraMuxFn(mux, s.requireAuth)
 	}
 
 	return s.withMiddleware(mux)
+}
+
+// Users returns the user store.
+func (s *Server) Users() *users.Store { return s.users }
+
+// Sessions returns the session store.
+func (s *Server) Sessions() *SessionStore { return s.sessions }
+
+// RequireAdmin enforces an authenticated session with the admin role.
+func (s *Server) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		u := domain.UserFromContext(r.Context())
+		if u == nil || u.Role != domain.RoleAdmin {
+			http.Error(w, "forbidden: admin role required", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	})
 }
 
 func (s *Server) withMiddleware(next http.Handler) http.Handler {
@@ -198,8 +223,8 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			s.unauthorized(w, r)
 			return
 		}
-		sess, ok := s.sessions.Lookup(r.Context(), cookie.Value)
-		if !ok {
+		sess, user, ok := s.sessions.LookupWithUser(r.Context(), cookie.Value)
+		if !ok || user == nil || user.Status != domain.UserStatusActive {
 			s.unauthorized(w, r)
 			return
 		}
@@ -210,7 +235,19 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
+		if user.MustChangePassword {
+			p := r.URL.Path
+			if p != "/account" && p != "/account/password" && p != "/logout" {
+				if strings.HasPrefix(p, "/api/") || r.Header.Get("HX-Request") == "true" {
+					http.Error(w, "password change required", http.StatusForbidden)
+					return
+				}
+				http.Redirect(w, r, "/account?force_password=1", http.StatusSeeOther)
+				return
+			}
+		}
 		ctx := context.WithValue(r.Context(), sessionCtxKey, sess)
+		ctx = domain.WithUser(ctx, user)
 		next(w, r.WithContext(ctx))
 	}
 }
@@ -224,9 +261,12 @@ func (s *Server) unauthorized(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) hasPasswordConfigured() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return strings.TrimSpace(s.cfg.Auth.PasswordHash) != ""
+	if s.users != nil {
+		if n, err := s.users.Count(context.Background()); err == nil {
+			return n > 0
+		}
+	}
+	return false
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -257,6 +297,8 @@ type pageData struct {
 	Error       string
 	IsSetup     bool
 	Username    string
+	UserID      string
+	IsAdmin     bool
 	Data        any
 	T           func(string) string
 }
@@ -267,6 +309,14 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 	csrf := ""
 	if sess, ok := r.Context().Value(sessionCtxKey).(*Session); ok && sess != nil {
 		csrf = sess.CSRFToken
+	}
+	username := ""
+	userID := ""
+	isAdmin := false
+	if u := domain.UserFromContext(r.Context()); u != nil {
+		username = u.Username
+		userID = u.ID
+		isAdmin = u.Role == domain.RoleAdmin
 	}
 	var data any
 	if s.pageDataLoader != nil && activeNav != "" {
@@ -281,7 +331,9 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 		Lang:        lang,
 		Theme:       theme,
 		CSRFToken:   csrf,
-		Username:    s.cfg.Auth.Username,
+		Username:    username,
+		UserID:      userID,
+		IsAdmin:     isAdmin,
 		Data:        data,
 		T:           func(k string) string { return T(lang, k) },
 	}
@@ -340,7 +392,7 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderTemplate(w, "auth.html", pd)
 	}
 
-	if len(password) < 8 {
+	if len(password) < security.MinPasswordLength {
 		renderErr("auth.password_too_short")
 		return
 	}
@@ -354,32 +406,25 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.Lock()
-	if strings.TrimSpace(s.cfg.Auth.PasswordHash) != "" {
-		s.mu.Unlock()
+	adminUser, err := s.users.CreateFirstAdmin(r.Context(), username, hash, string(lang), s.currentTheme(r))
+	if errors.Is(err, users.ErrAlreadyInitialized) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	if username != "" {
-		s.cfg.Auth.Username = username
+	if errors.Is(err, users.ErrInvalidUsername) {
+		renderErr("auth.invalid_username")
+		return
 	}
-	s.cfg.Auth.PasswordHash = hash
-	var saveErr error
-	if s.cfgPath != "" {
-		saveErr = config.SavePassword(s.cfgPath, s.cfg.Auth.Username, hash)
-	}
-	savedUser := s.cfg.Auth.Username
-	s.mu.Unlock()
-	if saveErr != nil {
+	if err != nil {
 		if s.logger != nil {
-			s.logger.Error(r.Context(), "failed to save initial password to config", "err", saveErr)
+			s.logger.Error(r.Context(), "failed to create initial admin user", "err", err)
 		}
-		http.Error(w, "failed to persist password configuration", http.StatusInternalServerError)
+		http.Error(w, "failed to create admin user", http.StatusInternalServerError)
 		return
 	}
 
-	s.store.RecordAudit(r.Context(), "auth", "setup_password", savedUser, "auth", "single_user", "ok", nil)
-	s.issueSessionAndRedirect(w, r)
+	s.store.RecordAudit(r.Context(), "auth", "setup_admin", adminUser.Username, "user", adminUser.ID, "ok", nil)
+	s.issueSessionAndRedirect(w, r, adminUser.ID, "/")
 }
 
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
@@ -398,8 +443,11 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	lang := s.currentLang(r)
 	ip := s.clientIP(r)
-	if !s.limiter.Allow(ip) {
-		s.store.RecordAudit(r.Context(), "auth", "login_rate_limited", ip, "auth", "single_user", "blocked", nil)
+	username := strings.TrimSpace(r.FormValue("username"))
+	password := r.FormValue("password")
+
+	if !s.limiter.Allow(ip) || !s.limiter.Allow("user:"+strings.ToLower(username)) {
+		s.store.RecordAudit(r.Context(), "auth", "login_rate_limited", ip, "auth", username, "blocked", nil)
 		pd := s.newPageData(r, "", "auth.login_title")
 		pd.Error = T(lang, "auth.rate_limited")
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -407,18 +455,11 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username := strings.TrimSpace(r.FormValue("username"))
-	password := r.FormValue("password")
-
-	s.mu.RLock()
-	expectedUser := s.cfg.Auth.Username
-	expectedHash := s.cfg.Auth.PasswordHash
-	s.mu.RUnlock()
-
-	userOK := subtle.ConstantTimeCompare([]byte(username), []byte(expectedUser)) == 1
-	passOK := security.VerifyPassword(password, expectedHash)
-	if !userOK || !passOK {
+	u, storedHash, err := s.users.GetAuthByUsername(r.Context(), username)
+	passOK := err == nil && security.VerifyPassword(password, storedHash)
+	if err != nil || !passOK {
 		s.limiter.RecordFailure(ip)
+		s.limiter.RecordFailure("user:" + strings.ToLower(username))
 		s.store.RecordAudit(r.Context(), "auth", "login_failed", username, "auth", ip, "denied", nil)
 		pd := s.newPageData(r, "", "auth.login_title")
 		pd.Error = T(lang, "auth.invalid_creds")
@@ -426,14 +467,28 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderTemplate(w, "auth.html", pd)
 		return
 	}
+	if u.Status != domain.UserStatusActive {
+		s.store.RecordAudit(r.Context(), "auth", "login_blocked_account", u.Username, "user", u.ID, "denied", nil)
+		pd := s.newPageData(r, "", "auth.login_title")
+		pd.Error = T(lang, "auth.account_blocked")
+		w.WriteHeader(http.StatusForbidden)
+		s.renderTemplate(w, "auth.html", pd)
+		return
+	}
 
 	s.limiter.Reset(ip)
-	s.store.RecordAudit(r.Context(), "auth", "login_success", username, "auth", ip, "ok", nil)
-	s.issueSessionAndRedirect(w, r)
+	s.limiter.Reset("user:" + strings.ToLower(username))
+	_ = s.users.UpdateLastLogin(r.Context(), u.ID)
+	s.store.RecordAudit(r.Context(), "auth", "login_success", u.Username, "user", u.ID, "ok", map[string]any{"ip": ip})
+	target := "/"
+	if u.MustChangePassword {
+		target = "/account?force_password=1"
+	}
+	s.issueSessionAndRedirect(w, r, u.ID, target)
 }
 
-func (s *Server) issueSessionAndRedirect(w http.ResponseWriter, r *http.Request) {
-	sess, err := s.sessions.Create(r.Context(), r.UserAgent(), s.clientIP(r))
+func (s *Server) issueSessionAndRedirect(w http.ResponseWriter, r *http.Request, userID, target string) {
+	sess, err := s.sessions.Create(r.Context(), userID, r.UserAgent(), s.clientIP(r))
 	if err != nil {
 		http.Error(w, "failed to create session", http.StatusInternalServerError)
 		return
@@ -447,10 +502,14 @@ func (s *Server) issueSessionAndRedirect(w http.ResponseWriter, r *http.Request)
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.isSecureRequest(r),
 	})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, safeRedirectPath(target), http.StatusSeeOther)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	actor := "unknown"
+	if u := domain.UserFromContext(r.Context()); u != nil {
+		actor = u.Username
+	}
 	if cookie, err := r.Cookie(sessionCookieName); err == nil {
 		s.sessions.Delete(r.Context(), cookie.Value)
 	}
@@ -463,7 +522,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.isSecureRequest(r),
 	})
-	s.store.RecordAudit(r.Context(), "auth", "logout", s.cfg.Auth.Username, "auth", "session", "ok", nil)
+	s.store.RecordAudit(r.Context(), "auth", "logout", actor, "auth", "session", "ok", nil)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
@@ -529,6 +588,72 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s.renderTemplate(w, "layout.html", s.newPageData(r, "settings", "settings.title"))
+}
+
+func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
+	s.renderTemplate(w, "layout.html", s.newPageData(r, "account", "account.title"))
+}
+
+func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
+	s.renderTemplate(w, "layout.html", s.newPageData(r, "admin", "admin.title"))
+}
+
+func (s *Server) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
+	u := domain.UserFromContext(r.Context())
+	if u == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	curPass := r.FormValue("current_password")
+	newPass := r.FormValue("new_password")
+	confirm := r.FormValue("confirm_password")
+
+	_, curHash, err := s.users.GetAuthByID(r.Context(), u.ID)
+	if err != nil || !security.VerifyPassword(curPass, curHash) {
+		s.store.RecordAudit(r.Context(), "auth", "change_password_failed", u.Username, "user", u.ID, "denied", nil)
+		http.Error(w, "current password is incorrect", http.StatusUnauthorized)
+		return
+	}
+	if newPass != confirm {
+		http.Error(w, "new passwords do not match", http.StatusBadRequest)
+		return
+	}
+	newHash, err := security.HashPassword(newPass)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.users.UpdatePassword(r.Context(), u.ID, newHash, false); err != nil {
+		http.Error(w, "failed to update password", http.StatusInternalServerError)
+		return
+	}
+	s.store.RecordAudit(r.Context(), "auth", "change_password", u.Username, "user", u.ID, "ok", nil)
+	s.issueSessionAndRedirect(w, r, u.ID, "/account?notice=password_updated")
+}
+
+func (s *Server) handleRevokeOwnSessions(w http.ResponseWriter, r *http.Request) {
+	u := domain.UserFromContext(r.Context())
+	if u == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	curPass := r.FormValue("current_password")
+	_, curHash, err := s.users.GetAuthByID(r.Context(), u.ID)
+	if err != nil || !security.VerifyPassword(curPass, curHash) {
+		http.Error(w, "current password is incorrect", http.StatusUnauthorized)
+		return
+	}
+	sess, _ := r.Context().Value(sessionCtxKey).(*Session)
+	keepID := ""
+	if sess != nil {
+		keepID = sess.ID
+	}
+	if err := s.sessions.RevokeAllExcept(r.Context(), u.ID, keepID); err != nil {
+		http.Error(w, "failed to revoke sessions", http.StatusInternalServerError)
+		return
+	}
+	s.store.RecordAudit(r.Context(), "auth", "revoke_own_sessions", u.Username, "user", u.ID, "ok", nil)
+	http.Redirect(w, r, "/account?notice=sessions_revoked", http.StatusSeeOther)
 }
 
 func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) {

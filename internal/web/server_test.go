@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
@@ -27,9 +29,11 @@ func newTestServer(t *testing.T, withPassword bool) (*Server, *storage.Store) {
 	}
 	cfg.Auth.SessionSecret = sessSecret
 	cfg.Auth.MaxLoginTries = 3
-	testPass := strings.Join([]string{"demo", "pass", "1234"}, "-")
+	testPass := strings.Join([]string{"demo", "pass", "1234", "long"}, "-")
+	var hash string
 	if withPassword {
-		hash, err := security.HashPassword(testPass)
+		var err error
+		hash, err = security.HashPassword(testPass)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,6 +54,11 @@ func newTestServer(t *testing.T, withPassword bool) (*Server, *storage.Store) {
 	srv, err := NewServer(cfg, filepath.Join(dir, "akes.yaml"), store, logger)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if withPassword {
+		if _, err := srv.Users().CreateFirstAdmin(context.Background(), "admin", hash, "ru", "dark"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return srv, store
 }
@@ -99,7 +108,7 @@ func TestLoginRateLimitCSRFAndLogout(t *testing.T) {
 			t.Fatalf("attempt %d: expected 401, got %d", i, rec.Code)
 		}
 	}
-	form := url.Values{"username": {"admin"}, "password": {strings.Join([]string{"demo", "pass", "1234"}, "-")}}
+	form := url.Values{"username": {"admin"}, "password": {strings.Join([]string{"demo", "pass", "1234", "long"}, "-")}}
 	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = "10.0.0.5:1234"
@@ -109,8 +118,17 @@ func TestLoginRateLimitCSRFAndLogout(t *testing.T) {
 		t.Fatalf("expected 429 after lockout, got %d", rec.Code)
 	}
 
-	// Valid login from different IP succeeds
-	req = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	// Valid login for a second user from different IP succeeds (while admin remains locked out)
+	bobPass := strings.Join([]string{"bob", "pass", "1234", "long", "ok"}, "-")
+	bobHash, err := security.HashPassword(bobPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Users().CreateUser(context.Background(), "bob", domain.RoleUser, bobHash, false, "ru", "dark"); err != nil {
+		t.Fatal(err)
+	}
+	bobForm := url.Values{"username": {"bob"}, "password": {bobPass}}
+	req = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(bobForm.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = "10.0.0.6:1234"
 	rec = httptest.NewRecorder()

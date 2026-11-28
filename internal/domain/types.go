@@ -9,7 +9,69 @@ import (
 
 type ctxKey string
 
-const correlationIDKey ctxKey = "correlation_id"
+const (
+	correlationIDKey ctxKey = "correlation_id"
+	userContextKey   ctxKey = "auth_user"
+)
+
+// UserRole defines the two human account roles in AKES.
+type UserRole string
+
+const (
+	RoleAdmin UserRole = "admin"
+	RoleUser  UserRole = "user"
+)
+
+// UserStatus defines the account lifecycle state.
+type UserStatus string
+
+const (
+	UserStatusActive  UserStatus = "active"
+	UserStatusBlocked UserStatus = "blocked"
+)
+
+// User represents an authenticated human account (never includes password hash in API/UI responses).
+type User struct {
+	ID                 string     `json:"id"`
+	Username           string     `json:"username"`
+	Role               UserRole   `json:"role"`
+	Status             UserStatus `json:"status"`
+	MustChangePassword bool       `json:"must_change_password"`
+	Language           string     `json:"language"`
+	Theme              string     `json:"theme"`
+	MaxConcurrentTasks int        `json:"max_concurrent_tasks"`
+	MaxStorageBytes    int64      `json:"max_storage_bytes"`
+	LastLoginAt        string     `json:"last_login_at,omitempty"`
+	CreatedAt          string     `json:"created_at"`
+	UpdatedAt          string     `json:"updated_at"`
+}
+
+// WithUser attaches an authenticated User to a context.
+func WithUser(ctx context.Context, u *User) context.Context {
+	if u == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, userContextKey, u)
+}
+
+// UserFromContext extracts the authenticated User from context or returns nil.
+func UserFromContext(ctx context.Context) *User {
+	if ctx == nil {
+		return nil
+	}
+	if u, ok := ctx.Value(userContextKey).(*User); ok {
+		return u
+	}
+	return nil
+}
+
+// UserIDFromContext extracts the authenticated user's ID from context or returns empty string.
+func UserIDFromContext(ctx context.Context) string {
+	if u := UserFromContext(ctx); u != nil {
+		return u.ID
+	}
+	return ""
+}
 
 // NewID generates a random 16-byte hex identifier.
 func NewID(prefix string) string {

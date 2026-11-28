@@ -43,10 +43,11 @@ func (s *Store) Save(ctx context.Context, rev StoredReview) (StoredReview, error
 		blogJ = []byte("[]")
 	}
 
+	userID := domain.UserIDFromContext(ctx)
 	_, err := s.db.DB().ExecContext(ctx, `
-		INSERT INTO task_reviews(id, task_id, execution_id, spec_hash, revision_id, decision, summary, criteria_json, findings_json, backlog_notes_json, reviewer_model, raw_json, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		rev.ID, rev.TaskID, rev.ExecutionID, rev.SpecHash, rev.RevisionID, string(rev.Decision),
+		INSERT INTO task_reviews(id, user_id, task_id, execution_id, spec_hash, revision_id, decision, summary, criteria_json, findings_json, backlog_notes_json, reviewer_model, raw_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		rev.ID, userID, rev.TaskID, rev.ExecutionID, rev.SpecHash, rev.RevisionID, string(rev.Decision),
 		rev.Summary, string(critJ), string(findJ), string(blogJ), rev.ReviewerModel, rev.RawJSON, rev.CreatedAt,
 	)
 	if err != nil {
@@ -55,11 +56,12 @@ func (s *Store) Save(ctx context.Context, rev StoredReview) (StoredReview, error
 	return rev, nil
 }
 
-// ListByTask lists all reviews recorded for taskID newest first.
+// ListByTask lists all reviews recorded for taskID newest first scoped to the current user.
 func (s *Store) ListByTask(ctx context.Context, taskID string) ([]StoredReview, error) {
+	userID := domain.UserIDFromContext(ctx)
 	rows, err := s.db.DB().QueryContext(ctx, `
 		SELECT id, task_id, execution_id, spec_hash, revision_id, decision, summary, criteria_json, findings_json, backlog_notes_json, reviewer_model, raw_json, created_at
-		FROM task_reviews WHERE task_id = ? ORDER BY created_at DESC, rowid DESC`, taskID)
+		FROM task_reviews WHERE task_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC`, taskID, userID)
 	if err != nil {
 		return nil, err
 	}

@@ -152,12 +152,17 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if _, err := s.db.ExecContext(ctx, "PRAGMA foreign_keys = OFF;"); err != nil {
+			return fmt.Errorf("disable foreign keys for migration %s: %w", name, err)
+		}
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
+			_, _ = s.db.ExecContext(ctx, "PRAGMA foreign_keys = ON;")
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, string(sqlBytes)); err != nil {
 			_ = tx.Rollback()
+			_, _ = s.db.ExecContext(ctx, "PRAGMA foreign_keys = ON;")
 			return fmt.Errorf("apply migration %s: %w", name, err)
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -165,10 +170,15 @@ func (s *Store) Migrate(ctx context.Context) error {
 			ver, name, time.Now().UTC().Format(time.RFC3339Nano),
 		); err != nil {
 			_ = tx.Rollback()
+			_, _ = s.db.ExecContext(ctx, "PRAGMA foreign_keys = ON;")
 			return err
 		}
 		if err := tx.Commit(); err != nil {
+			_, _ = s.db.ExecContext(ctx, "PRAGMA foreign_keys = ON;")
 			return err
+		}
+		if _, err := s.db.ExecContext(ctx, "PRAGMA foreign_keys = ON;"); err != nil {
+			return fmt.Errorf("re-enable foreign keys after migration %s: %w", name, err)
 		}
 	}
 	return nil

@@ -151,7 +151,7 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 	}
 
 	// 1. Setup password via /setup
-	pass := strings.Join([]string{"akes", "e2e", "pass", "99"}, "-")
+	pass := strings.Join([]string{"akes", "e2e", "pass", "99", "long"}, "-")
 	setupForm := url.Values{
 		"username":         {"admin"},
 		"password":         {pass},
@@ -162,6 +162,12 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 		t.Fatalf("setup failed: resp=%v err=%v", resp, err)
 	}
 	_ = resp.Body.Close()
+
+	adminUser, err := application.Users.GetByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatalf("failed to load admin user: %v", err)
+	}
+	ctx = domain.WithUser(ctx, adminUser)
 
 	// 2. Fetch / and extract CSRF token
 	resp, err = cli.Get(ts.URL + "/")
@@ -276,7 +282,9 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if finalStatus != domain.TaskCompleted {
-		t.Fatalf("expected task completed, got %s", finalStatus)
+		tk, _ := application.Tasks.Get(ctx, tList[0].ID)
+		ex, _ := application.Tasks.ListExecutions(ctx, tList[0].ID)
+		t.Fatalf("expected task completed, got %s (summary=%q execs=%+v)", finalStatus, tk.Summary, ex)
 	}
 
 	// Verify /tasks/{id}/diff returns actual git diff

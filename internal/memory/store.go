@@ -161,13 +161,15 @@ func (s *Store) Save(ctx context.Context, in SaveInput) (Entry, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	userID := domain.UserIDFromContext(ctx)
+
 	// Prevent automatic re-creation of entries explicitly deleted by the user.
 	if in.Source != "user" {
 		var delCount int
 		err = tx.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM memory_entries
-			WHERE scope = ? AND COALESCE(project_id, '') = ? AND (canonical_key = ? OR content_hash = ?) AND deleted_at IS NOT NULL`,
-			string(in.Scope), projID, canonicalKey, contentHash,
+			WHERE user_id = ? AND scope = ? AND COALESCE(project_id, '') = ? AND (canonical_key = ? OR content_hash = ?) AND deleted_at IS NOT NULL`,
+			userID, string(in.Scope), projID, canonicalKey, contentHash,
 		).Scan(&delCount)
 		if err != nil {
 			return Entry{}, err
@@ -177,13 +179,13 @@ func (s *Store) Save(ctx context.Context, in SaveInput) (Entry, error) {
 		}
 	}
 
-	// Check exact content hash duplicate within same scope + project.
+	// Check exact content hash duplicate within same user + scope + project.
 	var existingID, existingStatus string
 	err = tx.QueryRowContext(ctx, `
 		SELECT id, status FROM memory_entries
-		WHERE scope = ? AND COALESCE(project_id, '') = ? AND content_hash = ? AND deleted_at IS NULL AND status IN ('active', 'candidate')
+		WHERE user_id = ? AND scope = ? AND COALESCE(project_id, '') = ? AND content_hash = ? AND deleted_at IS NULL AND status IN ('active', 'candidate')
 		LIMIT 1`,
-		string(in.Scope), projID, contentHash,
+		userID, string(in.Scope), projID, contentHash,
 	).Scan(&existingID, &existingStatus)
 	if err == nil {
 		// Identical content already exists; touch timestamps and add provenance if new.
@@ -205,13 +207,13 @@ func (s *Store) Save(ctx context.Context, in SaveInput) (Entry, error) {
 		return Entry{}, err
 	}
 
-	// Check existing active entry with the same canonical_key inside same scope + project.
+	// Check existing active entry with the same canonical_key inside same user + scope + project.
 	var prevActiveID string
 	err = tx.QueryRowContext(ctx, `
 		SELECT id FROM memory_entries
-		WHERE scope = ? AND COALESCE(project_id, '') = ? AND canonical_key = ? AND status = 'active' AND deleted_at IS NULL
+		WHERE user_id = ? AND scope = ? AND COALESCE(project_id, '') = ? AND canonical_key = ? AND status = 'active' AND deleted_at IS NULL
 		LIMIT 1`,
-		string(in.Scope), projID, canonicalKey,
+		userID, string(in.Scope), projID, canonicalKey,
 	).Scan(&prevActiveID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Entry{}, err
@@ -259,9 +261,9 @@ func (s *Store) Save(ctx context.Context, in SaveInput) (Entry, error) {
 		supParam = supersedesID
 	}
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO memory_entries(id, scope, project_id, category, canonical_key, title, content, content_hash, status, source, source_reference, supersedes_id, created_at, updated_at, last_accessed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, string(in.Scope), projParam, in.Category, canonicalKey, in.Title, in.Content, contentHash, string(in.Status), in.Source, in.SourceReference, supParam, now, now, now,
+		INSERT INTO memory_entries(id, user_id, scope, project_id, category, canonical_key, title, content, content_hash, status, source, source_reference, supersedes_id, created_at, updated_at, last_accessed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, userID, string(in.Scope), projParam, in.Category, canonicalKey, in.Title, in.Content, contentHash, string(in.Status), in.Source, in.SourceReference, supParam, now, now, now,
 	)
 	if err != nil {
 		return Entry{}, err
@@ -281,13 +283,14 @@ func (s *Store) Save(ctx context.Context, in SaveInput) (Entry, error) {
 	return s.Get(ctx, id)
 }
 
-// Get fetches a memory entry and its provenance sources.
+// Get fetches a memory entry and its provenance sources scoped to the current user.
 func (s *Store) Get(ctx context.Context, id string) (Entry, error) {
+	userID := domain.UserIDFromContext(ctx)
 	var e Entry
 	var projID, supID, delAt sql.NullString
 	err := s.db.DB().QueryRowContext(ctx, `
 		SELECT id, scope, project_id, category, canonical_key, title, content, content_hash, status, source, source_reference, supersedes_id, deleted_at, created_at, updated_at, last_accessed_at
-		FROM memory_entries WHERE id = ?`, id,
+		FROM memory_entries WHERE id = ? AND user_id = ?`, id, userID,
 	).Scan(&e.ID, &e.Scope, &projID, &e.Category, &e.CanonicalKey, &e.Title, &e.Content, &e.ContentHash, &e.Status, &e.Source, &e.SourceReference, &supID, &delAt, &e.CreatedAt, &e.UpdatedAt, &e.LastAccessedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Entry{}, ErrNotFound
@@ -317,10 +320,12 @@ func (s *Store) Search(ctx context.Context, f SearchFilter) ([]Entry, error) {
 	if f.Limit <= 0 {
 		f.Limit = 25
 	}
+	userID := domain.UserIDFromContext(ctx)
 	var where []string
 	var args []any
 
-	where = append(where, "m.deleted_at IS NULL")
+	where = append(where, "m.user_id = ?", "m.deleted_at IS NULL")
+	args = append(args, userID)
 	if f.Status != "" {
 		where = append(where, "m.status = ?")
 		args = append(args, string(f.Status))
@@ -524,19 +529,20 @@ func (s *Store) Update(ctx context.Context, id, title, content, category string,
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	userID := domain.UserIDFromContext(ctx)
 	if status == domain.MemoryStatusActive && cur.Status != domain.MemoryStatusActive {
-		// Supersede any existing active entry with same canonical key inside same scope+project
+		// Supersede any existing active entry with same canonical key inside same user+scope+project
 		_, _ = tx.ExecContext(ctx, `
 			UPDATE memory_entries SET status = 'superseded', updated_at = ?
-			WHERE scope = ? AND COALESCE(project_id, '') = ? AND canonical_key = ? AND status = 'active' AND id != ? AND deleted_at IS NULL`,
-			now, string(cur.Scope), cur.ProjectID, cur.CanonicalKey, id,
+			WHERE user_id = ? AND scope = ? AND COALESCE(project_id, '') = ? AND canonical_key = ? AND status = 'active' AND id != ? AND deleted_at IS NULL`,
+			now, userID, string(cur.Scope), cur.ProjectID, cur.CanonicalKey, id,
 		)
 	}
 
 	_, err = tx.ExecContext(ctx, `
 		UPDATE memory_entries SET title = ?, content = ?, content_hash = ?, category = ?, status = ?, updated_at = ?
-		WHERE id = ? AND deleted_at IS NULL`,
-		title, content, hash, category, string(status), now, id,
+		WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+		title, content, hash, category, string(status), now, id, userID,
 	)
 	if err != nil {
 		return Entry{}, err
@@ -550,8 +556,9 @@ func (s *Store) Update(ctx context.Context, id, title, content, category string,
 
 // Archive transitions a memory entry to archived.
 func (s *Store) Archive(ctx context.Context, id string) error {
+	userID := domain.UserIDFromContext(ctx)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	res, err := s.db.DB().ExecContext(ctx, `UPDATE memory_entries SET status = 'archived', updated_at = ? WHERE id = ? AND deleted_at IS NULL`, now, id)
+	res, err := s.db.DB().ExecContext(ctx, `UPDATE memory_entries SET status = 'archived', updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, now, id, userID)
 	if err != nil {
 		return err
 	}
@@ -564,6 +571,7 @@ func (s *Store) Archive(ctx context.Context, id string) error {
 
 // Delete soft-deletes a memory entry and removes it from FTS indexes so it cannot be returned or auto-restored.
 func (s *Store) Delete(ctx context.Context, id string) error {
+	userID := domain.UserIDFromContext(ctx)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.DB().BeginTx(ctx, nil)
 	if err != nil {
@@ -571,7 +579,7 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.ExecContext(ctx, `UPDATE memory_entries SET deleted_at = ?, status = 'archived', updated_at = ? WHERE id = ? AND deleted_at IS NULL`, now, now, id)
+	res, err := tx.ExecContext(ctx, `UPDATE memory_entries SET deleted_at = ?, status = 'archived', updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, now, now, id, userID)
 	if err != nil {
 		return err
 	}

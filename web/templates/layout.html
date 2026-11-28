@@ -26,6 +26,8 @@
       <a class="nav-link {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory">{{call .T "nav.memory"}}</a>
       <a class="nav-link {{if eq .ActiveNav "agents"}}active{{end}}" href="/agents">{{call .T "nav.agents"}}</a>
       <a class="nav-link {{if eq .ActiveNav "settings"}}active{{end}}" href="/settings">{{call .T "nav.settings"}}</a>
+      <a class="nav-link {{if eq .ActiveNav "account"}}active{{end}}" href="/account">{{call .T "nav.account"}} ({{.Username}})</a>
+      {{if .IsAdmin}}<a class="nav-link {{if eq .ActiveNav "admin"}}active{{end}}" href="/admin">{{call .T "nav.admin"}}</a>{{end}}
     </nav>
     <div class="sidebar-footer">
       <div class="toolbar-row">
@@ -62,6 +64,8 @@
       {{if eq .ActiveNav "memory"}}{{template "memory_body" .}}{{end}}
       {{if eq .ActiveNav "agents"}}{{template "agents_body" .}}{{end}}
       {{if eq .ActiveNav "settings"}}{{template "settings_body" .}}{{end}}
+      {{if eq .ActiveNav "account"}}{{template "account_body" .}}{{end}}
+      {{if eq .ActiveNav "admin"}}{{template "admin_body" .}}{{end}}
     </main>
   </div>
 </div>
