@@ -393,6 +393,7 @@
 
 {{define "settings_body"}}
 {{$d := .Data}}
+{{if $d.Error}}<div class="alert alert-error">Settings error: {{$d.Error}}</div>{{end}}
 {{if $d.Notice}}<div class="alert alert-success">Settings action completed: {{$d.Notice}}</div>{{end}}
 <div class="card">
   <h1 style="margin:0 0 0.75rem; font-size:1.2rem">{{call .T "settings.title"}}</h1>

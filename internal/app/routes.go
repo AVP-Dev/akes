@@ -198,6 +198,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"HasGitHubToken":  a.Config.GitHub.Token != "" || os.Getenv(a.Config.GitHub.TokenEnv) != "",
 			"HasASRKey":       a.Config.ASR.APIKey != "" || os.Getenv(a.Config.ASR.APIKeyEnv) != "",
 			"Notice":          r.URL.Query().Get("notice"),
+			"Error":           r.URL.Query().Get("error"),
 		}
 	}
 	return nil
@@ -621,80 +622,116 @@ func (a *Application) handleCheckAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	cfg := a.Config
+	candidate := *a.Config
+	if a.Config.LLM.Vision != nil {
+		cp := *a.Config.LLM.Vision
+		candidate.LLM.Vision = &cp
+	}
+	if a.Config.LLM.Memory != nil {
+		cp := *a.Config.LLM.Memory
+		candidate.LLM.Memory = &cp
+	}
+
 	if v := strings.TrimSpace(r.FormValue("llm_base_url")); v != "" {
-		cfg.LLM.Chat.BaseURL = v
+		candidate.LLM.Chat.BaseURL = v
 	}
 	if v := strings.TrimSpace(r.FormValue("llm_model_id")); v != "" {
-		cfg.LLM.Chat.ModelID = v
+		candidate.LLM.Chat.ModelID = v
 	}
 	if v := strings.TrimSpace(r.FormValue("llm_api_key_env")); v != "" {
-		cfg.LLM.Chat.APIKeyEnv = v
+		candidate.LLM.Chat.APIKeyEnv = v
 	}
-	if v, err := strconv.Atoi(r.FormValue("llm_context_limit")); err == nil && v >= 2048 {
-		cfg.LLM.Chat.ContextLimit = v
+	if raw := strings.TrimSpace(r.FormValue("llm_context_limit")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 2048 {
+			http.Error(w, "invalid llm_context_limit: must be an integer >= 2048", http.StatusBadRequest)
+			return
+		}
+		candidate.LLM.Chat.ContextLimit = v
 	}
-	if v, err := strconv.Atoi(r.FormValue("llm_max_output")); err == nil && v >= 256 {
-		cfg.LLM.Chat.MaxOutputTokens = v
+	if raw := strings.TrimSpace(r.FormValue("llm_max_output")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 256 {
+			http.Error(w, "invalid llm_max_output: must be an integer >= 256", http.StatusBadRequest)
+			return
+		}
+		candidate.LLM.Chat.MaxOutputTokens = v
 	}
-	cfg.LLM.Chat.SupportsTools = r.FormValue("llm_supports_tools") == "on"
-	cfg.LLM.Chat.SupportsVision = r.FormValue("llm_supports_vision") == "on"
-	cfg.LLM.Chat.SupportsStream = r.FormValue("llm_supports_streaming") == "on"
+	candidate.LLM.Chat.SupportsTools = r.FormValue("llm_supports_tools") == "on"
+	candidate.LLM.Chat.SupportsVision = r.FormValue("llm_supports_vision") == "on"
+	candidate.LLM.Chat.SupportsStream = r.FormValue("llm_supports_streaming") == "on"
 
-	cfg.ASR.Enabled = r.FormValue("asr_enabled") == "on"
+	candidate.ASR.Enabled = r.FormValue("asr_enabled") == "on"
 	if v := strings.TrimSpace(r.FormValue("asr_base_url")); v != "" {
-		cfg.ASR.BaseURL = v
+		candidate.ASR.BaseURL = v
 	}
 	if v := strings.TrimSpace(r.FormValue("asr_model_id")); v != "" {
-		cfg.ASR.ModelID = v
+		candidate.ASR.ModelID = v
 	}
 	if v := strings.TrimSpace(r.FormValue("asr_api_key_env")); v != "" {
-		cfg.ASR.APIKeyEnv = v
+		candidate.ASR.APIKeyEnv = v
 	}
 	if v := strings.TrimSpace(r.FormValue("github_token_env")); v != "" {
-		cfg.GitHub.TokenEnv = v
+		candidate.GitHub.TokenEnv = v
 	}
 	if v := strings.TrimSpace(r.FormValue("sandbox_mode")); v != "" {
-		cfg.Execution.SandboxMode = v
+		candidate.Execution.SandboxMode = v
 	}
 	if v := strings.TrimSpace(r.FormValue("default_executor")); v != "" {
-		cfg.Execution.DefaultExecutor = v
+		candidate.Execution.DefaultExecutor = v
 	}
-	cfg.Execution.AllowUnisolated = r.FormValue("allow_unisolated") == "on"
-	cfg.Execution.AllowNetworkInSandbox = r.FormValue("allow_network_in_sandbox") == "on"
-	if v, err := strconv.Atoi(r.FormValue("max_llm_calls_per_task")); err == nil && v > 0 {
-		cfg.Execution.MaxLLMCallsPerTask = v
+	candidate.Execution.AllowUnisolated = r.FormValue("allow_unisolated") == "on"
+	candidate.Execution.AllowNetworkInSandbox = r.FormValue("allow_network_in_sandbox") == "on"
+	if raw := strings.TrimSpace(r.FormValue("max_llm_calls_per_task")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 {
+			http.Error(w, "invalid max_llm_calls_per_task: must be > 0", http.StatusBadRequest)
+			return
+		}
+		candidate.Execution.MaxLLMCallsPerTask = v
 	}
-	if v, err := strconv.Atoi(r.FormValue("max_tokens_per_task")); err == nil && v > 0 {
-		cfg.Execution.MaxTokensPerTask = v
+	if raw := strings.TrimSpace(r.FormValue("max_tokens_per_task")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 {
+			http.Error(w, "invalid max_tokens_per_task: must be > 0", http.StatusBadRequest)
+			return
+		}
+		candidate.Execution.MaxTokensPerTask = v
 	}
 	if vm := strings.TrimSpace(r.FormValue("vision_model_id")); vm != "" {
-		if cfg.LLM.Vision == nil {
-			cp := cfg.LLM.Chat
+		if candidate.LLM.Vision == nil {
+			cp := candidate.LLM.Chat
 			cp.Name = "vision"
 			cp.SupportsVision = true
-			cfg.LLM.Vision = &cp
+			candidate.LLM.Vision = &cp
 		}
-		cfg.LLM.Vision.ModelID = vm
-		cfg.LLM.Vision.SupportsVision = true
+		candidate.LLM.Vision.ModelID = vm
+		candidate.LLM.Vision.SupportsVision = true
 	}
 	if mm := strings.TrimSpace(r.FormValue("memory_model_id")); mm != "" {
-		if cfg.LLM.Memory == nil {
-			cp := cfg.LLM.Chat
+		if candidate.LLM.Memory == nil {
+			cp := candidate.LLM.Chat
 			cp.Name = "memory"
-			cfg.LLM.Memory = &cp
+			candidate.LLM.Memory = &cp
 		}
-		cfg.LLM.Memory.ModelID = mm
+		candidate.LLM.Memory.ModelID = mm
 	}
 
-	a.LLM.Reload(cfg.LLM)
-	a.ASR = speech.NewOpenAIASR(cfg.ASR, a.Redactor)
-	a.GitHub = github.NewClient(cfg.GitHub, a.Redactor)
-	a.Runner.SetGitHubClient(a.GitHub)
-	a.Redactor.AddSecrets(cfg.KnownSecrets()...)
-	if err := cfg.Validate(); err == nil {
-		_ = cfg.SaveRuntimeOverrides()
+	if err := candidate.Validate(); err != nil {
+		http.Error(w, "invalid settings: "+err.Error(), http.StatusBadRequest)
+		return
 	}
+	if err := candidate.SaveRuntimeOverrides(); err != nil {
+		http.Error(w, "failed to save settings: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	*a.Config = candidate
+	a.LLM.Reload(a.Config.LLM)
+	a.ASR = speech.NewOpenAIASR(a.Config.ASR, a.Redactor)
+	a.GitHub = github.NewClient(a.Config.GitHub, a.Redactor)
+	a.Runner.SetGitHubClient(a.GitHub)
+	a.Redactor.AddSecrets(a.Config.KnownSecrets()...)
 	http.Redirect(w, r, "/settings?notice=saved", http.StatusSeeOther)
 }
 
