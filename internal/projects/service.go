@@ -1,0 +1,313 @@
+package projects
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	contextbuilder "github.com/AVP-Dev/akes/internal/context"
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/git"
+	"github.com/AVP-Dev/akes/internal/github"
+	"github.com/AVP-Dev/akes/internal/storage"
+)
+
+var (
+	ErrProjectNotFound = errors.New("project not found")
+	slugUnsafeRe       = regexp.MustCompile(`[^a-z0-9-]+`)
+)
+
+// Project represents a managed local or GitHub-backed software project.
+type Project struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Slug           string `json:"slug"`
+	Description    string `json:"description"`
+	GitHubRepoID   int64  `json:"github_repo_id,omitempty"`
+	GitHubFullName string `json:"github_full_name,omitempty"`
+	RemoteURL      string `json:"remote_url,omitempty"`
+	LocalPath      string `json:"local_path,omitempty"`
+	DefaultBranch  string `json:"default_branch"`
+	WorkingBranch  string `json:"working_branch,omitempty"`
+	RulesMD        string `json:"rules_md,omitempty"`
+	PreferredAgent string `json:"preferred_agent,omitempty"`
+	LastSyncSHA    string `json:"last_sync_sha,omitempty"`
+	LastSyncStatus string `json:"last_sync_status"`
+	CreatedAt      string `json:"created_at"`
+	UpdatedAt      string `json:"updated_at"`
+}
+
+// RegisterInput configures a new project registration.
+type RegisterInput struct {
+	Name           string
+	Description    string
+	GitHubRepoID   int64
+	GitHubFullName string
+	RemoteURL      string
+	LocalPath      string
+	DefaultBranch  string
+	WorkingBranch  string
+	RulesMD        string
+	PreferredAgent string
+	InitLocalDir   bool
+}
+
+// Service manages projects, repository sync, and read-only context lookup.
+type Service struct {
+	store   *storage.Store
+	git     *git.Client
+	gh      *github.Client
+	repoDir string
+}
+
+// NewService constructs a Project Service.
+func NewService(store *storage.Store, gitClient *git.Client, ghClient *github.Client, repositoriesDir string) *Service {
+	return &Service{
+		store:   store,
+		git:     gitClient,
+		gh:      ghClient,
+		repoDir: repositoriesDir,
+	}
+}
+
+// Register persists a new local, draft, or GitHub-linked project.
+func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, error) {
+	name := strings.TrimSpace(in.Name)
+	if name == "" && in.GitHubFullName != "" {
+		parts := strings.Split(in.GitHubFullName, "/")
+		name = parts[len(parts)-1]
+	}
+	if name == "" {
+		return Project{}, errors.New("project name is required")
+	}
+
+	slug := makeSlug(name)
+	// If project with same GitHubRepoID or slug already exists, return it instead of failing.
+	if in.GitHubRepoID > 0 {
+		if existing, err := s.FindByGitHubRepoID(ctx, in.GitHubRepoID); err == nil {
+			return existing, nil
+		}
+	}
+	if existing, err := s.Find(ctx, slug); err == nil {
+		return existing, nil
+	}
+
+	localPath := strings.TrimSpace(in.LocalPath)
+	if localPath == "" && s.repoDir != "" && (in.RemoteURL != "" || in.InitLocalDir) {
+		localPath = filepath.Join(s.repoDir, slug)
+	}
+	if in.InitLocalDir && localPath != "" {
+		if err := os.MkdirAll(localPath, 0o750); err != nil {
+			return Project{}, err
+		}
+	}
+
+	defBranch := strings.TrimSpace(in.DefaultBranch)
+	if defBranch == "" && localPath != "" {
+		if _, detBranch, err := s.git.Branches(ctx, localPath); err == nil && detBranch != "" {
+			defBranch = detBranch
+		}
+	}
+	if defBranch == "" {
+		defBranch = "main"
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	p := Project{
+		ID:             domain.NewID("proj"),
+		Name:           name,
+		Slug:           slug,
+		Description:    strings.TrimSpace(in.Description),
+		GitHubRepoID:   in.GitHubRepoID,
+		GitHubFullName: strings.TrimSpace(in.GitHubFullName),
+		RemoteURL:      strings.TrimSpace(in.RemoteURL),
+		LocalPath:      localPath,
+		DefaultBranch:  defBranch,
+		WorkingBranch:  strings.TrimSpace(in.WorkingBranch),
+		RulesMD:        strings.TrimSpace(in.RulesMD),
+		PreferredAgent: strings.TrimSpace(in.PreferredAgent),
+		LastSyncStatus: "registered",
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+
+	_, err := s.store.DB().ExecContext(ctx, `
+		INSERT INTO projects(id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, p.Name, p.Slug, p.Description, p.GitHubRepoID, p.GitHubFullName, p.RemoteURL, p.LocalPath, p.DefaultBranch, p.WorkingBranch, p.RulesMD, p.PreferredAgent, p.LastSyncSHA, p.LastSyncStatus, p.CreatedAt, p.UpdatedAt,
+	)
+	if err != nil {
+		return Project{}, err
+	}
+	s.store.RecordAudit(ctx, "project", "register", "system", "project", p.ID, "ok", map[string]any{"name": p.Name, "github_repo_id": p.GitHubRepoID})
+	return p, nil
+}
+
+// RegisterFromGitHub fetches authoritative repository metadata (including stable numeric repo ID) and registers it.
+func (s *Service) RegisterFromGitHub(ctx context.Context, ownerRepo string) (Project, error) {
+	if s.gh == nil {
+		return Project{}, errors.New("GitHub client not configured")
+	}
+	repo, err := s.gh.RepositoryInfo(ctx, ownerRepo)
+	if err != nil {
+		return Project{}, err
+	}
+	return s.Register(ctx, RegisterInput{
+		Name:           repo.Name,
+		Description:    repo.Description,
+		GitHubRepoID:   repo.ID,
+		GitHubFullName: repo.FullName,
+		RemoteURL:      repo.CloneURL,
+		DefaultBranch:  repo.DefaultBranch,
+	})
+}
+
+// List returns registered projects ordered by updated_at desc.
+func (s *Service) List(ctx context.Context, query string) ([]Project, error) {
+	q := strings.TrimSpace(query)
+	var rows *sql.Rows
+	var err error
+	if q == "" {
+		rows, err = s.store.DB().QueryContext(ctx, `
+			SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+			FROM projects ORDER BY updated_at DESC`)
+	} else {
+		like := "%" + strings.ToLower(q) + "%"
+		rows, err = s.store.DB().QueryContext(ctx, `
+			SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+			FROM projects WHERE LOWER(name) LIKE ? OR LOWER(slug) LIKE ? OR LOWER(github_full_name) LIKE ? ORDER BY updated_at DESC`, like, like, like)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Project
+	for rows.Next() {
+		var p Project
+		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// Get fetches a project by exact ID.
+func (s *Service) Get(ctx context.Context, id string) (Project, error) {
+	var p Project
+	err := s.store.DB().QueryRowContext(ctx, `
+		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+		FROM projects WHERE id = ?`, id,
+	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Project{}, ErrProjectNotFound
+	}
+	return p, err
+}
+
+// Find finds a project by ID, slug, name, or GitHub full_name.
+func (s *Service) Find(ctx context.Context, ref string) (Project, error) {
+	ref = strings.TrimSpace(ref)
+	var p Project
+	err := s.store.DB().QueryRowContext(ctx, `
+		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+		FROM projects WHERE id = ? OR slug = ? OR LOWER(name) = LOWER(?) OR LOWER(github_full_name) = LOWER(?) LIMIT 1`,
+		ref, ref, ref, ref,
+	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Project{}, ErrProjectNotFound
+	}
+	return p, err
+}
+
+func (s *Service) FindByGitHubRepoID(ctx context.Context, repoID int64) (Project, error) {
+	var p Project
+	err := s.store.DB().QueryRowContext(ctx, `
+		SELECT id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, last_sync_sha, last_sync_status, created_at, updated_at
+		FROM projects WHERE github_repo_id = ? LIMIT 1`, repoID,
+	).Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.GitHubRepoID, &p.GitHubFullName, &p.RemoteURL, &p.LocalPath, &p.DefaultBranch, &p.WorkingBranch, &p.RulesMD, &p.PreferredAgent, &p.LastSyncSHA, &p.LastSyncStatus, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Project{}, ErrProjectNotFound
+	}
+	return p, err
+}
+
+// SyncStatus ensures a local clone exists (if remote_url is set), fetches remote refs,
+// inspects dirty/diverged/conflict state, and pins last_sync_sha.
+func (s *Service) SyncStatus(ctx context.Context, projectID string) (Project, git.RepoStatus, error) {
+	p, err := s.Get(ctx, projectID)
+	if err != nil {
+		return Project{}, git.RepoStatus{}, err
+	}
+	if p.LocalPath == "" {
+		return p, git.RepoStatus{}, errors.New("project has no local_path configured")
+	}
+
+	if _, statErr := os.Stat(p.LocalPath); errors.Is(statErr, os.ErrNotExist) {
+		if p.RemoteURL == "" {
+			return p, git.RepoStatus{}, fmt.Errorf("local path %s does not exist and no remote_url is configured", p.LocalPath)
+		}
+		if err := os.MkdirAll(filepath.Dir(p.LocalPath), 0o750); err != nil {
+			return p, git.RepoStatus{}, err
+		}
+		if err := s.git.Clone(ctx, p.RemoteURL, p.LocalPath); err != nil {
+			return p, git.RepoStatus{}, err
+		}
+	}
+
+	st, syncErr := s.git.SyncSafe(ctx, p.LocalPath)
+	statusLabel := "clean"
+	if syncErr != nil {
+		statusLabel = syncErr.Error()
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if st.HeadSHA != "" {
+		p.LastSyncSHA = st.HeadSHA
+	}
+	if st.Branch != "" && p.DefaultBranch == "" {
+		p.DefaultBranch = st.Branch
+	}
+	p.LastSyncStatus = statusLabel
+	p.UpdatedAt = now
+	_, _ = s.store.DB().ExecContext(ctx,
+		`UPDATE projects SET last_sync_sha = ?, last_sync_status = ?, default_branch = ?, updated_at = ? WHERE id = ?`,
+		p.LastSyncSHA, p.LastSyncStatus, p.DefaultBranch, p.UpdatedAt, p.ID,
+	)
+	return p, st, syncErr
+}
+
+// GetProjectContext satisfies conversation.ProjectHook.
+func (s *Service) GetProjectContext(ctx context.Context, projectID string) (*contextbuilder.ProjectContext, error) {
+	p, err := s.Get(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return &contextbuilder.ProjectContext{
+		ID:            p.ID,
+		Name:          p.Name,
+		Description:   p.Description,
+		LocalPath:     p.LocalPath,
+		DefaultBranch: p.DefaultBranch,
+		WorkingBranch: p.WorkingBranch,
+		LastSyncSHA:   p.LastSyncSHA,
+		Rules:         p.RulesMD,
+	}, nil
+}
+
+func makeSlug(name string) string {
+	s := strings.ToLower(strings.TrimSpace(name))
+	s = strings.ReplaceAll(s, " ", "-")
+	s = strings.ReplaceAll(s, "_", "-")
+	s = slugUnsafeRe.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	if s == "" {
+		return "project-" + domain.NewID("")[:6]
+	}
+	return s
+}

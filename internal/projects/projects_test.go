@@ -1,0 +1,119 @@
+package projects
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/git"
+	"github.com/AVP-Dev/akes/internal/github"
+	"github.com/AVP-Dev/akes/internal/security"
+	"github.com/AVP-Dev/akes/internal/storage"
+	"github.com/AVP-Dev/akes/internal/tools"
+)
+
+func initTestRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=Tester", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Tester", "GIT_COMMITTER_EMAIL=test@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v (%s)", args, err, out)
+		}
+	}
+	run("init", "-b", "trunk")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET=do-not-read\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "main.go")
+	run("commit", "-m", "initial commit")
+	return dir
+}
+
+func TestProjectSyncDirtyProtectionAndFSTools(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	repoDir := initTestRepo(t)
+	gitCli := git.NewClient()
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/octo/demo" {
+			_ = json.NewEncoder(w).Encode(github.Repository{
+				ID:            4242,
+				Name:          "demo",
+				FullName:      "octo/demo",
+				DefaultBranch: "trunk",
+				CloneURL:      "https://example.invalid/octo/demo.git",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ghSrv.Close()
+
+	ghCli := github.NewClient(config.GitHubConfig{APIBaseURL: ghSrv.URL}, security.NewRedactor())
+	svc := NewService(store, gitCli, ghCli, filepath.Join(dir, "repos"))
+
+	ctx := context.Background()
+	p, err := svc.Register(ctx, RegisterInput{
+		Name:      "LocalDemo",
+		LocalPath: repoDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.DefaultBranch != "trunk" {
+		t.Fatalf("expected detected branch 'trunk' instead of assuming main/master, got %q", p.DefaultBranch)
+	}
+
+	// Dirty working tree (untracked .env) must be reported by SyncStatus without touching files
+	synced, st, syncErr := svc.SyncStatus(ctx, p.ID)
+	if !errors.Is(syncErr, git.ErrDirtyWorkingTree) || !st.Dirty || synced.LastSyncSHA == "" {
+		t.Fatalf("expected ErrDirtyWorkingTree with pinned SHA, got err=%v st=%+v sha=%q", syncErr, st, synced.LastSyncSHA)
+	}
+
+	// Register from GitHub preserves numeric repo ID
+	ghProj, err := svc.RegisterFromGitHub(ctx, "octo/demo")
+	if err != nil || ghProj.GitHubRepoID != 4242 {
+		t.Fatalf("expected github_repo_id=4242, got %+v err=%v", ghProj, err)
+	}
+
+	// Tool Registry read-only fs.* checks
+	reg := tools.NewRegistry(65536, nil, security.NewRedactor(), store)
+	if err := RegisterTools(reg, svc, gitCli, ghCli); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reading main.go succeeds with line numbers
+	res := reg.Execute(ctx, "fs.read", `{"project_id":"`+p.ID+`","path":"main.go"}`)
+	if !res.OK || !strings.Contains(res.Output, "1: package main") {
+		t.Fatalf("expected fs.read to read main.go, got %+v", res)
+	}
+
+	// Reading .env or path traversal is denied
+	envRes := reg.Execute(ctx, "fs.read", `{"project_id":"`+p.ID+`","path":".env"}`)
+	if envRes.OK || !strings.Contains(envRes.Error, "sensitive") {
+		t.Fatalf("expected .env to be blocked, got %+v", envRes)
+	}
+	travRes := reg.Execute(ctx, "fs.read", `{"project_id":"`+p.ID+`","path":"../secret.txt"}`)
+	if travRes.OK {
+		t.Fatalf("expected path traversal to fail, got %+v", travRes)
+	}
+}
