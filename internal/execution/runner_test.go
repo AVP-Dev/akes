@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -15,8 +16,10 @@ import (
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/git"
+	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/projects"
+	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
@@ -101,6 +104,36 @@ func TestWorktreeExecutionAndScopeVerification(t *testing.T) {
 	}
 
 	runner := NewRunner(cfg, taskSvc, aprSvc, projSvc, agentMgr, gitCli, nil, logger, security.NewRedactor())
+	revStore := review.NewStore(store)
+	critic := review.NewCritic(nil, revStore, security.NewRedactor())
+	critic.SetProvider(&scriptedCriticProvider{
+		fn: func(ctx context.Context, req llm.ChatRequest) (string, error) {
+			var tid, sh, rid string
+			for _, line := range strings.Split(req.Messages[1].Content, "\n") {
+				line = strings.TrimSpace(line)
+				switch {
+				case strings.HasPrefix(line, "- task_id: "):
+					tid = strings.TrimPrefix(line, "- task_id: ")
+				case strings.HasPrefix(line, "- spec_hash: "):
+					sh = strings.TrimPrefix(line, "- spec_hash: ")
+				case strings.HasPrefix(line, "- revision_id: "):
+					rid = strings.TrimPrefix(line, "- revision_id: ")
+				}
+			}
+			b, _ := json.Marshal(review.ReviewResult{
+				SchemaVersion: 1,
+				TaskID:        tid,
+				SpecHash:      sh,
+				RevisionID:    rid,
+				Decision:      review.DecisionApprove,
+				Criteria:      []review.CriterionEvaluation{},
+				Findings:      []review.Finding{},
+				Summary:       "Approved in TestWorktreeExecutionAndScopeVerification",
+			})
+			return string(b), nil
+		},
+	})
+	runner.SetCritic(critic)
 	runCtx, cancel := context.WithCancel(ctx)
 	defer runner.Wait()
 	defer cancel()
@@ -358,4 +391,149 @@ func TestWorktreeExecutionAndScopeVerification(t *testing.T) {
 	}
 
 	cancel()
+}
+
+type errKeyMissingLLM struct{}
+
+func (errKeyMissingLLM) Profile() config.LLMProfile { return config.LLMProfile{ModelID: "missing-key"} }
+func (errKeyMissingLLM) Chat(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, llm.ErrAPIKeyMissing
+}
+func (errKeyMissingLLM) Stream(context.Context, llm.ChatRequest, func(llm.StreamDelta)) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, llm.ErrAPIKeyMissing
+}
+
+func TestMandatoryCriticBlocksUnreviewedAndSupportsRetryReview(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := config.Default()
+	cfg.Storage.DataDir = dataDir
+	cfg.ResolveStoragePaths()
+	if err := cfg.EnsureStorageDirs(); err != nil {
+		t.Fatal(err)
+	}
+	if security.DetectSandbox("auto") == "" {
+		cfg.Execution.SandboxMode = "none"
+		cfg.Execution.AllowUnisolated = true
+	}
+
+	store, err := storage.Open(cfg.Storage.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	gitCli := git.NewClient()
+	projSvc := projects.NewService(store, gitCli, nil, cfg.Storage.RepositoriesDir)
+	aprSvc := approvals.NewService(store)
+	taskSvc := tasks.NewService(store, aprSvc)
+	revStore := review.NewStore(store)
+	critic := review.NewCritic(nil, revStore, security.NewRedactor())
+	critic.SetProvider(errKeyMissingLLM{})
+	agentMgr := agents.NewManager(store, nil)
+	agentMgr.Register(agents.GenericAdapter{
+		AgentName: "mock-writer",
+		Binary:    "sh",
+		ArgTmpl:   []string{"-c", "echo 'v2' > src/app.txt"},
+	})
+
+	repoDir, baseSHA := initRepoForExecTest(t)
+	bareOrigin := t.TempDir()
+	if out, err := exec.Command("git", "init", "--bare", bareOrigin).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v (%s)", err, out)
+	}
+	setOrigin := exec.Command("git", "remote", "add", "origin", bareOrigin)
+	setOrigin.Dir = repoDir
+	if out, err := setOrigin.CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v (%s)", err, out)
+	}
+
+	ctx := context.Background()
+	proj, err := projSvc.Register(ctx, projects.RegisterInput{Name: "CriticReq", LocalPath: repoDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := NewRunner(cfg, taskSvc, aprSvc, projSvc, agentMgr, gitCli, nil, logger, security.NewRedactor())
+	runner.SetCritic(critic)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer runner.Wait()
+	defer cancel()
+	if err := runner.Start(runCtx); err != nil {
+		t.Fatal(err)
+	}
+
+	allowUniso := security.DetectSandbox("auto") == ""
+	tsk, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
+		ProjectID:     proj.ID,
+		Title:         "Mandatory Critic",
+		Description:   "Must block when Critic key missing",
+		Requirements:  []string{"REQ-01: Update src/app.txt"},
+		AllowedScope:  []string{"src"},
+		BaseCommitSHA: baseSHA,
+		AssignedAgent: "mock-writer",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taskSvc.ApproveAndEnqueue(ctx, tsk.ID, "admin", "go", allowUniso); err != nil {
+		t.Fatal(err)
+	}
+
+	var cur tasks.Task
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ = taskSvc.Get(ctx, tsk.ID)
+		if cur.Status == domain.TaskBlocked || cur.Status == domain.TaskCompleted || cur.Status == domain.TaskFailed {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if cur.Status != domain.TaskBlocked {
+		t.Fatalf("expected TaskBlocked when Critic key missing, got %s", cur.Status)
+	}
+	if cur.ApprovedRevisionID != "" || cur.LatestRevisionID == "" {
+		t.Fatalf("expected empty approved_revision_id and non-empty latest_revision_id, got approved=%q latest=%q", cur.ApprovedRevisionID, cur.LatestRevisionID)
+	}
+	if _, pubErr := runner.PublishTask(ctx, tsk.ID, "admin", "should fail", false, "", ""); pubErr == nil {
+		t.Fatal("expected PublishTask to reject unreviewed task")
+	}
+
+	// Now restore Critic provider and run RetryReview WITHOUT re-running Writer!
+	critic.SetProvider(&scriptedCriticProvider{
+		fn: func(ctx context.Context, req llm.ChatRequest) (string, error) {
+			var tid, sh, rid string
+			for _, line := range strings.Split(req.Messages[1].Content, "\n") {
+				line = strings.TrimSpace(line)
+				switch {
+				case strings.HasPrefix(line, "- task_id: "):
+					tid = strings.TrimPrefix(line, "- task_id: ")
+				case strings.HasPrefix(line, "- spec_hash: "):
+					sh = strings.TrimPrefix(line, "- spec_hash: ")
+				case strings.HasPrefix(line, "- revision_id: "):
+					rid = strings.TrimPrefix(line, "- revision_id: ")
+				}
+			}
+			b, _ := json.Marshal(review.ReviewResult{
+				SchemaVersion: 1,
+				TaskID:        tid,
+				SpecHash:      sh,
+				RevisionID:    rid,
+				Decision:      review.DecisionApprove,
+				Criteria:      []review.CriterionEvaluation{{ID: "REQ-01", Status: review.CriterionPassed, Evidence: "src/app.txt updated"}},
+				Findings:      []review.Finding{},
+				Summary:       "Approved on retry review",
+			})
+			return string(b), nil
+		},
+	})
+	retried, err := runner.RetryReview(ctx, tsk.ID)
+	if err != nil {
+		t.Fatalf("RetryReview failed: %v", err)
+	}
+	if retried.Status != domain.TaskCompleted || retried.ApprovedRevisionID != cur.LatestRevisionID {
+		t.Fatalf("expected TaskCompleted with approved_revision_id=%s, got status=%s approved=%q", cur.LatestRevisionID, retried.Status, retried.ApprovedRevisionID)
+	}
+	if _, err := runner.PublishTask(ctx, tsk.ID, "admin", "feat: reviewed publish", false, "", ""); err != nil {
+		t.Fatalf("expected PublishTask to succeed after Critic approval, got %v", err)
+	}
 }

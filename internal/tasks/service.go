@@ -32,7 +32,7 @@ var AllowedTransitions = map[domain.TaskStatus][]domain.TaskStatus{
 	domain.TaskQueued:           {domain.TaskRunning, domain.TaskCancelled, domain.TaskInterrupted},
 	domain.TaskRunning:          {domain.TaskVerifying, domain.TaskFailed, domain.TaskBlocked, domain.TaskInterrupted, domain.TaskCancelled},
 	domain.TaskVerifying:        {domain.TaskRunning, domain.TaskCompleted, domain.TaskFailed, domain.TaskBlocked, domain.TaskInterrupted, domain.TaskCancelled},
-	domain.TaskBlocked:          {domain.TaskDraft, domain.TaskAwaitingApproval, domain.TaskCancelled},
+	domain.TaskBlocked:          {domain.TaskDraft, domain.TaskAwaitingApproval, domain.TaskVerifying, domain.TaskCancelled},
 	domain.TaskFailed:           {domain.TaskDraft, domain.TaskAwaitingApproval, domain.TaskCancelled},
 	domain.TaskInterrupted:      {domain.TaskDraft, domain.TaskAwaitingApproval, domain.TaskCancelled},
 	domain.TaskCancelled:        {domain.TaskDraft},
@@ -72,6 +72,10 @@ type Task struct {
 	AllowUnisolated    bool              `json:"allow_unisolated"`
 	MaxCorrections     int               `json:"max_corrections"`
 	CorrectionCount    int               `json:"correction_count"`
+	LLMCallsUsed       int               `json:"llm_calls_used"`
+	TokensUsed         int               `json:"tokens_used"`
+	TokensUnknown      bool              `json:"tokens_unknown,omitempty"`
+	ElapsedSeconds     int               `json:"elapsed_seconds"`
 	ApprovalReference  string            `json:"approval_reference,omitempty"`
 	WorktreePath       string            `json:"worktree_path,omitempty"`
 	BranchName         string            `json:"branch_name,omitempty"`
@@ -142,6 +146,7 @@ type DraftInput struct {
 	AssignedAgent      string
 	AllowUnisolated    bool
 	MaxCorrections     int
+	MaxCorrectionsSet  bool
 }
 
 // Service manages tasks, state transitions, persistent queue claiming, and recovery.
@@ -262,7 +267,7 @@ func (s *Service) CreateDraft(ctx context.Context, in DraftInput) (Task, error) 
 		in.Priority = 100
 	}
 	maxCorr := in.MaxCorrections
-	if maxCorr == 0 {
+	if !in.MaxCorrectionsSet && maxCorr == 0 {
 		maxCorr = 3
 	} else if maxCorr < 0 {
 		maxCorr = 0
@@ -368,7 +373,13 @@ func (s *Service) UpdateDraft(ctx context.Context, id string, in DraftInput) (Ta
 	if in.Priority > 0 {
 		cur.Priority = in.Priority
 	}
-	if in.MaxCorrections > 0 {
+	if in.MaxCorrectionsSet {
+		if in.MaxCorrections < 0 {
+			cur.MaxCorrections = 0
+		} else {
+			cur.MaxCorrections = in.MaxCorrections
+		}
+	} else if in.MaxCorrections > 0 {
 		cur.MaxCorrections = in.MaxCorrections
 	}
 
@@ -388,18 +399,17 @@ func (s *Service) UpdateDraft(ctx context.Context, id string, in DraftInput) (Ta
 		_ = s.approvals.RevokeAllForTask(ctx, id)
 		cur.ApprovalReference = ""
 		cur.ApprovedRevisionID = ""
-		cur.CorrectionCount = 0
 	}
 	cur.SpecHash = newHash
 	cur.Status = domain.TaskDraft
 	cur.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 
 	_, err = s.store.DB().ExecContext(ctx, `
-		UPDATE tasks SET title = ?, description = ?, requirements_json = ?, constraints_json = ?, forbidden_actions_json = ?, acceptance_criteria_json = ?, allowed_scope_json = ?, linked_decisions_json = ?, spec_hash = ?, base_commit_sha = ?, assigned_agent = ?, priority = ?, max_corrections = ?, correction_count = ?, approved_revision_id = ?, status = ?, approval_reference = ?, updated_at = ?
+		UPDATE tasks SET title = ?, description = ?, requirements_json = ?, constraints_json = ?, forbidden_actions_json = ?, acceptance_criteria_json = ?, allowed_scope_json = ?, linked_decisions_json = ?, spec_hash = ?, base_commit_sha = ?, assigned_agent = ?, priority = ?, max_corrections = ?, approved_revision_id = ?, status = ?, approval_reference = ?, updated_at = ?
 		WHERE id = ?`,
 		cur.Title, cur.Description, mustJSON(cur.Requirements), mustJSON(cur.Constraints), mustJSON(cur.ForbiddenActions),
 		mustJSON(cur.AcceptanceCriteria), mustJSON(cur.AllowedScope), mustJSON(cur.LinkedDecisions),
-		cur.SpecHash, cur.BaseCommitSHA, cur.AssignedAgent, cur.Priority, cur.MaxCorrections, cur.CorrectionCount, cur.ApprovedRevisionID,
+		cur.SpecHash, cur.BaseCommitSHA, cur.AssignedAgent, cur.Priority, cur.MaxCorrections, cur.ApprovedRevisionID,
 		string(cur.Status), cur.ApprovalReference, cur.UpdatedAt, id,
 	)
 	if err != nil {
@@ -597,17 +607,19 @@ func (s *Service) RecoverInterrupted(ctx context.Context) (int, error) {
 func (s *Service) Get(ctx context.Context, id string) (Task, error) {
 	var t Task
 	var reqJ, conJ, forbJ, criJ, scpJ, decJ string
-	var uniso int
+	var uniso, tokUnknown int
 	err := s.store.DB().QueryRowContext(ctx, `
 		SELECT id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
 		       requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json,
 		       spec_hash, base_commit_sha, approved_revision_id, latest_revision_id, status, priority, assigned_agent, allow_unisolated,
-		       max_corrections, correction_count, approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at
+		       max_corrections, correction_count, llm_calls_used, tokens_used, tokens_unknown, elapsed_seconds,
+		       approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at
 		FROM tasks WHERE id = ?`, id,
 	).Scan(&t.ID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
 		&reqJ, &conJ, &forbJ, &criJ, &scpJ, &decJ,
 		&t.SpecHash, &t.BaseCommitSHA, &t.ApprovedRevisionID, &t.LatestRevisionID, &t.Status, &t.Priority,
-		&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.ApprovalReference, &t.WorktreePath, &t.BranchName, &t.PRURL, &t.Summary, &t.CreatedAt, &t.UpdatedAt)
+		&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.LLMCallsUsed, &t.TokensUsed, &tokUnknown, &t.ElapsedSeconds,
+		&t.ApprovalReference, &t.WorktreePath, &t.BranchName, &t.PRURL, &t.Summary, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrTaskNotFound
 	}
@@ -615,6 +627,7 @@ func (s *Service) Get(ctx context.Context, id string) (Task, error) {
 		return Task{}, err
 	}
 	t.AllowUnisolated = uniso == 1
+	t.TokensUnknown = tokUnknown == 1
 	_ = json.Unmarshal([]byte(reqJ), &t.Requirements)
 	_ = json.Unmarshal([]byte(conJ), &t.Constraints)
 	_ = json.Unmarshal([]byte(forbJ), &t.ForbiddenActions)
@@ -642,7 +655,8 @@ func (s *Service) List(ctx context.Context, projectID string, status domain.Task
 	q := `SELECT id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
 		requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json,
 		spec_hash, base_commit_sha, approved_revision_id, latest_revision_id, status, priority, assigned_agent, allow_unisolated,
-		max_corrections, correction_count, approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at FROM tasks`
+		max_corrections, correction_count, llm_calls_used, tokens_used, tokens_unknown, elapsed_seconds,
+		approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at FROM tasks`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -658,14 +672,16 @@ func (s *Service) List(ctx context.Context, projectID string, status domain.Task
 	for rows.Next() {
 		var t Task
 		var reqJ, conJ, forbJ, criJ, scpJ, decJ string
-		var uniso int
+		var uniso, tokUnknown int
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
 			&reqJ, &conJ, &forbJ, &criJ, &scpJ, &decJ,
 			&t.SpecHash, &t.BaseCommitSHA, &t.ApprovedRevisionID, &t.LatestRevisionID, &t.Status, &t.Priority,
-			&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.ApprovalReference, &t.WorktreePath, &t.BranchName, &t.PRURL, &t.Summary, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.LLMCallsUsed, &t.TokensUsed, &tokUnknown, &t.ElapsedSeconds,
+			&t.ApprovalReference, &t.WorktreePath, &t.BranchName, &t.PRURL, &t.Summary, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, err
 		}
 		t.AllowUnisolated = uniso == 1
+		t.TokensUnknown = tokUnknown == 1
 		_ = json.Unmarshal([]byte(reqJ), &t.Requirements)
 		_ = json.Unmarshal([]byte(conJ), &t.Constraints)
 		_ = json.Unmarshal([]byte(forbJ), &t.ForbiddenActions)
@@ -707,6 +723,19 @@ func (s *Service) SetCorrectionState(ctx context.Context, taskID string, correct
 	_, _ = s.store.DB().ExecContext(ctx,
 		`UPDATE tasks SET correction_count = ?, updated_at = ? WHERE id = ?`,
 		correctionCount, now, taskID,
+	)
+}
+
+// UpdateBudgetUsage persists cumulative Autonomy Budget metrics (LLM calls, tokens, unknown-token flag, elapsed seconds).
+func (s *Service) UpdateBudgetUsage(ctx context.Context, taskID string, llmCalls, tokens int, tokensUnknown bool, elapsedSec int) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	unk := 0
+	if tokensUnknown {
+		unk = 1
+	}
+	_, _ = s.store.DB().ExecContext(ctx,
+		`UPDATE tasks SET llm_calls_used = ?, tokens_used = ?, tokens_unknown = ?, elapsed_seconds = ?, updated_at = ? WHERE id = ?`,
+		llmCalls, tokens, unk, elapsedSec, now, taskID,
 	)
 }
 

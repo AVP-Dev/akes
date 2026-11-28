@@ -31,6 +31,8 @@ type AutonomyBudget struct {
 	LLMCallsUsed    int
 	MaxTokens       int
 	TokensUsed      int
+	TokensUnknown   bool
+	PriorElapsed    time.Duration
 	StartedAt       time.Time
 	MaxDuration     time.Duration
 }
@@ -50,7 +52,11 @@ func newAutonomyBudget(t tasks.Task, maxLLMCalls, maxTokens int, maxDuration tim
 		MaxCorrections:  maxCorr,
 		CorrectionsUsed: t.CorrectionCount,
 		MaxLLMCalls:     maxLLMCalls,
+		LLMCallsUsed:    t.LLMCallsUsed,
 		MaxTokens:       maxTokens,
+		TokensUsed:      t.TokensUsed,
+		TokensUnknown:   t.TokensUnknown,
+		PriorElapsed:    time.Duration(t.ElapsedSeconds) * time.Second,
 		StartedAt:       time.Now().UTC(),
 		MaxDuration:     maxDuration,
 	}
@@ -61,9 +67,20 @@ func (b *AutonomyBudget) RecordLLM(calls, tokens int) {
 	b.TokensUsed += tokens
 }
 
-// ExhaustionReason returns a non-empty reason if any autonomy ceiling has been reached.
-func (b *AutonomyBudget) ExhaustionReason() string {
-	if b.CorrectionsUsed >= b.MaxCorrections {
+// RecordExternalUnknownTokens marks that an external CLI execution occurred whose token usage is not reported.
+func (b *AutonomyBudget) RecordExternalUnknownTokens() {
+	b.TokensUnknown = true
+}
+
+// Elapsed returns cumulative elapsed execution duration across restarts/switches.
+func (b *AutonomyBudget) Elapsed() time.Duration {
+	return b.PriorElapsed + time.Since(b.StartedAt)
+}
+
+// ExecutionExhaustionReason checks ceilings that apply while an attempt is actively executing.
+// CorrectionsUsed == MaxCorrections is allowed during the final scheduled correction attempt.
+func (b *AutonomyBudget) ExecutionExhaustionReason() string {
+	if b.CorrectionsUsed > b.MaxCorrections {
 		return fmt.Sprintf("correction budget exhausted (%d/%d corrections used)", b.CorrectionsUsed, b.MaxCorrections)
 	}
 	if b.LLMCallsUsed >= b.MaxLLMCalls {
@@ -72,10 +89,18 @@ func (b *AutonomyBudget) ExhaustionReason() string {
 	if b.TokensUsed >= b.MaxTokens {
 		return fmt.Sprintf("token budget exhausted (%d/%d tokens used)", b.TokensUsed, b.MaxTokens)
 	}
-	if b.MaxDuration > 0 && time.Since(b.StartedAt) >= b.MaxDuration {
+	if b.MaxDuration > 0 && b.Elapsed() >= b.MaxDuration {
 		return fmt.Sprintf("duration budget exhausted (%s)", b.MaxDuration)
 	}
 	return ""
+}
+
+// ExhaustionReason returns a non-empty reason if any autonomy ceiling has been reached for scheduling another correction.
+func (b *AutonomyBudget) ExhaustionReason() string {
+	if b.CorrectionsUsed >= b.MaxCorrections {
+		return fmt.Sprintf("correction budget exhausted (%d/%d corrections used)", b.CorrectionsUsed, b.MaxCorrections)
+	}
+	return b.ExecutionExhaustionReason()
 }
 
 // StagnationTracker detects unchanged patches, A->B->A oscillations, and repeating Critic findings.

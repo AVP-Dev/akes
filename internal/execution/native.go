@@ -105,7 +105,7 @@ func (r *Runner) runNativeAttempt(
 			ex.ExitCode = &ec
 			return ec, taskCtx.Err(), nil
 		}
-		if reason := budget.ExhaustionReason(); reason != "" {
+		if reason := budget.ExecutionExhaustionReason(); reason != "" {
 			writeLog("[native] stopped by budget: %s", reason)
 			ec := 1
 			ex.ExitCode = &ec
@@ -130,6 +130,10 @@ func (r *Runner) runNativeAttempt(
 
 		resp, cErr := prov.Chat(taskCtx, req)
 		budget.RecordLLM(1, resp.Usage.TotalTokens)
+		if resp.Usage.TotalTokens == 0 && (resp.Content != "" || len(resp.ToolCalls) > 0) {
+			budget.TokensUnknown = true
+		}
+		r.persistBudget(t.ID, budget)
 		if cErr != nil {
 			writeLog("[native] llm error: %v", cErr)
 			ec := 1

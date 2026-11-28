@@ -315,3 +315,199 @@ func TestG2NativeExecutorWithoutAnyExternalCLI(t *testing.T) {
 
 	cancel()
 }
+
+func TestNativeMaxCorrectionsZeroAndFinalIteration(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := config.Default()
+	cfg.Storage.DataDir = dataDir
+	cfg.ResolveStoragePaths()
+	if err := cfg.EnsureStorageDirs(); err != nil {
+		t.Fatal(err)
+	}
+	if security.DetectSandbox("auto") == "" {
+		cfg.Execution.SandboxMode = "none"
+		cfg.Execution.AllowUnisolated = true
+	}
+
+	store, err := storage.Open(cfg.Storage.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	gitCli := git.NewClient()
+	projSvc := projects.NewService(store, gitCli, nil, cfg.Storage.RepositoriesDir)
+	aprSvc := approvals.NewService(store)
+	taskSvc := tasks.NewService(store, aprSvc)
+	revStore := review.NewStore(store)
+	critic := review.NewCritic(nil, revStore, security.NewRedactor())
+	emptyAgents := agents.NewEmptyManager(nil)
+
+	repoDir, baseSHA := initRepoForExecTest(t)
+	ctx := context.Background()
+	proj, err := projSvc.Register(ctx, projects.RegisterInput{
+		Name:      "NativeBudgetZeroOne",
+		LocalPath: repoDir,
+		Checks:    []projects.CheckDef{{Name: "ok", Tool: "true", Required: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewRunner(cfg, taskSvc, aprSvc, projSvc, emptyAgents, gitCli, nil, logger, security.NewRedactor())
+	runner.SetCritic(critic)
+	runner.SetNativeExecutorDeps(store, nil)
+
+	parseMeta := func(prompt string) (taskID, specHash, revID string) {
+		for _, line := range strings.Split(prompt, "\n") {
+			line = strings.TrimSpace(line)
+			switch {
+			case strings.HasPrefix(line, "- task_id: "):
+				taskID = strings.TrimPrefix(line, "- task_id: ")
+			case strings.HasPrefix(line, "- spec_hash: "):
+				specHash = strings.TrimPrefix(line, "- spec_hash: ")
+			case strings.HasPrefix(line, "- revision_id: "):
+				revID = strings.TrimPrefix(line, "- revision_id: ")
+			}
+		}
+		return
+	}
+
+	// Case 1: MaxCorrections == 0 must STILL run the initial attempt and succeed when Critic approves!
+	runner.SetNativeProvider(&scriptedNativeLLM{
+		handler: func(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
+			if len(req.Messages) == 2 {
+				return llm.ChatResponse{
+					Usage: llm.Usage{TotalTokens: 42},
+					ToolCalls: []llm.ToolCall{{
+						ID: "c1", Type: "function",
+						Function: llm.FunctionCall{Name: "fs.create", Arguments: `{"path":"src/zero.txt","content":"ok-zero\n"}`},
+					}},
+				}, nil
+			}
+			return llm.ChatResponse{Content: "done", Usage: llm.Usage{TotalTokens: 10}}, nil
+		},
+	})
+	critic.SetProvider(&scriptedCriticProvider{
+		fn: func(ctx context.Context, req llm.ChatRequest) (string, error) {
+			tid, sh, rid := parseMeta(req.Messages[1].Content)
+			if strings.Contains(req.Messages[1].Content, "+ok-one") || strings.Contains(req.Messages[1].Content, "+ok-zero") {
+				b, _ := json.Marshal(review.ReviewResult{
+					SchemaVersion: 1, TaskID: tid, SpecHash: sh, RevisionID: rid,
+					Decision: review.DecisionApprove,
+					Criteria: []review.CriterionEvaluation{{ID: "REQ-01", Status: review.CriterionPassed, Evidence: "ok"}},
+					Findings: []review.Finding{},
+					Summary:  "ok",
+				})
+				return string(b), nil
+			}
+			b, _ := json.Marshal(review.ReviewResult{
+				SchemaVersion: 1, TaskID: tid, SpecHash: sh, RevisionID: rid,
+				Decision: review.DecisionRequestChanges,
+				Criteria: []review.CriterionEvaluation{{ID: "REQ-01", Status: review.CriterionFailed, Evidence: "need ok-one"}},
+				Findings: []review.Finding{{ID: "F-1", Severity: review.SeverityMajor, Path: "src/one.txt", Reason: "write ok-one", CriterionID: "REQ-01"}},
+				Summary:  "fix",
+			})
+			return string(b), nil
+		},
+	})
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer runner.Wait()
+	defer cancel()
+	if err := runner.Start(runCtx); err != nil {
+		t.Fatal(err)
+	}
+
+	allowUniso := security.DetectSandbox("auto") == ""
+	t0, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
+		ProjectID:         proj.ID,
+		Title:             "Zero corrections",
+		Description:       "Initial attempt must run even with MaxCorrections=0",
+		Requirements:      []string{"REQ-01: Create src/zero.txt"},
+		AllowedScope:      []string{"src"},
+		BaseCommitSHA:     baseSHA,
+		AssignedAgent:     "native",
+		MaxCorrections:    0,
+		MaxCorrectionsSet: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taskSvc.ApproveAndEnqueue(ctx, t0.ID, "admin", "go", allowUniso); err != nil {
+		t.Fatal(err)
+	}
+	waitDone := func(id string) tasks.Task {
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _ := taskSvc.Get(ctx, id)
+			if cur.Status == domain.TaskCompleted || cur.Status == domain.TaskFailed || cur.Status == domain.TaskBlocked {
+				return cur
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		cur, _ := taskSvc.Get(ctx, id)
+		return cur
+	}
+	done0 := waitDone(t0.ID)
+	if done0.Status != domain.TaskCompleted || done0.LLMCallsUsed == 0 || done0.TokensUsed == 0 {
+		t.Fatalf("expected TaskCompleted with persisted budget for MaxCorrections=0, got status=%s calls=%d tokens=%d", done0.Status, done0.LLMCallsUsed, done0.TokensUsed)
+	}
+
+	// Case 2: MaxCorrections == 1 must execute initial attempt AND the 1/1 correction attempt!
+	runner.SetNativeProvider(&scriptedNativeLLM{
+		handler: func(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
+			if len(req.Messages) == 2 && !strings.Contains(req.Messages[1].Content, "Correction Packet") {
+				return llm.ChatResponse{
+					Usage: llm.Usage{TotalTokens: 30},
+					ToolCalls: []llm.ToolCall{{
+						ID: "c1", Type: "function",
+						Function: llm.FunctionCall{Name: "fs.create", Arguments: `{"path":"src/one.txt","content":"draft-v1\n"}`},
+					}},
+				}, nil
+			}
+			if len(req.Messages) == 2 && strings.Contains(req.Messages[1].Content, "Correction Packet") {
+				return llm.ChatResponse{
+					Usage: llm.Usage{TotalTokens: 30},
+					ToolCalls: []llm.ToolCall{{
+						ID: "c2", Type: "function",
+						Function: llm.FunctionCall{Name: "fs.apply_patch", Arguments: `{"path":"src/one.txt","edits":[{"old_text":"draft-v1","new_text":"ok-one"}]}`},
+					}},
+				}, nil
+			}
+			return llm.ChatResponse{Content: "done", Usage: llm.Usage{TotalTokens: 10}}, nil
+		},
+	})
+	t1, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
+		ProjectID:         proj.ID,
+		Title:             "One correction",
+		Description:       "Must complete on correction 1/1",
+		Requirements:      []string{"REQ-01: Write ok-one"},
+		AllowedScope:      []string{"src"},
+		BaseCommitSHA:     baseSHA,
+		AssignedAgent:     "native",
+		MaxCorrections:    1,
+		MaxCorrectionsSet: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taskSvc.ApproveAndEnqueue(ctx, t1.ID, "admin", "go", allowUniso); err != nil {
+		t.Fatal(err)
+	}
+	done1 := waitDone(t1.ID)
+	if done1.Status != domain.TaskCompleted || done1.CorrectionCount != 1 {
+		t.Fatalf("expected TaskCompleted on correction 1/1, got status=%s corr=%d summary=%s", done1.Status, done1.CorrectionCount, done1.Summary)
+	}
+	// Verify persistent budget survives SwitchExecutor
+	_, _ = store.DB().ExecContext(ctx, `UPDATE tasks SET status = 'interrupted' WHERE id = ?`, done1.ID)
+	switched, err := taskSvc.SwitchExecutor(ctx, done1.ID, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if switched.LLMCallsUsed != done1.LLMCallsUsed || switched.TokensUsed != done1.TokensUsed || switched.CorrectionCount != 1 {
+		t.Fatalf("expected budget preserved across SwitchExecutor, got calls=%d/%d tokens=%d/%d corr=%d",
+			switched.LLMCallsUsed, done1.LLMCallsUsed, switched.TokensUsed, done1.TokensUsed, switched.CorrectionCount)
+	}
+}

@@ -174,6 +174,21 @@ func (r *Runner) Wait() {
 	r.wg.Wait()
 }
 
+// WaitWithTimeout blocks until all workers exit or ctx expires.
+func (r *Runner) WaitWithTimeout(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // CancelTask cancels an active running task by ID.
 func (r *Runner) CancelTask(ctx context.Context, taskID string) error {
 	r.mu.Lock()
@@ -328,7 +343,9 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 			exitCode, waitErr, launchErr = r.runNativeAttempt(taskCtx, t, &ex, wsDir, prompt, budget)
 		} else {
 			exitCode, waitErr, launchErr = r.runWriterSubprocess(taskCtx, t, &ex, ad, wsDir, prompt)
+			budget.RecordExternalUnknownTokens()
 		}
+		r.persistBudget(t.ID, budget)
 		if launchErr != nil {
 			failTask(ex, domain.TaskBlocked, launchErr.Error())
 			return
@@ -416,87 +433,106 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 			continue
 		}
 
-		approvedRev := snap.RevisionID
-		if r.critic != nil {
-			critRes, critErr := r.critic.EvaluateAndSave(context.Background(), review.ReviewInput{
-				Task:                t,
-				ExecutionID:         ex.ID,
-				Snapshot:            snap,
-				Checks:              checks,
-				TestOrConfigTouched: touchedTests,
-				DeterministicPassed: detPassed,
-				ProjectRules:        projRules,
+		approvedRev := ""
+		if r.critic == nil {
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			ex.Checks = append(ex.Checks, tasks.Check{
+				Name:    "project_critic",
+				Ran:     false,
+				Passed:  false,
+				Details: "Critic unavailable; mandatory review required before completion/publication.",
 			})
-			budget.RecordLLM(critRes.LLMCalls, critRes.Tokens)
-
-			if errors.Is(critErr, llm.ErrAPIKeyMissing) {
-				ex.Checks = append(ex.Checks, tasks.Check{
-					Name:    "project_critic",
-					Ran:     false,
-					Passed:  false,
-					Details: "Critic skipped (LLM API key not configured); human review required.",
-				})
-			} else if critErr != nil {
-				ex.Checks = append(ex.Checks, tasks.Check{
-					Name:    "project_critic",
-					Ran:     true,
-					Passed:  false,
-					Details: critErr.Error(),
-				})
-				r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
-				failTask(ex, domain.TaskBlocked, "critic review failed validation: "+critErr.Error())
-				return
-			} else {
-				critPassed := critRes.Review.Decision == review.DecisionApprove
-				ex.Checks = append(ex.Checks, tasks.Check{
-					Name:    "project_critic",
-					Ran:     true,
-					Passed:  critPassed,
-					Details: fmt.Sprintf("decision=%s review_id=%s summary=%s", critRes.Review.Decision, critRes.Review.ID, critRes.Review.Summary),
-				})
-				// Re-verify live workspace RevisionID right after Critic review to defeat TOCTOU mutation.
-				postSnap, postErr := r.captureWorkspaceSnapshot(context.Background(), wsDir, t.BaseCommitSHA, isGitRepo)
-				if postErr != nil || postSnap.RevisionID != snap.RevisionID {
-					msg := "workspace changed during critic review; approval invalidated"
-					if postErr != nil {
-						msg = fmt.Sprintf("post-review snapshot failed: %v", postErr)
-					}
-					r.tasks.SetRevisionInfo(context.Background(), t.ID, postSnap.RevisionID, "")
-					failTask(ex, domain.TaskBlocked, msg)
-					return
-				}
-
-				if critRes.Review.Decision == review.DecisionBlocked {
-					r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
-					failTask(ex, domain.TaskBlocked, fmt.Sprintf("critic verdict=blocked (%s): %s", critRes.Review.ID, critRes.Review.Summary))
-					return
-				}
-				if critRes.Review.Decision == review.DecisionRequestChanges {
-					r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
-					if repReason, repOK := stagnation.ObserveFindings(critRes.Review.Findings); !repOK {
-						failTask(ex, domain.TaskBlocked, repReason)
-						return
-					}
-					if reason := budget.ExhaustionReason(); reason != "" {
-						failTask(ex, domain.TaskBlocked, fmt.Sprintf("critic requested changes (%s) and %s: %s", critRes.Review.ID, reason, critRes.Review.Summary))
-						return
-					}
-					budget.CorrectionsUsed++
-					r.tasks.SetCorrectionState(context.Background(), t.ID, budget.CorrectionsUsed, 0)
-					ex.Status = "changes_requested"
-					ex.ErrorMessage = r.redactor.Redact(fmt.Sprintf("critic (%s) requested changes: %s", critRes.Review.ID, critRes.Review.Summary))
-					_ = r.tasks.SaveExecution(context.Background(), ex)
-					r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, "correction_scheduled", fmt.Sprintf("Critic requested changes; starting correction %d/%d (%s)", budget.CorrectionsUsed, budget.MaxCorrections, critRes.Review.Summary))
-					if _, trErr := r.tasks.Transition(context.Background(), t.ID, domain.TaskRunning, fmt.Sprintf("correction %d/%d after Critic review", budget.CorrectionsUsed, budget.MaxCorrections)); trErr != nil {
-						failTask(ex, domain.TaskFailed, trErr.Error())
-						return
-					}
-					revCopy := critRes.Review
-					prompt = buildCorrectionPrompt(t, wsDir, projRules, budget.CorrectionsUsed, snap, ex.Checks, &revCopy, r.redactor)
-					continue
-				}
-			}
+			failTask(ex, domain.TaskBlocked, "critic evaluator is not configured; re-run review once Critic is available")
+			return
 		}
+
+		critRes, critErr := r.critic.EvaluateAndSave(context.Background(), review.ReviewInput{
+			Task:                t,
+			ExecutionID:         ex.ID,
+			Snapshot:            snap,
+			Checks:              checks,
+			TestOrConfigTouched: touchedTests,
+			DeterministicPassed: detPassed,
+			ProjectRules:        projRules,
+		})
+		budget.RecordLLM(critRes.LLMCalls, critRes.Tokens)
+		r.persistBudget(t.ID, budget)
+
+		if errors.Is(critErr, llm.ErrAPIKeyMissing) {
+			ex.Checks = append(ex.Checks, tasks.Check{
+				Name:    "project_critic",
+				Ran:     false,
+				Passed:  false,
+				Details: "Critic skipped (LLM API key not configured); mandatory review required before completion/publication.",
+			})
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			ex.Status = "review_pending"
+			ex.ErrorMessage = "critic review required (LLM API key not configured); re-run review once LLM is available"
+			_ = r.tasks.SaveExecution(context.Background(), ex)
+			r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, "blocked", ex.ErrorMessage)
+			_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskBlocked, ex.ErrorMessage)
+			return
+		} else if critErr != nil {
+			ex.Checks = append(ex.Checks, tasks.Check{
+				Name:    "project_critic",
+				Ran:     true,
+				Passed:  false,
+				Details: critErr.Error(),
+			})
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			failTask(ex, domain.TaskBlocked, "critic review failed validation: "+critErr.Error())
+			return
+		}
+
+		critPassed := critRes.Review.Decision == review.DecisionApprove
+		ex.Checks = append(ex.Checks, tasks.Check{
+			Name:    "project_critic",
+			Ran:     true,
+			Passed:  critPassed,
+			Details: fmt.Sprintf("decision=%s review_id=%s summary=%s", critRes.Review.Decision, critRes.Review.ID, critRes.Review.Summary),
+		})
+		// Re-verify live workspace RevisionID right after Critic review to defeat TOCTOU mutation.
+		postSnap, postErr := r.captureWorkspaceSnapshot(context.Background(), wsDir, t.BaseCommitSHA, isGitRepo)
+		if postErr != nil || postSnap.RevisionID != snap.RevisionID {
+			msg := "workspace changed during critic review; approval invalidated"
+			if postErr != nil {
+				msg = fmt.Sprintf("post-review snapshot failed: %v", postErr)
+			}
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, postSnap.RevisionID, "")
+			failTask(ex, domain.TaskBlocked, msg)
+			return
+		}
+
+		if critRes.Review.Decision == review.DecisionBlocked {
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			failTask(ex, domain.TaskBlocked, fmt.Sprintf("critic verdict=blocked (%s): %s", critRes.Review.ID, critRes.Review.Summary))
+			return
+		}
+		if critRes.Review.Decision == review.DecisionRequestChanges {
+			r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, "")
+			if repReason, repOK := stagnation.ObserveFindings(critRes.Review.Findings); !repOK {
+				failTask(ex, domain.TaskBlocked, repReason)
+				return
+			}
+			if reason := budget.ExhaustionReason(); reason != "" {
+				failTask(ex, domain.TaskBlocked, fmt.Sprintf("critic requested changes (%s) and %s: %s", critRes.Review.ID, reason, critRes.Review.Summary))
+				return
+			}
+			budget.CorrectionsUsed++
+			r.tasks.SetCorrectionState(context.Background(), t.ID, budget.CorrectionsUsed, 0)
+			ex.Status = "changes_requested"
+			ex.ErrorMessage = r.redactor.Redact(fmt.Sprintf("critic (%s) requested changes: %s", critRes.Review.ID, critRes.Review.Summary))
+			_ = r.tasks.SaveExecution(context.Background(), ex)
+			r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, "correction_scheduled", fmt.Sprintf("Critic requested changes; starting correction %d/%d (%s)", budget.CorrectionsUsed, budget.MaxCorrections, critRes.Review.Summary))
+			if _, trErr := r.tasks.Transition(context.Background(), t.ID, domain.TaskRunning, fmt.Sprintf("correction %d/%d after Critic review", budget.CorrectionsUsed, budget.MaxCorrections)); trErr != nil {
+				failTask(ex, domain.TaskFailed, trErr.Error())
+				return
+			}
+			revCopy := critRes.Review
+			prompt = buildCorrectionPrompt(t, wsDir, projRules, budget.CorrectionsUsed, snap, ex.Checks, &revCopy, r.redactor)
+			continue
+		}
+		approvedRev = snap.RevisionID
 
 		ex.Status = "completed"
 		_ = r.tasks.SaveExecution(context.Background(), ex)
@@ -575,6 +611,7 @@ func (r *Runner) runWriterSubprocess(
 		DockerImage:       r.cfg.Execution.DockerSandboxImage,
 		MaxMemoryMB:       r.cfg.Execution.MaxMemoryMB,
 		AllowedEnvVars:    r.cfg.Execution.AllowedEnvVars,
+		AllowedHomePaths:  adapterAuthSubpaths(ad.AdapterType()),
 	}, spec.Binary, spec.Args)
 	if err != nil {
 		return -1, nil, fmt.Errorf("sandbox blocked execution: %w", err)
@@ -939,13 +976,10 @@ func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg s
 		return t.PRURL, nil
 	}
 
-	// Verify live workspace state matches the verified/approved revision snapshot (prevents TOCTOU / unreviewed edits).
+	// Verify live workspace state matches the Critic-approved revision snapshot (prevents TOCTOU / unreviewed edits).
 	expectedRev := t.ApprovedRevisionID
 	if expectedRev == "" {
-		expectedRev = t.LatestRevisionID
-	}
-	if expectedRev == "" {
-		return "", errors.New("task has no verified revision snapshot; re-run verification before publishing")
+		return "", errors.New("task has no Critic-approved revision; mandatory Critic review must approve before publishing")
 	}
 	liveSnap, snapErr := r.git.CaptureRevisionSnapshot(ctx, t.WorktreePath, t.BaseCommitSHA, git.DefaultMaxPatchBytes)
 	if snapErr != nil {
@@ -955,14 +989,12 @@ func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg s
 		r.tasks.SetRevisionInfo(ctx, t.ID, liveSnap.RevisionID, "")
 		return "", fmt.Errorf("%w: live=%s verified=%s (workspace modified after verification)", git.ErrRevisionMismatch, liveSnap.RevisionID, expectedRev)
 	}
-	if r.critic != nil && r.critic.Store() != nil {
-		revs, rErr := r.critic.Store().ListByTask(ctx, t.ID)
-		if rErr == nil && len(revs) > 0 {
-			latestForRev, revErr := r.critic.Store().LatestForRevision(ctx, t.ID, expectedRev)
-			if revErr != nil || latestForRev.Decision != review.DecisionApprove {
-				return "", fmt.Errorf("cannot publish unapproved revision %s (critic approval missing or rejected)", expectedRev)
-			}
-		}
+	if r.critic == nil || r.critic.Store() == nil {
+		return "", errors.New("cannot publish without Critic review store")
+	}
+	latestForRev, revErr := r.critic.Store().LatestForRevision(ctx, t.ID, expectedRev)
+	if revErr != nil || latestForRev.Decision != review.DecisionApprove || latestForRev.SpecHash != t.SpecHash {
+		return "", fmt.Errorf("cannot publish unapproved revision %s (valid Critic approve verdict for current spec_hash required)", expectedRev)
 	}
 
 	// Grant & verify explicit PUBLISH approval bound to SpecHash
@@ -1002,6 +1034,171 @@ func (r *Runner) PublishTask(ctx context.Context, taskID, grantedBy, commitMsg s
 	r.tasks.UpdateWorkspaceInfo(ctx, t.ID, "", "", "", prURL)
 	r.tasks.RecordEvent(ctx, t.ID, "", "published", fmt.Sprintf("Committed %s (revision %s), pushed %s %s", sha, expectedRev, t.BranchName, prURL))
 	return prURL, nil
+}
+
+func (r *Runner) persistBudget(taskID string, b *AutonomyBudget) {
+	if r.tasks == nil || b == nil {
+		return
+	}
+	r.tasks.UpdateBudgetUsage(context.Background(), taskID, b.LLMCallsUsed, b.TokensUsed, b.TokensUnknown, int(b.Elapsed().Seconds()))
+}
+
+// RetryReview re-runs deterministic verification and Critic review on an existing blocked workspace
+// without re-running the Writer (e.g., after configuring an LLM API key or resolving transient Critic failure).
+func (r *Runner) RetryReview(ctx context.Context, taskID string) (tasks.Task, error) {
+	t, err := r.tasks.Get(ctx, taskID)
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	if t.Status != domain.TaskBlocked {
+		return tasks.Task{}, fmt.Errorf("retry review requires blocked task, got %s", t.Status)
+	}
+	if t.WorktreePath == "" {
+		return tasks.Task{}, errors.New("task has no workspace to review")
+	}
+	if r.critic == nil {
+		return tasks.Task{}, errors.New("critic evaluator is not configured")
+	}
+	if !r.acquireWriterLock(t.WorktreePath) {
+		return tasks.Task{}, errors.New("concurrent writer active in workspace")
+	}
+	defer r.releaseWriterLock(t.WorktreePath)
+
+	isGitRepo := false
+	if _, stErr := os.Stat(filepath.Join(t.WorktreePath, ".git")); stErr == nil {
+		isGitRepo = true
+	}
+
+	if _, err := r.tasks.Transition(ctx, t.ID, domain.TaskVerifying, "re-running verification and Critic review"); err != nil {
+		return tasks.Task{}, err
+	}
+
+	prevExecs, _ := r.tasks.ListExecutions(ctx, t.ID)
+	attempt := len(prevExecs)
+	if attempt < 1 {
+		attempt = 1
+	}
+	execID := domain.NewID("exec")
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	ex := tasks.Execution{
+		ID:           execID,
+		TaskID:       t.ID,
+		AgentName:    "critic-retry",
+		Status:       "verifying",
+		Attempt:      attempt,
+		WorktreePath: t.WorktreePath,
+		HeartbeatAt:  now,
+		StartedAt:    now,
+	}
+
+	snap, checks, changedFiles, diffPath, scopeViolation, checkFail, detPassed, projRules, touchedTests :=
+		r.verifyWorkspace(ctx, t, execID, t.WorktreePath, isGitRepo, 0)
+	ex.Checks = checks
+	ex.ChangedFiles = changedFiles
+	ex.DiffPath = diffPath
+	ex.RevisionID = snap.RevisionID
+	ex.PatchSHA256 = snap.PatchSHA256
+	ex.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+
+	if scopeViolation != "" {
+		ex.Status = "blocked"
+		ex.ErrorMessage = r.redactor.Redact(scopeViolation)
+		_ = r.tasks.SaveExecution(ctx, ex)
+		r.tasks.SetRevisionInfo(ctx, t.ID, snap.RevisionID, "")
+		return r.tasks.Transition(ctx, t.ID, domain.TaskBlocked, ex.ErrorMessage)
+	}
+	if isGitRepo && len(changedFiles) == 0 {
+		ex.Status = "blocked"
+		ex.ErrorMessage = "no workspace changes to review"
+		_ = r.tasks.SaveExecution(ctx, ex)
+		return r.tasks.Transition(ctx, t.ID, domain.TaskBlocked, ex.ErrorMessage)
+	}
+	if checkFail != "" {
+		ex.Status = "checks_failed"
+		ex.ErrorMessage = r.redactor.Redact(checkFail)
+		_ = r.tasks.SaveExecution(ctx, ex)
+		r.tasks.SetRevisionInfo(ctx, t.ID, snap.RevisionID, "")
+		return r.tasks.Transition(ctx, t.ID, domain.TaskBlocked, ex.ErrorMessage)
+	}
+
+	budget := newAutonomyBudget(t, r.cfg.Execution.MaxLLMCallsPerTask, r.cfg.Execution.MaxTokensPerTask, time.Duration(r.cfg.Execution.TaskTimeoutSeconds)*time.Second)
+	critRes, critErr := r.critic.EvaluateAndSave(ctx, review.ReviewInput{
+		Task:                t,
+		ExecutionID:         ex.ID,
+		Snapshot:            snap,
+		Checks:              checks,
+		TestOrConfigTouched: touchedTests,
+		DeterministicPassed: detPassed,
+		ProjectRules:        projRules,
+	})
+	budget.RecordLLM(critRes.LLMCalls, critRes.Tokens)
+	r.persistBudget(t.ID, budget)
+
+	if critErr != nil {
+		ex.Checks = append(ex.Checks, tasks.Check{
+			Name:    "project_critic",
+			Ran:     !errors.Is(critErr, llm.ErrAPIKeyMissing),
+			Passed:  false,
+			Details: critErr.Error(),
+		})
+		ex.Status = "review_pending"
+		ex.ErrorMessage = r.redactor.Redact(critErr.Error())
+		_ = r.tasks.SaveExecution(ctx, ex)
+		r.tasks.SetRevisionInfo(ctx, t.ID, snap.RevisionID, "")
+		_, _ = r.tasks.Transition(ctx, t.ID, domain.TaskBlocked, ex.ErrorMessage)
+		return tasks.Task{}, critErr
+	}
+
+	postSnap, postErr := r.captureWorkspaceSnapshot(ctx, t.WorktreePath, t.BaseCommitSHA, isGitRepo)
+	if postErr != nil || postSnap.RevisionID != snap.RevisionID {
+		ex.Status = "blocked"
+		ex.ErrorMessage = "workspace changed during critic review; approval invalidated"
+		_ = r.tasks.SaveExecution(ctx, ex)
+		r.tasks.SetRevisionInfo(ctx, t.ID, postSnap.RevisionID, "")
+		return r.tasks.Transition(ctx, t.ID, domain.TaskBlocked, ex.ErrorMessage)
+	}
+
+	critPassed := critRes.Review.Decision == review.DecisionApprove
+	ex.Checks = append(ex.Checks, tasks.Check{
+		Name:    "project_critic",
+		Ran:     true,
+		Passed:  critPassed,
+		Details: fmt.Sprintf("decision=%s review_id=%s summary=%s", critRes.Review.Decision, critRes.Review.ID, critRes.Review.Summary),
+	})
+	if !critPassed {
+		ex.Status = "changes_requested"
+		ex.ErrorMessage = r.redactor.Redact(fmt.Sprintf("critic (%s) %s: %s", critRes.Review.ID, critRes.Review.Decision, critRes.Review.Summary))
+		_ = r.tasks.SaveExecution(ctx, ex)
+		r.tasks.SetRevisionInfo(ctx, t.ID, snap.RevisionID, "")
+		return r.tasks.Transition(ctx, t.ID, domain.TaskBlocked, ex.ErrorMessage)
+	}
+
+	ex.Status = "completed"
+	_ = r.tasks.SaveExecution(ctx, ex)
+	r.tasks.SetRevisionInfo(ctx, t.ID, snap.RevisionID, snap.RevisionID)
+	summary := fmt.Sprintf("Re-review approved %d changed file(s) in %s (revision %s)", len(changedFiles), t.WorktreePath, snap.RevisionID)
+	r.tasks.UpdateWorkspaceInfo(ctx, t.ID, t.WorktreePath, t.BranchName, summary, "")
+	r.tasks.RecordEvent(ctx, t.ID, ex.ID, "completed", summary)
+	return r.tasks.Transition(ctx, t.ID, domain.TaskCompleted, summary)
+}
+
+func adapterAuthSubpaths(adapterType string) []string {
+	switch adapterType {
+	case "codex":
+		return []string{".codex"}
+	case "claude":
+		return []string{".claude", ".claude.json"}
+	case "opencode":
+		return []string{".config/opencode", ".local/share/opencode"}
+	case "pi":
+		return []string{".pi"}
+	case "omp":
+		return []string{".omp"}
+	case "agy":
+		return []string{".gemini", ".config/agy"}
+	default:
+		return nil
+	}
 }
 
 func matchesScope(file string, allowed []string) bool {
