@@ -1,0 +1,199 @@
+package tasks
+
+import (
+	"context"
+	"time"
+
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/tools"
+)
+
+// RegisterTools exposes task.* tools to the Agent Loop (approval granting itself remains UI/human-only!).
+func RegisterTools(reg *tools.Registry, svc *Service) error {
+	toStrings := func(v any) []string {
+		arr, ok := v.([]any)
+		if !ok {
+			return nil
+		}
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+
+	list := []tools.Tool{
+		{
+			Name:        "task.create_draft",
+			Description: "Create a structured task draft with requirements, constraints, and acceptance criteria.",
+			AccessLevel: domain.AccessPrepare,
+			Timeout:     10 * time.Second,
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id":          map[string]any{"type": "string"},
+					"conversation_id":     map[string]any{"type": "string"},
+					"title":               map[string]any{"type": "string"},
+					"description":         map[string]any{"type": "string"},
+					"requirements":        map[string]any{"type": "array"},
+					"constraints":         map[string]any{"type": "array"},
+					"acceptance_criteria": map[string]any{"type": "array"},
+					"allowed_scope":       map[string]any{"type": "array"},
+					"base_commit_sha":     map[string]any{"type": "string"},
+					"assigned_agent":      map[string]any{"type": "string"},
+				},
+				"required": []string{"title", "description"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				pid, _ := args["project_id"].(string)
+				cid, _ := args["conversation_id"].(string)
+				sha, _ := args["base_commit_sha"].(string)
+				ag, _ := args["assigned_agent"].(string)
+				return svc.CreateDraft(ctx, DraftInput{
+					ProjectID:          pid,
+					ConversationID:     cid,
+					Title:              args["title"].(string),
+					Description:        args["description"].(string),
+					Requirements:       toStrings(args["requirements"]),
+					Constraints:        toStrings(args["constraints"]),
+					AcceptanceCriteria: toStrings(args["acceptance_criteria"]),
+					AllowedScope:       toStrings(args["allowed_scope"]),
+					BaseCommitSHA:      sha,
+					AssignedAgent:      ag,
+				})
+			},
+		},
+		{
+			Name:        "task.update_draft",
+			Description: "Update a draft task specification (resets any prior approval if specification changes).",
+			AccessLevel: domain.AccessPrepare,
+			Timeout:     10 * time.Second,
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"task_id":             map[string]any{"type": "string"},
+					"title":               map[string]any{"type": "string"},
+					"description":         map[string]any{"type": "string"},
+					"requirements":        map[string]any{"type": "array"},
+					"constraints":         map[string]any{"type": "array"},
+					"acceptance_criteria": map[string]any{"type": "array"},
+					"allowed_scope":       map[string]any{"type": "array"},
+					"assigned_agent":      map[string]any{"type": "string"},
+				},
+				"required": []string{"task_id"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				title, _ := args["title"].(string)
+				desc, _ := args["description"].(string)
+				ag, _ := args["assigned_agent"].(string)
+				return svc.UpdateDraft(ctx, args["task_id"].(string), DraftInput{
+					Title:              title,
+					Description:        desc,
+					Requirements:       toStrings(args["requirements"]),
+					Constraints:        toStrings(args["constraints"]),
+					AcceptanceCriteria: toStrings(args["acceptance_criteria"]),
+					AllowedScope:       toStrings(args["allowed_scope"]),
+					AssignedAgent:      ag,
+				})
+			},
+		},
+		{
+			Name:        "task.request_approval",
+			Description: "Submit a task draft for explicit user approval before execution.",
+			AccessLevel: domain.AccessPrepare,
+			Timeout:     5 * time.Second,
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"task_id": map[string]any{"type": "string"}},
+				"required":   []string{"task_id"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				return svc.RequestApproval(ctx, args["task_id"].(string))
+			},
+		},
+		{
+			Name:        "task.status",
+			Description: "Inspect task status, executions, and recent lifecycle events.",
+			AccessLevel: domain.AccessRead,
+			Timeout:     5 * time.Second,
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"task_id": map[string]any{"type": "string"}},
+				"required":   []string{"task_id"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				t, err := svc.Get(ctx, args["task_id"].(string))
+				if err != nil {
+					return nil, err
+				}
+				execs, _ := svc.ListExecutions(ctx, t.ID)
+				evts, _ := svc.ListEvents(ctx, t.ID)
+				return map[string]any{
+					"task":       t,
+					"executions": execs,
+					"events":     evts,
+				}, nil
+			},
+		},
+		{
+			Name:        "task.list",
+			Description: "List tasks optionally filtered by project_id or status.",
+			AccessLevel: domain.AccessRead,
+			Timeout:     5 * time.Second,
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id": map[string]any{"type": "string"},
+					"status":     map[string]any{"type": "string"},
+				},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				pid, _ := args["project_id"].(string)
+				st, _ := args["status"].(string)
+				return svc.List(ctx, pid, domain.TaskStatus(st), 30)
+			},
+		},
+		{
+			Name:        "task.result",
+			Description: "Inspect verified execution results, changed files, and checks for a task.",
+			AccessLevel: domain.AccessRead,
+			Timeout:     5 * time.Second,
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"task_id": map[string]any{"type": "string"}},
+				"required":   []string{"task_id"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				t, err := svc.Get(ctx, args["task_id"].(string))
+				if err != nil {
+					return nil, err
+				}
+				execs, _ := svc.ListExecutions(ctx, t.ID)
+				return map[string]any{"task": t, "executions": execs}, nil
+			},
+		},
+		{
+			Name:        "task.cancel",
+			Description: "Cancel a draft, pending, or queued task.",
+			AccessLevel: domain.AccessPrepare,
+			Timeout:     5 * time.Second,
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"task_id": map[string]any{"type": "string"}},
+				"required":   []string{"task_id"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				return svc.Transition(ctx, args["task_id"].(string), domain.TaskCancelled, "cancelled via tool")
+			},
+		},
+	}
+
+	for _, t := range list {
+		if err := reg.Register(t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
