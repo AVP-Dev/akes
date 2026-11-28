@@ -31,7 +31,7 @@ var AllowedTransitions = map[domain.TaskStatus][]domain.TaskStatus{
 	domain.TaskApproved:         {domain.TaskQueued, domain.TaskAwaitingApproval, domain.TaskCancelled},
 	domain.TaskQueued:           {domain.TaskRunning, domain.TaskCancelled, domain.TaskInterrupted},
 	domain.TaskRunning:          {domain.TaskVerifying, domain.TaskFailed, domain.TaskBlocked, domain.TaskInterrupted, domain.TaskCancelled},
-	domain.TaskVerifying:        {domain.TaskCompleted, domain.TaskFailed, domain.TaskBlocked, domain.TaskInterrupted},
+	domain.TaskVerifying:        {domain.TaskRunning, domain.TaskCompleted, domain.TaskFailed, domain.TaskBlocked, domain.TaskInterrupted, domain.TaskCancelled},
 	domain.TaskBlocked:          {domain.TaskDraft, domain.TaskAwaitingApproval, domain.TaskCancelled},
 	domain.TaskFailed:           {domain.TaskDraft, domain.TaskAwaitingApproval, domain.TaskCancelled},
 	domain.TaskInterrupted:      {domain.TaskDraft, domain.TaskAwaitingApproval, domain.TaskCancelled},
@@ -231,7 +231,8 @@ func ComputeSpecHash(title, desc string, reqs, cons, crit, scope []string, baseS
 	})
 }
 
-// ComputeDraftSpecHash computes a deterministic SHA-256 hash over the full immutable task specification.
+// ComputeDraftSpecHash computes a deterministic SHA-256 hash over the immutable task specification.
+// AssignedAgent is intentionally excluded so switching executors preserves requirement identity.
 func ComputeDraftSpecHash(in DraftInput) string {
 	payload, _ := json.Marshal(map[string]any{
 		"title":             strings.TrimSpace(in.Title),
@@ -243,7 +244,6 @@ func ComputeDraftSpecHash(in DraftInput) string {
 		"scope":             in.AllowedScope,
 		"linked_decisions":  in.LinkedDecisions,
 		"base_sha":          strings.TrimSpace(in.BaseCommitSHA),
-		"agent":             strings.TrimSpace(in.AssignedAgent),
 	})
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
@@ -259,9 +259,13 @@ func (s *Service) CreateDraft(ctx context.Context, in DraftInput) (Task, error) 
 	if in.Priority <= 0 {
 		in.Priority = 100
 	}
-	if in.MaxCorrections <= 0 {
-		in.MaxCorrections = 3
+	maxCorr := in.MaxCorrections
+	if maxCorr == 0 {
+		maxCorr = 3
+	} else if maxCorr < 0 {
+		maxCorr = 0
 	}
+	in.MaxCorrections = maxCorr
 	in.Requirements = NormalizeSpecItems(in.Requirements, "REQ")
 	in.AcceptanceCriteria = NormalizeSpecItems(in.AcceptanceCriteria, "AC")
 
@@ -400,6 +404,37 @@ func (s *Service) UpdateDraft(ctx context.Context, id string, in DraftInput) (Ta
 		return Task{}, err
 	}
 	s.RecordEvent(ctx, id, "", "updated", "Task specification updated (reset to draft)")
+	return s.Get(ctx, id)
+}
+
+// SwitchExecutor replaces AssignedAgent while preserving SpecHash, worktree/branch, diff/revision,
+// open Critic findings, and remaining correction budget. Revokes prior approval so user must approve resume.
+func (s *Service) SwitchExecutor(ctx context.Context, id, newAgent string) (Task, error) {
+	newAgent = strings.TrimSpace(newAgent)
+	if newAgent == "" {
+		return Task{}, errors.New("assigned_agent is required")
+	}
+	cur, err := s.Get(ctx, id)
+	if err != nil {
+		return Task{}, err
+	}
+	switch cur.Status {
+	case domain.TaskDraft, domain.TaskAwaitingApproval, domain.TaskBlocked, domain.TaskFailed, domain.TaskInterrupted:
+	default:
+		return Task{}, fmt.Errorf("%w: cancel or pause task before switching executor (status=%s)", ErrTaskImmutable, cur.Status)
+	}
+	if s.approvals != nil {
+		_ = s.approvals.RevokeAllForTask(ctx, id)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = s.store.DB().ExecContext(ctx,
+		`UPDATE tasks SET assigned_agent = ?, status = 'awaiting_approval', approval_reference = '', updated_at = ? WHERE id = ?`,
+		newAgent, now, id,
+	)
+	if err != nil {
+		return Task{}, err
+	}
+	s.RecordEvent(ctx, id, "", "executor_switched", fmt.Sprintf("Executor switched from %q to %q (spec, worktree, diff, and budget preserved)", cur.AssignedAgent, newAgent))
 	return s.Get(ctx, id)
 }
 

@@ -94,7 +94,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	for _, err := range []error{
 		memory.RegisterTools(reg, memStore),
 		projects.RegisterTools(reg, projSvc, gitCli, ghCli),
-		tasks.RegisterTools(reg, taskSvc),
+		tasks.RegisterTools(reg, taskSvc, func(ctx context.Context, taskID string) (any, error) {
+			return revStore.ListByTask(ctx, taskID)
+		}),
 		agents.RegisterTools(reg, agentMgr),
 	} {
 		if err != nil {

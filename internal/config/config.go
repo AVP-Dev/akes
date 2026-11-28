@@ -104,6 +104,9 @@ type ExecutionConfig struct {
 	TaskTimeoutSeconds     int               `yaml:"task_timeout_seconds"`
 	MaxAgentLoopIterations int               `yaml:"max_agent_loop_iterations"`
 	LoopTimeoutSeconds     int               `yaml:"loop_timeout_seconds"`
+	DefaultMaxCorrections  int               `yaml:"default_max_corrections"`
+	MaxLLMCallsPerTask     int               `yaml:"max_llm_calls_per_task"`
+	MaxTokensPerTask       int               `yaml:"max_tokens_per_task"`
 	SandboxMode            string            `yaml:"sandbox_mode"` // "auto", "bwrap", "sandbox-exec", "docker", "none"
 	AllowUnisolated        bool              `yaml:"allow_unisolated"`
 	AllowNetworkInSandbox  bool              `yaml:"allow_network_in_sandbox"`

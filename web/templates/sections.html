@@ -204,6 +204,14 @@
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
             <button type="submit" class="btn btn-sm">Reopen Draft</button>
           </form>
+          <form method="post" action="/tasks/{{.Task.ID}}/switch-executor" class="toolbar-row">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            {{$taskAgent := .Task.AssignedAgent}}
+            <select class="select" name="assigned_agent" style="width:auto">
+              {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $taskAgent}}selected{{end}}>{{.DisplayName}}</option>{{end}}
+            </select>
+            <button type="submit" class="btn btn-sm">Switch Executor</button>
+          </form>
         {{end}}
       </div>
     </div>

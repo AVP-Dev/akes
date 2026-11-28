@@ -119,6 +119,7 @@ func TestProjectChecksAllowlistAndCriticGate(t *testing.T) {
 		AllowedScope:       []string{"src"},
 		BaseCommitSHA:      baseSHA,
 		AssignedAgent:      "mock-writer",
+		MaxCorrections:     -1,
 	})
 	if err != nil {
 		t.Fatal(err)

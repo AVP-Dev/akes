@@ -47,6 +47,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /tasks/{id}/approve", authWrap(a.handleApproveTask))
 		mux.HandleFunc("POST /tasks/{id}/cancel", authWrap(a.handleCancelTask))
 		mux.HandleFunc("POST /tasks/{id}/reopen", authWrap(a.handleReopenTask))
+		mux.HandleFunc("POST /tasks/{id}/switch-executor", authWrap(a.handleSwitchExecutor))
 		mux.HandleFunc("POST /tasks/{id}/publish", authWrap(a.handlePublishTask))
 		mux.HandleFunc("GET /tasks/{id}/diff", authWrap(a.handleTaskDiff))
 		mux.HandleFunc("GET /tasks/{id}/log", authWrap(a.handleTaskLog))
@@ -429,6 +430,15 @@ func (a *Application) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 
 func (a *Application) handleReopenTask(w http.ResponseWriter, r *http.Request) {
 	_, _ = a.Tasks.Transition(r.Context(), r.PathValue("id"), domain.TaskDraft, "reopened for review")
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+func (a *Application) handleSwitchExecutor(w http.ResponseWriter, r *http.Request) {
+	_, err := a.Tasks.SwitchExecutor(r.Context(), r.PathValue("id"), r.FormValue("assigned_agent"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
 }
 

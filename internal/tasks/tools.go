@@ -8,8 +8,16 @@ import (
 	"github.com/AVP-Dev/akes/internal/tools"
 )
 
+// ReviewReader allows task.status/result inspection tools to surface immutable Critic reviews
+// without introducing a package import cycle.
+type ReviewReader func(ctx context.Context, taskID string) (any, error)
+
 // RegisterTools exposes task.* tools to the Agent Loop (approval granting itself remains UI/human-only!).
-func RegisterTools(reg *tools.Registry, svc *Service) error {
+func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewReader) error {
+	var readReviews ReviewReader
+	if len(reviewReader) > 0 {
+		readReviews = reviewReader[0]
+	}
 	toStrings := func(v any) []string {
 		arr, ok := v.([]any)
 		if !ok {
@@ -138,10 +146,15 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 				}
 				execs, _ := svc.ListExecutions(ctx, t.ID)
 				evts, _ := svc.ListEvents(ctx, t.ID)
+				var revs any
+				if readReviews != nil {
+					revs, _ = readReviews(ctx, t.ID)
+				}
 				return map[string]any{
 					"task":       t,
 					"executions": execs,
 					"events":     evts,
+					"reviews":    revs,
 				}, nil
 			},
 		},
@@ -165,7 +178,7 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 		},
 		{
 			Name:        "task.result",
-			Description: "Inspect verified execution results, changed files, and checks for a task.",
+			Description: "Inspect verified execution results, changed files, checks, and Critic reviews for a task.",
 			AccessLevel: domain.AccessRead,
 			Timeout:     5 * time.Second,
 			Parameters: map[string]any{
@@ -179,7 +192,28 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 					return nil, err
 				}
 				execs, _ := svc.ListExecutions(ctx, t.ID)
-				return map[string]any{"task": t, "executions": execs}, nil
+				var revs any
+				if readReviews != nil {
+					revs, _ = readReviews(ctx, t.ID)
+				}
+				return map[string]any{"task": t, "executions": execs, "reviews": revs}, nil
+			},
+		},
+		{
+			Name:        "task.switch_executor",
+			Description: "Switch assigned executor on an interrupted, blocked, failed, or draft task while preserving spec, worktree, diff, findings, and correction budget. Requires explicit user approval before resuming.",
+			AccessLevel: domain.AccessPrepare,
+			Timeout:     5 * time.Second,
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"task_id":        map[string]any{"type": "string"},
+					"assigned_agent": map[string]any{"type": "string"},
+				},
+				"required": []string{"task_id", "assigned_agent"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				return svc.SwitchExecutor(ctx, args["task_id"].(string), args["assigned_agent"].(string))
 			},
 		},
 		{
