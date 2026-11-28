@@ -149,12 +149,43 @@ func (a *Application) Start(ctx context.Context) error {
 func (a *Application) Close() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if a.Conversation != nil {
-		_ = a.Conversation.Shutdown(shutdownCtx)
+
+	var convErr, runErr error
+	doneConv := make(chan struct{})
+	doneRun := make(chan struct{})
+
+	go func() {
+		defer close(doneConv)
+		if a.Conversation != nil {
+			convErr = a.Conversation.Shutdown(shutdownCtx)
+		}
+	}()
+	go func() {
+		defer close(doneRun)
+		if a.Runner != nil {
+			runErr = a.Runner.WaitWithTimeout(shutdownCtx)
+		}
+	}()
+
+	<-doneConv
+	<-doneRun
+
+	if convErr != nil || runErr != nil {
+		if a.Logger != nil {
+			a.Logger.Warn(context.Background(), "background workers did not finish before shutdown timeout; skipping Store.Close to avoid closing SQLite under active goroutines",
+				"conversation_err", convErr,
+				"runner_err", runErr,
+			)
+		}
+		if a.Store != nil {
+			cpCtx, cpCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = a.Store.CheckpointWAL(cpCtx)
+			cpCancel()
+		}
+	} else if a.Store != nil {
+		_ = a.Store.Close()
 	}
-	if a.Runner != nil {
-		_ = a.Runner.WaitWithTimeout(shutdownCtx)
+	if a.Logger != nil {
+		_ = a.Logger.Close()
 	}
-	_ = a.Store.Close()
-	_ = a.Logger.Close()
 }
