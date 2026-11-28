@@ -115,11 +115,28 @@ func (r *Registry) Register(t Tool) error {
 
 // Definitions returns OpenAI-compatible tool definitions in registration order.
 func (r *Registry) Definitions() []llm.ToolDefinition {
+	return r.DefinitionsForAccess()
+}
+
+// DefinitionsForAccess returns tool definitions filtered to the specified AccessLevels
+// (or all registered tools if no levels are passed). Used to strictly isolate Conversation
+// Agent Loop (READ+PREPARE only) from Writer execution tools (EXECUTE).
+func (r *Registry) DefinitionsForAccess(levels ...domain.AccessLevel) []llm.ToolDefinition {
+	var allowed map[domain.AccessLevel]bool
+	if len(levels) > 0 {
+		allowed = make(map[domain.AccessLevel]bool, len(levels))
+		for _, lv := range levels {
+			allowed[lv] = true
+		}
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	defs := make([]llm.ToolDefinition, 0, len(r.order))
 	for _, name := range r.order {
 		t := r.tools[name]
+		if allowed != nil && !allowed[t.AccessLevel] {
+			continue
+		}
 		defs = append(defs, llm.ToolDefinition{
 			Type: "function",
 			Function: llm.FunctionSchema{

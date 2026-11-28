@@ -527,7 +527,8 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 
 	var toolDefs []llm.ToolDefinition
 	if s.registry != nil {
-		toolDefs = s.registry.Definitions()
+		// Strictly exclude EXECUTE/PUBLISH/DESTRUCTIVE tools from conversational Supervisor Agent Loop.
+		toolDefs = s.registry.DefinitionsForAccess(domain.AccessRead, domain.AccessPrepare)
 	}
 
 	var userPrefs, relMem []contextbuilder.MemorySnippet
