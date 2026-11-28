@@ -1,0 +1,69 @@
+{{define "layout.html"}}
+<!DOCTYPE html>
+<html lang="{{.Lang}}" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="csrf-token" content="{{.CSRFToken}}">
+  <title>{{.PageTitle}} — {{.AppName}}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js" integrity="sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg" crossorigin="anonymous" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="app-shell">
+  <aside id="akes-sidebar" class="sidebar" aria-label="Main navigation">
+    <div class="brand">
+      <span class="brand-title">{{.AppName}}</span>
+      <span class="brand-version">v0.1.0</span>
+    </div>
+    <nav class="nav-links">
+      <a class="nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/">{{call .T "nav.chat"}}</a>
+      <a class="nav-link {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects">{{call .T "nav.projects"}}</a>
+      <a class="nav-link {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks">{{call .T "nav.tasks"}}</a>
+      <a class="nav-link {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory">{{call .T "nav.memory"}}</a>
+      <a class="nav-link {{if eq .ActiveNav "agents"}}active{{end}}" href="/agents">{{call .T "nav.agents"}}</a>
+      <a class="nav-link {{if eq .ActiveNav "settings"}}active{{end}}" href="/settings">{{call .T "nav.settings"}}</a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="toolbar-row">
+        <form method="post" action="/ui/theme" style="flex:1">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="next" value="{{.CurrentPath}}">
+          <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else}}dark{{end}}">
+          <button type="submit" class="btn btn-sm" style="width:100%">{{call .T "theme.toggle"}}: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else}}{{call .T "theme.light"}}{{end}}</button>
+        </form>
+        <form method="post" action="/ui/lang">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="next" value="{{.CurrentPath}}">
+          <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
+          <button type="submit" class="btn btn-sm">{{if eq .Lang "ru"}}EN{{else}}RU{{end}}</button>
+        </form>
+      </div>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-sm" style="width:100%">{{call .T "nav.logout"}}</button>
+      </form>
+    </div>
+  </aside>
+
+  <div class="main-area">
+    <header class="mobile-header">
+      <button type="button" class="btn btn-sm" onclick="akesToggleSidebar()" aria-label="Menu">☰</button>
+      <strong>{{.PageTitle}}</strong>
+      <span class="badge">v0.1.0</span>
+    </header>
+    <main class="content">
+      {{if eq .ActiveNav "chat"}}{{template "chat_body" .}}{{end}}
+      {{if eq .ActiveNav "projects"}}{{template "projects_body" .}}{{end}}
+      {{if eq .ActiveNav "tasks"}}{{template "tasks_body" .}}{{end}}
+      {{if eq .ActiveNav "memory"}}{{template "memory_body" .}}{{end}}
+      {{if eq .ActiveNav "agents"}}{{template "agents_body" .}}{{end}}
+      {{if eq .ActiveNav "settings"}}{{template "settings_body" .}}{{end}}
+    </main>
+  </div>
+</div>
+</body>
+</html>
+{{end}}

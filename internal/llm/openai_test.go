@@ -1,0 +1,109 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/security"
+)
+
+func TestOpenAIStreamAndToolCalls(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunks := []string{
+			`{"model":"meta/llama-3.3-70b-instruct","choices":[{"delta":{"content":"Inspecting "},"finish_reason":""}]}`,
+			`{"model":"meta/llama-3.3-70b-instruct","choices":[{"delta":{"content":"repo."},"finish_reason":""}]}`,
+			`{"model":"meta/llama-3.3-70b-instruct","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"fs.read","arguments":"{\"path\":"}}]},"finish_reason":""}]}`,
+			`{"model":"meta/llama-3.3-70b-instruct","choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"main.go\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`,
+		}
+		for _, c := range chunks {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", c)
+		}
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
+
+	var streamed string
+	res, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "check main.go"}},
+	}, func(d StreamDelta) {
+		streamed += d.Content
+	})
+	if err != nil {
+		t.Fatalf("stream failed: %v", err)
+	}
+	if streamed != "Inspecting repo." || res.Content != "Inspecting repo." {
+		t.Fatalf("unexpected streamed content: %q / %q", streamed, res.Content)
+	}
+	if len(res.ToolCalls) != 1 || res.ToolCalls[0].Function.Name != "fs.read" || res.ToolCalls[0].Function.Arguments != `{"path":"main.go"}` {
+		t.Fatalf("unexpected tool calls: %+v", res.ToolCalls)
+	}
+	if res.Usage.TotalTokens != 15 {
+		t.Fatalf("expected 15 total tokens, got %d", res.Usage.TotalTokens)
+	}
+}
+
+func TestOpenAIRateLimitRetryAndVisionGuard(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "test-model",
+			"choices": []map[string]any{{
+				"message":       map[string]any{"content": "ok after retry"},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL
+	prof.APIKey = "mock-key"
+	prof.SupportsVision = false
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	res, err := client.Chat(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil || res.Content != "ok after retry" || attempts.Load() != 2 {
+		t.Fatalf("expected retry success, got res=%+v err=%v attempts=%d", res, err, attempts.Load())
+	}
+
+	// Non-vision model must refuse image payload rather than pretending
+	_, err = client.Chat(context.Background(), ChatRequest{
+		Messages: []Message{{
+			Role: "user",
+			Parts: []ContentPart{
+				{Type: "text", Text: "describe"},
+				{Type: "image_url", ImageURL: &ImageURL{URL: "data:image/png;base64,AAAA"}},
+			},
+		}},
+	})
+	if !errors.Is(err, ErrVisionUnsupported) {
+		t.Fatalf("expected ErrVisionUnsupported, got %v", err)
+	}
+}

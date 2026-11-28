@@ -1,0 +1,77 @@
+server:
+  listen_addr: "127.0.0.1:8080"
+  base_url: ""
+  trust_proxy: false
+  cookie_secure: "auto"
+  session_ttl_hours: 24
+
+auth:
+  username: "admin"
+  # Set password via web /setup on first run or `akes set-password <password>`
+  password_hash: ""
+  max_login_attempts: 5
+  lockout_seconds: 300
+
+storage:
+  data_dir: "./data"
+  max_attachment_bytes: 26214400
+  max_tool_output_bytes: 65536
+  max_storage_bytes: 10737418240
+  log_max_bytes: 10485760
+  log_keep_files: 5
+  workspace_retention_days: 7
+
+llm:
+  chat:
+    name: "nvidia-chat"
+    provider: "openai-compatible"
+    base_url: "https://integrate.api.nvidia.com/v1"
+    api_key_env: "NVIDIA_API_KEY"
+    model_id: "meta/llama-3.3-70b-instruct"
+    context_limit: 32768
+    max_output_tokens: 4096
+    temperature: 0.2
+    use_temperature: true
+    timeout_seconds: 120
+    supports_tools: true
+    supports_vision: false
+    supports_streaming: true
+    is_paid: false
+  allow_paid_auto_fallback: false
+
+asr:
+  enabled: false
+  provider: "openai-compatible"
+  base_url: "https://api.openai.com/v1"
+  api_key_env: "ASR_API_KEY"
+  model_id: "whisper-1"
+  language: ""
+  timeout_seconds: 60
+
+github:
+  api_base_url: "https://api.github.com"
+  token_env: "GITHUB_TOKEN"
+  default_visibility: "private"
+
+execution:
+  max_concurrent_tasks: 1
+  task_timeout_seconds: 900
+  max_agent_loop_iterations: 15
+  loop_timeout_seconds: 180
+  sandbox_mode: "auto"
+  allow_unisolated: false
+  allow_network_in_sandbox: false
+  docker_sandbox_image: "alpine:3.20"
+  max_memory_mb: 2048
+  allowed_env_vars:
+    - "PATH"
+    - "HOME"
+    - "LANG"
+    - "LC_ALL"
+    - "TERM"
+    - "TMPDIR"
+
+ui:
+  app_name: "AKES"
+  default_language: "ru"
+  default_theme: "dark"

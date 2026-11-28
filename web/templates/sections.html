@@ -1,0 +1,41 @@
+{{define "chat_body"}}
+<div class="card">
+  <h1 style="margin:0 0 0.5rem; font-size:1.25rem">{{call .T "chat.title"}}</h1>
+  <p class="muted">{{call .T "chat.empty"}}</p>
+</div>
+{{end}}
+
+{{define "projects_body"}}
+<div class="card">
+  <h1 style="margin:0 0 0.5rem; font-size:1.25rem">{{call .T "projects.title"}}</h1>
+  <p class="muted">Project registry ready.</p>
+</div>
+{{end}}
+
+{{define "tasks_body"}}
+<div class="card">
+  <h1 style="margin:0 0 0.5rem; font-size:1.25rem">{{call .T "tasks.title"}}</h1>
+  <p class="muted">Task queue ready.</p>
+</div>
+{{end}}
+
+{{define "memory_body"}}
+<div class="card">
+  <h1 style="margin:0 0 0.5rem; font-size:1.25rem">{{call .T "memory.title"}}</h1>
+  <p class="muted">SQLite FTS5 memory ready.</p>
+</div>
+{{end}}
+
+{{define "agents_body"}}
+<div class="card">
+  <h1 style="margin:0 0 0.5rem; font-size:1.25rem">{{call .T "agents.title"}}</h1>
+  <p class="muted">CLI agent adapters ready.</p>
+</div>
+{{end}}
+
+{{define "settings_body"}}
+<div class="card">
+  <h1 style="margin:0 0 0.5rem; font-size:1.25rem">{{call .T "settings.title"}}</h1>
+  <p class="muted">Configuration loaded.</p>
+</div>
+{{end}}

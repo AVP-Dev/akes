@@ -1,0 +1,330 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/llm"
+	"github.com/AVP-Dev/akes/internal/security"
+	"github.com/AVP-Dev/akes/internal/storage"
+)
+
+var (
+	ErrUnknownTool      = errors.New("unknown tool")
+	ErrInvalidArguments = errors.New("invalid tool arguments")
+	ErrPermissionDenied = errors.New("tool execution denied by server permission policy")
+)
+
+// Tool defines an executable capability exposed to the Agent Loop.
+type Tool struct {
+	Name        string
+	Description string
+	AccessLevel domain.AccessLevel
+	Timeout     time.Duration
+	Parameters  map[string]any // JSON Schema object with properties + required
+	Handler     func(ctx context.Context, args map[string]any) (any, error)
+}
+
+// Result is the structured, bounded, redacted outcome of a tool call.
+type Result struct {
+	ToolName  string `json:"tool_name"`
+	OK        bool   `json:"ok"`
+	Output    string `json:"output"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Duration  int64  `json:"duration_ms"`
+}
+
+// PermissionPolicy decides whether an invocation at a given access level is authorized on the server.
+type PermissionPolicy interface {
+	AuthorizeTool(ctx context.Context, toolName string, level domain.AccessLevel, args map[string]any) error
+}
+
+// DefaultPolicy allows READ and PREPARE tools by default and blocks EXECUTE/PUBLISH/DESTRUCTIVE
+// unless explicitly implemented/approved by a higher-level approval checker.
+type DefaultPolicy struct{}
+
+func (DefaultPolicy) AuthorizeTool(_ context.Context, toolName string, level domain.AccessLevel, _ map[string]any) error {
+	switch level {
+	case domain.AccessRead, domain.AccessPrepare:
+		return nil
+	default:
+		return fmt.Errorf("%w: tool %s requires explicit user approval for level %s", ErrPermissionDenied, toolName, level)
+	}
+}
+
+// Registry validates, authorizes, executes, truncates, redacts, and audits tool invocations.
+type Registry struct {
+	mu        sync.RWMutex
+	tools     map[string]Tool
+	order     []string
+	maxOutput int
+	policy    PermissionPolicy
+	redactor  *security.Redactor
+	store     *storage.Store
+}
+
+// NewRegistry creates a Tool Registry.
+func NewRegistry(maxOutputBytes int, policy PermissionPolicy, redactor *security.Redactor, store *storage.Store) *Registry {
+	if maxOutputBytes <= 0 {
+		maxOutputBytes = 64 * 1024
+	}
+	if policy == nil {
+		policy = DefaultPolicy{}
+	}
+	if redactor == nil {
+		redactor = security.NewRedactor()
+	}
+	return &Registry{
+		tools:     make(map[string]Tool),
+		maxOutput: maxOutputBytes,
+		policy:    policy,
+		redactor:  redactor,
+		store:     store,
+	}
+}
+
+// Register adds or replaces a tool definition.
+func (r *Registry) Register(t Tool) error {
+	if strings.TrimSpace(t.Name) == "" {
+		return errors.New("tool name is required")
+	}
+	if t.Handler == nil {
+		return fmt.Errorf("tool %s requires a handler", t.Name)
+	}
+	if t.Timeout <= 0 {
+		t.Timeout = 30 * time.Second
+	}
+	if t.Parameters == nil {
+		t.Parameters = map[string]any{"type": "object", "properties": map[string]any{}}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.tools[t.Name]; !exists {
+		r.order = append(r.order, t.Name)
+	}
+	r.tools[t.Name] = t
+	return nil
+}
+
+// Definitions returns OpenAI-compatible tool definitions in registration order.
+func (r *Registry) Definitions() []llm.ToolDefinition {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	defs := make([]llm.ToolDefinition, 0, len(r.order))
+	for _, name := range r.order {
+		t := r.tools[name]
+		defs = append(defs, llm.ToolDefinition{
+			Type: "function",
+			Function: llm.FunctionSchema{
+				Name:        t.Name,
+				Description: t.Description,
+				Parameters:  t.Parameters,
+			},
+		})
+	}
+	return defs
+}
+
+// Execute validates argsJSON, enforces server permissions and timeouts, redacts/truncates output, and audits.
+func (r *Registry) Execute(ctx context.Context, name string, argsJSON string) Result {
+	start := time.Now()
+	r.mu.RLock()
+	t, ok := r.tools[name]
+	r.mu.RUnlock()
+	if !ok {
+		return r.finishAudit(ctx, name, "denied", Result{
+			ToolName: name,
+			OK:       false,
+			Error:    fmt.Sprintf("%v: %s", ErrUnknownTool, name),
+			Duration: time.Since(start).Milliseconds(),
+		})
+	}
+
+	args, err := parseAndValidateArgs(argsJSON, t.Parameters)
+	if err != nil {
+		return r.finishAudit(ctx, name, "invalid_args", Result{
+			ToolName: name,
+			OK:       false,
+			Error:    err.Error(),
+			Duration: time.Since(start).Milliseconds(),
+		})
+	}
+
+	if err := r.policy.AuthorizeTool(ctx, name, t.AccessLevel, args); err != nil {
+		return r.finishAudit(ctx, name, "denied", Result{
+			ToolName: name,
+			OK:       false,
+			Error:    err.Error(),
+			Duration: time.Since(start).Milliseconds(),
+		})
+	}
+
+	execCtx, cancel := context.WithTimeout(ctx, t.Timeout)
+	defer cancel()
+
+	rawOut, execErr := t.Handler(execCtx, args)
+	dur := time.Since(start).Milliseconds()
+	if execErr != nil {
+		errMsg := r.redactor.Redact(execErr.Error())
+		return r.finishAudit(ctx, name, "error", Result{
+			ToolName: name,
+			OK:       false,
+			Error:    errMsg,
+			Duration: dur,
+		})
+	}
+
+	encoded := encodeOutput(rawOut)
+	encoded = r.redactor.Redact(encoded)
+	truncated := false
+	if len(encoded) > r.maxOutput {
+		encoded = encoded[:r.maxOutput] + "\n...[truncated]"
+		truncated = true
+	}
+	return r.finishAudit(ctx, name, "ok", Result{
+		ToolName:  name,
+		OK:        true,
+		Output:    encoded,
+		Truncated: truncated,
+		Duration:  dur,
+	})
+}
+
+func (r *Registry) finishAudit(ctx context.Context, name, outcome string, res Result) Result {
+	if r.store != nil {
+		r.store.RecordAudit(ctx, "tool", name, "agent_loop", "tool", name, outcome, map[string]any{
+			"duration_ms": res.Duration,
+			"truncated":   res.Truncated,
+			"error":       res.Error,
+		})
+	}
+	return res
+}
+
+func encodeOutput(v any) string {
+	switch val := v.(type) {
+	case nil:
+		return "{}"
+	case string:
+		return val
+	default:
+		b, err := json.MarshalIndent(val, "", "  ")
+		if err != nil {
+			return fmt.Sprintf("%v", val)
+		}
+		return string(b)
+	}
+}
+
+func parseAndValidateArgs(argsJSON string, schema map[string]any) (map[string]any, error) {
+	trimmed := strings.TrimSpace(argsJSON)
+	if trimmed == "" {
+		trimmed = "{}"
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &args); err != nil {
+		return nil, fmt.Errorf("%w: malformed JSON: %v", ErrInvalidArguments, err)
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+
+	if reqList, ok := toStringSlice(schema["required"]); ok {
+		for _, reqKey := range reqList {
+			val, exists := args[reqKey]
+			if !exists || val == nil {
+				return nil, fmt.Errorf("%w: missing required field %q", ErrInvalidArguments, reqKey)
+			}
+			if s, ok := val.(string); ok && strings.TrimSpace(s) == "" {
+				return nil, fmt.Errorf("%w: required field %q must not be empty", ErrInvalidArguments, reqKey)
+			}
+		}
+	}
+
+	props, _ := schema["properties"].(map[string]any)
+	if props != nil {
+		for k, v := range args {
+			propRaw, known := props[k]
+			if !known {
+				return nil, fmt.Errorf("%w: unexpected parameter %q", ErrInvalidArguments, k)
+			}
+			propMap, _ := propRaw.(map[string]any)
+			if err := validateValueType(k, v, propMap); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return args, nil
+}
+
+func validateValueType(key string, val any, prop map[string]any) error {
+	if prop == nil || val == nil {
+		return nil
+	}
+	expectedType, _ := prop["type"].(string)
+	switch expectedType {
+	case "string":
+		s, ok := val.(string)
+		if !ok {
+			return fmt.Errorf("%w: %q must be a string", ErrInvalidArguments, key)
+		}
+		if enumVals, ok := toStringSlice(prop["enum"]); ok && len(enumVals) > 0 {
+			found := false
+			for _, e := range enumVals {
+				if e == s {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("%w: %q must be one of %v", ErrInvalidArguments, key, enumVals)
+			}
+		}
+	case "boolean":
+		if _, ok := val.(bool); !ok {
+			return fmt.Errorf("%w: %q must be a boolean", ErrInvalidArguments, key)
+		}
+	case "integer":
+		f, ok := val.(float64)
+		if !ok || f != float64(int64(f)) {
+			return fmt.Errorf("%w: %q must be an integer", ErrInvalidArguments, key)
+		}
+	case "number":
+		if _, ok := val.(float64); !ok {
+			return fmt.Errorf("%w: %q must be a number", ErrInvalidArguments, key)
+		}
+	case "array":
+		if _, ok := val.([]any); !ok {
+			return fmt.Errorf("%w: %q must be an array", ErrInvalidArguments, key)
+		}
+	case "object":
+		if _, ok := val.(map[string]any); !ok {
+			return fmt.Errorf("%w: %q must be an object", ErrInvalidArguments, key)
+		}
+	}
+	return nil
+}
+
+func toStringSlice(v any) ([]string, bool) {
+	switch s := v.(type) {
+	case []string:
+		return s, true
+	case []any:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			if str, ok := item.(string); ok {
+				out = append(out, str)
+			}
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}

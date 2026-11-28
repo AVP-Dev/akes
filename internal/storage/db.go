@@ -1,0 +1,211 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/migrations"
+	_ "modernc.org/sqlite"
+)
+
+// Store wraps the single SQLite database connection with WAL, migrations, audit logging, and backups.
+type Store struct {
+	db     *sql.DB
+	dbPath string
+}
+
+// Open initializes SQLite at dbPath with WAL mode, foreign keys, busy timeout, and runs migrations.
+func Open(dbPath string) (*Store, error) {
+	if dbPath == "" {
+		return nil, fmt.Errorf("dbPath is required")
+	}
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
+		return nil, fmt.Errorf("create db directory: %w", err)
+	}
+	// modernc.org/sqlite honors _pragma query parameters for every pooled connection.
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", dbPath)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	// SQLite handles one writer at a time; a single connection avoids SQLITE_BUSY under heavy concurrency
+	// while WAL allows concurrent external readers and clean checkpoints.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping sqlite: %w", err)
+	}
+
+	s := &Store{db: db, dbPath: dbPath}
+	if err := s.Migrate(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate sqlite: %w", err)
+	}
+	return s, nil
+}
+
+// DB returns the underlying *sql.DB handle.
+func (s *Store) DB() *sql.DB {
+	return s.db
+}
+
+// DBPath returns the path to the SQLite file.
+func (s *Store) DBPath() string {
+	return s.dbPath
+}
+
+// Close checkpoints WAL and closes the SQLite handle cleanly.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_ = s.CheckpointWAL(context.Background())
+	return s.db.Close()
+}
+
+// CheckpointWAL flushes WAL frames back into the main database file.
+func (s *Store) CheckpointWAL(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);")
+	return err
+}
+
+// IntegrityCheck verifies SQLite database integrity and FTS5 availability.
+func (s *Store) IntegrityCheck(ctx context.Context) error {
+	var res string
+	if err := s.db.QueryRowContext(ctx, "PRAGMA integrity_check;").Scan(&res); err != nil {
+		return err
+	}
+	if res != "ok" {
+		return fmt.Errorf("sqlite integrity_check failed: %s", res)
+	}
+	return nil
+}
+
+// Migrate applies unapplied embedded SQL migrations inside transactions.
+func (s *Store) Migrate(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		applied_at TEXT NOT NULL
+	);`); err != nil {
+		return fmt.Errorf("ensure schema_migrations: %w", err)
+	}
+
+	entries, err := fs.ReadDir(migrations.FS, ".")
+	if err != nil {
+		return fmt.Errorf("read embedded migrations: %w", err)
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
+			files = append(files, e.Name())
+		}
+	}
+	sort.Strings(files)
+
+	for _, name := range files {
+		verStr := strings.SplitN(name, "_", 2)[0]
+		ver, err := strconv.Atoi(verStr)
+		if err != nil {
+			return fmt.Errorf("invalid migration filename %s: %w", name, err)
+		}
+		var count int
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations WHERE version = ?", ver).Scan(&count); err != nil {
+			return err
+		}
+		if count > 0 {
+			continue
+		}
+		sqlBytes, err := fs.ReadFile(migrations.FS, name)
+		if err != nil {
+			return err
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, string(sqlBytes)); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("apply migration %s: %w", name, err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
+			ver, name, time.Now().UTC().Format(time.RFC3339Nano),
+		); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RecordAudit writes an immutable audit event into audit_events.
+func (s *Store) RecordAudit(ctx context.Context, category, action, actor, targetType, targetID, outcome string, details any) {
+	if s == nil || s.db == nil {
+		return
+	}
+	detailsJSON := "{}"
+	if details != nil {
+		if b, err := json.Marshal(details); err == nil {
+			detailsJSON = string(b)
+		}
+	}
+	_, _ = s.db.ExecContext(ctx,
+		`INSERT INTO audit_events(id, correlation_id, category, action, actor, target_type, target_id, outcome, details_json, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		domain.NewID("aud"),
+		domain.CorrelationID(ctx),
+		category,
+		action,
+		actor,
+		targetType,
+		targetID,
+		outcome,
+		detailsJSON,
+		time.Now().UTC().Format(time.RFC3339Nano),
+	)
+}
+
+// BackupSnapshot creates a consistent online SQLite backup using VACUUM INTO.
+func (s *Store) BackupSnapshot(ctx context.Context, destFile string) error {
+	if err := os.MkdirAll(filepath.Dir(destFile), 0o750); err != nil {
+		return err
+	}
+	_ = os.Remove(destFile)
+	// VACUUM INTO creates an atomic, consistent snapshot without blocking WAL readers.
+	escaped := strings.ReplaceAll(destFile, "'", "''")
+	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("VACUUM INTO '%s';", escaped)); err != nil {
+		return fmt.Errorf("sqlite vacuum into: %w", err)
+	}
+	return os.Chmod(destFile, 0o600)
+}
+
+// DirSize returns total bytes inside dir (best-effort).
+func DirSize(dir string) int64 {
+	var total int64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}

@@ -1,0 +1,9 @@
+# name	layer	required	command
+# AKES Project Verification Profile
+gofmt-check	static	1	test -z "$(gofmt -l cmd internal tests)"
+go-vet	static	1	go vet ./...
+go-test	positive	1	go test -count=1 ./...
+go-test-race	integration	1	go test -race -count=1 ./internal/... ./cmd/...
+security-secrets	security	1	./scripts/security-scan.sh
+build-linux-amd64	build	1	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/akes-linux-amd64 ./cmd/akes
+build-linux-arm64	build	1	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/akes-linux-arm64 ./cmd/akes

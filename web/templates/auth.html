@@ -1,0 +1,55 @@
+{{define "auth.html"}}
+<!DOCTYPE html>
+<html lang="{{.Lang}}" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.PageTitle}} — {{.AppName}}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="auth-wrap">
+  <div class="card auth-card">
+    <div class="brand">
+      <span class="brand-title">{{.AppName}}</span>
+      <span class="brand-version">v0.1.0</span>
+    </div>
+    <h1 style="font-size:1.25rem; margin:0 0 0.75rem">{{.PageTitle}}</h1>
+    {{if .Error}}
+      <div class="alert alert-error" role="alert">{{.Error}}</div>
+    {{end}}
+    {{if .IsSetup}}
+      <p class="muted">{{call .T "auth.setup_hint"}}</p>
+      <form method="post" action="/setup">
+        <div class="field">
+          <label for="username">{{call .T "auth.username"}}</label>
+          <input id="username" name="username" class="input" type="text" value="{{.Username}}" required autocomplete="username">
+        </div>
+        <div class="field">
+          <label for="password">{{call .T "auth.password"}}</label>
+          <input id="password" name="password" class="input" type="password" minlength="8" required autocomplete="new-password">
+        </div>
+        <div class="field">
+          <label for="password_confirm">{{call .T "auth.password_confirm"}}</label>
+          <input id="password_confirm" name="password_confirm" class="input" type="password" minlength="8" required autocomplete="new-password">
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%">{{call .T "auth.submit_setup"}}</button>
+      </form>
+    {{else}}
+      <form method="post" action="/login">
+        <div class="field">
+          <label for="username">{{call .T "auth.username"}}</label>
+          <input id="username" name="username" class="input" type="text" value="{{.Username}}" required autocomplete="username">
+        </div>
+        <div class="field">
+          <label for="password">{{call .T "auth.password"}}</label>
+          <input id="password" name="password" class="input" type="password" required autocomplete="current-password">
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%">{{call .T "auth.submit_login"}}</button>
+      </form>
+    {{end}}
+  </div>
+</div>
+</body>
+</html>
+{{end}}

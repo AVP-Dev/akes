@@ -1,0 +1,399 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config holds the full AKES runtime configuration loaded from YAML and env vars.
+type Config struct {
+	Server    ServerConfig    `yaml:"server"`
+	Auth      AuthConfig      `yaml:"auth"`
+	Storage   StorageConfig   `yaml:"storage"`
+	LLM       LLMConfig       `yaml:"llm"`
+	ASR       ASRConfig       `yaml:"asr"`
+	GitHub    GitHubConfig    `yaml:"github"`
+	Execution ExecutionConfig `yaml:"execution"`
+	UI        UIConfig        `yaml:"ui"`
+}
+
+type ServerConfig struct {
+	ListenAddr   string `yaml:"listen_addr"`
+	BaseURL      string `yaml:"base_url"`
+	TrustProxy   bool   `yaml:"trust_proxy"`
+	CookieSecure string `yaml:"cookie_secure"` // "auto", "true", "false"
+	SessionTTL   int    `yaml:"session_ttl_hours"`
+}
+
+type AuthConfig struct {
+	Username       string `yaml:"username"`
+	PasswordHash   string `yaml:"password_hash"`
+	SessionSecret  string `yaml:"session_secret"`
+	MaxLoginTries  int    `yaml:"max_login_attempts"`
+	LockoutSeconds int    `yaml:"lockout_seconds"`
+}
+
+type StorageConfig struct {
+	DataDir                string `yaml:"data_dir"`
+	DBPath                 string `yaml:"db_path"`
+	AttachmentsDir         string `yaml:"attachments_dir"`
+	RepositoriesDir        string `yaml:"repositories_dir"`
+	WorkspacesDir          string `yaml:"workspaces_dir"`
+	ArtifactsDir           string `yaml:"artifacts_dir"`
+	LogsDir                string `yaml:"logs_dir"`
+	BackupsDir             string `yaml:"backups_dir"`
+	MaxAttachmentBytes     int64  `yaml:"max_attachment_bytes"`
+	MaxToolOutputBytes     int    `yaml:"max_tool_output_bytes"`
+	MaxStorageBytes        int64  `yaml:"max_storage_bytes"`
+	LogMaxBytes            int64  `yaml:"log_max_bytes"`
+	LogKeepFiles           int    `yaml:"log_keep_files"`
+	WorkspaceRetentionDays int    `yaml:"workspace_retention_days"`
+}
+
+type LLMProfile struct {
+	Name            string  `yaml:"name"`
+	Provider        string  `yaml:"provider"` // "openai-compatible"
+	BaseURL         string  `yaml:"base_url"`
+	APIKey          string  `yaml:"api_key,omitempty"` // discouraged in YAML; prefer APIKeyEnv
+	APIKeyEnv       string  `yaml:"api_key_env"`
+	ModelID         string  `yaml:"model_id"`
+	ContextLimit    int     `yaml:"context_limit"`
+	MaxOutputTokens int     `yaml:"max_output_tokens"`
+	Temperature     float64 `yaml:"temperature"`
+	UseTemperature  bool    `yaml:"use_temperature"`
+	TimeoutSeconds  int     `yaml:"timeout_seconds"`
+	SupportsTools   bool    `yaml:"supports_tools"`
+	SupportsVision  bool    `yaml:"supports_vision"`
+	SupportsStream  bool    `yaml:"supports_streaming"`
+	IsPaid          bool    `yaml:"is_paid"`
+}
+
+type LLMConfig struct {
+	Chat                  LLMProfile  `yaml:"chat"`
+	Vision                *LLMProfile `yaml:"vision,omitempty"`
+	Memory                *LLMProfile `yaml:"memory,omitempty"`
+	AllowPaidAutoFallback bool        `yaml:"allow_paid_auto_fallback"`
+}
+
+type ASRConfig struct {
+	Enabled        bool   `yaml:"enabled"`
+	Provider       string `yaml:"provider"` // "openai-compatible"
+	BaseURL        string `yaml:"base_url"`
+	APIKey         string `yaml:"api_key,omitempty"`
+	APIKeyEnv      string `yaml:"api_key_env"`
+	ModelID        string `yaml:"model_id"`
+	Language       string `yaml:"language"`
+	TimeoutSeconds int    `yaml:"timeout_seconds"`
+}
+
+type GitHubConfig struct {
+	APIBaseURL        string `yaml:"api_base_url"`
+	Token             string `yaml:"token,omitempty"`
+	TokenEnv          string `yaml:"token_env"`
+	DefaultVisibility string `yaml:"default_visibility"` // "private" or "public"
+}
+
+type ExecutionConfig struct {
+	MaxConcurrentTasks     int               `yaml:"max_concurrent_tasks"`
+	TaskTimeoutSeconds     int               `yaml:"task_timeout_seconds"`
+	MaxAgentLoopIterations int               `yaml:"max_agent_loop_iterations"`
+	LoopTimeoutSeconds     int               `yaml:"loop_timeout_seconds"`
+	SandboxMode            string            `yaml:"sandbox_mode"` // "auto", "bwrap", "sandbox-exec", "docker", "none"
+	AllowUnisolated        bool              `yaml:"allow_unisolated"`
+	AllowNetworkInSandbox  bool              `yaml:"allow_network_in_sandbox"`
+	DockerSandboxImage     string            `yaml:"docker_sandbox_image"`
+	MaxMemoryMB            int               `yaml:"max_memory_mb"`
+	AllowedEnvVars         []string          `yaml:"allowed_env_vars"`
+	GenericAgents          map[string]string `yaml:"generic_agents,omitempty"`
+}
+
+type UIConfig struct {
+	AppName         string `yaml:"app_name"`
+	DefaultLanguage string `yaml:"default_language"` // "ru" or "en"
+	DefaultTheme    string `yaml:"default_theme"`    // "dark" or "light"
+}
+
+// Default returns a safe, ready-to-customize configuration.
+func Default() *Config {
+	return &Config{
+		Server: ServerConfig{
+			ListenAddr:   "127.0.0.1:8080",
+			CookieSecure: "auto",
+			SessionTTL:   24,
+		},
+		Auth: AuthConfig{
+			Username:       "admin",
+			MaxLoginTries:  5,
+			LockoutSeconds: 300,
+		},
+		Storage: StorageConfig{
+			DataDir:                "./data",
+			MaxAttachmentBytes:     25 * 1024 * 1024,
+			MaxToolOutputBytes:     64 * 1024,
+			MaxStorageBytes:        10 * 1024 * 1024 * 1024,
+			LogMaxBytes:            10 * 1024 * 1024,
+			LogKeepFiles:           5,
+			WorkspaceRetentionDays: 7,
+		},
+		LLM: LLMConfig{
+			Chat: LLMProfile{
+				Name:            "nvidia-chat",
+				Provider:        "openai-compatible",
+				BaseURL:         "https://integrate.api.nvidia.com/v1",
+				APIKeyEnv:       "NVIDIA_API_KEY",
+				ModelID:         "meta/llama-3.3-70b-instruct",
+				ContextLimit:    32768,
+				MaxOutputTokens: 4096,
+				Temperature:     0.2,
+				UseTemperature:  true,
+				TimeoutSeconds:  120,
+				SupportsTools:   true,
+				SupportsVision:  false,
+				SupportsStream:  true,
+				IsPaid:          false,
+			},
+		},
+		ASR: ASRConfig{
+			Enabled:        false,
+			Provider:       "openai-compatible",
+			BaseURL:        "https://api.openai.com/v1",
+			APIKeyEnv:      "ASR_API_KEY",
+			ModelID:        "whisper-1",
+			Language:       "",
+			TimeoutSeconds: 60,
+		},
+		GitHub: GitHubConfig{
+			APIBaseURL:        "https://api.github.com",
+			TokenEnv:          "GITHUB_TOKEN",
+			DefaultVisibility: "private",
+		},
+		Execution: ExecutionConfig{
+			MaxConcurrentTasks:     1,
+			TaskTimeoutSeconds:     900,
+			MaxAgentLoopIterations: 15,
+			LoopTimeoutSeconds:     180,
+			SandboxMode:            "auto",
+			AllowUnisolated:        false,
+			AllowNetworkInSandbox:  false,
+			DockerSandboxImage:     "alpine:3.20",
+			MaxMemoryMB:            2048,
+			AllowedEnvVars:         []string{"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR"},
+		},
+		UI: UIConfig{
+			AppName:         "AKES",
+			DefaultLanguage: "ru",
+			DefaultTheme:    "dark",
+		},
+	}
+}
+
+// Load reads YAML config from path (if non-empty and exists), applies env overrides, and fills defaults.
+func Load(path string) (*Config, error) {
+	cfg := Default()
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("read config %s: %w", path, err)
+			}
+		} else {
+			if err := yaml.Unmarshal(data, cfg); err != nil {
+				return nil, fmt.Errorf("parse config %s: %w", path, err)
+			}
+		}
+	}
+	cfg.applyEnvOverrides()
+	cfg.ResolveStoragePaths()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func (c *Config) applyEnvOverrides() {
+	if v := strings.TrimSpace(os.Getenv("AKES_LISTEN_ADDR")); v != "" {
+		c.Server.ListenAddr = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_BASE_URL")); v != "" {
+		c.Server.BaseURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_DATA_DIR")); v != "" {
+		c.Storage.DataDir = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_DB_PATH")); v != "" {
+		c.Storage.DBPath = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_PASSWORD_HASH")); v != "" {
+		c.Auth.PasswordHash = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_SESSION_SECRET")); v != "" {
+		c.Auth.SessionSecret = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_LLM_BASE_URL")); v != "" {
+		c.LLM.Chat.BaseURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_LLM_MODEL")); v != "" {
+		c.LLM.Chat.ModelID = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_ALLOW_UNISOLATED")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Execution.AllowUnisolated = b
+		}
+	}
+}
+
+// ResolveStoragePaths fills empty subpaths relative to DataDir and cleans paths.
+func (c *Config) ResolveStoragePaths() {
+	if c.Storage.DataDir == "" {
+		c.Storage.DataDir = "./data"
+	}
+	c.Storage.DataDir = filepath.Clean(c.Storage.DataDir)
+	if c.Storage.DBPath == "" {
+		c.Storage.DBPath = filepath.Join(c.Storage.DataDir, "akes.db")
+	}
+	if c.Storage.AttachmentsDir == "" {
+		c.Storage.AttachmentsDir = filepath.Join(c.Storage.DataDir, "attachments")
+	}
+	if c.Storage.RepositoriesDir == "" {
+		c.Storage.RepositoriesDir = filepath.Join(c.Storage.DataDir, "repositories")
+	}
+	if c.Storage.WorkspacesDir == "" {
+		c.Storage.WorkspacesDir = filepath.Join(c.Storage.DataDir, "workspaces")
+	}
+	if c.Storage.ArtifactsDir == "" {
+		c.Storage.ArtifactsDir = filepath.Join(c.Storage.DataDir, "artifacts")
+	}
+	if c.Storage.LogsDir == "" {
+		c.Storage.LogsDir = filepath.Join(c.Storage.DataDir, "logs")
+	}
+	if c.Storage.BackupsDir == "" {
+		c.Storage.BackupsDir = filepath.Join(c.Storage.DataDir, "backups")
+	}
+}
+
+// EnsureStorageDirs creates all configured runtime directories with restrictive permissions.
+func (c *Config) EnsureStorageDirs() error {
+	dirs := []string{
+		c.Storage.DataDir,
+		filepath.Dir(c.Storage.DBPath),
+		c.Storage.AttachmentsDir,
+		c.Storage.RepositoriesDir,
+		c.Storage.WorkspacesDir,
+		c.Storage.ArtifactsDir,
+		c.Storage.LogsDir,
+		c.Storage.BackupsDir,
+	}
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return fmt.Errorf("create storage dir %s: %w", dir, err)
+		}
+	}
+	return nil
+}
+
+// Validate checks critical invariants of the configuration.
+func (c *Config) Validate() error {
+	if strings.TrimSpace(c.Server.ListenAddr) == "" {
+		return errors.New("server.listen_addr must not be empty")
+	}
+	if c.Server.SessionTTL <= 0 {
+		c.Server.SessionTTL = 24
+	}
+	if strings.TrimSpace(c.Auth.Username) == "" {
+		return errors.New("auth.username must not be empty")
+	}
+	if c.Auth.MaxLoginTries <= 0 {
+		c.Auth.MaxLoginTries = 5
+	}
+	if c.Auth.LockoutSeconds <= 0 {
+		c.Auth.LockoutSeconds = 300
+	}
+	if c.Storage.MaxAttachmentBytes <= 0 {
+		return errors.New("storage.max_attachment_bytes must be > 0")
+	}
+	if c.Storage.MaxToolOutputBytes <= 0 {
+		return errors.New("storage.max_tool_output_bytes must be > 0")
+	}
+	if c.Execution.MaxConcurrentTasks <= 0 {
+		c.Execution.MaxConcurrentTasks = 1
+	}
+	if c.Execution.MaxAgentLoopIterations <= 0 {
+		c.Execution.MaxAgentLoopIterations = 15
+	}
+	if c.Execution.LoopTimeoutSeconds <= 0 {
+		c.Execution.LoopTimeoutSeconds = 180
+	}
+	if c.Execution.TaskTimeoutSeconds <= 0 {
+		c.Execution.TaskTimeoutSeconds = 900
+	}
+	switch c.Execution.SandboxMode {
+	case "auto", "bwrap", "sandbox-exec", "docker", "none":
+	default:
+		return fmt.Errorf("invalid execution.sandbox_mode: %s", c.Execution.SandboxMode)
+	}
+	switch c.UI.DefaultLanguage {
+	case "ru", "en":
+	default:
+		c.UI.DefaultLanguage = "ru"
+	}
+	switch c.UI.DefaultTheme {
+	case "dark", "light":
+	default:
+		c.UI.DefaultTheme = "dark"
+	}
+	return nil
+}
+
+// ResolveSecret resolves a secret from direct config value (fallback) or environment variable.
+func ResolveSecret(directValue, envName string) string {
+	if strings.TrimSpace(envName) != "" {
+		if v := strings.TrimSpace(os.Getenv(envName)); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(directValue)
+}
+
+// KnownSecrets returns configured secret values for redaction in logs/UI.
+func (c *Config) KnownSecrets() []string {
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if len(s) >= 6 {
+			out = append(out, s)
+		}
+	}
+	add(c.Auth.SessionSecret)
+	add(ResolveSecret(c.LLM.Chat.APIKey, c.LLM.Chat.APIKeyEnv))
+	if c.LLM.Vision != nil {
+		add(ResolveSecret(c.LLM.Vision.APIKey, c.LLM.Vision.APIKeyEnv))
+	}
+	if c.LLM.Memory != nil {
+		add(ResolveSecret(c.LLM.Memory.APIKey, c.LLM.Memory.APIKeyEnv))
+	}
+	add(ResolveSecret(c.ASR.APIKey, c.ASR.APIKeyEnv))
+	add(ResolveSecret(c.GitHub.Token, c.GitHub.TokenEnv))
+	return out
+}
+
+// Save writes the configuration to path with restrictive 0600 permissions.
+func (c *Config) Save(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(c)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
