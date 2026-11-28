@@ -247,6 +247,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 type pageData struct {
 	AppName     string
+	Version     string
 	PageTitle   string
 	ActiveNav   string
 	CurrentPath string
@@ -273,6 +274,7 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 	}
 	return pageData{
 		AppName:     s.cfg.UI.AppName,
+		Version:     Version,
 		PageTitle:   T(lang, titleKey),
 		ActiveNav:   activeNav,
 		CurrentPath: r.URL.Path,

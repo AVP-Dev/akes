@@ -207,6 +207,31 @@ func (s *Service) UpdateChecks(ctx context.Context, projectID string, checks []C
 	return nil
 }
 
+// UpdateConfig persists preferred_agent and deterministic verification checks for projectID.
+func (s *Service) UpdateConfig(ctx context.Context, projectID, preferredAgent string, checks []CheckDef) error {
+	if err := ValidateCheckDefs(checks); err != nil {
+		return err
+	}
+	b, err := json.Marshal(checks)
+	if err != nil {
+		return err
+	}
+	if len(checks) == 0 {
+		b = []byte("[]")
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.store.DB().ExecContext(ctx, `UPDATE projects SET preferred_agent = ?, checks_json = ?, updated_at = ? WHERE id = ?`,
+		strings.TrimSpace(preferredAgent), string(b), now, projectID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrProjectNotFound
+	}
+	return nil
+}
+
 // List returns registered projects ordered by updated_at desc.
 func (s *Service) List(ctx context.Context, query string) ([]Project, error) {
 	q := strings.TrimSpace(query)

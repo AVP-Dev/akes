@@ -116,18 +116,36 @@
     <button type="submit" class="btn btn-sm">{{call .T "common.search"}}</button>
   </form>
   {{range $d.Projects}}
+    {{$p := .Project}}
     <div class="card" style="margin-bottom:0.75rem">
       <div class="toolbar-row" style="justify-content:space-between">
         <div>
-          <strong>{{.Name}}</strong> <span class="badge">{{.DefaultBranch}}</span> <span class="badge">{{.LastSyncStatus}}</span>
-          {{if .GitHubFullName}}<span class="badge">{{.GitHubFullName}} (#{{.GitHubRepoID}})</span>{{end}}
+          <strong>{{$p.Name}}</strong> <span class="badge">{{$p.DefaultBranch}}</span> <span class="badge">{{$p.LastSyncStatus}}</span>
+          {{if $p.PreferredAgent}}<span class="badge">agent: {{$p.PreferredAgent}}</span>{{end}}
+          {{if $p.GitHubFullName}}<span class="badge">{{$p.GitHubFullName}} (#{{$p.GitHubRepoID}})</span>{{end}}
         </div>
-        <form method="post" action="/projects/{{.ID}}/sync">
+        <form method="post" action="/projects/{{$p.ID}}/sync">
           <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
           <button type="submit" class="btn btn-sm">Sync &amp; Pin SHA</button>
         </form>
       </div>
-      <div class="muted" style="margin-top:0.35rem">{{.LocalPath}} {{if .LastSyncSHA}}· SHA: <code>{{.LastSyncSHA}}</code>{{end}}</div>
+      <div class="muted" style="margin-top:0.35rem">{{$p.LocalPath}} {{if $p.LastSyncSHA}}· SHA: <code>{{$p.LastSyncSHA}}</code>{{end}}</div>
+      <details style="margin-top:0.5rem">
+        <summary class="muted" style="cursor:pointer; font-size:0.85rem">Preferred Executor &amp; Verification Checks</summary>
+        <form method="post" action="/projects/{{$p.ID}}/config" style="margin-top:0.5rem">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <div class="field">
+            <label>Preferred Agent</label>
+            <select class="select" name="preferred_agent">
+              <option value="" {{if eq $p.PreferredAgent ""}}selected{{end}}>Default (Auto)</option>
+              <option value="native" {{if eq $p.PreferredAgent "native"}}selected{{end}}>native</option>
+              {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $p.PreferredAgent}}selected{{end}}>{{.Name}}</option>{{end}}
+            </select>
+          </div>
+          <div class="field"><label>Checks JSON (allowlisted tools: go, cargo, npm, pytest, make...)</label><textarea class="textarea" name="checks_json" rows="3">{{.ChecksJSON}}</textarea></div>
+          <button type="submit" class="btn btn-sm">Save Project Config</button>
+        </form>
+      </details>
     </div>
   {{else}}
     <p class="muted">No projects registered yet.</p>
@@ -161,8 +179,20 @@
           <option value="native">Native Coding Executor (AKES LLM)</option>
           {{range $d.Agents}}<option value="{{.Name}}">{{.DisplayName}} {{if .Available}}(ok){{else}}(missing){{end}}</option>{{end}}
         </select>
+        <label style="margin-top:0.4rem">Max Corrections</label>
+        <input class="input" type="number" name="max_corrections" min="0" max="10" value="3">
       </div>
     </div>
+    <details style="margin-bottom:0.75rem">
+      <summary class="muted" style="cursor:pointer; font-size:0.85rem">Specification Details (Requirements, Acceptance Criteria, Constraints, Forbidden, Decisions)</summary>
+      <div class="grid-2" style="margin-top:0.5rem">
+        <div class="field"><label>Requirements (one per line)</label><textarea class="textarea" name="requirements" placeholder="REQ-01: ..."></textarea></div>
+        <div class="field"><label>Acceptance Criteria (one per line)</label><textarea class="textarea" name="acceptance_criteria" placeholder="AC-01: ..."></textarea></div>
+        <div class="field"><label>Constraints (one per line)</label><textarea class="textarea" name="constraints"></textarea></div>
+        <div class="field"><label>Forbidden Actions (one per line)</label><textarea class="textarea" name="forbidden_actions"></textarea></div>
+      </div>
+      <div class="field"><label>Linked Architectural Decisions (one per line, e.g. ADR-001)</label><textarea class="textarea" name="linked_decisions" rows="2"></textarea></div>
+    </details>
     <button type="submit" class="btn btn-primary">Create &amp; Request Approval</button>
   </form>
 </div>
@@ -201,6 +231,12 @@
           </form>
         {{end}}
         {{if or (eq (printf "%s" .Task.Status) "blocked") (eq (printf "%s" .Task.Status) "failed") (eq (printf "%s" .Task.Status) "interrupted") (eq (printf "%s" .Task.Status) "cancelled")}}
+          {{if and (eq (printf "%s" .Task.Status) "blocked") .Task.LatestRevisionID}}
+            <form method="post" action="/tasks/{{.Task.ID}}/retry-review">
+              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+              <button type="submit" class="btn btn-primary btn-sm">Retry Review</button>
+            </form>
+          {{end}}
           <form method="post" action="/tasks/{{.Task.ID}}/reopen">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
             <button type="submit" class="btn btn-sm">Reopen Draft</button>
@@ -218,6 +254,14 @@
       </div>
     </div>
     <p class="muted" style="margin:0.4rem 0">{{.Task.Description}}</p>
+    <div class="muted" style="font-size:0.8rem; margin-bottom:0.4rem">
+      Budget: corrections {{.Task.CorrectionCount}}/{{.Task.MaxCorrections}} · LLM calls {{.Task.LLMCallsUsed}} · tokens {{.Task.TokensUsed}}{{if .Task.TokensUnknown}} (+unknown CLI){{end}} · elapsed {{.Task.ElapsedSeconds}}s
+    </div>
+    {{if .LatestReview}}
+      <div class="muted" style="font-size:0.82rem; margin-bottom:0.4rem">
+        Critic: <strong>{{.LatestReview.Decision}}</strong> ({{.LatestReview.ReviewerModel}}) — {{.LatestReview.Summary}}
+      </div>
+    {{end}}
     {{if .Task.Summary}}<div class="alert alert-success">{{.Task.Summary}}</div>{{end}}
     {{if .Task.PRURL}}<p><a href="{{.Task.PRURL}}" target="_blank" rel="noopener">PR: {{.Task.PRURL}}</a></p>{{end}}
     {{if .Executions}}
@@ -369,6 +413,10 @@
           <label><input type="checkbox" name="llm_supports_vision" {{if $d.Config.LLM.Chat.SupportsVision}}checked{{end}}> Vision</label>
           <label><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}> Streaming</label>
         </div>
+        <div class="grid-2" style="margin-top:0.5rem">
+          <div class="field"><label>Vision Profile Model ID (optional)</label><input class="input" name="vision_model_id" value="{{if $d.Config.LLM.Vision}}{{$d.Config.LLM.Vision.ModelID}}{{end}}"></div>
+          <div class="field"><label>Memory Profile Model ID (optional)</label><input class="input" name="memory_model_id" value="{{if $d.Config.LLM.Memory}}{{$d.Config.LLM.Memory.ModelID}}{{end}}"></div>
+        </div>
       </div>
 
       <div>
@@ -404,6 +452,10 @@
         <div class="toolbar-row">
           <label><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}> Allow Unisolated</label>
           <label><input type="checkbox" name="allow_network_in_sandbox" {{if $d.Config.Execution.AllowNetworkInSandbox}}checked{{end}}> Network in Sandbox</label>
+        </div>
+        <div class="grid-2" style="margin-top:0.5rem">
+          <div class="field"><label>Max LLM Calls / Task</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
+          <div class="field"><label>Max Tokens / Task</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
         </div>
       </div>
     </div>

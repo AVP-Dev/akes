@@ -16,6 +16,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/github"
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/projects"
+	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/speech"
 	"github.com/AVP-Dev/akes/internal/storage"
@@ -41,12 +42,14 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /projects", authWrap(a.handleCreateProject))
 		mux.HandleFunc("POST /projects/github", authWrap(a.handleRegisterGitHubProject))
 		mux.HandleFunc("POST /projects/{id}/sync", authWrap(a.handleSyncProject))
+		mux.HandleFunc("POST /projects/{id}/config", authWrap(a.handleUpdateProjectConfig))
 
 		// Tasks & Approvals
 		mux.HandleFunc("POST /tasks", authWrap(a.handleCreateTask))
 		mux.HandleFunc("POST /tasks/{id}/approve", authWrap(a.handleApproveTask))
 		mux.HandleFunc("POST /tasks/{id}/cancel", authWrap(a.handleCancelTask))
 		mux.HandleFunc("POST /tasks/{id}/reopen", authWrap(a.handleReopenTask))
+		mux.HandleFunc("POST /tasks/{id}/retry-review", authWrap(a.handleRetryReview))
 		mux.HandleFunc("POST /tasks/{id}/switch-executor", authWrap(a.handleSwitchExecutor))
 		mux.HandleFunc("POST /tasks/{id}/publish", authWrap(a.handlePublishTask))
 		mux.HandleFunc("GET /tasks/{id}/diff", authWrap(a.handleTaskDiff))
@@ -102,8 +105,23 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 	case "projects":
 		q := r.URL.Query().Get("q")
 		projs, _ := a.Projects.List(ctx, q)
+		type projectView struct {
+			Project    projects.Project
+			ChecksJSON string
+		}
+		views := make([]projectView, 0, len(projs))
+		for _, p := range projs {
+			cj := "[]"
+			if len(p.Checks) > 0 {
+				if b, err := json.MarshalIndent(p.Checks, "", "  "); err == nil {
+					cj = string(b)
+				}
+			}
+			views = append(views, projectView{Project: p, ChecksJSON: cj})
+		}
 		return map[string]any{
-			"Projects": projs,
+			"Projects": views,
+			"Agents":   a.Agents.DetectAll(ctx),
 			"Query":    q,
 		}
 
@@ -114,15 +132,22 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		agentsList := a.Agents.DetectAll(ctx)
 		sbKind := security.DetectSandbox(a.Config.Execution.SandboxMode)
 		type taskView struct {
-			Task       tasks.Task
-			Executions []tasks.Execution
-			Events     []tasks.Event
+			Task         tasks.Task
+			Executions   []tasks.Execution
+			Events       []tasks.Event
+			LatestReview *review.StoredReview
 		}
 		views := make([]taskView, 0, len(list))
 		for _, t := range list {
 			ex, _ := a.Tasks.ListExecutions(ctx, t.ID)
 			ev, _ := a.Tasks.ListEvents(ctx, t.ID)
-			views = append(views, taskView{Task: t, Executions: ex, Events: ev})
+			var latestRev *review.StoredReview
+			if a.Reviews != nil {
+				if rev, rErr := a.Reviews.LatestForTask(ctx, t.ID); rErr == nil {
+					latestRev = &rev
+				}
+			}
+			views = append(views, taskView{Task: t, Executions: ex, Events: ev, LatestReview: latestRev})
 		}
 		return map[string]any{
 			"Tasks":           views,
@@ -224,10 +249,7 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 
 	async := r.Header.Get("Accept") == "application/json" || r.FormValue("async") == "1"
 	if async {
-		ctx := domain.WithCorrelationID(context.Background(), domain.CorrelationID(r.Context()))
-		go func() {
-			_, _ = a.Conversation.RunTurn(ctx, convID, text, attIDs)
-		}()
+		a.Conversation.StartTurnAsync(domain.CorrelationID(r.Context()), convID, text, attIDs)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]any{"conversation_id": convID, "status": "running"})
@@ -401,6 +423,24 @@ func (a *Application) handleSyncProject(w http.ResponseWriter, r *http.Request) 
 	http.Redirect(w, r, "/projects", http.StatusSeeOther)
 }
 
+func (a *Application) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	prefAgent := strings.TrimSpace(r.FormValue("preferred_agent"))
+	rawChecks := strings.TrimSpace(r.FormValue("checks_json"))
+	var defs []projects.CheckDef
+	if rawChecks != "" {
+		if err := json.Unmarshal([]byte(rawChecks), &defs); err != nil {
+			http.Error(w, "invalid checks_json: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if err := a.Projects.UpdateConfig(r.Context(), id, prefAgent, defs); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/projects", http.StatusSeeOther)
+}
+
 func (a *Application) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	splitLines := func(s string) []string {
 		var out []string
@@ -411,6 +451,14 @@ func (a *Application) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		return out
+	}
+	maxCorr := 0
+	maxCorrSet := false
+	if rawMC := strings.TrimSpace(r.FormValue("max_corrections")); rawMC != "" {
+		if v, err := strconv.Atoi(rawMC); err == nil {
+			maxCorr = v
+			maxCorrSet = true
+		}
 	}
 	t, err := a.Tasks.CreateDraft(r.Context(), tasks.DraftInput{
 		ProjectID:          strings.TrimSpace(r.FormValue("project_id")),
@@ -423,6 +471,8 @@ func (a *Application) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		AllowedScope:       splitLines(r.FormValue("allowed_scope")),
 		LinkedDecisions:    splitLines(r.FormValue("linked_decisions")),
 		AssignedAgent:      strings.TrimSpace(r.FormValue("assigned_agent")),
+		MaxCorrections:     maxCorr,
+		MaxCorrectionsSet:  maxCorrSet,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -449,6 +499,14 @@ func (a *Application) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 
 func (a *Application) handleReopenTask(w http.ResponseWriter, r *http.Request) {
 	_, _ = a.Tasks.Transition(r.Context(), r.PathValue("id"), domain.TaskDraft, "reopened for review")
+	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
+}
+
+func (a *Application) handleRetryReview(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.Runner.RetryReview(r.Context(), r.PathValue("id")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	http.Redirect(w, r, "/tasks", http.StatusSeeOther)
 }
 
@@ -604,6 +662,30 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	cfg.Execution.AllowUnisolated = r.FormValue("allow_unisolated") == "on"
 	cfg.Execution.AllowNetworkInSandbox = r.FormValue("allow_network_in_sandbox") == "on"
+	if v, err := strconv.Atoi(r.FormValue("max_llm_calls_per_task")); err == nil && v > 0 {
+		cfg.Execution.MaxLLMCallsPerTask = v
+	}
+	if v, err := strconv.Atoi(r.FormValue("max_tokens_per_task")); err == nil && v > 0 {
+		cfg.Execution.MaxTokensPerTask = v
+	}
+	if vm := strings.TrimSpace(r.FormValue("vision_model_id")); vm != "" {
+		if cfg.LLM.Vision == nil {
+			cp := cfg.LLM.Chat
+			cp.Name = "vision"
+			cp.SupportsVision = true
+			cfg.LLM.Vision = &cp
+		}
+		cfg.LLM.Vision.ModelID = vm
+		cfg.LLM.Vision.SupportsVision = true
+	}
+	if mm := strings.TrimSpace(r.FormValue("memory_model_id")); mm != "" {
+		if cfg.LLM.Memory == nil {
+			cp := cfg.LLM.Chat
+			cp.Name = "memory"
+			cfg.LLM.Memory = &cp
+		}
+		cfg.LLM.Memory.ModelID = mm
+	}
 
 	a.LLM.Reload(cfg.LLM)
 	a.ASR = speech.NewOpenAIASR(cfg.ASR, a.Redactor)

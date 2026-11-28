@@ -17,7 +17,7 @@
   <aside id="akes-sidebar" class="sidebar" aria-label="Main navigation">
     <div class="brand">
       <span class="brand-title">{{.AppName}}</span>
-      <span class="brand-version">v0.1.0</span>
+      <span class="brand-version">v{{.Version}}</span>
     </div>
     <nav class="nav-links">
       <a class="nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/">{{call .T "nav.chat"}}</a>
@@ -53,7 +53,7 @@
     <header class="mobile-header">
       <button type="button" class="btn btn-sm" onclick="akesToggleSidebar()" aria-label="Menu">☰</button>
       <strong>{{.PageTitle}}</strong>
-      <span class="badge">v0.1.0</span>
+      <span class="badge">v{{.Version}}</span>
     </header>
     <main class="content">
       {{if eq .ActiveNav "chat"}}{{template "chat_body" .}}{{end}}
