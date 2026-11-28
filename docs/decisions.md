@@ -156,3 +156,24 @@
 (+) Разговорный чат и Critic изолированы от мутаций рабочей области по конструкции.  
 (+) Предотвращены TOCTOU-побеги через симлинки, обход `.git`, перезапись неожиданно изменённых файлов и произвольный shell.  
 (-) Произвольные shell-пайплайны в `exec.run` недоступны; при необходимости сложных сценариев команды нужно явно добавлять в allowlist проекта или исполнять по шагам.
+
+---
+
+## ADR-011: Интеграция Native Coding Executor в единую архитектуру Runner (G2.2)
+
+**Дата:** 2026-11-28  
+**Статус:** Принято
+
+### Контекст
+AKES должен выполнять согласованные инженерные задачи полностью самостоятельно при отсутствии установленных внешних CLI (`codex`, `opencode`, `pi`, `omp`, `agy`), не создавая дублирующего движка задач, разрешений и верификации.
+
+### Решение
+1. В `internal/execution/native.go` реализован `runNativeAttempt` — встроенный цикл Native Writer поверх настроенного OpenAI-compatible `llm.Provider` (с обязательной проверкой `SupportsTools == true`), изолированного `WorkspaceToolbox` (`os.OpenRoot`, `AllowedScope`, `expected_sha256`, sandboxed `exec.run`) и компактного управления контекстом (`compactNativeMessages` без потери исходных требований и критериев приёмки).
+2. `Runner.resolveExecutor` (`internal/execution/runner.go`) поддерживает явный выбор `"native"`, `Project.PreferredAgent`, настройку `ExecutionConfig.DefaultExecutor` (`auto`/`native`/CLI) и автоматический fallback на Native при режиме `auto`, если внешние CLI недоступны.
+3. Native Executor разделяет тот же цикл `prepareWorkspace`, single-writer lock, `verifyWorkspace` (`RevisionSnapshot`, `RunProjectChecks`), `Critic`, `AutonomyBudget`, `StagnationTracker`, `SwitchExecutor` (`Native <-> External CLI`) и `PublishTask`.
+4. В Web UI (`/agents`, `/tasks`, `/settings`) добавлено отображение статуса Native Coding Executor и выбор исполнителя по умолчанию (`akes.runtime.yaml`).
+
+### Последствия
+(+) AKES полностью самодостаточен для разработки и корректировки кода без внешних CLI-зависимостей.  
+(+) Контексты Supervisor (чат), Native Writer и Critic строго изолированы по системным промптам и наборам инструментов.  
+(-) Качество работы Native Executor зависит от выбранной LLM-модели и её поддержки tool calling.

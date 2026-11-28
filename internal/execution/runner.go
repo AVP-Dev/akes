@@ -25,13 +25,16 @@ import (
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
+	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
 )
 
-// Runner executes approved, queued tasks via isolated Git worktrees, OS/container sandboxes, and CLI agent adapters.
+// Runner executes approved, queued tasks via isolated Git worktrees, OS/container sandboxes,
+// External CLI adapters, or the built-in Native Coding Executor.
 type Runner struct {
 	cfg       *config.Config
 	cfgPath   string
+	store     *storage.Store
 	tasks     *tasks.Service
 	approvals *approvals.Service
 	projects  *projects.Service
@@ -39,6 +42,8 @@ type Runner struct {
 	git       *git.Client
 	github    *github.Client
 	critic    *review.Critic
+	llmMgr    *llm.Manager
+	nativeLLM llm.Provider
 	logger    *observability.Logger
 	redactor  *security.Redactor
 
@@ -82,6 +87,22 @@ func NewRunner(
 	return r
 }
 
+// SetCritic attaches an independent AKES Critic evaluator to verify completed runs.
+func (r *Runner) SetCritic(c *review.Critic) {
+	r.critic = c
+}
+
+// SetNativeExecutorDeps wires SQLite storage and LLM Manager needed by Native Executor.
+func (r *Runner) SetNativeExecutorDeps(store *storage.Store, llmMgr *llm.Manager) {
+	r.store = store
+	r.llmMgr = llmMgr
+}
+
+// SetNativeProvider injects a dedicated or mock LLM provider for Native Writer (useful for tests or dedicated profiles).
+func (r *Runner) SetNativeProvider(p llm.Provider) {
+	r.nativeLLM = p
+}
+
 func (r *Runner) acquireWriterLock(wsDir string) bool {
 	abs := wsDir
 	if a, err := filepath.Abs(wsDir); err == nil {
@@ -104,11 +125,6 @@ func (r *Runner) releaseWriterLock(wsDir string) {
 	r.mu.Lock()
 	delete(r.activeWriters, abs)
 	r.mu.Unlock()
-}
-
-// SetCritic attaches an independent AKES Critic evaluator to verify completed runs.
-func (r *Runner) SetCritic(c *review.Critic) {
-	r.critic = c
 }
 
 // SetConfigPath stores the active config file path so sandboxes can mask it.
@@ -246,34 +262,28 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		return
 	}
 
-	// 2. Select CLI agent adapter.
-	var ad agents.Adapter
-	var ok bool
-	if t.AssignedAgent != "" {
-		ad, ok = r.agents.Get(t.AssignedAgent)
-	} else {
-		ad, ok = r.agents.FirstAvailable(taskCtx)
-	}
-	if !ok {
-		failTask(makeExec(1, t.AssignedAgent, ""), domain.TaskBlocked, "no available CLI agent adapter configured")
+	// 2. Resolve Executor (Native Coding Executor or External CLI adapter).
+	ad, isNative, resErr := r.resolveExecutor(taskCtx, t)
+	if resErr != nil {
+		failTask(makeExec(1, t.AssignedAgent, ""), domain.TaskBlocked, resErr.Error())
 		return
 	}
-	if err := ad.ValidateConfiguration(); err != nil {
-		failTask(makeExec(1, ad.Name(), ""), domain.TaskBlocked, fmt.Sprintf("agent %s unavailable: %v", ad.Name(), err))
-		return
+	executorName := "native"
+	if !isNative {
+		executorName = ad.Name()
 	}
 
 	// 3. Prepare isolated workspace (Git worktree for Git projects, isolated dir otherwise).
 	wsDir, branchName, isGitRepo, projRules, err := r.prepareWorkspace(taskCtx, t)
 	if err != nil {
-		failTask(makeExec(1, ad.Name(), ""), domain.TaskBlocked, fmt.Sprintf("prepare workspace: %v", err))
+		failTask(makeExec(1, executorName, ""), domain.TaskBlocked, fmt.Sprintf("prepare workspace: %v", err))
 		return
 	}
 	r.tasks.UpdateWorkspaceInfo(taskCtx, t.ID, wsDir, branchName, "", "")
 
 	// Enforce single-writer invariant on wsDir (prevents two concurrent writers mutating same worktree).
 	if !r.acquireWriterLock(wsDir) {
-		failTask(makeExec(1, ad.Name(), wsDir), domain.TaskBlocked, "concurrent writer already active in workspace: "+wsDir)
+		failTask(makeExec(1, executorName, wsDir), domain.TaskBlocked, "concurrent writer already active in workspace: "+wsDir)
 		return
 	}
 	defer r.releaseWriterLock(wsDir)
@@ -310,9 +320,15 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 
 	for iter := 0; ; iter++ {
 		attempt := nextAttemptNum + iter
-		ex := makeExec(attempt, ad.Name(), wsDir)
+		ex := makeExec(attempt, executorName, wsDir)
 
-		exitCode, waitErr, launchErr := r.runWriterSubprocess(taskCtx, t, &ex, ad, wsDir, prompt)
+		var exitCode int
+		var waitErr, launchErr error
+		if isNative {
+			exitCode, waitErr, launchErr = r.runNativeAttempt(taskCtx, t, &ex, wsDir, prompt, budget)
+		} else {
+			exitCode, waitErr, launchErr = r.runWriterSubprocess(taskCtx, t, &ex, ad, wsDir, prompt)
+		}
 		if launchErr != nil {
 			failTask(ex, domain.TaskBlocked, launchErr.Error())
 			return
@@ -485,12 +501,48 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		ex.Status = "completed"
 		_ = r.tasks.SaveExecution(context.Background(), ex)
 		r.tasks.SetRevisionInfo(context.Background(), t.ID, snap.RevisionID, approvedRev)
-		summary := fmt.Sprintf("Agent %s exited 0; %d file(s) changed in %s (revision %s)", ad.Name(), len(changedFiles), wsDir, snap.RevisionID)
+		summary := fmt.Sprintf("Agent %s exited 0; %d file(s) changed in %s (revision %s)", executorName, len(changedFiles), wsDir, snap.RevisionID)
 		r.tasks.UpdateWorkspaceInfo(context.Background(), t.ID, wsDir, branchName, summary, "")
 		r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, "completed", summary)
 		_, _ = r.tasks.Transition(context.Background(), t.ID, domain.TaskCompleted, summary)
 		return
 	}
+}
+
+func (r *Runner) resolveExecutor(ctx context.Context, t tasks.Task) (agents.Adapter, bool, error) {
+	chosen := strings.TrimSpace(t.AssignedAgent)
+	if chosen == "" && t.ProjectID != "" && r.projects != nil {
+		if p, err := r.projects.Get(ctx, t.ProjectID); err == nil && strings.TrimSpace(p.PreferredAgent) != "" {
+			chosen = strings.TrimSpace(p.PreferredAgent)
+		}
+	}
+	if chosen == "" {
+		chosen = strings.TrimSpace(r.cfg.Execution.DefaultExecutor)
+	}
+	if strings.EqualFold(chosen, "native") {
+		if r.resolveNativeProvider() == nil {
+			return nil, true, errors.New("native executor requested, but no LLM provider is configured")
+		}
+		return nil, true, nil
+	}
+	if chosen != "" && !strings.EqualFold(chosen, "auto") {
+		ad, ok := r.agents.Get(chosen)
+		if !ok {
+			return nil, false, fmt.Errorf("configured executor %q not found", chosen)
+		}
+		if err := ad.ValidateConfiguration(); err != nil {
+			return nil, false, fmt.Errorf("agent %s unavailable: %w", ad.Name(), err)
+		}
+		return ad, false, nil
+	}
+	// Auto mode: prefer available external CLI, else seamlessly fall back to Native Executor if LLM is available.
+	if ad, ok := r.agents.FirstAvailable(ctx); ok && ad.ValidateConfiguration() == nil {
+		return ad, false, nil
+	}
+	if r.resolveNativeProvider() != nil {
+		return nil, true, nil
+	}
+	return nil, false, errors.New("no available CLI agent adapter or Native LLM executor configured")
 }
 
 func (r *Runner) runWriterSubprocess(

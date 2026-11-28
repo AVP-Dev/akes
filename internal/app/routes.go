@@ -158,6 +158,10 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		return map[string]any{
 			"Agents":          a.Agents.DetectAll(ctx),
 			"SandboxDetected": string(security.DetectSandbox(a.Config.Execution.SandboxMode)),
+			"NativeModel":     a.Config.LLM.Chat.ModelID,
+			"NativeToolsOK":   a.Config.LLM.Chat.SupportsTools,
+			"HasLLMKey":       a.Config.LLM.Chat.APIKey != "" || os.Getenv(a.Config.LLM.Chat.APIKeyEnv) != "",
+			"DefaultExecutor": a.Config.Execution.DefaultExecutor,
 		}
 
 	case "settings":
@@ -579,6 +583,9 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if v := strings.TrimSpace(r.FormValue("sandbox_mode")); v != "" {
 		cfg.Execution.SandboxMode = v
+	}
+	if v := strings.TrimSpace(r.FormValue("default_executor")); v != "" {
+		cfg.Execution.DefaultExecutor = v
 	}
 	cfg.Execution.AllowUnisolated = r.FormValue("allow_unisolated") == "on"
 	cfg.Execution.AllowNetworkInSandbox = r.FormValue("allow_network_in_sandbox") == "on"

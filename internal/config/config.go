@@ -104,6 +104,8 @@ type ExecutionConfig struct {
 	TaskTimeoutSeconds     int               `yaml:"task_timeout_seconds"`
 	MaxAgentLoopIterations int               `yaml:"max_agent_loop_iterations"`
 	LoopTimeoutSeconds     int               `yaml:"loop_timeout_seconds"`
+	DefaultExecutor        string            `yaml:"default_executor"` // "auto", "native", or CLI adapter name
+	MaxNativeIterations    int               `yaml:"max_native_iterations"`
 	DefaultMaxCorrections  int               `yaml:"default_max_corrections"`
 	MaxLLMCallsPerTask     int               `yaml:"max_llm_calls_per_task"`
 	MaxTokensPerTask       int               `yaml:"max_tokens_per_task"`
@@ -181,6 +183,9 @@ func Default() *Config {
 			TaskTimeoutSeconds:     900,
 			MaxAgentLoopIterations: 15,
 			LoopTimeoutSeconds:     180,
+			DefaultExecutor:        "auto",
+			MaxNativeIterations:    20,
+			DefaultMaxCorrections:  3,
 			SandboxMode:            "auto",
 			AllowUnisolated:        false,
 			AllowNetworkInSandbox:  false,
@@ -230,6 +235,7 @@ type RuntimeOverrides struct {
 	LLM                   LLMConfig `yaml:"llm"`
 	ASR                   ASRConfig `yaml:"asr"`
 	GitHubTokenEnv        string    `yaml:"github_token_env"`
+	DefaultExecutor       string    `yaml:"default_executor"`
 	SandboxMode           string    `yaml:"sandbox_mode"`
 	AllowUnisolated       bool      `yaml:"allow_unisolated"`
 	AllowNetworkInSandbox bool      `yaml:"allow_network_in_sandbox"`
@@ -286,6 +292,9 @@ func (c *Config) loadRuntimeOverrides() {
 	if rt.GitHubTokenEnv != "" {
 		c.GitHub.TokenEnv = rt.GitHubTokenEnv
 	}
+	if rt.DefaultExecutor != "" {
+		c.Execution.DefaultExecutor = rt.DefaultExecutor
+	}
 	if rt.SandboxMode != "" {
 		c.Execution.SandboxMode = rt.SandboxMode
 	}
@@ -310,6 +319,7 @@ func (c *Config) SaveRuntimeOverrides() error {
 		LLM:                   LLMConfig{Chat: chatCopy},
 		ASR:                   asrCopy,
 		GitHubTokenEnv:        c.GitHub.TokenEnv,
+		DefaultExecutor:       c.Execution.DefaultExecutor,
 		SandboxMode:           c.Execution.SandboxMode,
 		AllowUnisolated:       c.Execution.AllowUnisolated,
 		AllowNetworkInSandbox: c.Execution.AllowNetworkInSandbox,

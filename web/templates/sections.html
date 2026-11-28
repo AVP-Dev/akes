@@ -155,9 +155,10 @@
     <div class="grid-2">
       <div class="field"><label>Allowed Scope (one path prefix per line)</label><textarea class="textarea" name="allowed_scope" placeholder="internal/auth"></textarea></div>
       <div class="field">
-        <label>CLI Agent</label>
+        <label>Executor (Native or External CLI)</label>
         <select class="select" name="assigned_agent">
-          <option value="">Auto</option>
+          <option value="">Auto (Default / Preferred)</option>
+          <option value="native">Native Coding Executor (AKES LLM)</option>
           {{range $d.Agents}}<option value="{{.Name}}">{{.DisplayName}} {{if .Available}}(ok){{else}}(missing){{end}}</option>{{end}}
         </select>
       </div>
@@ -208,6 +209,7 @@
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
             {{$taskAgent := .Task.AssignedAgent}}
             <select class="select" name="assigned_agent" style="width:auto">
+              <option value="native" {{if eq $taskAgent "native"}}selected{{end}}>Native Coding Executor</option>
               {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $taskAgent}}selected{{end}}>{{.DisplayName}}</option>{{end}}
             </select>
             <button type="submit" class="btn btn-sm">Switch Executor</button>
@@ -312,7 +314,17 @@
 {{$d := .Data}}
 <div class="card">
   <h1 style="margin:0 0 0.5rem; font-size:1.2rem">{{call .T "agents.title"}}</h1>
-  <p class="muted">OS/Container Sandbox detected: <strong>{{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}none (unisolated blocked by default){{end}}</strong></p>
+  <p class="muted">OS/Container Sandbox detected: <strong>{{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}none (unisolated blocked by default){{end}}</strong> · Default Executor: <strong>{{if $d.DefaultExecutor}}{{$d.DefaultExecutor}}{{else}}auto{{end}}</strong></p>
+  <div class="card" style="margin-bottom:0.75rem">
+    <div class="toolbar-row" style="justify-content:space-between">
+      <div>
+        <strong>Native Coding Executor</strong>
+        <span class="badge {{if and $d.HasLLMKey $d.NativeToolsOK}}badge-ok{{else}}badge-err{{end}}">{{if and $d.HasLLMKey $d.NativeToolsOK}}available{{else}}needs LLM key/tools{{end}}</span>
+        {{if $d.NativeModel}}<span class="badge">{{$d.NativeModel}}</span>{{end}}
+      </div>
+    </div>
+    <div class="muted" style="margin-top:0.3rem">Built-in LLM tool loop (WorkspaceToolbox + os.OpenRoot + sandboxed exec.run); requires zero external CLI binaries.</div>
+  </div>
   {{range $d.Agents}}
     <div class="card" style="margin-bottom:0.75rem">
       <div class="toolbar-row" style="justify-content:space-between">
@@ -363,6 +375,18 @@
         <div class="field"><label>ASR Model ID</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}"></div>
         <div class="field"><label>ASR API Key Env Var</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}"></div>
         <div class="field"><label>GitHub Token Env Var (token present: {{$d.HasGitHubToken}})</label><input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}"></div>
+        <div class="field">
+          <label>Default Executor</label>
+          <select class="select" name="default_executor">
+            <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>auto (CLI first, fallback Native)</option>
+            <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>native (AKES Native Coding Executor)</option>
+            <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
+            <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
+            <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
+            <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
+            <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>
+          </select>
+        </div>
         <div class="field">
           <label>Sandbox Mode (detected: {{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}none{{end}})</label>
           <select class="select" name="sandbox_mode">

@@ -84,6 +84,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	runner := execution.NewRunner(cfg, taskSvc, aprSvc, projSvc, agentMgr, gitCli, ghCli, logger, redactor)
 	runner.SetConfigPath(cfgPath)
 	runner.SetCritic(critic)
+	runner.SetNativeExecutorDeps(store, llmMgr)
 	attStore := attachments.NewStore(store, cfg.Storage.AttachmentsDir, cfg.Storage.MaxAttachmentBytes)
 	attStore.SetStorageQuota(cfg.Storage.DataDir, cfg.Storage.MaxStorageBytes)
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
