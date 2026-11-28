@@ -177,3 +177,24 @@ AKES должен выполнять согласованные инженерн
 (+) AKES полностью самодостаточен для разработки и корректировки кода без внешних CLI-зависимостей.  
 (+) Контексты Supervisor (чат), Native Writer и Critic строго изолированы по системным промптам и наборам инструментов.  
 (-) Качество работы Native Executor зависит от выбранной LLM-модели и её поддержки tool calling.
+
+---
+
+## ADR-012: Зрелость CLI-адаптеров, JSON-события и идентификация процессов OS (G3)
+
+**Дата:** 2026-11-28  
+**Статус:** Принято
+
+### Контекст
+При исполнении внешних CLI-процессов нельзя полагаться на один PID (риск повторного использования PID после рестарта/перезагрузки ОС), а логи CLI требуют структурированного разбора событий (`session_id`, прогресс, ошибки авторизации/rate-limit) и честной матрицы подтверждённых возможностей.
+
+### Решение
+1. Добавлена миграция `migrations/003_growth_g3.sql` (`process_fingerprint`, `cli_session_id` на `task_executions`).
+2. Адаптирован модуль `process_identity` из `TALOS` (`AVP-Dev/talos`, `e08b819`, `src/process_identity.rs`): `internal/security/process_identity*.go` снимает платформенный fingerprint (`/proc/sys/kernel/random/boot_id` + `/proc/<pid>/stat` на Linux; `kern.bootsessionuuid` + `ps` на macOS) и проверяет его перед завершением процесса.
+3. Усилен `BuildCleanEnv` (на базе `pair-mailbox/docs/THREAT_MODEL.md`): принудительно блокируются опасные переменные загрузчика/интерпретаторов (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONPATH`, `NODE_OPTIONS`, `BASH_ENV`, `GOFLAGS` и др.).
+4. В `internal/agents`: добавлен `ClaudeAdapter` (`claude -p --output-format json --permission-mode acceptEdits`, `--resume`), структурированный парсер JSONL/auth/rate-limit `ParseStructuredLine` (`events.go`) с записью в `task_events` и `cli_session_id`, а также `VerificationMatrix` (`Detected`/`VersionVerified`/`CapabilitiesVerified`/`MockTested`/`LiveTested`/`PlatformVerified`) в `/agents`, не допускающая отметки `LiveTested=true` без реальной сессии.
+
+### Последствия
+(+) Исключено ошибочное завершение чужого процесса при reuse PID и инъекции через loader env vars.  
+(+) Матрица `/agents` чётко разделяет подтверждённую mock-проверку и неподтверждённый live CLI прогон.  
+(-) Живые платные прогоны `codex`/`claude`/`opencode`/`pi`/`omp`/`agy` по-прежнему требуют наличия установленных CLI и авторизации оператора.

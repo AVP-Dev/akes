@@ -339,6 +339,9 @@
         </form>
       </div>
       <div class="muted" style="margin-top:0.3rem">{{.CommandPath}} · {{.Capabilities.Notes}}</div>
+      <div class="muted" style="font-size:0.8rem; margin-top:0.2rem">
+        Matrix: Detected={{.Matrix.Detected}} · Version={{.Matrix.VersionVerified}} · Caps={{.Matrix.CapabilitiesVerified}} · Mock={{.Matrix.MockTested}} · Live={{.Matrix.LiveTested}}{{if .Matrix.PlatformVerified}} ({{.Matrix.PlatformVerified}}){{end}}
+      </div>
     </div>
   {{end}}
 </div>
@@ -382,6 +385,7 @@
             <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>native (AKES Native Coding Executor)</option>
             <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
             <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
+            <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
             <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
             <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
             <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>

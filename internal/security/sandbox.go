@@ -314,7 +314,21 @@ func writeSeatbeltProfile(absWorkspace, realTmpDir, dataDir, configPath string, 
 	return path, nil
 }
 
-// BuildCleanEnv creates an allowlisted environment slice without leaking AKES secrets.
+var dangerousEnvVars = map[string]bool{
+	"LD_PRELOAD":            true,
+	"LD_LIBRARY_PATH":       true,
+	"DYLD_INSERT_LIBRARIES": true,
+	"DYLD_LIBRARY_PATH":     true,
+	"PYTHONPATH":            true,
+	"NODE_OPTIONS":          true,
+	"BASH_ENV":              true,
+	"ENV":                   true,
+	"PERL5OPT":              true,
+	"RUBYOPT":               true,
+	"GOFLAGS":               true,
+}
+
+// BuildCleanEnv creates an allowlisted environment slice without leaking AKES secrets or dangerous loader overrides.
 func BuildCleanEnv(allowed []string, extra map[string]string) []string {
 	if len(allowed) == 0 {
 		allowed = []string{"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR"}
@@ -323,7 +337,7 @@ func BuildCleanEnv(allowed []string, extra map[string]string) []string {
 	seen := make(map[string]bool)
 	for _, k := range allowed {
 		k = strings.TrimSpace(k)
-		if k == "" || seen[k] {
+		if k == "" || seen[k] || dangerousEnvVars[strings.ToUpper(k)] {
 			continue
 		}
 		if val, ok := os.LookupEnv(k); ok {
@@ -332,7 +346,7 @@ func BuildCleanEnv(allowed []string, extra map[string]string) []string {
 		}
 	}
 	for k, v := range extra {
-		if k == "" {
+		if k == "" || dangerousEnvVars[strings.ToUpper(k)] {
 			continue
 		}
 		env = append(env, k+"="+v)

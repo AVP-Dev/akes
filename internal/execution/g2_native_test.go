@@ -74,9 +74,9 @@ func TestG2NativeExecutorWithoutAnyExternalCLI(t *testing.T) {
 	critic := review.NewCritic(nil, revStore, security.NewRedactor())
 
 	// Intentionally create an EMPTY agents manager (ZERO external CLI binaries configured!).
-	emptyAgents := agents.NewManager(nil, nil)
-	for _, name := range []string{"codex", "opencode", "pi", "omp", "agy"} {
-		// Replace adapters with guaranteed-missing binaries so no host CLI affects this test.
+	emptyAgents := agents.NewEmptyManager(nil)
+	for _, name := range []string{"codex", "opencode", "claude", "pi", "omp", "agy"} {
+		// Register adapters with guaranteed-missing binaries so no host CLI affects this zero-CLI test.
 		emptyAgents.Register(agents.GenericAdapter{AgentName: name, Binary: "/nonexistent/akes-missing-" + name})
 	}
 

@@ -598,6 +598,11 @@ func (r *Runner) runWriterSubprocess(
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil && cmd.Process.Pid > 0 {
+			if ex.ProcessFingerprint != "" {
+				if chk := security.VerifyProcessIdentity(cmd.Process.Pid, ex.ProcessFingerprint); chk == security.IdentityDifferentProcess {
+					return fmt.Errorf("refusing kill on pid %d: %s", cmd.Process.Pid, chk)
+				}
+			}
 			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 		return nil
@@ -619,6 +624,9 @@ func (r *Runner) runWriterSubprocess(
 		return -1, nil, fmt.Errorf("start subprocess: %w", err)
 	}
 	ex.PID = cmd.Process.Pid
+	if fp, fpErr := security.CaptureProcessIdentity(ex.PID); fpErr == nil {
+		ex.ProcessFingerprint = fp
+	}
 	_ = r.tasks.SaveExecution(taskCtx, *ex)
 
 	hbStop := make(chan struct{})
@@ -640,6 +648,7 @@ func (r *Runner) runWriterSubprocess(
 	var logMu sync.Mutex
 	const maxLogBytes = 2 * 1024 * 1024
 	var writtenBytes int64
+	var eventCount int
 	streamReader := func(rd io.Reader, label string) {
 		defer streamWG.Done()
 		sc := bufio.NewScanner(rd)
@@ -650,6 +659,15 @@ func (r *Runner) runWriterSubprocess(
 			if writtenBytes < maxLogBytes {
 				n, _ := fmt.Fprintf(logFile, "[%s] %s\n", label, line)
 				writtenBytes += int64(n)
+			}
+			if parsed, ok := agents.ParseStructuredLine(ad.AdapterType(), line); ok {
+				if parsed.SessionID != "" && ex.CLISessionID == "" {
+					ex.CLISessionID = parsed.SessionID
+				}
+				if eventCount < 25 && parsed.Summary != "" {
+					eventCount++
+					r.tasks.RecordEvent(context.Background(), t.ID, ex.ID, parsed.EventType, parsed.Summary)
+				}
 			}
 			logMu.Unlock()
 		}

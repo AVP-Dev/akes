@@ -22,6 +22,14 @@ type Manager struct {
 	store    *storage.Store
 }
 
+// NewEmptyManager initializes a Manager with zero adapters registered (useful for zero-CLI tests).
+func NewEmptyManager(store *storage.Store) *Manager {
+	return &Manager{
+		adapters: make(map[string]Adapter),
+		store:    store,
+	}
+}
+
 // NewManager initializes built-in CLI adapters and any configured generic CLI agents.
 func NewManager(store *storage.Store, genericSpecs map[string]string) *Manager {
 	m := &Manager{
@@ -31,6 +39,7 @@ func NewManager(store *storage.Store, genericSpecs map[string]string) *Manager {
 	for _, ad := range []Adapter{
 		CodexAdapter{},
 		OpenCodeAdapter{},
+		ClaudeAdapter{},
 		PiAdapter{},
 		OMPAdapter{},
 		AGYAdapter{},

@@ -83,26 +83,28 @@ type Task struct {
 
 // Execution models a single attempt to execute a task via an external CLI agent or native executor.
 type Execution struct {
-	ID             string   `json:"id"`
-	TaskID         string   `json:"task_id"`
-	AgentName      string   `json:"agent_name"`
-	Status         string   `json:"status"`
-	Attempt        int      `json:"attempt"`
-	PID            int      `json:"pid"`
-	WorktreePath   string   `json:"worktree_path"`
-	SandboxType    string   `json:"sandbox_type"`
-	CommandSummary string   `json:"command_summary"`
-	ExitCode       *int     `json:"exit_code,omitempty"`
-	ErrorMessage   string   `json:"error_message,omitempty"`
-	LogPath        string   `json:"log_path,omitempty"`
-	DiffPath       string   `json:"diff_path,omitempty"`
-	RevisionID     string   `json:"revision_id,omitempty"`
-	PatchSHA256    string   `json:"patch_sha256,omitempty"`
-	Checks         []Check  `json:"checks,omitempty"`
-	ChangedFiles   []string `json:"changed_files,omitempty"`
-	HeartbeatAt    string   `json:"heartbeat_at"`
-	StartedAt      string   `json:"started_at"`
-	FinishedAt     string   `json:"finished_at,omitempty"`
+	ID                 string   `json:"id"`
+	TaskID             string   `json:"task_id"`
+	AgentName          string   `json:"agent_name"`
+	Status             string   `json:"status"`
+	Attempt            int      `json:"attempt"`
+	PID                int      `json:"pid"`
+	ProcessFingerprint string   `json:"process_fingerprint,omitempty"`
+	CLISessionID       string   `json:"cli_session_id,omitempty"`
+	WorktreePath       string   `json:"worktree_path"`
+	SandboxType        string   `json:"sandbox_type"`
+	CommandSummary     string   `json:"command_summary"`
+	ExitCode           *int     `json:"exit_code,omitempty"`
+	ErrorMessage       string   `json:"error_message,omitempty"`
+	LogPath            string   `json:"log_path,omitempty"`
+	DiffPath           string   `json:"diff_path,omitempty"`
+	RevisionID         string   `json:"revision_id,omitempty"`
+	PatchSHA256        string   `json:"patch_sha256,omitempty"`
+	Checks             []Check  `json:"checks,omitempty"`
+	ChangedFiles       []string `json:"changed_files,omitempty"`
+	HeartbeatAt        string   `json:"heartbeat_at"`
+	StartedAt          string   `json:"started_at"`
+	FinishedAt         string   `json:"finished_at,omitempty"`
 }
 
 // Check captures an individual verification step run after execution.
@@ -718,14 +720,16 @@ func (s *Service) SaveExecution(ctx context.Context, ex Execution) error {
 		finVal = ex.FinishedAt
 	}
 	_, err := s.store.DB().ExecContext(ctx, `
-		INSERT INTO task_executions(id, task_id, agent_name, status, attempt, pid, worktree_path, sandbox_type, command_summary, exit_code, error_message, log_path, diff_path, revision_id, patch_sha256, checks_json, changed_files_json, heartbeat_at, started_at, finished_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO task_executions(id, task_id, agent_name, status, attempt, pid, process_fingerprint, cli_session_id, worktree_path, sandbox_type, command_summary, exit_code, error_message, log_path, diff_path, revision_id, patch_sha256, checks_json, changed_files_json, heartbeat_at, started_at, finished_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
-			status=excluded.status, pid=excluded.pid, exit_code=excluded.exit_code, error_message=excluded.error_message,
+			status=excluded.status, pid=excluded.pid, process_fingerprint=excluded.process_fingerprint, cli_session_id=excluded.cli_session_id,
+			exit_code=excluded.exit_code, error_message=excluded.error_message,
 			diff_path=excluded.diff_path, revision_id=excluded.revision_id, patch_sha256=excluded.patch_sha256,
 			checks_json=excluded.checks_json, changed_files_json=excluded.changed_files_json,
 			heartbeat_at=excluded.heartbeat_at, finished_at=excluded.finished_at`,
-		ex.ID, ex.TaskID, ex.AgentName, ex.Status, ex.Attempt, ex.PID, ex.WorktreePath, ex.SandboxType,
+		ex.ID, ex.TaskID, ex.AgentName, ex.Status, ex.Attempt, ex.PID, ex.ProcessFingerprint, ex.CLISessionID,
+		ex.WorktreePath, ex.SandboxType,
 		ex.CommandSummary, exitVal, ex.ErrorMessage, ex.LogPath, ex.DiffPath, ex.RevisionID, ex.PatchSHA256,
 		mustJSON(ex.Checks), mustJSON(ex.ChangedFiles),
 		ex.HeartbeatAt, ex.StartedAt, finVal,
@@ -735,7 +739,7 @@ func (s *Service) SaveExecution(ctx context.Context, ex Execution) error {
 
 func (s *Service) ListExecutions(ctx context.Context, taskID string) ([]Execution, error) {
 	rows, err := s.store.DB().QueryContext(ctx, `
-		SELECT id, task_id, agent_name, status, attempt, pid, worktree_path, sandbox_type, command_summary, exit_code, error_message, log_path, diff_path, revision_id, patch_sha256, checks_json, changed_files_json, heartbeat_at, started_at, COALESCE(finished_at,'')
+		SELECT id, task_id, agent_name, status, attempt, pid, process_fingerprint, cli_session_id, worktree_path, sandbox_type, command_summary, exit_code, error_message, log_path, diff_path, revision_id, patch_sha256, checks_json, changed_files_json, heartbeat_at, started_at, COALESCE(finished_at,'')
 		FROM task_executions WHERE task_id = ? ORDER BY started_at DESC`, taskID)
 	if err != nil {
 		return nil, err
@@ -746,7 +750,7 @@ func (s *Service) ListExecutions(ctx context.Context, taskID string) ([]Executio
 		var ex Execution
 		var exitNull sql.NullInt64
 		var chkJ, chgJ string
-		if err := rows.Scan(&ex.ID, &ex.TaskID, &ex.AgentName, &ex.Status, &ex.Attempt, &ex.PID, &ex.WorktreePath, &ex.SandboxType,
+		if err := rows.Scan(&ex.ID, &ex.TaskID, &ex.AgentName, &ex.Status, &ex.Attempt, &ex.PID, &ex.ProcessFingerprint, &ex.CLISessionID, &ex.WorktreePath, &ex.SandboxType,
 			&ex.CommandSummary, &exitNull, &ex.ErrorMessage, &ex.LogPath, &ex.DiffPath, &ex.RevisionID, &ex.PatchSHA256, &chkJ, &chgJ, &ex.HeartbeatAt, &ex.StartedAt, &ex.FinishedAt); err != nil {
 			return nil, err
 		}

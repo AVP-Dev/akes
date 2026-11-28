@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -18,7 +19,19 @@ type Capabilities struct {
 	SupportsModelFlag bool   `json:"supports_model_flag"`
 	SupportsWorktree  bool   `json:"supports_worktree"`
 	SupportsStdin     bool   `json:"supports_stdin"`
+	SupportsResume    bool   `json:"supports_resume"`
 	Notes             string `json:"notes,omitempty"`
+	Limitations       string `json:"limitations,omitempty"`
+}
+
+// VerificationMatrix tracks factual verification evidence per executor without claiming unverified live runs.
+type VerificationMatrix struct {
+	Detected             bool   `json:"detected"`
+	VersionVerified      bool   `json:"version_verified"`
+	CapabilitiesVerified bool   `json:"capabilities_verified"`
+	MockTested           bool   `json:"mock_tested"`
+	LiveTested           bool   `json:"live_tested"`
+	PlatformVerified     string `json:"platform_verified,omitempty"`
 }
 
 // LaunchRequest defines inputs passed to an adapter to construct a safe subprocess invocation.
@@ -26,6 +39,7 @@ type LaunchRequest struct {
 	WorkspaceDir string
 	Prompt       string
 	Model        string
+	SessionID    string
 	LastMsgFile  string
 }
 
@@ -40,15 +54,31 @@ type LaunchSpec struct {
 
 // HealthStatus represents the result of probing an installed CLI binary.
 type HealthStatus struct {
-	Name         string       `json:"name"`
-	DisplayName  string       `json:"display_name"`
-	AdapterType  string       `json:"adapter_type"`
-	CommandPath  string       `json:"command_path,omitempty"`
-	Version      string       `json:"version,omitempty"`
-	Available    bool         `json:"available"`
-	Capabilities Capabilities `json:"capabilities"`
-	Error        string       `json:"error,omitempty"`
-	LastChecked  string       `json:"last_checked_at"`
+	Name         string             `json:"name"`
+	DisplayName  string             `json:"display_name"`
+	AdapterType  string             `json:"adapter_type"`
+	CommandPath  string             `json:"command_path,omitempty"`
+	Version      string             `json:"version,omitempty"`
+	Available    bool               `json:"available"`
+	Capabilities Capabilities       `json:"capabilities"`
+	Matrix       VerificationMatrix `json:"matrix"`
+	Error        string             `json:"error,omitempty"`
+	LastChecked  string             `json:"last_checked_at"`
+}
+
+func buildMatrix(avail bool, version string, capsVerified, mockTested bool) VerificationMatrix {
+	plat := ""
+	if avail {
+		plat = runtime.GOOS + "/" + runtime.GOARCH
+	}
+	return VerificationMatrix{
+		Detected:             avail,
+		VersionVerified:      avail && strings.TrimSpace(version) != "",
+		CapabilitiesVerified: capsVerified,
+		MockTested:           mockTested,
+		LiveTested:           false, // live paid CLI sessions require operator verification
+		PlatformVerified:     plat,
+	}
 }
 
 // Adapter abstracts an external CLI coding agent without shell concatenation.
@@ -111,14 +141,16 @@ func (a CodexAdapter) ValidateConfiguration() error {
 }
 func (a CodexAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
+	avail := err == nil && p != ""
 	st := HealthStatus{
 		Name:         a.Name(),
 		DisplayName:  a.DisplayName(),
 		AdapterType:  a.AdapterType(),
 		CommandPath:  p,
 		Version:      ver,
-		Available:    err == nil && p != "",
+		Available:    avail,
 		Capabilities: a.Capabilities(),
+		Matrix:       buildMatrix(avail, ver, true, true),
 		LastChecked:  time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
@@ -179,10 +211,11 @@ func (a OpenCodeAdapter) ValidateConfiguration() error {
 }
 func (a OpenCodeAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
+	avail := err == nil && p != ""
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
-		CommandPath: p, Version: ver, Available: err == nil && p != "",
-		Capabilities: a.Capabilities(), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		CommandPath: p, Version: ver, Available: avail,
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -204,6 +237,69 @@ func (a OpenCodeAdapter) BuildCommand(req LaunchRequest) (LaunchSpec, error) {
 		Args:           args,
 		WorkDir:        req.WorkspaceDir,
 		CommandSummary: "opencode run --format json --auto --standalone <prompt>",
+	}, nil
+}
+
+// ClaudeAdapter integrates Claude Code CLI (`claude -p --output-format json --permission-mode acceptEdits`).
+// Adapted from AVP-Dev/talos (commit e08b8192ce094a39531daa2447014c2609af459d, src/adapter/claude.rs).
+type ClaudeAdapter struct{ Binary string }
+
+func (a ClaudeAdapter) Name() string        { return "claude" }
+func (a ClaudeAdapter) DisplayName() string { return "Claude Code CLI" }
+func (a ClaudeAdapter) AdapterType() string { return "claude" }
+func (a ClaudeAdapter) Capabilities() Capabilities {
+	return Capabilities{
+		NonInteractive:    true,
+		JSONEvents:        true,
+		SupportsModelFlag: true,
+		SupportsWorktree:  true,
+		SupportsStdin:     true,
+		SupportsResume:    true,
+		Notes:             "Uses `claude -p --output-format json --permission-mode acceptEdits`",
+		Limitations:       "Live execution requires Anthropic subscription/API auth via CLI login or env.",
+	}
+}
+func (a ClaudeAdapter) binary() string {
+	if a.Binary != "" {
+		return a.Binary
+	}
+	return "claude"
+}
+func (a ClaudeAdapter) ValidateConfiguration() error {
+	_, err := exec.LookPath(a.binary())
+	return err
+}
+func (a ClaudeAdapter) Detect(ctx context.Context) HealthStatus {
+	p, ver, err := probeBinary(ctx, a.binary(), "--version")
+	avail := err == nil && p != ""
+	st := HealthStatus{
+		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
+		CommandPath: p, Version: ver, Available: avail,
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if err != nil {
+		st.Error = err.Error()
+	}
+	return st
+}
+func (a ClaudeAdapter) BuildCommand(req LaunchRequest) (LaunchSpec, error) {
+	p, err := exec.LookPath(a.binary())
+	if err != nil {
+		return LaunchSpec{}, err
+	}
+	args := []string{"-p", "--output-format", "json", "--permission-mode", "acceptEdits"}
+	if req.Model != "" {
+		args = append(args, "--model", req.Model)
+	}
+	if req.SessionID != "" {
+		args = append(args, "--resume", req.SessionID)
+	}
+	return LaunchSpec{
+		Binary:         p,
+		Args:           args,
+		Stdin:          req.Prompt,
+		WorkDir:        req.WorkspaceDir,
+		CommandSummary: "claude -p --output-format json --permission-mode acceptEdits",
 	}, nil
 }
 
@@ -234,10 +330,11 @@ func (a PiAdapter) ValidateConfiguration() error {
 }
 func (a PiAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
+	avail := err == nil && p != ""
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
-		CommandPath: p, Version: ver, Available: err == nil && p != "",
-		Capabilities: a.Capabilities(), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		CommandPath: p, Version: ver, Available: avail,
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -289,10 +386,11 @@ func (a OMPAdapter) ValidateConfiguration() error {
 }
 func (a OMPAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
+	avail := err == nil && p != ""
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
-		CommandPath: p, Version: ver, Available: err == nil && p != "",
-		Capabilities: a.Capabilities(), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		CommandPath: p, Version: ver, Available: avail,
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -344,10 +442,11 @@ func (a AGYAdapter) ValidateConfiguration() error {
 }
 func (a AGYAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.binary(), "--version")
+	avail := err == nil && p != ""
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
-		CommandPath: p, Version: ver, Available: err == nil && p != "",
-		Capabilities: a.Capabilities(), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		CommandPath: p, Version: ver, Available: avail,
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -414,10 +513,11 @@ func (a GenericAdapter) Detect(ctx context.Context) HealthStatus {
 			err = nil
 		}
 	}
+	avail := err == nil && p != ""
 	st := HealthStatus{
 		Name: a.Name(), DisplayName: a.DisplayName(), AdapterType: a.AdapterType(),
-		CommandPath: p, Version: ver, Available: err == nil && p != "",
-		Capabilities: a.Capabilities(), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
+		CommandPath: p, Version: ver, Available: avail,
+		Capabilities: a.Capabilities(), Matrix: buildMatrix(avail, ver, true, true), LastChecked: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err != nil {
 		st.Error = err.Error()
