@@ -33,27 +33,29 @@ type BundleManifest struct {
 
 // FullBackupOptions configures a full portable AKES backup bundle (.tar.gz).
 type FullBackupOptions struct {
-	DestPath       string
-	DataDir        string
-	AttachmentsDir string
-	ArtifactsDir   string
-	WorkspacesDir  string
-	ConfigPath     string
-	AppVersion     string
-	IncludeSecrets bool
-	Overwrite      bool
+	DestPath        string
+	DataDir         string
+	AttachmentsDir  string
+	RepositoriesDir string
+	ArtifactsDir    string
+	WorkspacesDir   string
+	ConfigPath      string
+	AppVersion      string
+	IncludeSecrets  bool
+	Overwrite       bool
 }
 
 // FullRestoreOptions configures restoring a full AKES backup bundle into a target environment.
 type FullRestoreOptions struct {
-	BundlePath     string
-	DBPath         string
-	DataDir        string
-	AttachmentsDir string
-	ArtifactsDir   string
-	WorkspacesDir  string
-	ConfigPath     string
-	OverwriteCfg   bool
+	BundlePath      string
+	DBPath          string
+	DataDir         string
+	AttachmentsDir  string
+	RepositoriesDir string
+	ArtifactsDir    string
+	WorkspacesDir   string
+	ConfigPath      string
+	OverwriteCfg    bool
 }
 
 // CreateFullBackup creates an atomic, checksum-verified .tar.gz backup containing SQLite,
@@ -134,6 +136,9 @@ func (s *Store) CreateFullBackup(ctx context.Context, opts FullBackupOptions) (B
 	}
 
 	if err := addDirTree("attachments", opts.AttachmentsDir); err != nil {
+		return BundleManifest{}, err
+	}
+	if err := addDirTree("repositories", opts.RepositoriesDir); err != nil {
 		return BundleManifest{}, err
 	}
 	if err := addDirTree("artifacts", opts.ArtifactsDir); err != nil {
@@ -227,6 +232,9 @@ func (s *Store) CreateFullBackup(ctx context.Context, opts FullBackupOptions) (B
 	}
 	return manifest, nil
 }
+
+// testRestoreCommitHook is an internal hook for unit tests to simulate a failure mid-commit.
+var testRestoreCommitHook func(targetPath string) error
 
 // RestoreFullBackup verifies a .tar.gz backup bundle (manifest + SHA-256 + SQLite integrity)
 // and restores database, attachments, artifacts, workspaces, and configuration.
@@ -328,22 +336,41 @@ func RestoreFullBackup(ctx context.Context, opts FullRestoreOptions) (BundleMani
 		return BundleManifest{}, fmt.Errorf("restored sqlite integrity check failed: %w", checkErr)
 	}
 
-	// Atomically install SQLite DB
-	if err := os.MkdirAll(filepath.Dir(opts.DBPath), 0o750); err != nil {
-		return BundleManifest{}, err
+	// Stage all target replacements on their destination filesystems before mutating any live state.
+	type swapOp struct {
+		newPath    string
+		targetPath string
+		isDir      bool
+		removeSide bool // remove SQLite -wal/-shm sidecars
 	}
-	tmpDB := opts.DBPath + ".restore.tmp"
-	if err := copyFileSync(stagedDB, tmpDB, 0o600); err != nil {
-		return BundleManifest{}, err
-	}
-	_ = os.Remove(opts.DBPath + "-wal")
-	_ = os.Remove(opts.DBPath + "-shm")
-	if err := os.Rename(tmpDB, opts.DBPath); err != nil {
-		_ = os.Remove(tmpDB)
-		return BundleManifest{}, err
+	var ops []swapOp
+	var stagedCleanups []string
+	cleanupStaged := func() {
+		for _, p := range stagedCleanups {
+			_ = os.RemoveAll(p)
+		}
 	}
 
-	copyTree := func(stageSub, targetDir string) error {
+	stageFile := func(src, target string, removeSide bool) error {
+		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+			return err
+		}
+		tmpPath := fmt.Sprintf("%s.restore.new.%d", target, time.Now().UnixNano())
+		if err := copyFileSync(src, tmpPath, 0o600); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		stagedCleanups = append(stagedCleanups, tmpPath)
+		ops = append(ops, swapOp{
+			newPath:    tmpPath,
+			targetPath: target,
+			isDir:      false,
+			removeSide: removeSide,
+		})
+		return nil
+	}
+
+	stageTree := func(stageSub, targetDir string) error {
 		if targetDir == "" {
 			return nil
 		}
@@ -351,7 +378,21 @@ func RestoreFullBackup(ctx context.Context, opts FullRestoreOptions) (BundleMani
 		if _, err := os.Stat(srcRoot); errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return filepath.WalkDir(srcRoot, func(p string, d fs.DirEntry, walkErr error) error {
+		parentDir := filepath.Dir(targetDir)
+		if err := os.MkdirAll(parentDir, 0o750); err != nil {
+			return err
+		}
+		newDir, err := os.MkdirTemp(parentDir, filepath.Base(targetDir)+".restore.new-*")
+		if err != nil {
+			return err
+		}
+		if err := os.Chmod(newDir, 0o750); err != nil {
+			_ = os.RemoveAll(newDir)
+			return err
+		}
+		stagedCleanups = append(stagedCleanups, newDir)
+
+		if err := filepath.WalkDir(srcRoot, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil || d.IsDir() {
 				return walkErr
 			}
@@ -359,37 +400,120 @@ func RestoreFullBackup(ctx context.Context, opts FullRestoreOptions) (BundleMani
 			if rErr != nil {
 				return rErr
 			}
-			dst := filepath.Join(targetDir, rel)
+			dst := filepath.Join(newDir, rel)
 			if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 				return err
 			}
 			return copyFileSync(p, dst, 0o600)
+		}); err != nil {
+			return err
+		}
+
+		ops = append(ops, swapOp{
+			newPath:    newDir,
+			targetPath: targetDir,
+			isDir:      true,
 		})
+		return nil
 	}
 
-	if err := copyTree("attachments", opts.AttachmentsDir); err != nil {
+	if err := stageFile(stagedDB, opts.DBPath, true); err != nil {
+		cleanupStaged()
 		return BundleManifest{}, err
 	}
-	if err := copyTree("artifacts", opts.ArtifactsDir); err != nil {
+	if err := stageTree("attachments", opts.AttachmentsDir); err != nil {
+		cleanupStaged()
 		return BundleManifest{}, err
 	}
-	if err := copyTree("workspaces", opts.WorkspacesDir); err != nil {
+	if err := stageTree("repositories", opts.RepositoriesDir); err != nil {
+		cleanupStaged()
+		return BundleManifest{}, err
+	}
+	if err := stageTree("artifacts", opts.ArtifactsDir); err != nil {
+		cleanupStaged()
+		return BundleManifest{}, err
+	}
+	if err := stageTree("workspaces", opts.WorkspacesDir); err != nil {
+		cleanupStaged()
 		return BundleManifest{}, err
 	}
 	if opts.DataDir != "" {
 		rtStage := filepath.Join(stageDir, "config", "akes.runtime.yaml")
 		if _, err := os.Stat(rtStage); err == nil {
-			_ = copyFileSync(rtStage, filepath.Join(opts.DataDir, "akes.runtime.yaml"), 0o600)
+			if err := stageFile(rtStage, filepath.Join(opts.DataDir, "akes.runtime.yaml"), false); err != nil {
+				cleanupStaged()
+				return BundleManifest{}, err
+			}
 		}
 	}
 	if opts.ConfigPath != "" {
 		cfgStage := filepath.Join(stageDir, "config", "akes.yaml")
 		if _, err := os.Stat(cfgStage); err == nil {
 			if _, stErr := os.Stat(opts.ConfigPath); errors.Is(stErr, os.ErrNotExist) || opts.OverwriteCfg {
-				_ = os.MkdirAll(filepath.Dir(opts.ConfigPath), 0o750)
-				_ = copyFileSync(cfgStage, opts.ConfigPath, 0o600)
+				if err := stageFile(cfgStage, opts.ConfigPath, false); err != nil {
+					cleanupStaged()
+					return BundleManifest{}, err
+				}
 			}
 		}
+	}
+
+	// Commit phase with transactional rollback on any failure.
+	type rollbackEntry struct {
+		targetPath string
+		backupPath string
+		hadOrig    bool
+	}
+	var applied []rollbackEntry
+	rollbackAll := func() {
+		for i := len(applied) - 1; i >= 0; i-- {
+			e := applied[i]
+			_ = os.RemoveAll(e.targetPath)
+			if e.hadOrig {
+				_ = os.Rename(e.backupPath, e.targetPath)
+			}
+		}
+		cleanupStaged()
+	}
+
+	var backupsToDelete []string
+	for _, op := range ops {
+		var entry rollbackEntry
+		entry.targetPath = op.targetPath
+		if _, err := os.Lstat(op.targetPath); err == nil {
+			bakPath := fmt.Sprintf("%s.restore.bak.%d", op.targetPath, time.Now().UnixNano())
+			if err := os.Rename(op.targetPath, bakPath); err != nil {
+				rollbackAll()
+				return BundleManifest{}, fmt.Errorf("backup existing %s before restore: %w", op.targetPath, err)
+			}
+			entry.backupPath = bakPath
+			entry.hadOrig = true
+			backupsToDelete = append(backupsToDelete, bakPath)
+		}
+		if op.removeSide {
+			_ = os.Remove(op.targetPath + "-wal")
+			_ = os.Remove(op.targetPath + "-shm")
+		}
+		var renameErr error
+		if testRestoreCommitHook != nil {
+			renameErr = testRestoreCommitHook(op.targetPath)
+		}
+		if renameErr == nil {
+			renameErr = os.Rename(op.newPath, op.targetPath)
+		}
+		if renameErr != nil {
+			// Restore current entry if we moved its original aside, then rollback all prior entries.
+			if entry.hadOrig {
+				_ = os.Rename(entry.backupPath, entry.targetPath)
+			}
+			rollbackAll()
+			return BundleManifest{}, fmt.Errorf("install restored %s: %w", op.targetPath, renameErr)
+		}
+		applied = append(applied, entry)
+	}
+
+	for _, bak := range backupsToDelete {
+		_ = os.RemoveAll(bak)
 	}
 	return manifest, nil
 }

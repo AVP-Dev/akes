@@ -197,15 +197,16 @@ func runBackup(cfg *config.Config, cfgPath string, args []string, force, include
 	}
 
 	manifest, err := store.CreateFullBackup(context.Background(), storage.FullBackupOptions{
-		DestPath:       dest,
-		DataDir:        cfg.Storage.DataDir,
-		AttachmentsDir: cfg.Storage.AttachmentsDir,
-		ArtifactsDir:   cfg.Storage.ArtifactsDir,
-		WorkspacesDir:  cfg.Storage.WorkspacesDir,
-		ConfigPath:     cfgPath,
-		AppVersion:     web.Version,
-		IncludeSecrets: includeSecrets,
-		Overwrite:      force,
+		DestPath:        dest,
+		DataDir:         cfg.Storage.DataDir,
+		AttachmentsDir:  cfg.Storage.AttachmentsDir,
+		RepositoriesDir: cfg.Storage.RepositoriesDir,
+		ArtifactsDir:    cfg.Storage.ArtifactsDir,
+		WorkspacesDir:   cfg.Storage.WorkspacesDir,
+		ConfigPath:      cfgPath,
+		AppVersion:      web.Version,
+		IncludeSecrets:  includeSecrets,
+		Overwrite:       force,
 	})
 	if err != nil {
 		return err
@@ -252,14 +253,15 @@ func runRestore(cfg *config.Config, cfgPath string, args []string, force bool) e
 	src := args[0]
 	if strings.HasSuffix(src, ".tar.gz") || strings.HasSuffix(src, ".tgz") {
 		manifest, err := storage.RestoreFullBackup(context.Background(), storage.FullRestoreOptions{
-			BundlePath:     src,
-			DBPath:         cfg.Storage.DBPath,
-			DataDir:        cfg.Storage.DataDir,
-			AttachmentsDir: cfg.Storage.AttachmentsDir,
-			ArtifactsDir:   cfg.Storage.ArtifactsDir,
-			WorkspacesDir:  cfg.Storage.WorkspacesDir,
-			ConfigPath:     cfgPath,
-			OverwriteCfg:   force,
+			BundlePath:      src,
+			DBPath:          cfg.Storage.DBPath,
+			DataDir:         cfg.Storage.DataDir,
+			AttachmentsDir:  cfg.Storage.AttachmentsDir,
+			RepositoriesDir: cfg.Storage.RepositoriesDir,
+			ArtifactsDir:    cfg.Storage.ArtifactsDir,
+			WorkspacesDir:   cfg.Storage.WorkspacesDir,
+			ConfigPath:      cfgPath,
+			OverwriteCfg:    force,
 		})
 		if err != nil {
 			return err
