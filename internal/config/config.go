@@ -230,15 +230,40 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// RuntimeProfileOverrides stores partial profile overrides without clobbering omitted booleans.
+type RuntimeProfileOverrides struct {
+	BaseURL         string `yaml:"base_url,omitempty"`
+	ModelID         string `yaml:"model_id,omitempty"`
+	APIKeyEnv       string `yaml:"api_key_env,omitempty"`
+	ContextLimit    int    `yaml:"context_limit,omitempty"`
+	MaxOutputTokens int    `yaml:"max_output_tokens,omitempty"`
+	SupportsTools   *bool  `yaml:"supports_tools,omitempty"`
+	SupportsVision  *bool  `yaml:"supports_vision,omitempty"`
+	SupportsStream  *bool  `yaml:"supports_streaming,omitempty"`
+}
+
+// RuntimeLLMOverrides stores partial LLM overrides.
+type RuntimeLLMOverrides struct {
+	Chat RuntimeProfileOverrides `yaml:"chat"`
+}
+
+// RuntimeASROverrides stores partial ASR overrides.
+type RuntimeASROverrides struct {
+	Enabled   *bool  `yaml:"enabled,omitempty"`
+	BaseURL   string `yaml:"base_url,omitempty"`
+	ModelID   string `yaml:"model_id,omitempty"`
+	APIKeyEnv string `yaml:"api_key_env,omitempty"`
+}
+
 // RuntimeOverrides stores UI-updated non-secret settings across restarts without touching auth or env secrets.
 type RuntimeOverrides struct {
-	LLM                   LLMConfig `yaml:"llm"`
-	ASR                   ASRConfig `yaml:"asr"`
-	GitHubTokenEnv        string    `yaml:"github_token_env"`
-	DefaultExecutor       string    `yaml:"default_executor"`
-	SandboxMode           string    `yaml:"sandbox_mode"`
-	AllowUnisolated       bool      `yaml:"allow_unisolated"`
-	AllowNetworkInSandbox bool      `yaml:"allow_network_in_sandbox"`
+	LLM                   RuntimeLLMOverrides `yaml:"llm"`
+	ASR                   RuntimeASROverrides `yaml:"asr"`
+	GitHubTokenEnv        string              `yaml:"github_token_env,omitempty"`
+	DefaultExecutor       string              `yaml:"default_executor,omitempty"`
+	SandboxMode           string              `yaml:"sandbox_mode,omitempty"`
+	AllowUnisolated       *bool               `yaml:"allow_unisolated,omitempty"`
+	AllowNetworkInSandbox *bool               `yaml:"allow_network_in_sandbox,omitempty"`
 }
 
 func (c *Config) runtimeOverridesPath() string {
@@ -276,10 +301,18 @@ func (c *Config) loadRuntimeOverrides() {
 	if rt.LLM.Chat.MaxOutputTokens > 0 {
 		c.LLM.Chat.MaxOutputTokens = rt.LLM.Chat.MaxOutputTokens
 	}
-	c.LLM.Chat.SupportsTools = rt.LLM.Chat.SupportsTools
-	c.LLM.Chat.SupportsVision = rt.LLM.Chat.SupportsVision
-	c.LLM.Chat.SupportsStream = rt.LLM.Chat.SupportsStream
-	c.ASR.Enabled = rt.ASR.Enabled
+	if rt.LLM.Chat.SupportsTools != nil {
+		c.LLM.Chat.SupportsTools = *rt.LLM.Chat.SupportsTools
+	}
+	if rt.LLM.Chat.SupportsVision != nil {
+		c.LLM.Chat.SupportsVision = *rt.LLM.Chat.SupportsVision
+	}
+	if rt.LLM.Chat.SupportsStream != nil {
+		c.LLM.Chat.SupportsStream = *rt.LLM.Chat.SupportsStream
+	}
+	if rt.ASR.Enabled != nil {
+		c.ASR.Enabled = *rt.ASR.Enabled
+	}
 	if rt.ASR.BaseURL != "" {
 		c.ASR.BaseURL = rt.ASR.BaseURL
 	}
@@ -298,8 +331,12 @@ func (c *Config) loadRuntimeOverrides() {
 	if rt.SandboxMode != "" {
 		c.Execution.SandboxMode = rt.SandboxMode
 	}
-	rt.AllowUnisolated = c.Execution.AllowUnisolated
-	rt.AllowNetworkInSandbox = c.Execution.AllowNetworkInSandbox
+	if rt.AllowUnisolated != nil {
+		c.Execution.AllowUnisolated = *rt.AllowUnisolated
+	}
+	if rt.AllowNetworkInSandbox != nil {
+		c.Execution.AllowNetworkInSandbox = *rt.AllowNetworkInSandbox
+	}
 }
 
 // SaveRuntimeOverrides persists UI-edited non-secret settings to DataDir/akes.runtime.yaml.
@@ -311,18 +348,31 @@ func (c *Config) SaveRuntimeOverrides() error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 		return err
 	}
-	chatCopy := c.LLM.Chat
-	chatCopy.APIKey = ""
-	asrCopy := c.ASR
-	asrCopy.APIKey = ""
+	boolPtr := func(v bool) *bool { return &v }
 	rt := RuntimeOverrides{
-		LLM:                   LLMConfig{Chat: chatCopy},
-		ASR:                   asrCopy,
+		LLM: RuntimeLLMOverrides{
+			Chat: RuntimeProfileOverrides{
+				BaseURL:         c.LLM.Chat.BaseURL,
+				ModelID:         c.LLM.Chat.ModelID,
+				APIKeyEnv:       c.LLM.Chat.APIKeyEnv,
+				ContextLimit:    c.LLM.Chat.ContextLimit,
+				MaxOutputTokens: c.LLM.Chat.MaxOutputTokens,
+				SupportsTools:   boolPtr(c.LLM.Chat.SupportsTools),
+				SupportsVision:  boolPtr(c.LLM.Chat.SupportsVision),
+				SupportsStream:  boolPtr(c.LLM.Chat.SupportsStream),
+			},
+		},
+		ASR: RuntimeASROverrides{
+			Enabled:   boolPtr(c.ASR.Enabled),
+			BaseURL:   c.ASR.BaseURL,
+			ModelID:   c.ASR.ModelID,
+			APIKeyEnv: c.ASR.APIKeyEnv,
+		},
 		GitHubTokenEnv:        c.GitHub.TokenEnv,
 		DefaultExecutor:       c.Execution.DefaultExecutor,
 		SandboxMode:           c.Execution.SandboxMode,
-		AllowUnisolated:       c.Execution.AllowUnisolated,
-		AllowNetworkInSandbox: c.Execution.AllowNetworkInSandbox,
+		AllowUnisolated:       boolPtr(c.Execution.AllowUnisolated),
+		AllowNetworkInSandbox: boolPtr(c.Execution.AllowNetworkInSandbox),
 	}
 	data, err := yaml.Marshal(rt)
 	if err != nil {

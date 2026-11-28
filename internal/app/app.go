@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"path/filepath"
+	"time"
 
 	"github.com/AVP-Dev/akes/internal/agents"
 	"github.com/AVP-Dev/akes/internal/approvals"
@@ -146,7 +147,14 @@ func (a *Application) Start(ctx context.Context) error {
 }
 
 func (a *Application) Close() {
-	a.Runner.Wait()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if a.Conversation != nil {
+		_ = a.Conversation.Shutdown(shutdownCtx)
+	}
+	if a.Runner != nil {
+		_ = a.Runner.WaitWithTimeout(shutdownCtx)
+	}
 	_ = a.Store.Close()
 	_ = a.Logger.Close()
 }

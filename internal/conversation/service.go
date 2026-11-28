@@ -90,6 +90,9 @@ type Service struct {
 	mu          sync.Mutex
 	activeRuns  map[string]context.CancelFunc
 	subscribers map[string][]chan StreamEvent
+	baseCtx     context.Context
+	cancelAll   context.CancelFunc
+	wg          sync.WaitGroup
 }
 
 // NewService creates a Conversation + Agent Loop service.
@@ -111,6 +114,7 @@ func NewService(
 	if redactor == nil {
 		redactor = security.NewRedactor()
 	}
+	baseCtx, cancelAll := context.WithCancel(context.Background())
 	return &Service{
 		store:       store,
 		llmManager:  llmManager,
@@ -121,6 +125,37 @@ func NewService(
 		loopTimeout: time.Duration(loopTimeoutSec) * time.Second,
 		activeRuns:  make(map[string]context.CancelFunc),
 		subscribers: make(map[string][]chan StreamEvent),
+		baseCtx:     baseCtx,
+		cancelAll:   cancelAll,
+	}
+}
+
+// StartTurnAsync launches RunTurn in a tracked background goroutine bound to the service lifecycle.
+func (s *Service) StartTurnAsync(corrID, convID, userText string, attachmentIDs []string) {
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ctx := domain.WithCorrelationID(s.baseCtx, corrID)
+		_, _ = s.RunTurn(ctx, convID, userText, attachmentIDs)
+	}()
+}
+
+// Shutdown cancels all active conversation turns, LLM requests, and memory extraction goroutines,
+// waiting until they exit or ctx expires.
+func (s *Service) Shutdown(ctx context.Context) error {
+	if s.cancelAll != nil {
+		s.cancelAll()
+	}
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -613,7 +648,11 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		if len(resp.ToolCalls) == 0 {
 			s.emit(convID, StreamEvent{Type: "done", Content: resp.Content})
 			if s.memHook != nil {
-				go s.memHook.ProposeFromTurn(context.Background(), conv.ProjectID, convID, userText, resp.Content)
+				s.wg.Add(1)
+				go func() {
+					defer s.wg.Done()
+					s.memHook.ProposeFromTurn(s.baseCtx, conv.ProjectID, convID, userText, resp.Content)
+				}()
 			}
 			return finalMsg, nil
 		}

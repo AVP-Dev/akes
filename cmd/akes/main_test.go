@@ -53,15 +53,15 @@ func TestBackupConflictAndRestoreLockGuard(t *testing.T) {
 
 	// Create initial backup
 	backupPath := filepath.Join(dir, "backups", "snap.db")
-	if err := runBackup(cfg, []string{backupPath}, false); err != nil {
+	if err := runBackup(cfg, "", []string{backupPath}, false, false); err != nil {
 		t.Fatalf("initial backup failed: %v", err)
 	}
 	// Conflict without --force must fail
-	if err := runBackup(cfg, []string{backupPath}, false); err == nil {
+	if err := runBackup(cfg, "", []string{backupPath}, false, false); err == nil {
 		t.Fatal("expected backup conflict without --force to fail")
 	}
 	// With --force succeeds
-	if err := runBackup(cfg, []string{backupPath}, true); err != nil {
+	if err := runBackup(cfg, "", []string{backupPath}, true, false); err != nil {
 		t.Fatalf("forced backup failed: %v", err)
 	}
 
@@ -70,14 +70,14 @@ func TestBackupConflictAndRestoreLockGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runRestore(cfg, []string{backupPath}); err == nil {
+	if err := runRestore(cfg, "", []string{backupPath}, false); err == nil {
 		_ = lockFile.Close()
 		t.Fatal("expected restore to refuse while instance lock is held")
 	}
 	_ = lockFile.Close()
 
 	// After lock released, restore succeeds and passes integrity check
-	if err := runRestore(cfg, []string{backupPath}); err != nil {
+	if err := runRestore(cfg, "", []string{backupPath}, false); err != nil {
 		t.Fatalf("restore after lock release failed: %v", err)
 	}
 }

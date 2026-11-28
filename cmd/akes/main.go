@@ -42,9 +42,11 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("akes "+sub, flag.ContinueOnError)
 	cfgPath := fs.String("config", defaultConfigPath(), "path to akes.yaml")
 	forceFlag := false
+	includeSecretsFlag := false
 	stdinFlag := false
 	if sub == "backup" {
 		fs.BoolVar(&forceFlag, "force", false, "overwrite destination backup file if it already exists")
+		fs.BoolVar(&includeSecretsFlag, "include-secrets", false, "include secret values in backed-up config (discouraged)")
 	}
 	if sub == "set-password" {
 		fs.BoolVar(&stdinFlag, "stdin", false, "read new password from stdin without interactive prompt")
@@ -67,9 +69,9 @@ func run(args []string) error {
 	case "health":
 		return runHealth(cfg)
 	case "backup":
-		return runBackup(cfg, fs.Args(), forceFlag)
+		return runBackup(cfg, *cfgPath, fs.Args(), forceFlag, includeSecretsFlag)
 	case "restore":
-		return runRestore(cfg, fs.Args())
+		return runRestore(cfg, *cfgPath, fs.Args(), forceFlag)
 	case "doctor":
 		return runDoctor(cfg, *cfgPath)
 	case "set-password":
@@ -152,10 +154,9 @@ func runServe(cfg *config.Config, cfgPath string) error {
 		application.Logger.Info(context.Background(), "AKES server shutting down gracefully")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if err := httpServer.Shutdown(shutdownCtx); err != nil {
-			return err
-		}
-		return application.Store.CheckpointWAL(context.Background())
+		err := httpServer.Shutdown(shutdownCtx)
+		application.Close()
+		return err
 	}
 }
 
@@ -172,13 +173,13 @@ func runHealth(cfg *config.Config) error {
 	return nil
 }
 
-func runBackup(cfg *config.Config, args []string, force bool) error {
+func runBackup(cfg *config.Config, cfgPath string, args []string, force, includeSecrets bool) error {
 	store, err := storage.Open(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	dest := filepath.Join(cfg.Storage.BackupsDir, fmt.Sprintf("akes-backup-%s.db", time.Now().UTC().Format("20060102-150405")))
+	dest := filepath.Join(cfg.Storage.BackupsDir, fmt.Sprintf("akes-backup-%s.tar.gz", time.Now().UTC().Format("20060102-150405")))
 	if len(args) > 0 && args[0] != "" {
 		dest = args[0]
 	}
@@ -187,13 +188,29 @@ func runBackup(cfg *config.Config, args []string, force bool) error {
 		return err
 	}
 
-	if err := store.BackupSnapshotWithOptions(context.Background(), dest, force); err != nil {
+	if strings.HasSuffix(dest, ".db") {
+		if err := store.BackupSnapshotWithOptions(context.Background(), dest, force); err != nil {
+			return err
+		}
+		fmt.Printf("backup created (SQLite-only snapshot verified): %s\n", dest)
+		return nil
+	}
+
+	manifest, err := store.CreateFullBackup(context.Background(), storage.FullBackupOptions{
+		DestPath:       dest,
+		DataDir:        cfg.Storage.DataDir,
+		AttachmentsDir: cfg.Storage.AttachmentsDir,
+		ArtifactsDir:   cfg.Storage.ArtifactsDir,
+		WorkspacesDir:  cfg.Storage.WorkspacesDir,
+		ConfigPath:     cfgPath,
+		AppVersion:     web.Version,
+		IncludeSecrets: includeSecrets,
+		Overwrite:      force,
+	})
+	if err != nil {
 		return err
 	}
-	fmt.Printf("backup created (SQLite snapshot verified): %s\n", dest)
-	fmt.Printf("note: backup includes conversations, memory, projects metadata, tasks, approvals, and audit.\n")
-	fmt.Printf("note: back up %s, %s, %s, and secret env vars separately for full disaster recovery.\n",
-		cfg.Storage.AttachmentsDir, cfg.Storage.ArtifactsDir, cfg.Storage.RepositoriesDir)
+	fmt.Printf("full backup bundle created & verified (%d files, secrets_included=%v): %s\n", len(manifest.Files), manifest.IncludesSecrets, dest)
 	return nil
 }
 
@@ -218,9 +235,9 @@ func checkBackupFreeSpace(dbPath, destDir string) error {
 	return nil
 }
 
-func runRestore(cfg *config.Config, args []string) error {
+func runRestore(cfg *config.Config, cfgPath string, args []string, force bool) error {
 	if len(args) < 1 || args[0] == "" {
-		return errors.New("usage: akes restore <backup-db-path>")
+		return errors.New("usage: akes restore <backup-bundle-or-db-path>")
 	}
 	// Refuse to overwrite database while `akes serve` is active.
 	lockFile, err := acquireInstanceLock(cfg.Storage.DataDir)
@@ -233,6 +250,23 @@ func runRestore(cfg *config.Config, args []string) error {
 	}()
 
 	src := args[0]
+	if strings.HasSuffix(src, ".tar.gz") || strings.HasSuffix(src, ".tgz") {
+		manifest, err := storage.RestoreFullBackup(context.Background(), storage.FullRestoreOptions{
+			BundlePath:     src,
+			DBPath:         cfg.Storage.DBPath,
+			DataDir:        cfg.Storage.DataDir,
+			AttachmentsDir: cfg.Storage.AttachmentsDir,
+			ArtifactsDir:   cfg.Storage.ArtifactsDir,
+			WorkspacesDir:  cfg.Storage.WorkspacesDir,
+			ConfigPath:     cfgPath,
+			OverwriteCfg:   force,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("restored full backup bundle (%d files, format=%d) from %s\n", len(manifest.Files), manifest.FormatVersion, src)
+		return nil
+	}
 	checkStore, err := storage.Open(src)
 	if err != nil {
 		return fmt.Errorf("invalid backup db: %w", err)
