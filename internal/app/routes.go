@@ -220,11 +220,16 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 	case "settings":
 		conns, _ := a.Providers.ListConnections(ctx)
 		roles, _ := a.Providers.ListRoleProfiles(ctx)
+		usageSum, _ := a.Usage.Summarize(ctx, "")
+		userBudget, _, _ := a.Usage.GetBudget(ctx, "")
 		return map[string]any{
 			"Config":          a.Config,
 			"Connections":     conns,
 			"Presets":         providers.BuiltinPresets,
+			"Subscriptions":   providers.BuiltinSubscriptions,
 			"RoleProfiles":    roles,
+			"UsageSummary":    usageSum,
+			"UserBudget":      userBudget,
 			"Agents":          a.Agents.DetectAll(ctx),
 			"StorageBytes":    storage.DirSize(a.Config.Storage.DataDir),
 			"SandboxDetected": string(security.DetectSandbox(a.Config.Execution.SandboxMode)),

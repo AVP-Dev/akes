@@ -518,6 +518,42 @@
 </div>
 
 <div class="card">
+  <h2 style="margin-top:0">Subscriptions</h2>
+  {{range $d.Subscriptions}}
+    <div style="margin-bottom:0.5rem; padding-bottom:0.5rem; border-bottom:1px solid var(--border)">
+      <strong>{{.DisplayName}}</strong>
+      <span class="badge">{{.Status}}</span>
+      {{if .SupportsExternalCLI}}<span class="badge">External CLI: {{.ExternalCLIAdapter}}</span>{{end}}
+      <span class="badge">Quota: {{.QuotaVisibility}}</span>
+      <div class="muted" style="font-size:0.85rem">{{.OfficialAuthMethod}} — {{.Notes}}</div>
+    </div>
+  {{end}}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Usage &amp; Limits</h2>
+  <p class="muted">
+    Requests: <code>{{$d.UsageSummary.Requests}}</code> ·
+    Tokens: <code>{{$d.UsageSummary.TotalTokens}}</code> (in={{$d.UsageSummary.InputTokens}}, out={{$d.UsageSummary.OutputTokens}}) ·
+    Confirmed cost: <code>${{printf "%.4f" $d.UsageSummary.ConfirmedCostUSD}}</code> ·
+    Estimated cost: <code>${{printf "%.4f" $d.UsageSummary.EstimatedCostUSD}}</code> ·
+    Unknown-cost calls: <code>{{$d.UsageSummary.UnknownCostEvents}}</code> ·
+    Rate limits: <code>{{$d.UsageSummary.RateLimitCount}}</code>
+  </p>
+  <form method="post" action="/settings/budget">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="grid-2">
+      <div class="field"><label>Max Requests (0 = unlimited)</label><input class="input" type="number" name="max_requests" value="{{$d.UserBudget.MaxRequests}}"></div>
+      <div class="field"><label>Max Tokens (0 = unlimited)</label><input class="input" type="number" name="max_tokens" value="{{$d.UserBudget.MaxTokens}}"></div>
+      <div class="field"><label>Max Cost USD (0 = unlimited)</label><input class="input" type="number" step="0.01" name="max_cost_usd" value="{{$d.UserBudget.MaxCostUSD}}"></div>
+      <div class="field"><label>Soft Warning %</label><input class="input" type="number" name="soft_warn_pct" value="{{if $d.UserBudget.SoftWarnPct}}{{$d.UserBudget.SoftWarnPct}}{{else}}80{{end}}"></div>
+      <div class="field"><label><input type="checkbox" name="block_unknown_cost" value="1" {{if $d.UserBudget.BlockUnknownCost}}checked{{end}}> Block calls with unknown cost tariff</label></div>
+    </div>
+    <button type="submit" class="btn btn-sm">Save Budget</button>
+  </form>
+</div>
+
+<div class="card">
   <h1 style="margin:0 0 0.75rem; font-size:1.2rem">{{call .T "settings.title"}}</h1>
   <form method="post" action="/settings">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

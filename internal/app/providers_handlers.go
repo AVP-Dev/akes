@@ -14,6 +14,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/speech"
+	"github.com/AVP-Dev/akes/internal/usage"
 )
 
 func (a *Application) mountProviderRoutes(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc) {
@@ -23,6 +24,7 @@ func (a *Application) mountProviderRoutes(mux *http.ServeMux, authWrap func(http
 	mux.HandleFunc("POST /providers/{id}/rotate", authWrap(a.handleRotateProvider))
 	mux.HandleFunc("POST /providers/{id}/delete", authWrap(a.handleDeleteProvider))
 	mux.HandleFunc("POST /settings/roles", authWrap(a.handleSaveRoleProfile))
+	mux.HandleFunc("POST /settings/budget", authWrap(a.handleSaveBudget))
 	mux.HandleFunc("POST /conversations/{id}/model", authWrap(a.handleSwitchConversationModel))
 	mux.HandleFunc("POST /conversations/{id}/executor", authWrap(a.handleSwitchConversationExecutor))
 	mux.HandleFunc("POST /onboarding/skip", authWrap(a.handleSkipOnboarding))
@@ -293,4 +295,25 @@ func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID stri
 		formatter = fClient
 	}
 	return asrClient, formatter
+}
+
+func (a *Application) handleSaveBudget(w http.ResponseWriter, r *http.Request) {
+	maxReq, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_requests")))
+	maxTok, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_tokens")))
+	maxCost, _ := strconv.ParseFloat(strings.TrimSpace(r.FormValue("max_cost_usd")), 64)
+	softPct, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("soft_warn_pct")))
+	blockUnknown := r.FormValue("block_unknown_cost") == "1" || r.FormValue("block_unknown_cost") == "on"
+
+	if err := a.Usage.SetBudget(r.Context(), usage.Budget{
+		ConnectionID:     strings.TrimSpace(r.FormValue("connection_id")),
+		MaxRequests:      maxReq,
+		MaxTokens:        maxTok,
+		MaxCostUSD:       maxCost,
+		SoftWarnPct:      softPct,
+		BlockUnknownCost: blockUnknown,
+	}); err != nil {
+		http.Error(w, "failed to save budget: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=budget_saved", http.StatusSeeOther)
 }

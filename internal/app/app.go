@@ -24,6 +24,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
 	"github.com/AVP-Dev/akes/internal/tools"
+	"github.com/AVP-Dev/akes/internal/usage"
 	"github.com/AVP-Dev/akes/internal/users"
 	"github.com/AVP-Dev/akes/internal/web"
 )
@@ -36,6 +37,7 @@ type Application struct {
 	Users        *users.Store
 	Vault        *security.Vault
 	Providers    *providers.Store
+	Usage        *usage.Store
 	Logger       *observability.Logger
 	Redactor     *security.Redactor
 	LLM          *llm.Manager
@@ -83,6 +85,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		return nil, vErr
 	}
 	provStore := providers.NewStore(store, vault, redactor)
+	usageStore := usage.NewStore(store)
 
 	userStore := users.NewStore(store)
 	if migrated, adminID, mErr := userStore.MigrateSingleUser(context.Background(), cfg); mErr != nil {
@@ -145,6 +148,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		Users:        userStore,
 		Vault:        vault,
 		Providers:    provStore,
+		Usage:        usageStore,
 		Logger:       logger,
 		Redactor:     redactor,
 		LLM:          llmMgr,
