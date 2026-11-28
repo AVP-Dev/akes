@@ -235,3 +235,66 @@ func TestRestoreFullBackupRollbackOnCommitFailure(t *testing.T) {
 		t.Fatalf("repositories were not rolled back: got=%q err=%v", string(b), err)
 	}
 }
+
+func TestRestoreFullBackupCrashRecovery(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "akes.db")
+	attDir := filepath.Join(dir, "attachments")
+	_ = os.MkdirAll(attDir, 0o750)
+
+	// Seed original live DB and attachment.
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RecordAudit(ctx, "live_marker", "orig", "admin", "db", "1", "ok", nil)
+	_ = s.Close()
+	_ = os.WriteFile(filepath.Join(attDir, "orig.txt"), []byte("orig"), 0o600)
+
+	// Simulate an interrupted restore mid-commit:
+	// DB was moved to bakPath and replaced by newDB, attachments was moved to bakAtt but newAtt wasn't moved yet.
+	bakDB := dbPath + ".restore.bak.999.0"
+	newDB := dbPath + ".restore.new.999"
+	if err := os.Rename(dbPath, bakDB); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbPath, []byte("corrupt-or-partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bakAtt := attDir + ".restore.bak.999.1"
+	newAtt := attDir + ".restore.new-999"
+	if err := os.Rename(attDir, bakAtt); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(newAtt, 0o750)
+
+	j := restoreJournal{
+		Phase: "committing",
+		Entries: []restoreJournalEntry{
+			{TargetPath: dbPath, BackupPath: bakDB, NewPath: newDB, HadOrig: true},
+			{TargetPath: attDir, BackupPath: bakAtt, NewPath: newAtt, HadOrig: true},
+		},
+	}
+	if err := writeRestoreJournal(restoreJournalPath(dbPath), j); err != nil {
+		t.Fatal(err)
+	}
+
+	// Opening the store must automatically recover the interrupted restore.
+	recovered, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open after crash failed: %v", err)
+	}
+	defer recovered.Close()
+
+	var count int
+	if err := recovered.DB().QueryRow(`SELECT COUNT(*) FROM audit_events WHERE category='live_marker'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected original DB restored after crash, count=%d err=%v", count, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(attDir, "orig.txt")); err != nil || string(b) != "orig" {
+		t.Fatalf("expected original attachment dir restored after crash, got %q err=%v", string(b), err)
+	}
+	if _, err := os.Stat(restoreJournalPath(dbPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected restore journal to be removed after recovery, err=%v", err)
+	}
+}

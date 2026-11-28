@@ -35,6 +35,9 @@ func Open(dbPath string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
 		return nil, fmt.Errorf("create db directory: %w", err)
 	}
+	if err := RecoverInterruptedRestore(dbPath); err != nil {
+		return nil, fmt.Errorf("recover interrupted restore: %w", err)
+	}
 	// modernc.org/sqlite honors _pragma query parameters for every pooled connection.
 	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", dbPath)
 	db, err := sql.Open("sqlite", dsn)

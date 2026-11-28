@@ -236,9 +236,105 @@ func (s *Store) CreateFullBackup(ctx context.Context, opts FullBackupOptions) (B
 // testRestoreCommitHook is an internal hook for unit tests to simulate a failure mid-commit.
 var testRestoreCommitHook func(targetPath string) error
 
+type restoreJournalEntry struct {
+	TargetPath string `json:"target_path"`
+	BackupPath string `json:"backup_path"`
+	NewPath    string `json:"new_path"`
+	HadOrig    bool   `json:"had_orig"`
+}
+
+type restoreJournal struct {
+	Phase   string                `json:"phase"` // "committing" or "committed"
+	Entries []restoreJournalEntry `json:"entries"`
+}
+
+func restoreJournalPath(dbPath string) string {
+	return dbPath + ".restore-journal.json"
+}
+
+func writeRestoreJournal(path string, j restoreJournal) error {
+	b, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// RecoverInterruptedRestore recovers from a crash (e.g. SIGKILL/power loss) that occurred
+// during the commit phase of RestoreFullBackup. If the journal is in "committing" phase,
+// it rolls back any partially applied replacements to their pre-restore backups.
+// If the journal is in "committed" phase, it finishes cleaning up backup artifacts.
+func RecoverInterruptedRestore(dbPath string) error {
+	if strings.TrimSpace(dbPath) == "" {
+		return nil
+	}
+	jPath := restoreJournalPath(dbPath)
+	raw, err := os.ReadFile(jPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read restore journal: %w", err)
+	}
+	var j restoreJournal
+	if err := json.Unmarshal(raw, &j); err != nil {
+		return fmt.Errorf("parse restore journal: %w", err)
+	}
+	switch j.Phase {
+	case "committing":
+		for i := len(j.Entries) - 1; i >= 0; i-- {
+			e := j.Entries[i]
+			if e.HadOrig && e.BackupPath != "" {
+				if _, stErr := os.Lstat(e.BackupPath); stErr == nil {
+					_ = os.RemoveAll(e.TargetPath)
+					if rErr := os.Rename(e.BackupPath, e.TargetPath); rErr != nil {
+						return fmt.Errorf("recover backup %s -> %s: %w", e.BackupPath, e.TargetPath, rErr)
+					}
+				}
+			} else if !e.HadOrig && e.NewPath != "" {
+				if _, stErr := os.Lstat(e.NewPath); errors.Is(stErr, os.ErrNotExist) {
+					_ = os.RemoveAll(e.TargetPath)
+				}
+			}
+			if e.NewPath != "" {
+				_ = os.RemoveAll(e.NewPath)
+			}
+		}
+	case "committed":
+		for _, e := range j.Entries {
+			if e.BackupPath != "" {
+				_ = os.RemoveAll(e.BackupPath)
+			}
+		}
+	}
+	return os.Remove(jPath)
+}
+
 // RestoreFullBackup verifies a .tar.gz backup bundle (manifest + SHA-256 + SQLite integrity)
 // and restores database, attachments, artifacts, workspaces, and configuration.
 func RestoreFullBackup(ctx context.Context, opts FullRestoreOptions) (BundleManifest, error) {
+	if err := RecoverInterruptedRestore(opts.DBPath); err != nil {
+		return BundleManifest{}, fmt.Errorf("recover interrupted restore: %w", err)
+	}
 	f, err := os.Open(opts.BundlePath)
 	if err != nil {
 		return BundleManifest{}, err
@@ -458,7 +554,32 @@ func RestoreFullBackup(ctx context.Context, opts FullRestoreOptions) (BundleMani
 		}
 	}
 
-	// Commit phase with transactional rollback on any failure.
+	// Commit phase with crash-safe journal and transactional rollback on any failure.
+	nowNano := time.Now().UnixNano()
+	journal := restoreJournal{
+		Phase:   "committing",
+		Entries: make([]restoreJournalEntry, 0, len(ops)),
+	}
+	for i, op := range ops {
+		_, lerr := os.Lstat(op.targetPath)
+		hadOrig := lerr == nil
+		bakPath := ""
+		if hadOrig {
+			bakPath = fmt.Sprintf("%s.restore.bak.%d.%d", op.targetPath, nowNano, i)
+		}
+		journal.Entries = append(journal.Entries, restoreJournalEntry{
+			TargetPath: op.targetPath,
+			BackupPath: bakPath,
+			NewPath:    op.newPath,
+			HadOrig:    hadOrig,
+		})
+	}
+	jPath := restoreJournalPath(opts.DBPath)
+	if err := writeRestoreJournal(jPath, journal); err != nil {
+		cleanupStaged()
+		return BundleManifest{}, fmt.Errorf("write restore journal: %w", err)
+	}
+
 	type rollbackEntry struct {
 		targetPath string
 		backupPath string
@@ -474,21 +595,22 @@ func RestoreFullBackup(ctx context.Context, opts FullRestoreOptions) (BundleMani
 			}
 		}
 		cleanupStaged()
+		_ = os.Remove(jPath)
 	}
 
 	var backupsToDelete []string
-	for _, op := range ops {
+	for i, op := range ops {
+		jEntry := journal.Entries[i]
 		var entry rollbackEntry
 		entry.targetPath = op.targetPath
-		if _, err := os.Lstat(op.targetPath); err == nil {
-			bakPath := fmt.Sprintf("%s.restore.bak.%d", op.targetPath, time.Now().UnixNano())
-			if err := os.Rename(op.targetPath, bakPath); err != nil {
+		if jEntry.HadOrig {
+			if err := os.Rename(op.targetPath, jEntry.BackupPath); err != nil {
 				rollbackAll()
 				return BundleManifest{}, fmt.Errorf("backup existing %s before restore: %w", op.targetPath, err)
 			}
-			entry.backupPath = bakPath
+			entry.backupPath = jEntry.BackupPath
 			entry.hadOrig = true
-			backupsToDelete = append(backupsToDelete, bakPath)
+			backupsToDelete = append(backupsToDelete, jEntry.BackupPath)
 		}
 		if op.removeSide {
 			_ = os.Remove(op.targetPath + "-wal")
@@ -512,9 +634,12 @@ func RestoreFullBackup(ctx context.Context, opts FullRestoreOptions) (BundleMani
 		applied = append(applied, entry)
 	}
 
+	journal.Phase = "committed"
+	_ = writeRestoreJournal(jPath, journal)
 	for _, bak := range backupsToDelete {
 		_ = os.RemoveAll(bak)
 	}
+	_ = os.Remove(jPath)
 	return manifest, nil
 }
 
