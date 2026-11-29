@@ -80,7 +80,7 @@ func (s *Store) CreateFullBackup(ctx context.Context, opts FullBackupOptions) (B
 	defer os.RemoveAll(stageDir)
 
 	dbStage := filepath.Join(stageDir, "akes.db")
-	if err := s.BackupSnapshotWithOptions(ctx, dbStage, true); err != nil {
+	if err := s.backupSnapshot(ctx, dbStage, true, opts.IncludeSecrets); err != nil {
 		return BundleManifest{}, err
 	}
 
