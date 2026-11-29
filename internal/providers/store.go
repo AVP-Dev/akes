@@ -98,10 +98,11 @@ type RoleProfile struct {
 
 // Store manages per-user provider connections, encrypted credentials, and role profiles.
 type Store struct {
-	db             *storage.Store
-	vault          *security.Vault
-	redactor       *security.Redactor
-	allowlistFn    func() []string
+	db          *storage.Store
+	vault       *security.Vault
+	redactor    *security.Redactor
+	allowlistFn func() []string
+	quotaHook   func(ctx context.Context, userID, connID, status string)
 }
 
 // NewStore creates a provider Store.
@@ -112,6 +113,11 @@ func NewStore(db *storage.Store, vault *security.Vault, redactor *security.Redac
 // SetLocalAllowlistProvider registers a callback returning the current admin-approved local endpoints.
 func (s *Store) SetLocalAllowlistProvider(fn func() []string) {
 	s.allowlistFn = fn
+}
+
+// SetQuotaHook registers a callback invoked during connection checks to record observed quota availability.
+func (s *Store) SetQuotaHook(fn func(ctx context.Context, userID, connID, status string)) {
+	s.quotaHook = fn
 }
 
 // CreateConnectionInput configures a new connection.
@@ -480,6 +486,13 @@ func (s *Store) CheckConnection(ctx context.Context, id string) (Connection, []s
 	}
 	defer resp.Body.Close()
 
+	if s.quotaHook != nil {
+		qStatus := "unsupported"
+		if resp.StatusCode == http.StatusTooManyRequests {
+			qStatus = "locally_observed"
+		}
+		s.quotaHook(ctx, conn.UserID, conn.ID, qStatus)
+	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		updateStatus("auth_required", fmt.Sprintf("HTTP %d", resp.StatusCode), false)
 		c, _ := s.GetConnection(ctx, id)

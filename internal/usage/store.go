@@ -92,23 +92,14 @@ type Quota struct {
 
 // Store manages per-user usage accounting, quotas, and budgets.
 type Store struct {
-	db         *storage.Store
-	mu         sync.Mutex
-	inFlight   map[string]int            // key: userID + "|" + connectionID -> count
-	resvOwners map[string]reservationKey // reservationID -> key
-}
-
-type reservationKey struct {
-	userID       string
-	connectionID string
+	db *storage.Store
+	mu sync.Mutex
 }
 
 // NewStore creates a usage Store.
 func NewStore(db *storage.Store) *Store {
 	return &Store{
-		db:         db,
-		inFlight:   make(map[string]int),
-		resvOwners: make(map[string]reservationKey),
+		db: db,
 	}
 }
 
@@ -289,100 +280,215 @@ func (s *Store) PruneOldEvents(ctx context.Context, retentionDays int) (int64, e
 	return res.RowsAffected()
 }
 
-// ReserveBudget atomically checks the user's/connection's budget including in-flight concurrent requests
-// and reserves one request slot if allowed.
+// ReserveBudget atomically checks both the user-level and connection-level budgets in SQLite
+// (including persisted in-flight reservations) and reserves one request slot if allowed.
 func (s *Store) ReserveBudget(ctx context.Context, connectionID, costStatus string) (string, BudgetCheckResult, error) {
+	return s.ReserveBudgetWithEstimate(ctx, connectionID, costStatus, 0, 0)
+}
+
+// ReserveBudgetWithEstimate atomically checks user and connection budgets and reserves request/token/cost capacity in SQLite.
+func (s *Store) ReserveBudgetWithEstimate(ctx context.Context, connectionID, costStatus string, estTokens int, estCostUSD float64) (string, BudgetCheckResult, error) {
 	userID := domain.UserIDFromContext(ctx)
 	if userID == "" {
 		return "", BudgetCheckResult{Allowed: true}, nil
+	}
+	if estTokens < 0 {
+		estTokens = 0
+	}
+	if estCostUSD < 0 {
+		estCostUSD = 0
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	b, ok, err := s.GetBudget(ctx, connectionID)
-	if err != nil || !ok {
-		if connectionID != "" {
-			b, ok, err = s.GetBudget(ctx, "")
+	tx, err := s.db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return "", BudgetCheckResult{Allowed: false, Reason: err.Error()}, err
+	}
+	defer tx.Rollback()
+
+	loadBudget := func(connID string) (Budget, bool, error) {
+		var b Budget
+		var bu int
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, user_id, connection_id, max_requests, max_tokens, max_cost_usd, soft_warn_pct, block_unknown_cost, updated_at
+			FROM user_budgets WHERE user_id = ? AND connection_id = ?`,
+			userID, connID,
+		).Scan(&b.ID, &b.UserID, &b.ConnectionID, &b.MaxRequests, &b.MaxTokens, &b.MaxCostUSD, &b.SoftWarnPct, &bu, &b.UpdatedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Budget{}, false, nil
 		}
 		if err != nil {
-			return "", BudgetCheckResult{Allowed: false, Reason: err.Error()}, err
+			return Budget{}, false, err
+		}
+		b.BlockUnknownCost = bu != 0
+		return b, true, nil
+	}
+
+	var budgets []Budget
+	if ub, ok, bErr := loadBudget(""); bErr != nil {
+		return "", BudgetCheckResult{Allowed: false, Reason: bErr.Error()}, bErr
+	} else if ok {
+		budgets = append(budgets, ub)
+	}
+	if connectionID != "" {
+		if cb, ok, bErr := loadBudget(connectionID); bErr != nil {
+			return "", BudgetCheckResult{Allowed: false, Reason: bErr.Error()}, bErr
+		} else if ok {
+			budgets = append(budgets, cb)
 		}
 	}
 
-	if ok {
+	softWarn := false
+	for _, b := range budgets {
 		if b.BlockUnknownCost && costStatus == "unknown" {
 			return "", BudgetCheckResult{Allowed: false, Reason: "blocked by strict policy: unknown cost tariff"}, nil
 		}
-		sum, sErr := s.Summarize(ctx, b.ConnectionID)
-		if sErr != nil {
-			return "", BudgetCheckResult{Allowed: false, Reason: sErr.Error()}, sErr
+		evQ := `
+			SELECT
+				COALESCE(SUM(request_count), 0),
+				COALESCE(SUM(input_tokens + output_tokens), 0),
+				COALESCE(SUM(CASE WHEN cost_status IN ('provider_reported','estimated') THEN cost_usd ELSE 0 END), 0)
+			FROM usage_events WHERE user_id = ?`
+		evArgs := []any{userID}
+		resQ := `
+			SELECT
+				COALESCE(SUM(reserved_requests), 0),
+				COALESCE(SUM(reserved_tokens), 0),
+				COALESCE(SUM(reserved_cost_usd), 0)
+			FROM budget_reservations WHERE user_id = ? AND status = 'reserved'`
+		resArgs := []any{userID}
+		if b.ConnectionID != "" {
+			evQ += ` AND connection_id = ?`
+			evArgs = append(evArgs, b.ConnectionID)
+			resQ += ` AND connection_id = ?`
+			resArgs = append(resArgs, b.ConnectionID)
 		}
-		inFlightConn := s.inFlight[userID+"|"+connectionID]
-		if connectionID != "" && b.ConnectionID == "" {
-			// User-level budget: count all in-flight requests for this user.
-			totalInFlight := 0
-			for k, cnt := range s.inFlight {
-				if len(k) > len(userID) && k[:len(userID)+1] == userID+"|" {
-					totalInFlight += cnt
-				}
-			}
-			inFlightConn = totalInFlight
+
+		var usedReq, usedTok int
+		var usedCost float64
+		if err := tx.QueryRowContext(ctx, evQ, evArgs...).Scan(&usedReq, &usedTok, &usedCost); err != nil {
+			return "", BudgetCheckResult{Allowed: false, Reason: err.Error()}, err
 		}
-		effectiveReqs := sum.Requests + inFlightConn
-		if b.MaxRequests > 0 && effectiveReqs >= b.MaxRequests {
+		var resReq, resTok int
+		var resCost float64
+		if err := tx.QueryRowContext(ctx, resQ, resArgs...).Scan(&resReq, &resTok, &resCost); err != nil {
+			return "", BudgetCheckResult{Allowed: false, Reason: err.Error()}, err
+		}
+
+		if b.MaxRequests > 0 && usedReq+resReq >= b.MaxRequests {
 			return "", BudgetCheckResult{Allowed: false, Reason: "request budget exhausted"}, nil
 		}
-		if b.MaxTokens > 0 && sum.TotalTokens >= b.MaxTokens {
-			return "", BudgetCheckResult{Allowed: false, Reason: "token budget exhausted"}, nil
+		if b.MaxTokens > 0 {
+			if usedTok+resTok >= b.MaxTokens || (estTokens > 0 && usedTok+resTok+estTokens > b.MaxTokens) {
+				return "", BudgetCheckResult{Allowed: false, Reason: "token budget exhausted"}, nil
+			}
 		}
-		spent := sum.ConfirmedCostUSD + sum.EstimatedCostUSD
-		if b.MaxCostUSD > 0 && spent >= b.MaxCostUSD {
-			return "", BudgetCheckResult{Allowed: false, Reason: "cost budget exhausted"}, nil
+		if b.MaxCostUSD > 0 {
+			if usedCost+resCost >= b.MaxCostUSD || (estCostUSD > 0 && usedCost+resCost+estCostUSD > b.MaxCostUSD) {
+				return "", BudgetCheckResult{Allowed: false, Reason: "cost budget exhausted"}, nil
+			}
+		}
+
+		pct := float64(b.SoftWarnPct) / 100.0
+		if b.SoftWarnPct <= 0 {
+			pct = 0.8
+		}
+		if b.MaxRequests > 0 && float64(usedReq+resReq+1) >= float64(b.MaxRequests)*pct {
+			softWarn = true
+		}
+		if b.MaxTokens > 0 && float64(usedTok+resTok+estTokens) >= float64(b.MaxTokens)*pct {
+			softWarn = true
+		}
+		if b.MaxCostUSD > 0 && (usedCost+resCost+estCostUSD) >= b.MaxCostUSD*pct {
+			softWarn = true
 		}
 	}
 
 	resID := domain.NewID("resv")
-	key := userID + "|" + connectionID
-	s.inFlight[key]++
-	s.resvOwners[resID] = reservationKey{userID: userID, connectionID: connectionID}
-
-	res := BudgetCheckResult{Allowed: true}
-	if ok {
-		sum, _ := s.Summarize(ctx, connectionID)
-		pct := float64(b.SoftWarnPct) / 100.0
-		if b.MaxRequests > 0 && float64(sum.Requests+1) >= float64(b.MaxRequests)*pct {
-			res.SoftWarning = true
-		}
-		if b.MaxTokens > 0 && float64(sum.TotalTokens) >= float64(b.MaxTokens)*pct {
-			res.SoftWarning = true
-		}
-		if b.MaxCostUSD > 0 && (sum.ConfirmedCostUSD+sum.EstimatedCostUSD) >= b.MaxCostUSD*pct {
-			res.SoftWarning = true
-		}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO budget_reservations(id, user_id, connection_id, reserved_requests, reserved_tokens, reserved_cost_usd, status, created_at, updated_at)
+		VALUES (?, ?, ?, 1, ?, ?, 'reserved', ?, ?)`,
+		resID, userID, connectionID, estTokens, estCostUSD, now, now,
+	); err != nil {
+		return "", BudgetCheckResult{Allowed: false, Reason: err.Error()}, err
 	}
-	return resID, res, nil
+	if err := tx.Commit(); err != nil {
+		return "", BudgetCheckResult{Allowed: false, Reason: err.Error()}, err
+	}
+	return resID, BudgetCheckResult{Allowed: true, SoftWarning: softWarn}, nil
 }
 
-// CommitReservation releases the in-flight slot for reservationID and records ev in SQLite.
+// CommitReservation atomically marks reservationID as committed (idempotent) and records ev in SQLite.
 func (s *Store) CommitReservation(ctx context.Context, reservationID string, ev Event) error {
-	if reservationID != "" {
-		s.mu.Lock()
-		if rk, ok := s.resvOwners[reservationID]; ok {
-			delete(s.resvOwners, reservationID)
-			key := rk.userID + "|" + rk.connectionID
-			if s.inFlight[key] > 1 {
-				s.inFlight[key]--
-			} else {
-				delete(s.inFlight, key)
-			}
-			if ev.UserID == "" {
-				ev.UserID = rk.userID
-			}
-		}
-		s.mu.Unlock()
+	cleanCtx := context.WithoutCancel(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tx, err := s.db.DB().BeginTx(cleanCtx, nil)
+	if err != nil {
+		return err
 	}
-	return s.RecordEvent(context.WithoutCancel(ctx), ev)
+	defer tx.Rollback()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if reservationID != "" {
+		var ownerID string
+		_ = tx.QueryRowContext(cleanCtx, `SELECT user_id FROM budget_reservations WHERE id = ?`, reservationID).Scan(&ownerID)
+		res, err := tx.ExecContext(cleanCtx,
+			`UPDATE budget_reservations SET status = 'committed', updated_at = ? WHERE id = ? AND status = 'reserved'`,
+			now, reservationID,
+		)
+		if err != nil {
+			return err
+		}
+		if rows, _ := res.RowsAffected(); rows == 0 {
+			// Already committed or invalid reservation: prevent double-counting.
+			return nil
+		}
+		if ev.UserID == "" {
+			ev.UserID = ownerID
+		}
+	}
+	if ev.UserID == "" {
+		ev.UserID = domain.UserIDFromContext(cleanCtx)
+	}
+	if ev.UserID == "" {
+		return errors.New("user_id required for usage event")
+	}
+	if ev.ID == "" {
+		ev.ID = domain.NewID("usg")
+	}
+	if ev.RequestCount <= 0 {
+		ev.RequestCount = 1
+	}
+	if ev.CostStatus == "" {
+		ev.CostStatus = "unknown"
+	}
+	if ev.CreatedAt == "" {
+		ev.CreatedAt = now
+	}
+	rl := 0
+	if ev.RateLimited {
+		rl = 1
+	}
+	if _, err := tx.ExecContext(cleanCtx, `
+		INSERT INTO usage_events(
+			id, user_id, connection_id, provider_preset, model_id, role_name, project_id, task_id,
+			request_count, input_tokens, output_tokens, cached_tokens, reasoning_tokens,
+			asr_seconds, latency_ms, cost_usd, cost_status, tariff_version,
+			error_code, rate_limited, retry_after_seconds, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ev.ID, ev.UserID, ev.ConnectionID, ev.ProviderPreset, ev.ModelID, ev.RoleName, ev.ProjectID, ev.TaskID,
+		ev.RequestCount, ev.InputTokens, ev.OutputTokens, ev.CachedTokens, ev.ReasoningTokens,
+		ev.ASRSeconds, ev.LatencyMS, ev.CostUSD, ev.CostStatus, ev.TariffVersion,
+		ev.ErrorCode, rl, ev.RetryAfterSeconds, ev.CreatedAt,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // UpsertQuota saves or updates a provider/subscription quota window for the current user.

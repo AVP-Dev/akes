@@ -175,6 +175,16 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	provStore.SetLocalAllowlistProvider(func() []string {
 		return app.currentConfig().Execution.AllowedLocalEndpoints
 	})
+	provStore.SetQuotaHook(func(ctx context.Context, userID, connID, status string) {
+		_ = usageStore.UpsertQuota(ctx, usage.Quota{
+			UserID:       userID,
+			ConnectionID: connID,
+			WindowName:   "connection_check",
+			LimitType:    "provider_quota",
+			SourceStatus: status,
+		})
+	})
+	runner.SetUsageStore(usageStore)
 	llmMgr.SetRoleResolver(app.ResolveRoleSnapshot)
 	llmMgr.SetUsageHook(usageHookAdapter{store: usageStore})
 	_, _ = usageStore.PruneOldEvents(context.Background(), 90)

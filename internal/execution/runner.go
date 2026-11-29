@@ -27,6 +27,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
+	"github.com/AVP-Dev/akes/internal/usage"
 )
 
 // Runner executes approved, queued tasks via isolated Git worktrees, OS/container sandboxes,
@@ -46,6 +47,7 @@ type Runner struct {
 	nativeLLM llm.Provider
 	logger    *observability.Logger
 	redactor  *security.Redactor
+	usage     *usage.Store
 
 	notifyCh      chan struct{}
 	mu            sync.Mutex
@@ -130,6 +132,13 @@ func (r *Runner) releaseWriterLock(wsDir string) {
 // SetConfigPath stores the active config file path so sandboxes can mask it.
 func (r *Runner) SetConfigPath(cfgPath string) {
 	r.cfgPath = cfgPath
+}
+
+// SetUsageStore registers a usage Store for recording external CLI execution events.
+func (r *Runner) SetUsageStore(u *usage.Store) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.usage = u
 }
 
 // SetGitHubClient updates the GitHub client when settings change at runtime.
@@ -737,15 +746,39 @@ func (r *Runner) runWriterSubprocess(
 	close(hbStop)
 
 	exitCode = 0
+	errCode := ""
 	if waitErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(waitErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
+			errCode = fmt.Sprintf("exit_%d", exitCode)
 		} else {
 			exitCode = -1
+			errCode = "cli_error"
 		}
 	}
 	ex.ExitCode = &exitCode
+	r.mu.Lock()
+	usgStore := r.usage
+	r.mu.Unlock()
+	if usgStore != nil && t.UserID != "" {
+		var durMS int64
+		if started, pErr := time.Parse(time.RFC3339Nano, ex.StartedAt); pErr == nil {
+			durMS = time.Since(started).Milliseconds()
+		}
+		_ = usgStore.RecordEvent(context.WithoutCancel(taskCtx), usage.Event{
+			UserID:         t.UserID,
+			ProviderPreset: ad.AdapterType(),
+			ModelID:        ad.Name(),
+			RoleName:       "executor",
+			ProjectID:      t.ProjectID,
+			TaskID:         t.ID,
+			RequestCount:   1,
+			LatencyMS:      durMS,
+			CostStatus:     "unknown",
+			ErrorCode:      errCode,
+		})
+	}
 	return exitCode, waitErr, nil
 }
 
