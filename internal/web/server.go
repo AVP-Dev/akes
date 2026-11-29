@@ -118,7 +118,7 @@ func (s *Server) initBootstrapToken() {
 		if wErr := os.WriteFile(tmp, []byte(tok+"\n"), 0o600); wErr == nil {
 			if rErr := os.Rename(tmp, p); rErr == nil {
 				s.bootstrapPath = p
-				fmt.Fprintf(os.Stderr, "akes: initial setup bootstrap token written to %s (valid 30m)\n", p)
+				fmt.Fprintf(os.Stderr, "\nakes: initial setup required!\n  1) Open: http://%s/setup\n  2) Read one-time setup token: cat %s (valid 30m)\n\n", s.cfg.Server.ListenAddr, p)
 			} else {
 				_ = os.Remove(tmp)
 			}
@@ -392,21 +392,22 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 type pageData struct {
-	AppName     string
-	Version     string
-	PageTitle   string
-	ActiveNav   string
-	CurrentPath string
-	Lang        domain.Language
-	Theme       string
-	CSRFToken   string
-	Error       string
-	IsSetup     bool
-	Username    string
-	UserID      string
-	IsAdmin     bool
-	Data        any
-	T           func(string) string
+	AppName            string
+	Version            string
+	PageTitle          string
+	ActiveNav          string
+	CurrentPath        string
+	Lang               domain.Language
+	Theme              string
+	CSRFToken          string
+	Error              string
+	IsSetup            bool
+	BootstrapTokenPath string
+	Username           string
+	UserID             string
+	IsAdmin            bool
+	Data               any
+	T                  func(string) string
 }
 
 func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageData {
@@ -428,20 +429,24 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 	if s.pageDataLoader != nil && activeNav != "" {
 		data = s.pageDataLoader(r.Context(), activeNav, r)
 	}
+	s.bootstrapMu.Lock()
+	bootPath := s.bootstrapPath
+	s.bootstrapMu.Unlock()
 	return pageData{
-		AppName:     s.cfg.UI.AppName,
-		Version:     Version,
-		PageTitle:   T(lang, titleKey),
-		ActiveNav:   activeNav,
-		CurrentPath: r.URL.Path,
-		Lang:        lang,
-		Theme:       theme,
-		CSRFToken:   csrf,
-		Username:    username,
-		UserID:      userID,
-		IsAdmin:     isAdmin,
-		Data:        data,
-		T:           func(k string) string { return T(lang, k) },
+		AppName:            s.cfg.UI.AppName,
+		Version:            Version,
+		PageTitle:          T(lang, titleKey),
+		ActiveNav:          activeNav,
+		CurrentPath:        r.URL.Path,
+		Lang:               lang,
+		Theme:              theme,
+		CSRFToken:          csrf,
+		Username:           username,
+		UserID:             userID,
+		IsAdmin:            isAdmin,
+		BootstrapTokenPath: bootPath,
+		Data:               data,
+		T:                  func(k string) string { return T(lang, k) },
 	}
 }
 
