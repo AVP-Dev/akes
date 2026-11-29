@@ -374,12 +374,14 @@ func (t *Turn) process(ctx context.Context, id, op, query string, timestamp floa
 			content = normalized
 		}
 	}
-	t.audit(ctx, r, start, false, err == nil)
 	if err != nil {
+		t.audit(ctx, r, start, false, false)
 		r.Status = t.status(false)
 		return r, nil
 	}
-	return t.save(ctx, r, key, content)
+	saved, saveErr := t.save(ctx, r, key, content)
+	t.audit(ctx, r, start, false, saveErr == nil)
+	return saved, saveErr
 }
 
 func cacheKey(att attachments.Attachment, op string, s Slot, query string) string {
