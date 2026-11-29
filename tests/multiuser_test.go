@@ -374,18 +374,22 @@ func TestMultiUserIsolationAndRBAC(t *testing.T) {
 		}
 	}
 
-	// DEF-G7-003: Regular user (Bob) cannot modify system settings or trigger backup
-	for _, ep := range []string{"/settings", "/settings/backup"} {
-		rSys, _ := bobCli.PostForm(ts.URL+ep, url.Values{
-			"csrf_token":       {bobCSRF},
-			"sandbox_mode":     {"none"},
-			"allow_unisolated": {"on"},
-		})
-		if rSys.StatusCode != http.StatusForbidden {
-			t.Fatalf("bob POST %s must return 403 Forbidden, got %d", ep, rSys.StatusCode)
-		}
-		_ = rSys.Body.Close()
+	// DEF-G7-003: Regular user (Bob) cannot modify system settings, and /settings/backup is disabled in web UI
+	rSys, _ := bobCli.PostForm(ts.URL+"/settings", url.Values{
+		"csrf_token":       {bobCSRF},
+		"sandbox_mode":     {"none"},
+		"allow_unisolated": {"on"},
+	})
+	if rSys.StatusCode != http.StatusForbidden {
+		t.Fatalf("bob POST /settings must return 403 Forbidden, got %d", rSys.StatusCode)
 	}
+	_ = rSys.Body.Close()
+
+	rBak, _ := bobCli.PostForm(ts.URL+"/settings/backup", url.Values{"csrf_token": {bobCSRF}})
+	if rBak.StatusCode != http.StatusNotFound && rBak.StatusCode != http.StatusMethodNotAllowed && rBak.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /settings/backup must be disabled/denied, got %d", rBak.StatusCode)
+	}
+	_ = rBak.Body.Close()
 
 	// DEF-G7-005: Regular user (Bob) cannot register arbitrary local/private endpoint without admin policy
 	rLocal, _ := bobCli.PostForm(ts.URL+"/providers", url.Values{

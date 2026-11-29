@@ -83,11 +83,14 @@ func NewClient(cfg config.GitHubConfig, redactor *security.Redactor) *Client {
 	if redactor != nil && tok != "" {
 		redactor.AddSecrets(tok)
 	}
+	allowLoopback := strings.HasPrefix(base, "http://127.0.0.1") || strings.HasPrefix(base, "http://localhost")
 	return &Client{
 		baseURL: base,
 		token:   tok,
 		http: security.NewSafeHTTPClient(security.OutboundPolicy{
-			Timeout: 30 * time.Second,
+			AllowPrivateNetwork: allowLoopback,
+			AllowPlainHTTP:      allowLoopback,
+			Timeout:             30 * time.Second,
 		}),
 		redactor: redactor,
 	}

@@ -143,10 +143,11 @@ func TestP0NoGlobalFallbackOnEmptyUserID(t *testing.T) {
 	}))
 	defer globalSrv.Close()
 
+	t.Setenv("AKES_TEST_GLOBAL_KEY", "synthetic-global-placeholder")
 	cfg.LLM.Chat = config.LLMProfile{
 		Name:                "global",
 		BaseURL:             globalSrv.URL,
-		APIKey:              "sk-global-secret",
+		APIKeyEnv:           "AKES_TEST_GLOBAL_KEY",
 		ModelID:             "g",
 		AllowPrivateNetwork: true,
 	}

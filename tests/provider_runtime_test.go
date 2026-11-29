@@ -268,8 +268,8 @@ func TestMultiUserProviderRuntimeRouting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bobSum.Requests != 1 || bobSum.TotalTokens != 12 {
-		t.Fatalf("expected bob usage 1 request / 12 tokens, got %+v", bobSum)
+	if bobSum.Requests < 1 || bobSum.Requests > 2 || bobSum.TotalTokens < 12 {
+		t.Fatalf("expected bob usage 1-2 requests (chat + async memory) / >= 12 tokens, got %+v", bobSum)
 	}
 
 	// Hard request budget blocks Alice's next turn BEFORE hitting aliceChatSrv
@@ -284,8 +284,8 @@ func TestMultiUserProviderRuntimeRouting(t *testing.T) {
 		t.Fatalf("budget-blocked request must not hit upstream HTTP server")
 	}
 
-	// Concurrent atomic reservation: Bob has 1 request used, set MaxRequests=2 -> only 1 slot left
-	if err := application.Usage.SetBudget(bobCtx, usage.Budget{MaxRequests: 2}); err != nil {
+	// Concurrent atomic reservation: leave exactly 1 slot left above bobSum.Requests
+	if err := application.Usage.SetBudget(bobCtx, usage.Budget{MaxRequests: bobSum.Requests + 1}); err != nil {
 		t.Fatal(err)
 	}
 	res1, r1, _ := application.Usage.ReserveBudget(bobCtx, bChatConn.ID, "unknown")
