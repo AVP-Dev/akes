@@ -40,6 +40,7 @@
         </form>
         {{end}}
         {{if $d.TotalTokens}}<span class="badge" title="Использовано токенов в диалоге">{{$d.TotalTokens}} tok</span>{{end}}
+        <button type="button" id="akes-copy-conv-btn" class="pill-select export-pill" title="Скопировать весь диалог">📋 Копировать</button>
         <a href="/api/conversations/{{$d.ActiveConv.ID}}/export?format=md" class="pill-select export-pill" download title="Выгрузить диалог в Markdown">⬇ Экспорт</a>
       </div>
     </div>
@@ -79,6 +80,9 @@
                 </button>
                 <button type="button" class="msg-act-btn" data-msg-retry="{{.ID}}" title="Повторить запрос" aria-label="Повторить запрос">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                </button>
+                <button type="button" class="msg-act-btn" data-msg-copy="{{.ID}}" title="Копировать" aria-label="Копировать">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
                 </button>
               {{else}}
                 <button type="button" class="msg-act-btn" data-msg-retry="{{.ID}}" title="Перегенерировать ответ" aria-label="Перегенерировать ответ">

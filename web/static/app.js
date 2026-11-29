@@ -890,6 +890,7 @@
       bar.innerHTML =
         '<button type="button" class="msg-act-btn" data-msg-edit="' + escapeHTML(msgId) + '" title="Редактировать" aria-label="Редактировать">' + ICON_EDIT + '</button>' +
         '<button type="button" class="msg-act-btn" data-msg-retry="' + escapeHTML(msgId) + '" title="Повторить запрос" aria-label="Повторить запрос">' + ICON_RETRY + '</button>' +
+        '<button type="button" class="msg-act-btn" data-msg-copy="' + escapeHTML(msgId) + '" title="Копировать" aria-label="Копировать">' + ICON_COPY + '</button>' +
         '<button type="button" class="msg-act-btn msg-act-del" data-msg-delete="' + escapeHTML(msgId) + '" title="Откатить (удалить отсюда)" aria-label="Откатить">' + ICON_DEL + '</button>';
     } else {
       bar.innerHTML =
@@ -1133,6 +1134,29 @@
       });
     });
   });
+
+  var copyConvBtn = document.getElementById("akes-copy-conv-btn");
+  if (copyConvBtn && msgList) {
+    copyConvBtn.addEventListener("click", function () {
+      var parts = [];
+      msgList.querySelectorAll(".msg[data-role]").forEach(function (msgEl) {
+        var role = msgEl.getAttribute("data-role") || "";
+        var bodyEl = msgEl.querySelector(".msg-body");
+        if (!bodyEl) return;
+        var clone = bodyEl.cloneNode(true);
+        clone.querySelectorAll(".thinking-block, .copy-btn").forEach(function (n) { n.remove(); });
+        var txt = (clone.textContent || "").trim();
+        if (!txt) return;
+        var label = role === "user" ? "User" : ((msgEl.querySelector(".msg-role") && msgEl.querySelector(".msg-role").textContent.trim()) || "Assistant");
+        parts.push("### " + label + "\n" + txt);
+      });
+      if (!parts.length) {
+        showToast("Диалог пуст");
+        return;
+      }
+      copyText(parts.join("\n\n"), copyConvBtn);
+    });
+  }
 
   if (msgList && convId) {
     msgList.addEventListener("click", function (evt) {
