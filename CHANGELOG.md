@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed (G7 Final Patch)
+- **DEF-G7-007 (Token/Cost Budget Reservation):** Wired pre-call token estimation into `meteredProvider` (`llm.UsageHook.CheckAndReserve` -> `ReserveBudgetWithEstimate`) to block concurrent `MaxTokens` overruns against real mock LLM requests.
+- **DEF-G7-008/009 (SSE-Independent Revocation):** Added background `authWatcher` in `Application` polling `users.auth_version` and `status` in SQLite so cross-process `akes set-password --user` cancels active LLM/conversation/task operations even without an open browser SSE stream.
+- **DEF-G7-012 (Unified User Storage Quota & UI):** Fixed `/admin` `max_storage_mb` input to render MB (`bytesToMB`) instead of raw bytes, and accounted `attachments`, `repositories`, `workspaces`, and `artifacts` per user via `storage.UserStorageBytes`.
+- **Backup Policy:** Stripped `encrypted_credentials` from default SQLite backups (`BackupSnapshot` / `CreateFullBackup` without `--include-secrets`) while preserving `provider_connections` metadata with `status = 'auth_required'`.
+
 ### Fixed (G7 Final Remediation & Acceptance Gate NEW-G7-001–008)
 - **P0 Isolation & Context (`NEW-G7-001`, `NEW-G7-002`, `NEW-G7-005`):** Enforced ownership in `Runner.CancelTask` before accessing `r.cancels`; preserved `user_id` and cancellation in `StartTurnAsync` and `ProposeFromTurn`; wired `supervisor` role resolution; removed global LLM/ASR fallbacks when `user_id` is empty; re-validated `ValidateUserLocalPath` in `resolveRepoDir` and `prepareWorkspace` and disabled `submodule.recurse` / `protocol.file.allow` in `git.Clone`.
 - **Network, Config & Backup (`NEW-G7-003`, `NEW-G7-006`):** Enforced `AllowedLocalEndpoints` at connect time and redirect in `security.NewSafeHTTPClient`; switched `github.Client` to `NewSafeHTTPClient`; synchronized `a.Config`/`a.ASR` reads via `currentConfig()`/`getASR()`; removed `POST /settings/backup` from the web UI (host-owner CLI only).
