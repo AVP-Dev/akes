@@ -772,9 +772,12 @@ func (s *Service) SaveExecution(ctx context.Context, ex Execution) error {
 }
 
 func (s *Service) ListExecutions(ctx context.Context, taskID string) ([]Execution, error) {
+	userID := domain.UserIDFromContext(ctx)
 	rows, err := s.store.DB().QueryContext(ctx, `
-		SELECT id, task_id, agent_name, status, attempt, pid, process_fingerprint, cli_session_id, worktree_path, sandbox_type, command_summary, exit_code, error_message, log_path, diff_path, revision_id, patch_sha256, checks_json, changed_files_json, heartbeat_at, started_at, COALESCE(finished_at,'')
-		FROM task_executions WHERE task_id = ? ORDER BY started_at DESC`, taskID)
+		SELECT e.id, e.task_id, e.agent_name, e.status, e.attempt, e.pid, e.process_fingerprint, e.cli_session_id, e.worktree_path, e.sandbox_type, e.command_summary, e.exit_code, e.error_message, e.log_path, e.diff_path, e.revision_id, e.patch_sha256, e.checks_json, e.changed_files_json, e.heartbeat_at, e.started_at, COALESCE(e.finished_at,'')
+		FROM task_executions e
+		JOIN tasks t ON t.id = e.task_id
+		WHERE e.task_id = ? AND t.user_id = ? ORDER BY e.started_at DESC`, taskID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -807,8 +810,12 @@ func (s *Service) RecordEvent(ctx context.Context, taskID, execID, eventType, me
 }
 
 func (s *Service) ListEvents(ctx context.Context, taskID string) ([]Event, error) {
+	userID := domain.UserIDFromContext(ctx)
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT id, task_id, execution_id, event_type, message, created_at FROM task_events WHERE task_id = ? ORDER BY rowid ASC`, taskID)
+		`SELECT ev.id, ev.task_id, ev.execution_id, ev.event_type, ev.message, ev.created_at
+		 FROM task_events ev
+		 JOIN tasks t ON t.id = ev.task_id
+		 WHERE ev.task_id = ? AND t.user_id = ? ORDER BY ev.rowid ASC`, taskID, userID)
 	if err != nil {
 		return nil, err
 	}

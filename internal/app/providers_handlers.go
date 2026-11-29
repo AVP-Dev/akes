@@ -13,6 +13,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/providers"
+	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/speech"
 	"github.com/AVP-Dev/akes/internal/usage"
 )
@@ -46,6 +47,13 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 	maxOut, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_output_tokens")))
 	timeoutSec, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("timeout_seconds")))
 	allowPriv := r.FormValue("allow_private_network") == "on" || r.FormValue("allow_private_network") == "1" || kind == "local"
+	if allowPriv {
+		allowed := a.currentConfig().Execution.AllowedLocalEndpoints
+		if !security.IsAllowedLocalEndpoint(baseURL, allowed) {
+			http.Error(w, "local/private endpoint is not permitted by admin network policy", http.StatusForbidden)
+			return
+		}
+	}
 	isPaid := r.FormValue("is_paid") == "on" || r.FormValue("is_paid") == "1"
 
 	conn, err := a.Providers.CreateConnection(r.Context(), providers.CreateConnectionInput{
@@ -261,8 +269,9 @@ func (a *Application) ResolveRoleClient(ctx context.Context, roleName, projectID
 		TimeoutSeconds:  conn.TimeoutSeconds,
 		SupportsTools:   conn.Capabilities.Tools != providers.CapUnsupported,
 		SupportsVision:  conn.Capabilities.Vision == providers.CapSupported,
-		SupportsStream:  conn.Capabilities.Streaming != providers.CapUnsupported,
-		IsPaid:          conn.IsPaid,
+		SupportsStream:      conn.Capabilities.Streaming != providers.CapUnsupported,
+		IsPaid:              conn.IsPaid,
+		AllowPrivateNetwork: conn.AllowPrivateNetwork,
 	}
 	return llm.NewOpenAIClient(prof, a.Redactor), conn, nil
 }
@@ -281,8 +290,9 @@ func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID stri
 					Provider:       conn.Protocol,
 					BaseURL:        conn.BaseURL,
 					APIKey:         apiKey,
-					ModelID:        modelID,
-					TimeoutSeconds: conn.TimeoutSeconds,
+					ModelID:             modelID,
+					TimeoutSeconds:      conn.TimeoutSeconds,
+					AllowPrivateNetwork: conn.AllowPrivateNetwork,
 				}, a.Redactor)
 			}
 		}

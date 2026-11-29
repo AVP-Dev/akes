@@ -38,7 +38,7 @@ func TestOpenAIASRValidationRetryPromptAndNormalization(t *testing.T) {
 	}
 
 	// 2. Empty audio and unsupported container rejected cleanly
-	cfg := config.ASRConfig{Enabled: true, Provider: "openai-compatible", BaseURL: "http://127.0.0.1:1/v1", ModelID: "whisper-1"}
+	cfg := config.ASRConfig{Enabled: true, Provider: "openai-compatible", BaseURL: "http://127.0.0.1:1/v1", ModelID: "whisper-1", AllowPrivateNetwork: true}
 	guardASR := NewOpenAIASR(cfg, red)
 	if _, err := guardASR.Transcribe(context.Background(), "voice.m4a", strings.NewReader(""), "ru"); !errors.Is(err, ErrEmptyAudio) {
 		t.Fatalf("expected ErrEmptyAudio, got %v", err)

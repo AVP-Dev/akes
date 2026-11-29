@@ -113,9 +113,11 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 	cfg.LLM.Chat.APIKey = "mock-llm-key"
 	cfg.LLM.Chat.SupportsStream = false
 	cfg.LLM.Chat.SupportsVision = true
+	cfg.LLM.Chat.AllowPrivateNetwork = true
 	cfg.ASR.Enabled = true
 	cfg.ASR.BaseURL = mockAI.URL + "/v1"
 	cfg.ASR.APIKey = "mock-asr-key"
+	cfg.ASR.AllowPrivateNetwork = true
 	if security.DetectSandbox("auto") == "" {
 		cfg.Execution.SandboxMode = "none"
 		cfg.Execution.AllowUnisolated = true
@@ -150,9 +152,14 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 		},
 	}
 
-	// 1. Setup password via /setup
+	// 1. Setup password via /setup (requires local bootstrap token)
+	bootTokBytes, err := os.ReadFile(filepath.Join(dataDir, ".akes.bootstrap.token"))
+	if err != nil {
+		t.Fatalf("read bootstrap token: %v", err)
+	}
 	pass := strings.Join([]string{"akes", "e2e", "pass", "99", "long"}, "-")
 	setupForm := url.Values{
+		"bootstrap_token":  {strings.TrimSpace(string(bootTokBytes))},
 		"username":         {"admin"},
 		"password":         {pass},
 		"password_confirm": {pass},
@@ -182,11 +189,18 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 	}
 	csrf := string(m[1])
 
-	// 3. Register local project
+	// 3. Register local project (confined to repositories/<user_id>/)
+	userRepoDir := filepath.Join(cfg.Storage.RepositoriesDir, adminUser.ID, "demoauth")
+	if err := os.MkdirAll(filepath.Dir(userRepoDir), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(repoDir, userRepoDir); err != nil {
+		t.Fatal(err)
+	}
 	projForm := url.Values{
 		"csrf_token": {csrf},
 		"name":       {"DemoAuth"},
-		"local_path": {repoDir},
+		"local_path": {userRepoDir},
 	}
 	resp, err = cli.PostForm(ts.URL+"/projects", projForm)
 	if err != nil || resp.StatusCode != http.StatusSeeOther {

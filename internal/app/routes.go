@@ -66,9 +66,9 @@ func (a *Application) mountWebRoutes() {
 		// Agents
 		mux.HandleFunc("POST /agents/{name}/check", authWrap(a.handleCheckAgent))
 
-		// Settings & Backup
-		mux.HandleFunc("POST /settings", authWrap(a.handleUpdateSettings))
-		mux.HandleFunc("POST /settings/backup", authWrap(a.handleCreateBackup))
+		// Settings & Backup (system-wide settings & backup restricted to Admin)
+		mux.HandleFunc("POST /settings", a.Web.RequireAdmin(a.handleUpdateSettings))
+		mux.HandleFunc("POST /settings/backup", a.Web.RequireAdmin(a.handleCreateBackup))
 
 		// Admin Panel (admin role only)
 		mux.HandleFunc("POST /admin/users", a.Web.RequireAdmin(a.handleAdminCreateUser))
@@ -356,6 +356,10 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 
 func (a *Application) handleStopConversation(w http.ResponseWriter, r *http.Request) {
 	convID := r.PathValue("id")
+	if _, err := a.Conversation.GetConversation(r.Context(), convID); err != nil {
+		http.NotFound(w, r)
+		return
+	}
 	stopped := a.Conversation.Stop(convID)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"stopped": stopped})
@@ -586,7 +590,12 @@ func (a *Application) handlePublishTask(w http.ResponseWriter, r *http.Request) 
 
 func (a *Application) handleTaskDiff(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	execs, err := a.Tasks.ListExecutions(r.Context(), r.PathValue("id"))
+	taskID := r.PathValue("id")
+	if _, err := a.Tasks.Get(r.Context(), taskID); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	execs, err := a.Tasks.ListExecutions(r.Context(), taskID)
 	if err != nil || len(execs) == 0 || execs[0].DiffPath == "" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("No diff recorded for this task."))
@@ -603,7 +612,12 @@ func (a *Application) handleTaskDiff(w http.ResponseWriter, r *http.Request) {
 
 func (a *Application) handleTaskLog(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	execs, err := a.Tasks.ListExecutions(r.Context(), r.PathValue("id"))
+	taskID := r.PathValue("id")
+	if _, err := a.Tasks.Get(r.Context(), taskID); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	execs, err := a.Tasks.ListExecutions(r.Context(), taskID)
 	if err != nil || len(execs) == 0 || execs[0].LogPath == "" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("No log recorded for this task."))
@@ -620,11 +634,16 @@ func (a *Application) handleTaskLog(w http.ResponseWriter, r *http.Request) {
 
 func (a *Application) handleTaskReview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
+	taskID := r.PathValue("id")
+	if _, err := a.Tasks.Get(r.Context(), taskID); err != nil {
+		http.NotFound(w, r)
+		return
+	}
 	if a.Reviews == nil {
 		http.Error(w, "reviews unavailable", http.StatusNotFound)
 		return
 	}
-	revs, err := a.Reviews.ListByTask(r.Context(), r.PathValue("id"))
+	revs, err := a.Reviews.ListByTask(r.Context(), taskID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -675,6 +694,8 @@ func (a *Application) handleCheckAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
 	candidate := *a.Config
 	if a.Config.LLM.Vision != nil {
 		cp := *a.Config.LLM.Vision
@@ -735,6 +756,12 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	candidate.Execution.AllowUnisolated = r.FormValue("allow_unisolated") == "on"
 	candidate.Execution.AllowNetworkInSandbox = r.FormValue("allow_network_in_sandbox") == "on"
+	if userCnt, uErr := a.Users.Count(r.Context()); uErr == nil && userCnt > 1 {
+		if candidate.Execution.AllowUnisolated || strings.EqualFold(candidate.Execution.SandboxMode, "none") {
+			http.Error(w, "disabling execution sandbox via web UI is forbidden in multi-user mode", http.StatusForbidden)
+			return
+		}
+	}
 	if raw := strings.TrimSpace(r.FormValue("max_llm_calls_per_task")); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v <= 0 {

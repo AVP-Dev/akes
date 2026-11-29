@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/agents"
@@ -32,6 +33,7 @@ import (
 // Application wires all AKES modular monolith subsystems together.
 type Application struct {
 	StartedAt    time.Time
+	cfgMu        sync.RWMutex
 	Config       *config.Config
 	Store        *storage.Store
 	Users        *users.Store
@@ -103,6 +105,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	gitCli := git.NewClient()
 	ghCli := github.NewClient(cfg.GitHub, redactor)
 	projSvc := projects.NewService(store, gitCli, ghCli, cfg.Storage.RepositoriesDir)
+	projSvc.SetRestrictLocalPath(true)
 	aprSvc := approvals.NewService(store)
 	taskSvc := tasks.NewService(store, aprSvc)
 	revStore := review.NewStore(store)
@@ -175,6 +178,15 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 
 func (a *Application) Start(ctx context.Context) error {
 	return a.Runner.Start(ctx)
+}
+
+func (a *Application) currentConfig() config.Config {
+	a.cfgMu.RLock()
+	defer a.cfgMu.RUnlock()
+	if a.Config == nil {
+		return config.Config{}
+	}
+	return *a.Config
 }
 
 func (a *Application) Close() {

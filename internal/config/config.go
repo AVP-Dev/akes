@@ -68,10 +68,11 @@ type LLMProfile struct {
 	Temperature     float64 `yaml:"temperature"`
 	UseTemperature  bool    `yaml:"use_temperature"`
 	TimeoutSeconds  int     `yaml:"timeout_seconds"`
-	SupportsTools   bool    `yaml:"supports_tools"`
-	SupportsVision  bool    `yaml:"supports_vision"`
-	SupportsStream  bool    `yaml:"supports_streaming"`
-	IsPaid          bool    `yaml:"is_paid"`
+	SupportsTools       bool    `yaml:"supports_tools"`
+	SupportsVision      bool    `yaml:"supports_vision"`
+	SupportsStream      bool    `yaml:"supports_streaming"`
+	IsPaid              bool    `yaml:"is_paid"`
+	AllowPrivateNetwork bool    `yaml:"allow_private_network,omitempty"`
 }
 
 type LLMConfig struct {
@@ -82,14 +83,15 @@ type LLMConfig struct {
 }
 
 type ASRConfig struct {
-	Enabled        bool   `yaml:"enabled"`
-	Provider       string `yaml:"provider"` // "openai-compatible"
-	BaseURL        string `yaml:"base_url"`
-	APIKey         string `yaml:"api_key,omitempty"`
-	APIKeyEnv      string `yaml:"api_key_env"`
-	ModelID        string `yaml:"model_id"`
-	Language       string `yaml:"language"`
-	TimeoutSeconds int    `yaml:"timeout_seconds"`
+	Enabled             bool   `yaml:"enabled"`
+	Provider            string `yaml:"provider"` // "openai-compatible"
+	BaseURL             string `yaml:"base_url"`
+	APIKey              string `yaml:"api_key,omitempty"`
+	APIKeyEnv           string `yaml:"api_key_env"`
+	ModelID             string `yaml:"model_id"`
+	Language            string `yaml:"language"`
+	TimeoutSeconds      int    `yaml:"timeout_seconds"`
+	AllowPrivateNetwork bool   `yaml:"allow_private_network,omitempty"`
 }
 
 type GitHubConfig struct {
@@ -115,6 +117,7 @@ type ExecutionConfig struct {
 	DockerSandboxImage     string            `yaml:"docker_sandbox_image"`
 	MaxMemoryMB            int               `yaml:"max_memory_mb"`
 	AllowedEnvVars         []string          `yaml:"allowed_env_vars"`
+	AllowedLocalEndpoints  []string          `yaml:"allowed_local_endpoints,omitempty"`
 	GenericAgents          map[string]string `yaml:"generic_agents,omitempty"`
 }
 

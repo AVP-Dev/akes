@@ -2,15 +2,20 @@ package web
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -39,6 +44,11 @@ type Server struct {
 	theme          string
 	extraMuxFn     func(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc)
 	pageDataLoader func(ctx context.Context, section string, r *http.Request) any
+
+	bootstrapMu        sync.Mutex
+	bootstrapTokenHash string
+	bootstrapExpires   time.Time
+	bootstrapPath      string
 }
 
 // NewServer creates the AKES HTTP server.
@@ -63,7 +73,7 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 	if theme != "light" && theme != "dark" {
 		theme = "dark"
 	}
-	return &Server{
+	srv := &Server{
 		cfg:       cfg,
 		cfgPath:   cfgPath,
 		store:     store,
@@ -75,7 +85,55 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 		staticFS:  http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))),
 		lang:      lang,
 		theme:     theme,
-	}, nil
+	}
+	if !srv.hasPasswordConfigured() {
+		srv.initBootstrapToken()
+	}
+	return srv, nil
+}
+
+func (s *Server) initBootstrapToken() {
+	s.bootstrapMu.Lock()
+	defer s.bootstrapMu.Unlock()
+	tok, err := security.GenerateRandomToken(24)
+	if err != nil {
+		return
+	}
+	s.bootstrapTokenHash = security.HashToken(tok)
+	s.bootstrapExpires = time.Now().UTC().Add(30 * time.Minute)
+	if s.cfg != nil && s.cfg.Storage.DataDir != "" {
+		p := filepath.Join(s.cfg.Storage.DataDir, ".akes.bootstrap.token")
+		tmp := p + ".tmp"
+		if wErr := os.WriteFile(tmp, []byte(tok+"\n"), 0o600); wErr == nil {
+			if rErr := os.Rename(tmp, p); rErr == nil {
+				s.bootstrapPath = p
+				fmt.Fprintf(os.Stderr, "akes: initial setup bootstrap token written to %s (valid 30m)\n", p)
+			} else {
+				_ = os.Remove(tmp)
+			}
+		}
+	}
+}
+
+func (s *Server) verifyBootstrapToken(candidate string) bool {
+	s.bootstrapMu.Lock()
+	defer s.bootstrapMu.Unlock()
+	if s.bootstrapTokenHash == "" || time.Now().UTC().After(s.bootstrapExpires) {
+		return false
+	}
+	candHash := security.HashToken(strings.TrimSpace(candidate))
+	return subtle.ConstantTimeCompare([]byte(candHash), []byte(s.bootstrapTokenHash)) == 1
+}
+
+func (s *Server) clearBootstrapToken() {
+	s.bootstrapMu.Lock()
+	defer s.bootstrapMu.Unlock()
+	s.bootstrapTokenHash = ""
+	s.bootstrapExpires = time.Time{}
+	if s.bootstrapPath != "" {
+		_ = os.Remove(s.bootstrapPath)
+		s.bootstrapPath = ""
+	}
 }
 
 // RegisterExtraRoutes allows domain services to mount additional authenticated routes onto the server mux.
@@ -380,6 +438,26 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lang := s.currentLang(r)
+	ip := s.clientIP(r)
+	if !s.limiter.Allow("setup:" + ip) {
+		pd := s.newPageData(r, "", "auth.setup_title")
+		pd.IsSetup = true
+		pd.Error = T(lang, "auth.rate_limited")
+		w.WriteHeader(http.StatusTooManyRequests)
+		s.renderTemplate(w, "auth.html", pd)
+		return
+	}
+	bootstrapToken := r.FormValue("bootstrap_token")
+	if !s.verifyBootstrapToken(bootstrapToken) {
+		s.limiter.RecordFailure("setup:" + ip)
+		s.store.RecordAudit(r.Context(), "auth", "setup_bootstrap_denied", ip, "auth", "setup", "denied", nil)
+		pd := s.newPageData(r, "", "auth.setup_title")
+		pd.IsSetup = true
+		pd.Error = T(lang, "auth.bootstrap_invalid")
+		w.WriteHeader(http.StatusForbidden)
+		s.renderTemplate(w, "auth.html", pd)
+		return
+	}
 	username := strings.TrimSpace(r.FormValue("username"))
 	password := r.FormValue("password")
 	confirm := r.FormValue("password_confirm")
@@ -423,6 +501,8 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.clearBootstrapToken()
+	s.limiter.Reset("setup:" + ip)
 	s.store.RecordAudit(r.Context(), "auth", "setup_admin", adminUser.Username, "user", adminUser.ID, "ok", nil)
 	s.issueSessionAndRedirect(w, r, adminUser.ID, "/")
 }

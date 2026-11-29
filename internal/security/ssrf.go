@@ -31,6 +31,9 @@ func ValidateOutboundURL(rawURL string, policy OutboundPolicy) (*url.URL, error)
 	if err != nil || u.Host == "" {
 		return nil, fmt.Errorf("%w: invalid URL", ErrUnsafeURL)
 	}
+	if u.User != nil {
+		return nil, fmt.Errorf("%w: URL userinfo is forbidden", ErrUnsafeURL)
+	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "https" && !(scheme == "http" && policy.AllowPlainHTTP) {
 		if scheme == "http" {
@@ -145,4 +148,42 @@ func isCGNAT(ip net.IP) bool {
 	}
 	// 100.64.0.0/10
 	return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
+}
+
+// IsAllowedLocalEndpoint checks whether rawURL matches an admin-approved local/private endpoint policy.
+// Entries in allowed may be "*", a CIDR ("192.168.1.0/24"), host[:port] ("127.0.0.1:11434"), or URL ("http://127.0.0.1:11434").
+func IsAllowedLocalEndpoint(rawURL string, allowed []string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	hostname := u.Hostname()
+	ip := net.ParseIP(hostname)
+	for _, rawRule := range allowed {
+		rule := strings.TrimSpace(rawRule)
+		if rule == "" {
+			continue
+		}
+		if rule == "*" {
+			return true
+		}
+		if _, cidr, cErr := net.ParseCIDR(rule); cErr == nil && ip != nil {
+			if cidr.Contains(ip) {
+				return true
+			}
+			continue
+		}
+		if strings.Contains(rule, "://") {
+			if rU, rErr := url.Parse(rule); rErr == nil && rU.Host != "" {
+				if strings.EqualFold(rU.Scheme, u.Scheme) && strings.EqualFold(rU.Host, u.Host) {
+					return true
+				}
+			}
+			continue
+		}
+		if strings.EqualFold(u.Host, rule) || strings.EqualFold(hostname, rule) {
+			return true
+		}
+	}
+	return false
 }

@@ -94,14 +94,15 @@ func (s *Store) LatestForTask(ctx context.Context, taskID string) (StoredReview,
 	return list[0], nil
 }
 
-// LatestForRevision returns the most recent review for an exact task+revision pair.
+// LatestForRevision returns the most recent review for an exact task+revision pair scoped to the current user.
 func (s *Store) LatestForRevision(ctx context.Context, taskID, revisionID string) (StoredReview, error) {
+	userID := domain.UserIDFromContext(ctx)
 	var r StoredReview
 	var dec, critJ, findJ, blogJ string
 	err := s.db.DB().QueryRowContext(ctx, `
 		SELECT id, task_id, execution_id, spec_hash, revision_id, decision, summary, criteria_json, findings_json, backlog_notes_json, reviewer_model, raw_json, created_at
-		FROM task_reviews WHERE task_id = ? AND revision_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-		taskID, revisionID,
+		FROM task_reviews WHERE task_id = ? AND revision_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+		taskID, revisionID, userID,
 	).Scan(&r.ID, &r.TaskID, &r.ExecutionID, &r.SpecHash, &r.RevisionID, &dec, &r.Summary, &critJ, &findJ, &blogJ, &r.ReviewerModel, &r.RawJSON, &r.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StoredReview{}, ErrReviewNotFound

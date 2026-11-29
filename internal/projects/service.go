@@ -16,6 +16,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/git"
 	"github.com/AVP-Dev/akes/internal/github"
+	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 )
 
@@ -63,10 +64,11 @@ type RegisterInput struct {
 
 // Service manages projects, repository sync, and read-only context lookup.
 type Service struct {
-	store   *storage.Store
-	git     *git.Client
-	gh      *github.Client
-	repoDir string
+	store              *storage.Store
+	git                *git.Client
+	gh                 *github.Client
+	repoDir            string
+	restrictLocalPaths bool
 }
 
 // NewService constructs a Project Service.
@@ -77,6 +79,46 @@ func NewService(store *storage.Store, gitClient *git.Client, ghClient *github.Cl
 		gh:      ghClient,
 		repoDir: repositoriesDir,
 	}
+}
+
+// SetRestrictLocalPath enforces that project local_path values stay strictly within repositories/<user_id>.
+func (s *Service) SetRestrictLocalPath(restrict bool) {
+	s.restrictLocalPaths = restrict
+}
+
+func (s *Service) validateUserLocalPath(userID, rawPath string) (string, error) {
+	rawPath = strings.TrimSpace(rawPath)
+	if !s.restrictLocalPaths || rawPath == "" {
+		return rawPath, nil
+	}
+	if userID == "" || s.repoDir == "" {
+		return "", errors.New("authenticated user and repository root required")
+	}
+	userRoot := filepath.Join(s.repoDir, userID)
+	absRoot, err := filepath.Abs(userRoot)
+	if err != nil {
+		return "", err
+	}
+	if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = realRoot
+	}
+	if filepath.IsAbs(rawPath) {
+		absTarget, err := filepath.Abs(rawPath)
+		if err != nil {
+			return "", security.ErrPathTraversal
+		}
+		if realTarget, err := filepath.EvalSymlinks(absTarget); err == nil {
+			absTarget = realTarget
+		} else if realParent, pErr := filepath.EvalSymlinks(filepath.Dir(absTarget)); pErr == nil {
+			absTarget = filepath.Join(realParent, filepath.Base(absTarget))
+		}
+		rel, err := filepath.Rel(absRoot, absTarget)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("%w: project local_path must reside inside user repository directory", security.ErrPathTraversal)
+		}
+		return security.SafeJoin(absRoot, rel)
+	}
+	return security.SafeJoin(absRoot, rawPath)
 }
 
 // Register persists a new local, draft, or GitHub-linked project.
@@ -101,10 +143,14 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, erro
 		return existing, nil
 	}
 
-	localPath := strings.TrimSpace(in.LocalPath)
+	userID := domain.UserIDFromContext(ctx)
+	localPath, err := s.validateUserLocalPath(userID, in.LocalPath)
+	if err != nil {
+		return Project{}, err
+	}
 	if localPath == "" && s.repoDir != "" && (in.RemoteURL != "" || in.InitLocalDir) {
 		baseDir := s.repoDir
-		if userID := domain.UserIDFromContext(ctx); userID != "" {
+		if userID != "" {
 			baseDir = filepath.Join(s.repoDir, userID)
 		}
 		localPath = filepath.Join(baseDir, slug)
@@ -156,8 +202,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, erro
 		checksJSON = []byte("[]")
 	}
 
-	userID := domain.UserIDFromContext(ctx)
-	_, err := s.store.DB().ExecContext(ctx, `
+	_, err = s.store.DB().ExecContext(ctx, `
 		INSERT INTO projects(id, user_id, name, slug, description, github_repo_id, github_full_name, remote_url, local_path, default_branch, working_branch, rules_md, preferred_agent, checks_json, last_sync_sha, last_sync_status, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, userID, p.Name, p.Slug, p.Description, p.GitHubRepoID, p.GitHubFullName, p.RemoteURL, p.LocalPath, p.DefaultBranch, p.WorkingBranch, p.RulesMD, p.PreferredAgent, string(checksJSON), p.LastSyncSHA, p.LastSyncStatus, p.CreatedAt, p.UpdatedAt,
@@ -331,6 +376,9 @@ func (s *Service) SyncStatus(ctx context.Context, projectID string) (Project, gi
 	if p.LocalPath == "" {
 		return p, git.RepoStatus{}, errors.New("project has no local_path configured")
 	}
+	if _, vErr := s.validateUserLocalPath(domain.UserIDFromContext(ctx), p.LocalPath); vErr != nil {
+		return p, git.RepoStatus{}, vErr
+	}
 
 	if _, statErr := os.Stat(p.LocalPath); errors.Is(statErr, os.ErrNotExist) {
 		if p.RemoteURL == "" {
@@ -362,9 +410,10 @@ func (s *Service) SyncStatus(ctx context.Context, projectID string) (Project, gi
 	}
 	p.LastSyncStatus = statusLabel
 	p.UpdatedAt = now
+	userID := domain.UserIDFromContext(ctx)
 	_, _ = s.store.DB().ExecContext(ctx,
-		`UPDATE projects SET last_sync_sha = ?, last_sync_status = ?, default_branch = ?, updated_at = ? WHERE id = ?`,
-		p.LastSyncSHA, p.LastSyncStatus, p.DefaultBranch, p.UpdatedAt, p.ID,
+		`UPDATE projects SET last_sync_sha = ?, last_sync_status = ?, default_branch = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		p.LastSyncSHA, p.LastSyncStatus, p.DefaultBranch, p.UpdatedAt, p.ID, userID,
 	)
 	return p, st, syncErr
 }

@@ -8,6 +8,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/security"
+	"github.com/AVP-Dev/akes/internal/tasks"
 )
 
 func extractCSRF(t *testing.T, body []byte) string {
@@ -66,8 +68,25 @@ func TestMultiUserIsolationAndRBAC(t *testing.T) {
 	bobPass := "bob-super-secret-passphrase-15"
 
 	adminCli := newClient(t)
-	// 1. Clean install: /setup creates first Admin
+	// 1. Clean install: /setup without valid bootstrap token must be rejected (403)
 	resp, err := adminCli.PostForm(ts.URL+"/setup", url.Values{
+		"bootstrap_token":  {"wrong-token"},
+		"username":         {"attacker"},
+		"password":         {adminPass},
+		"password_confirm": {adminPass},
+	})
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for invalid bootstrap token on /setup, got %v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	bootTokBytes, err := os.ReadFile(filepath.Join(dir, ".akes.bootstrap.token"))
+	if err != nil {
+		t.Fatalf("read bootstrap token: %v", err)
+	}
+	// Valid bootstrap token creates first Admin and removes token file
+	resp, err = adminCli.PostForm(ts.URL+"/setup", url.Values{
+		"bootstrap_token":  {strings.TrimSpace(string(bootTokBytes))},
 		"username":         {"boss"},
 		"password":         {adminPass},
 		"password_confirm": {adminPass},
@@ -76,6 +95,9 @@ func TestMultiUserIsolationAndRBAC(t *testing.T) {
 		t.Fatalf("setup failed: resp=%v err=%v", resp, err)
 	}
 	_ = resp.Body.Close()
+	if _, err := os.Stat(filepath.Join(dir, ".akes.bootstrap.token")); !os.IsNotExist(err) {
+		t.Fatalf("bootstrap token file must be deleted after setup, err=%v", err)
+	}
 
 	// Second /setup attempt must be rejected (redirected to /login)
 	anonCli := newClient(t)
@@ -301,7 +323,83 @@ func TestMultiUserIsolationAndRBAC(t *testing.T) {
 			t.Fatalf("%s must get 404 on alice's SSE stream, got %d", tc.name, r.StatusCode)
 		}
 		_ = r.Body.Close()
+
+		// DEF-G7-004: Bob and Admin cannot stop Alice's conversation
+		csrfTok := bobCSRF
+		if tc.name == "admin" {
+			csrfTok = adminCSRF
+		}
+		rStop, _ := tc.cli.PostForm(ts.URL+"/api/conversations/"+aliceConv.ID+"/stop", url.Values{"csrf_token": {csrfTok}})
+		if rStop.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s must get 404 stopping alice's conversation, got %d", tc.name, rStop.StatusCode)
+		}
+		_ = rStop.Body.Close()
 	}
+
+	// DEF-G7-001: Bob and Admin cannot register a project pointing to Alice's repo or data_dir
+	for _, badPath := range []string{aliceProj.LocalPath, dir, filepath.Join(dir, "akes.db")} {
+		rProj, _ := bobCli.PostForm(ts.URL+"/projects", url.Values{
+			"csrf_token": {bobCSRF},
+			"name":       {"EscapeAttempt"},
+			"local_path": {badPath},
+		})
+		if rProj.StatusCode != http.StatusBadRequest {
+			t.Fatalf("bob registering project with %q must fail with 400, got %d", badPath, rProj.StatusCode)
+		}
+		_ = rProj.Body.Close()
+	}
+
+	// DEF-G7-002: Bob and Admin cannot read Alice's task diff/log/review
+	aliceTask, err := application.Tasks.CreateDraft(aliceCtx, tasks.DraftInput{
+		ProjectID:   aliceProj.ID,
+		Title:       "Alice Private Task",
+		Description: "Secret task",
+	})
+	if err != nil {
+		t.Fatalf("alice create task: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		cli  *http.Client
+	}{
+		{"bob", bobCli},
+		{"admin", adminCli},
+	} {
+		for _, suffix := range []string{"/diff", "/log", "/review"} {
+			rT, _ := tc.cli.Get(ts.URL + "/tasks/" + aliceTask.ID + suffix)
+			if rT.StatusCode != http.StatusNotFound {
+				t.Fatalf("%s must get 404 on alice task %s, got %d", tc.name, suffix, rT.StatusCode)
+			}
+			_ = rT.Body.Close()
+		}
+	}
+
+	// DEF-G7-003: Regular user (Bob) cannot modify system settings or trigger backup
+	for _, ep := range []string{"/settings", "/settings/backup"} {
+		rSys, _ := bobCli.PostForm(ts.URL+ep, url.Values{
+			"csrf_token":       {bobCSRF},
+			"sandbox_mode":     {"none"},
+			"allow_unisolated": {"on"},
+		})
+		if rSys.StatusCode != http.StatusForbidden {
+			t.Fatalf("bob POST %s must return 403 Forbidden, got %d", ep, rSys.StatusCode)
+		}
+		_ = rSys.Body.Close()
+	}
+
+	// DEF-G7-005: Regular user (Bob) cannot register arbitrary local/private endpoint without admin policy
+	rLocal, _ := bobCli.PostForm(ts.URL+"/providers", url.Values{
+		"csrf_token":            {bobCSRF},
+		"name":                  {"LocalProbe"},
+		"kind":                  {"local"},
+		"base_url":              {"http://127.0.0.1:8080/v1"},
+		"model_id":              {"llama3"},
+		"allow_private_network": {"on"},
+	})
+	if rLocal.StatusCode != http.StatusForbidden {
+		t.Fatalf("bob creating unapproved local endpoint must return 403 Forbidden, got %d", rLocal.StatusCode)
+	}
+	_ = rLocal.Body.Close()
 
 	// 5. Blocking Alice revokes her sessions immediately; blocking last admin is rejected!
 	resp, err = adminCli.PostForm(ts.URL+"/admin/users/"+aliceUser.ID+"/block", url.Values{

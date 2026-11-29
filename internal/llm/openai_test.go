@@ -40,6 +40,7 @@ func TestOpenAIStreamAndToolCalls(t *testing.T) {
 	prof.APIKey = "mock-key"
 	prof.SupportsStream = true
 	prof.SupportsTools = true
+	prof.AllowPrivateNetwork = true
 	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
 
 	var streamed string
@@ -87,6 +88,7 @@ func TestOpenAIRateLimitRetryAndVisionGuard(t *testing.T) {
 	prof.BaseURL = srv.URL
 	prof.APIKey = "mock-key"
 	prof.SupportsVision = false
+	prof.AllowPrivateNetwork = true
 	client := NewOpenAIClient(prof, security.NewRedactor())
 
 	res, err := client.Chat(context.Background(), ChatRequest{

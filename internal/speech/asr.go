@@ -87,7 +87,11 @@ func NewOpenAIASR(cfg config.ASRConfig, redactor *security.Redactor) *OpenAIASR 
 	return &OpenAIASR{
 		cfg:      cfg,
 		apiKey:   key,
-		client:   &http.Client{Timeout: timeout},
+		client:   security.NewSafeHTTPClient(security.OutboundPolicy{
+			AllowPrivateNetwork: cfg.AllowPrivateNetwork,
+			AllowPlainHTTP:      cfg.AllowPrivateNetwork,
+			Timeout:             timeout,
+		}),
 		redactor: redactor,
 	}
 }
