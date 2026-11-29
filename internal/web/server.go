@@ -49,6 +49,9 @@ type Server struct {
 	bootstrapTokenHash string
 	bootstrapExpires   time.Time
 	bootstrapPath      string
+
+	streamMu    sync.Mutex
+	userStreams map[string]map[chan struct{}]struct{}
 }
 
 // NewServer creates the AKES HTTP server.
@@ -83,8 +86,9 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 		logger:    logger,
 		templates: tmpl,
 		staticFS:  http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))),
-		lang:      lang,
-		theme:     theme,
+		lang:        lang,
+		theme:       theme,
+		userStreams: make(map[string]map[chan struct{}]struct{}),
 	}
 	if !srv.hasPasswordConfigured() {
 		srv.initBootstrapToken()
@@ -206,6 +210,42 @@ func (s *Server) Users() *users.Store { return s.users }
 
 // Sessions returns the session store.
 func (s *Server) Sessions() *SessionStore { return s.sessions }
+
+// RegisterUserStream registers an active SSE stream for userID and returns a channel closed upon revocation.
+func (s *Server) RegisterUserStream(userID string) (<-chan struct{}, func()) {
+	ch := make(chan struct{})
+	s.streamMu.Lock()
+	if s.userStreams[userID] == nil {
+		s.userStreams[userID] = make(map[chan struct{}]struct{})
+	}
+	s.userStreams[userID][ch] = struct{}{}
+	s.streamMu.Unlock()
+
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			s.streamMu.Lock()
+			if m, ok := s.userStreams[userID]; ok {
+				delete(m, ch)
+				if len(m) == 0 {
+					delete(s.userStreams, userID)
+				}
+			}
+			s.streamMu.Unlock()
+		})
+	}
+}
+
+// CloseUserStreams immediately terminates all open SSE streams belonging to userID.
+func (s *Server) CloseUserStreams(userID string) {
+	s.streamMu.Lock()
+	m := s.userStreams[userID]
+	delete(s.userStreams, userID)
+	s.streamMu.Unlock()
+	for ch := range m {
+		close(ch)
+	}
+}
 
 // RequireAdmin enforces an authenticated session with the admin role.
 func (s *Server) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {

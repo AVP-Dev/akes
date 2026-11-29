@@ -76,3 +76,14 @@ func CheckUserCLIAuth(ctx context.Context, st *storage.Store, dataDir, userID, a
 		LastChecked: now,
 	}
 }
+
+// RevokeUserCLIAuth removes per-user CLI auth artifacts inside cli_home/<user_id> (never touching host $HOME).
+func RevokeUserCLIAuth(ctx context.Context, st *storage.Store, dataDir, userID, agentName string) UserCLIStatus {
+	cliHome := CLIHomeForUser(dataDir, userID)
+	if cliHome != "" {
+		for _, rel := range adapterAuthMarkerFiles[agentName] {
+			_ = os.Remove(filepath.Join(cliHome, rel))
+		}
+	}
+	return CheckUserCLIAuth(ctx, st, dataDir, userID, agentName, true)
+}

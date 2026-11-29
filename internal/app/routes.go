@@ -11,9 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/agents"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/github"
+	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providers"
@@ -66,6 +68,7 @@ func (a *Application) mountWebRoutes() {
 
 		// Agents
 		mux.HandleFunc("POST /agents/{name}/check", authWrap(a.handleCheckAgent))
+		mux.HandleFunc("POST /agents/{name}/revoke", authWrap(a.handleRevokeAgentAuth))
 
 		// Settings & Backup (system-wide settings & backup restricted to Admin)
 		mux.HandleFunc("POST /settings", a.Web.RequireAdmin(a.handleUpdateSettings))
@@ -209,12 +212,27 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		}
 
 	case "agents":
+		agentsList := a.Agents.DetectAll(ctx)
+		userID := domain.UserIDFromContext(ctx)
+		cliStatuses := make(map[string]agents.UserCLIStatus, len(agentsList))
+		for _, ag := range agentsList {
+			cliStatuses[ag.Name] = agents.CheckUserCLIAuth(ctx, a.Store, a.Config.Storage.DataDir, userID, ag.Name, ag.Available)
+		}
+		nativeModel := ""
+		nativeToolsOK := false
+		hasLLMKey := false
+		if res, err := a.ResolveRoleSnapshot(ctx, llm.RoleTarget{Role: "writer"}); err == nil && res.Provider != nil {
+			nativeModel = res.ModelID
+			nativeToolsOK = res.Provider.Profile().SupportsTools
+			hasLLMKey = true
+		}
 		return map[string]any{
-			"Agents":          a.Agents.DetectAll(ctx),
+			"Agents":          agentsList,
+			"UserCLIStatuses": cliStatuses,
 			"SandboxDetected": string(security.DetectSandbox(a.Config.Execution.SandboxMode)),
-			"NativeModel":     a.Config.LLM.Chat.ModelID,
-			"NativeToolsOK":   a.Config.LLM.Chat.SupportsTools,
-			"HasLLMKey":       a.Config.LLM.Chat.APIKey != "" || os.Getenv(a.Config.LLM.Chat.APIKeyEnv) != "",
+			"NativeModel":     nativeModel,
+			"NativeToolsOK":   nativeToolsOK,
+			"HasLLMKey":       hasLLMKey,
 			"DefaultExecutor": a.Config.Execution.DefaultExecutor,
 		}
 
@@ -322,6 +340,8 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 
 	ch, unsub := a.Conversation.Subscribe(convID)
 	defer unsub()
+	revokedCh, unregStream := a.Web.RegisterUserStream(domain.UserIDFromContext(r.Context()))
+	defer unregStream()
 
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
@@ -339,6 +359,11 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-revokedCh:
+			b, _ := json.Marshal(conversation.StreamEvent{Type: "error", Error: "session revoked"})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			flusher.Flush()
 			return
 		case <-keepAlive.C:
 			_, _ = fmt.Fprint(w, ": ping\n\n")
@@ -728,7 +753,20 @@ func (a *Application) handleDeleteMemory(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *Application) handleCheckAgent(w http.ResponseWriter, r *http.Request) {
-	_, _ = a.Agents.CheckOne(r.Context(), r.PathValue("name"))
+	name := r.PathValue("name")
+	st, _ := a.Agents.CheckOne(r.Context(), name)
+	if uid := domain.UserIDFromContext(r.Context()); uid != "" {
+		agents.CheckUserCLIAuth(r.Context(), a.Store, a.Config.Storage.DataDir, uid, name, st.Available)
+	}
+	http.Redirect(w, r, "/agents", http.StatusSeeOther)
+}
+
+func (a *Application) handleRevokeAgentAuth(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if uid := domain.UserIDFromContext(r.Context()); uid != "" {
+		agents.RevokeUserCLIAuth(r.Context(), a.Store, a.Config.Storage.DataDir, uid, name)
+		a.Store.RecordAudit(r.Context(), "agents", "revoke_cli_auth", uid, "cli_agent", name, "ok", nil)
+	}
 	http.Redirect(w, r, "/agents", http.StatusSeeOther)
 }
 

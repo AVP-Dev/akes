@@ -240,10 +240,29 @@ func TestSandboxIsolatedHomeAndWorkingDir(t *testing.T) {
 			t.Fatalf("isolated HOME check failed: %v (%s)", err, out)
 		}
 
-		// Codex CLI with AllowedHomePaths=[".codex"] can read $HOME/.codex/auth.json, but STILL cannot read .claude or .npmrc
+		// Without UserCLIHome, host $HOME/.codex/auth.json must NEVER be inherited
+		sbNoUser, err := WrapCommand(SandboxSpec{
+			Mode:             "sandbox-exec",
+			WorkspaceDir:     ws,
+			AllowedHomePaths: []string{".codex"},
+		}, "sh", []string{"-c", "test ! -f \"$HOME/.codex/auth.json\""})
+		if err != nil {
+			t.Fatalf("WrapCommand no-user failed: %v", err)
+		}
+		cmdNoUser := exec.Command(sbNoUser.Binary, sbNoUser.Args...)
+		cmdNoUser.Dir = sbNoUser.WorkDir
+		cmdNoUser.Env = sbNoUser.Env
+		if out, err := cmdNoUser.CombinedOutput(); err != nil {
+			sbNoUser.Cleanup()
+			t.Fatalf("host HOME must not be inherited when UserCLIHome is empty: %v (%s)", err, out)
+		}
+		sbNoUser.Cleanup()
+
+		// Codex CLI with UserCLIHome + AllowedHomePaths=[".codex"] can read $HOME/.codex/auth.json, but STILL cannot read .claude or .npmrc
 		sbCodex, err := WrapCommand(SandboxSpec{
 			Mode:             "sandbox-exec",
 			WorkspaceDir:     ws,
+			UserCLIHome:      fakeHome,
 			AllowedHomePaths: []string{".codex"},
 		}, "sh", []string{"-c", "cat \"$HOME/.codex/auth.json\" >/dev/null && (cat " + filepath.Join(fakeHome, ".claude", "creds.json") + " >/dev/null 2>&1 && exit 2 || true) && (cat " + filepath.Join(fakeHome, ".npmrc") + " >/dev/null 2>&1 && exit 3 || true)"})
 		if err != nil {

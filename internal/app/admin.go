@@ -123,6 +123,9 @@ func (a *Application) handleAdminBlockUser(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "failed to block user", http.StatusInternalServerError)
 		return
 	}
+	// Stop active LLM loops and SSE streams immediately for the blocked user.
+	a.Conversation.StopByUser(targetID)
+	a.Web.CloseUserStreams(targetID)
 	// Cancel any active/queued/approved tasks belonging to the blocked user.
 	userCtx := domain.WithUser(r.Context(), &domain.User{ID: targetID})
 	if list, err := a.Tasks.List(userCtx, "", "", 200); err == nil {
@@ -165,6 +168,8 @@ func (a *Application) handleAdminResetPassword(w http.ResponseWriter, r *http.Re
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	a.Conversation.StopByUser(targetID)
+	a.Web.CloseUserStreams(targetID)
 	a.Store.RecordAudit(r.Context(), "admin", "reset_password", actor.Username, "user", targetID, "ok", nil)
 	http.Redirect(w, r, "/admin?notice=password_reset", http.StatusSeeOther)
 }
@@ -176,6 +181,8 @@ func (a *Application) handleAdminRevokeSessions(w http.ResponseWriter, r *http.R
 		http.Error(w, "failed to revoke sessions", http.StatusInternalServerError)
 		return
 	}
+	a.Conversation.StopByUser(targetID)
+	a.Web.CloseUserStreams(targetID)
 	a.Store.RecordAudit(r.Context(), "admin", "revoke_sessions", actor.Username, "user", targetID, "ok", nil)
 	http.Redirect(w, r, "/admin?notice=sessions_revoked", http.StatusSeeOther)
 }

@@ -87,9 +87,10 @@ type Service struct {
 	projHook    ProjectHook
 	attResolver AttachmentPartResolver
 
-	mu          sync.Mutex
-	activeRuns  map[string]context.CancelFunc
-	subscribers map[string][]chan StreamEvent
+	mu           sync.Mutex
+	activeRuns   map[string]context.CancelFunc
+	activeOwners map[string]string
+	subscribers  map[string][]chan StreamEvent
 	baseCtx     context.Context
 	cancelAll   context.CancelFunc
 	wg          sync.WaitGroup
@@ -123,8 +124,9 @@ func NewService(
 		redactor:    redactor,
 		maxIter:     maxIter,
 		loopTimeout: time.Duration(loopTimeoutSec) * time.Second,
-		activeRuns:  make(map[string]context.CancelFunc),
-		subscribers: make(map[string][]chan StreamEvent),
+		activeRuns:   make(map[string]context.CancelFunc),
+		activeOwners: make(map[string]string),
+		subscribers:  make(map[string][]chan StreamEvent),
 		baseCtx:     baseCtx,
 		cancelAll:   cancelAll,
 	}
@@ -486,6 +488,34 @@ func (s *Service) Stop(convID string) bool {
 	return false
 }
 
+// StopByUser cancels all active Agent Loop runs owned by userID and notifies subscribers.
+func (s *Service) StopByUser(userID string) int {
+	if userID == "" {
+		return 0
+	}
+	s.mu.Lock()
+	var targets []struct {
+		convID string
+		cancel context.CancelFunc
+	}
+	for cid, owner := range s.activeOwners {
+		if owner == userID {
+			if c, ok := s.activeRuns[cid]; ok && c != nil {
+				targets = append(targets, struct {
+					convID string
+					cancel context.CancelFunc
+				}{cid, c})
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, t := range targets {
+		t.cancel()
+		s.emit(t.convID, StreamEvent{Type: "error", Error: "session revoked or account blocked"})
+	}
+	return len(targets)
+}
+
 // IsRunning reports whether an Agent Loop turn is active for convID.
 func (s *Service) IsRunning(convID string) bool {
 	s.mu.Lock()
@@ -533,11 +563,13 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		prev()
 	}
 	s.activeRuns[convID] = cancel
+	s.activeOwners[convID] = domain.UserIDFromContext(ctx)
 	s.mu.Unlock()
 
 	defer func() {
 		s.mu.Lock()
 		delete(s.activeRuns, convID)
+		delete(s.activeOwners, convID)
 		s.mu.Unlock()
 	}()
 

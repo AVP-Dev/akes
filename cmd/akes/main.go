@@ -19,8 +19,10 @@ import (
 	"github.com/AVP-Dev/akes/internal/agents"
 	"github.com/AVP-Dev/akes/internal/app"
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
+	"github.com/AVP-Dev/akes/internal/users"
 	"github.com/AVP-Dev/akes/internal/web"
 	"golang.org/x/sys/unix"
 )
@@ -44,12 +46,17 @@ func run(args []string) error {
 	forceFlag := false
 	includeSecretsFlag := false
 	stdinFlag := false
+	userFlag := ""
 	if sub == "backup" {
 		fs.BoolVar(&forceFlag, "force", false, "overwrite destination backup file if it already exists")
 		fs.BoolVar(&includeSecretsFlag, "include-secrets", false, "include secret values in backed-up config (discouraged)")
 	}
 	if sub == "set-password" {
 		fs.BoolVar(&stdinFlag, "stdin", false, "read new password from stdin without interactive prompt")
+		fs.StringVar(&userFlag, "user", "", "target username in SQLite users table")
+	}
+	if sub == "cli-login" {
+		fs.StringVar(&userFlag, "user", "", "target username in SQLite users table")
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -75,9 +82,11 @@ func run(args []string) error {
 	case "doctor":
 		return runDoctor(cfg, *cfgPath)
 	case "set-password":
-		return runSetPassword(cfg, *cfgPath, fs.Args(), stdinFlag, os.Stdin)
+		return runSetPasswordForUser(cfg, *cfgPath, userFlag, fs.Args(), stdinFlag, os.Stdin)
+	case "cli-login":
+		return runCLILogin(cfg, userFlag, fs.Args())
 	default:
-		return fmt.Errorf("unknown command %q (supported: serve, health, backup, restore, doctor, set-password)", sub)
+		return fmt.Errorf("unknown command %q (supported: serve, health, backup, restore, doctor, set-password, cli-login)", sub)
 	}
 }
 
@@ -370,6 +379,10 @@ func runDoctor(cfg *config.Config, cfgPath string) error {
 }
 
 func runSetPassword(cfg *config.Config, cfgPath string, args []string, fromStdin bool, stdin io.Reader) error {
+	return runSetPasswordForUser(cfg, cfgPath, "", args, fromStdin, stdin)
+}
+
+func runSetPasswordForUser(cfg *config.Config, cfgPath, targetUsername string, args []string, fromStdin bool, stdin io.Reader) error {
 	if len(args) > 0 {
 		return errors.New("passing password as a command-line argument is disabled to protect shell history and process list; run without arguments for an interactive prompt or pipe via --stdin")
 	}
@@ -382,7 +395,7 @@ func runSetPassword(cfg *config.Config, cfgPath string, args []string, fromStdin
 		}
 		secretInput = strings.TrimRight(line, "\r\n")
 	} else {
-		p1, err := readPasswordNoEcho("New password (min 8 chars): ")
+		p1, err := readPasswordNoEcho("New password (min 15 chars): ")
 		if err != nil {
 			return fmt.Errorf("read password from tty (use --stdin for non-interactive input): %w", err)
 		}
@@ -400,6 +413,46 @@ func runSetPassword(cfg *config.Config, cfgPath string, args []string, fromStdin
 	if err != nil {
 		return err
 	}
+
+	store, sErr := storage.Open(cfg.Storage.DBPath)
+	if sErr == nil {
+		defer store.Close()
+		uStore := users.NewStore(store)
+		ctx := context.Background()
+		if cnt, cErr := uStore.Count(ctx); cErr == nil && cnt > 0 {
+			var targetUser *domain.User
+			if strings.TrimSpace(targetUsername) != "" {
+				u, gErr := uStore.GetByUsername(ctx, targetUsername)
+				if gErr != nil {
+					return fmt.Errorf("user %q not found: %w", targetUsername, gErr)
+				}
+				targetUser = u
+			} else {
+				all, lErr := uStore.List(ctx)
+				if lErr != nil {
+					return lErr
+				}
+				var admins []domain.User
+				for _, u := range all {
+					if u.Role == domain.RoleAdmin {
+						admins = append(admins, u)
+					}
+				}
+				if len(admins) == 1 {
+					targetUser = &admins[0]
+				} else {
+					return errors.New("multiple admins or no single admin found; specify --user <username>")
+				}
+			}
+			if uErr := uStore.UpdatePassword(ctx, targetUser.ID, hash, false); uErr != nil {
+				return uErr
+			}
+			store.RecordAudit(ctx, "auth", "cli_reset_password", "local_cli", "user", targetUser.ID, "ok", map[string]any{"username": targetUser.Username})
+			fmt.Printf("password updated in SQLite and all active sessions revoked for user %q\n", targetUser.Username)
+			return nil
+		}
+	}
+
 	cfg.Auth.PasswordHash = hash
 	if cfgPath == "" {
 		cfgPath = "akes.yaml"
@@ -408,5 +461,67 @@ func runSetPassword(cfg *config.Config, cfgPath string, args []string, fromStdin
 		return err
 	}
 	fmt.Printf("password hash saved to %s (mode 0600)\n", cfgPath)
+	return nil
+}
+
+func runCLILogin(cfg *config.Config, targetUsername string, args []string) error {
+	if len(args) < 1 || strings.TrimSpace(args[0]) == "" {
+		return errors.New("usage: akes cli-login --user <username> <codex|claude|opencode|agy|pi|omp>")
+	}
+	if strings.TrimSpace(targetUsername) == "" {
+		return errors.New("--user <username> is required")
+	}
+	agentName := strings.TrimSpace(args[0])
+	store, err := storage.Open(cfg.Storage.DBPath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	uStore := users.NewStore(store)
+	u, err := uStore.GetByUsername(context.Background(), targetUsername)
+	if err != nil {
+		return fmt.Errorf("user %q not found: %w", targetUsername, err)
+	}
+
+	cliHome := agents.CLIHomeForUser(cfg.Storage.DataDir, u.ID)
+	for _, sub := range []string{cliHome, filepath.Join(cliHome, ".config"), filepath.Join(cliHome, ".local", "share"), filepath.Join(cliHome, ".cache")} {
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			return err
+		}
+	}
+
+	var bin string
+	var cmdArgs []string
+	switch agentName {
+	case "codex":
+		bin, cmdArgs = "codex", []string{"login"}
+	case "claude":
+		bin, cmdArgs = "claude", []string{"auth", "login"}
+	default:
+		bin, cmdArgs = agentName, []string{"login"}
+	}
+	if _, lookErr := exec.LookPath(bin); lookErr != nil {
+		return fmt.Errorf("CLI binary %q not found in PATH", bin)
+	}
+
+	cmd := exec.Command(bin, cmdArgs...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"TERM=" + os.Getenv("TERM"),
+		"LANG=" + os.Getenv("LANG"),
+		"HOME=" + cliHome,
+		"XDG_CONFIG_HOME=" + filepath.Join(cliHome, ".config"),
+		"XDG_DATA_HOME=" + filepath.Join(cliHome, ".local", "share"),
+		"XDG_CACHE_HOME=" + filepath.Join(cliHome, ".cache"),
+	}
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	st := agents.CheckUserCLIAuth(context.Background(), store, cfg.Storage.DataDir, u.ID, agentName, true)
+	fmt.Printf("cli-login complete: user=%s agent=%s status=%s cli_home=%s\n", u.Username, agentName, st.AuthStatus, st.CLIHomeDir)
 	return nil
 }

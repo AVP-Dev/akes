@@ -174,13 +174,10 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 				}
 			}
 		}
-		// Bind isolated per-execution HOME and only explicitly allowed CLI auth subpaths (if any).
+		// Bind isolated per-execution HOME and only explicitly allowed per-user CLI auth subpaths (never host $HOME).
 		args = append(args, "--bind", sbHome, sbHome)
-		authBase := realHome
 		if spec.UserCLIHome != "" {
-			authBase = resolveRealPath(spec.UserCLIHome)
-		}
-		if authBase != "" {
+			authBase := resolveRealPath(spec.UserCLIHome)
 			for _, relAuth := range sanitizeHomeSubpaths(spec.AllowedHomePaths) {
 				hostAuth := filepath.Join(authBase, relAuth)
 				if _, stErr := os.Stat(hostAuth); stErr == nil {
@@ -202,6 +199,9 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		args = append(args, "--", targetBinary)
 		args = append(args, targetArgs...)
 		sbEnv := replaceOrAddEnv(env, "HOME", sbHome)
+		sbEnv = replaceOrAddEnv(sbEnv, "XDG_CONFIG_HOME", filepath.Join(sbHome, ".config"))
+		sbEnv = replaceOrAddEnv(sbEnv, "XDG_DATA_HOME", filepath.Join(sbHome, ".local", "share"))
+		sbEnv = replaceOrAddEnv(sbEnv, "XDG_CACHE_HOME", filepath.Join(sbHome, ".cache"))
 		return &SandboxResult{
 			Kind:    SandboxBwrap,
 			Binary:  "bwrap",
@@ -234,12 +234,9 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 			_ = os.RemoveAll(sbRoot)
 			return nil, fmt.Errorf("create seatbelt profile: %w", err)
 		}
-		// Symlink only explicitly allowed official CLI auth subpaths into isolated HOME.
-		authBase := resolveRealPath(os.Getenv("HOME"))
+		// Symlink only explicitly allowed per-user CLI auth subpaths into isolated HOME (never host $HOME).
 		if spec.UserCLIHome != "" {
-			authBase = resolveRealPath(spec.UserCLIHome)
-		}
-		if authBase != "" {
+			authBase := resolveRealPath(spec.UserCLIHome)
 			for _, relAuth := range allowedAuth {
 				hostAuth := filepath.Join(authBase, relAuth)
 				if _, stErr := os.Stat(hostAuth); stErr == nil {
@@ -251,6 +248,9 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		}
 		sbEnv := replaceOrAddEnv(env, "TMPDIR", realTmp)
 		sbEnv = replaceOrAddEnv(sbEnv, "HOME", realSBHome)
+		sbEnv = replaceOrAddEnv(sbEnv, "XDG_CONFIG_HOME", filepath.Join(realSBHome, ".config"))
+		sbEnv = replaceOrAddEnv(sbEnv, "XDG_DATA_HOME", filepath.Join(realSBHome, ".local", "share"))
+		sbEnv = replaceOrAddEnv(sbEnv, "XDG_CACHE_HOME", filepath.Join(realSBHome, ".cache"))
 		args := []string{"-f", profilePath, targetBinary}
 		args = append(args, targetArgs...)
 		return &SandboxResult{
@@ -284,8 +284,20 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 			"--security-opt=no-new-privileges",
 			"--pids-limit=256",
 			"-e", "HOME=/tmp",
+			"-e", "XDG_CONFIG_HOME=/tmp/.config",
+			"-e", "XDG_DATA_HOME=/tmp/.local/share",
+			"-e", "XDG_CACHE_HOME=/tmp/.cache",
 			"-v", realWS + ":/workspace",
 			"-w", containerWorkDir,
+		}
+		if spec.UserCLIHome != "" {
+			authBase := resolveRealPath(spec.UserCLIHome)
+			for _, relAuth := range sanitizeHomeSubpaths(spec.AllowedHomePaths) {
+				hostAuth := filepath.Join(authBase, relAuth)
+				if _, stErr := os.Stat(hostAuth); stErr == nil {
+					args = append(args, "-v", hostAuth+":/tmp/"+relAuth)
+				}
+			}
 		}
 		if containerName != "" {
 			args = append(args, "--name", containerName)
