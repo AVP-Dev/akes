@@ -12,7 +12,7 @@
   <div class="card auth-card">
     <div class="brand">
       <span class="brand-title">{{.AppName}}</span>
-      <span class="brand-version">v0.1.0</span>
+      <span class="brand-version">v{{.Version}}</span>
     </div>
     <h1 style="font-size:1.25rem; margin:0 0 0.75rem">{{.PageTitle}}</h1>
     {{if .Error}}
@@ -49,6 +49,7 @@
       </form>
     {{end}}
   </div>
+  <div class="brand-credit">AVPdev · Software Development &amp; Automation · <a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer">avpdev.com</a></div>
 </div>
 </body>
 </html>

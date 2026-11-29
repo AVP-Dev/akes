@@ -239,7 +239,10 @@ textarea {
 .badge-warn { color: var(--warning); }
 .badge-err { color: var(--destructive); }
 
-.auth-wrap { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.auth-wrap { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; padding: 1rem; }
+.brand-credit { font-size: 0.72rem; color: var(--muted-foreground); text-align: center; opacity: 0.8; padding: 0.25rem 0.2rem 0; }
+.brand-credit a { color: var(--muted-foreground); text-decoration: underline; text-underline-offset: 2px; }
+.brand-credit a:hover { color: var(--foreground); }
 .auth-card { width: 100%; max-width: 420px; }
 
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
