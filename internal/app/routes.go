@@ -34,6 +34,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /conversations", authWrap(a.handleCreateConversation))
 		mux.HandleFunc("POST /conversations/{id}/project", authWrap(a.handleBindConversationProject))
 		mux.HandleFunc("POST /api/conversations/{id}/messages", authWrap(a.handlePostMessage))
+		mux.HandleFunc("POST /api/chat", authWrap(a.handlePostMessage))
 		mux.HandleFunc("GET /api/conversations/{id}/stream", authWrap(a.handleStreamConversation))
 		mux.HandleFunc("POST /api/conversations/{id}/stop", authWrap(a.handleStopConversation))
 

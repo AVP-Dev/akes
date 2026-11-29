@@ -1,24 +1,24 @@
 {{define "chat_body"}}
 {{$d := .Data}}
 <div class="chat-layout">
-  <div class="card">
-    <form method="post" action="/conversations" style="margin-bottom:0.75rem">
+  <aside class="chat-history">
+    <form method="post" action="/conversations" style="margin-bottom:0.25rem">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <button type="submit" class="btn btn-primary" style="width:100%">+ {{call .T "chat.new"}}</button>
     </form>
-    <div style="display:flex; flex-direction:column; gap:0.35rem">
+    <div style="display:flex; flex-direction:column; gap:0.2rem">
       {{range $d.Conversations}}
         <a class="nav-link {{if eq .ID $d.ActiveConv.ID}}active{{end}}" href="/?conv={{.ID}}" style="font-size:0.88rem; min-height:36px">{{.Title}}</a>
       {{else}}
-        <span class="muted">{{call .T "chat.empty"}}</span>
+        <span class="muted" style="font-size:0.84rem; padding:0.25rem 0.5rem">{{call .T "chat.empty"}}</span>
       {{end}}
     </div>
-  </div>
+  </aside>
 
-  <div class="card">
+  <div class="chat-main">
     {{if $d.ShowOnboarding}}
-      <div class="alert" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem">
-        <div>
+      <div class="alert" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem; padding:0.5rem 0.85rem">
+        <div style="font-size:0.88rem">
           <strong>{{call .T "onboarding.title"}}:</strong> <span class="muted">{{call .T "onboarding.desc"}}</span>
         </div>
         <div class="toolbar-row">
@@ -31,7 +31,7 @@
       </div>
     {{end}}
     {{if $d.ActiveConv.ID}}
-      <div class="toolbar-row" style="justify-content:space-between; margin-bottom:0.5rem; flex-wrap:wrap; gap:0.4rem">
+      <div class="chat-topbar">
         <strong>{{$d.ActiveConv.Title}}</strong>
         <div class="toolbar-row" style="flex-wrap:wrap; gap:0.4rem">
           <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" class="toolbar-row">
@@ -77,7 +77,7 @@
       </div>
 
       {{if $d.RelatedTasks}}
-        <div class="toolbar-row" style="margin-bottom:0.6rem">
+        <div class="toolbar-row" style="margin-bottom:0.6rem; max-width:780px; width:100%; margin-left:auto; margin-right:auto">
           {{range $d.RelatedTasks}}
             <a href="/tasks" class="badge">{{.Title}} [{{.Status}}]</a>
           {{end}}
@@ -98,7 +98,7 @@
             </div>
           {{end}}
         {{else}}
-          <p class="muted">{{call $.T "chat.empty"}}</p>
+          <p class="muted" style="text-align:center; margin:auto">{{call $.T "chat.empty"}}</p>
         {{end}}
       </div>
 
@@ -106,28 +106,42 @@
         <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
         <input type="hidden" id="akes-attachment-ids" name="attachment_ids" value="">
         <div id="akes-attachment-badges" class="toolbar-row"></div>
-        <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call $.T "chat.placeholder"}}" rows="3"></textarea>
-        <div class="toolbar-row" style="justify-content:space-between">
-          <div class="toolbar-row">
-            <label class="btn btn-sm" style="cursor:pointer">
-              {{call $.T "chat.attach"}}
-              <input id="akes-file-input" type="file" multiple accept="image/*,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
-            </label>
-            <button id="akes-voice-btn" type="button" class="btn btn-sm" {{if not $d.ASREnabled}}title="Configure ASR in Settings"{{end}}>{{call $.T "chat.voice"}}</button>
-            <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
-          </div>
-          <div class="toolbar-row">
-            <button id="akes-stop-btn" type="button" class="btn btn-danger btn-sm" {{if not $d.IsRunning}}hidden{{end}}>{{call $.T "chat.stop"}}</button>
-            <button id="akes-send-btn" type="submit" class="btn btn-primary" {{if $d.IsRunning}}disabled{{end}}>{{call $.T "chat.send"}}</button>
+        <div class="composer-box">
+          <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call $.T "chat.placeholder"}}" rows="2"></textarea>
+          <div class="toolbar-row" style="justify-content:space-between">
+            <div class="toolbar-row">
+              <label class="btn btn-sm" style="cursor:pointer">
+                {{call $.T "chat.attach"}}
+                <input id="akes-file-input" type="file" multiple accept="image/*,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
+              </label>
+              <button id="akes-voice-btn" type="button" class="btn btn-sm" {{if not $d.ASREnabled}}title="Configure ASR in Settings"{{end}}>{{call $.T "chat.voice"}}</button>
+              <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
+            </div>
+            <div class="toolbar-row">
+              <button id="akes-stop-btn" type="button" class="btn btn-danger btn-sm" {{if not $d.IsRunning}}hidden{{end}}>{{call $.T "chat.stop"}}</button>
+              <button id="akes-send-btn" type="submit" class="btn btn-primary btn-sm" {{if $d.IsRunning}}disabled{{end}}>{{call $.T "chat.send"}}</button>
+            </div>
           </div>
         </div>
       </form>
     {{else}}
-      <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:2rem 1rem">
-        <p class="muted" style="max-width:420px; margin:0 0 1rem">{{call .T "chat.empty"}}</p>
-        <form method="post" action="/conversations">
+      <div class="chat-welcome">
+        <h1>AKES</h1>
+        <p class="muted" style="margin:0; text-align:center">{{call .T "chat.empty"}}</p>
+        <form id="akes-chat-form" class="composer" method="post" action="/api/chat" data-conv-id="" style="margin-top:0.25rem">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <button type="submit" class="btn btn-primary">+ {{call .T "chat.new"}}</button>
+          <div class="composer-box">
+            <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call .T "chat.placeholder"}}" rows="3" required></textarea>
+            <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap; gap:0.5rem">
+              <select name="project_id" class="select" style="width:auto; min-width:150px">
+                <option value="">{{call .T "chat.no_project"}}</option>
+                {{range $d.Projects}}
+                  <option value="{{.ID}}">{{.Name}}</option>
+                {{end}}
+              </select>
+              <button id="akes-send-btn" type="submit" class="btn btn-primary">{{call .T "chat.send"}}</button>
+            </div>
+          </div>
         </form>
       </div>
     {{end}}
