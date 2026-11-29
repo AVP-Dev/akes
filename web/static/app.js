@@ -268,6 +268,50 @@
     });
   }
 
+  function bindProviderModelPicker(connSelId, modelSelId, autoSubmit) {
+    var connSel = document.getElementById(connSelId);
+    var modelSel = document.getElementById(modelSelId);
+    if (!connSel || !modelSel) return;
+
+    function populateModels(connId, preferModel, thenSubmit) {
+      if (!connId) return;
+      fetch("/api/providers/" + encodeURIComponent(connId) + "/models", { credentials: "same-origin" })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          var models = (data && data.models) ? data.models : [];
+          if (!models.length) {
+            if (thenSubmit && connSel.form) connSel.form.submit();
+            return;
+          }
+          var target = preferModel || data.current || models[0];
+          modelSel.innerHTML = "";
+          models.forEach(function (m) {
+            var opt = document.createElement("option");
+            opt.value = m;
+            opt.textContent = m;
+            if (m === target) opt.selected = true;
+            modelSel.appendChild(opt);
+          });
+          if (thenSubmit && connSel.form) connSel.form.submit();
+        })
+        .catch(function () {
+          if (thenSubmit && connSel.form) connSel.form.submit();
+        });
+    }
+
+    if (connSel.value && modelSel.options.length <= 1) {
+      populateModels(connSel.value, connSel.getAttribute("data-active-model") || "", false);
+    }
+    connSel.addEventListener("change", function () {
+      var opt = connSel.options[connSel.selectedIndex];
+      var defModel = opt ? (opt.getAttribute("data-default-model") || "") : "";
+      populateModels(connSel.value, defModel, autoSubmit);
+    });
+  }
+
+  bindProviderModelPicker("akes-chat-conn", "akes-chat-model", true);
+  bindProviderModelPicker("akes-welcome-conn", "akes-welcome-model", false);
+
   if (msgInput) {
     msgInput.addEventListener("input", function () {
       msgInput.style.height = "auto";
@@ -292,9 +336,13 @@
       if (!firstText) return;
       if (sendBtn) sendBtn.disabled = true;
       var projSel = document.getElementById("akes-welcome-project");
+      var connSel = document.getElementById("akes-welcome-conn");
+      var modelSel = document.getElementById("akes-welcome-model");
       var initBody = new URLSearchParams();
       initBody.set("content", firstText);
       if (projSel && projSel.value) initBody.set("project_id", projSel.value);
+      if (connSel && connSel.value) initBody.set("connection_id", connSel.value);
+      if (modelSel && modelSel.value) initBody.set("model_id", modelSel.value);
       initBody.set("async", "1");
       initBody.set("csrf_token", csrfToken());
       fetch("/api/chat", {

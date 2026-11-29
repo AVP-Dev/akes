@@ -60,8 +60,10 @@ type Application struct {
 	Conversation *conversation.Service
 	Web          *web.Server
 
-	authStop chan struct{}
-	authDone chan struct{}
+	authStop    chan struct{}
+	authDone    chan struct{}
+	modelsMu    sync.RWMutex
+	modelsCache map[string][]string
 }
 
 // New initializes the complete AKES application stack.
@@ -293,8 +295,12 @@ func (a *Application) startAuthWatcher() {
 
 func (a *Application) Close() {
 	if a.authStop != nil {
-		close(a.authStop)
-		<-a.authDone
+		select {
+		case <-a.authStop:
+		default:
+			close(a.authStop)
+			<-a.authDone
+		}
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

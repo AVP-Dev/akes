@@ -119,6 +119,26 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		if hasExec && activeExec.ExecutorName != "" {
 			execVal = activeExec.ExecutorName
 		}
+		activeConnID := activeRole.ConnectionID
+		activeModelID := activeRole.ModelID
+		if activeConnID == "" {
+			for _, c := range conns {
+				if c.Enabled {
+					activeConnID = c.ID
+					if activeModelID == "" {
+						activeModelID = c.ModelID
+					}
+					break
+				}
+			}
+		} else if activeModelID == "" {
+			for _, c := range conns {
+				if c.ID == activeConnID {
+					activeModelID = c.ModelID
+					break
+				}
+			}
+		}
 		showOnboarding := len(conns) == 0 && !a.isOnboardingSkipped(ctx, domain.UserIDFromContext(ctx))
 		return map[string]any{
 			"Conversations":     convs,
@@ -127,7 +147,9 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Projects":          projs,
 			"RelatedTasks":      relatedTasks,
 			"Connections":       conns,
-			"ActiveModelConnID": activeRole.ConnectionID,
+			"ActiveModelConnID": activeConnID,
+			"ActiveModelID":     activeModelID,
+			"ActiveModels":      a.cachedProviderModels(activeConnID),
 			"HasModelOverride":  hasRole && activeRole.ScopeType == "conversation",
 			"ActiveExecutor":    execVal,
 			"Agents":            a.Agents.DetectAll(ctx),
@@ -331,6 +353,9 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		convID = conv.ID
+		if cID := strings.TrimSpace(r.FormValue("connection_id")); cID != "" {
+			_ = a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", cID, strings.TrimSpace(r.FormValue("model_id")), "")
+		}
 	}
 
 	async := r.Header.Get("Accept") == "application/json" || r.FormValue("async") == "1"

@@ -18,6 +18,28 @@
     <div class="chat-topbar">
       <strong class="chat-title">{{$d.ActiveConv.Title}}</strong>
       <div class="toolbar-row" style="flex-wrap:wrap; gap:0.35rem">
+        <form id="akes-model-switch-form" method="post" action="/conversations/{{$d.ActiveConv.ID}}/model" class="toolbar-row" style="margin:0; gap:0.3rem">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <select id="akes-chat-conn" name="connection_id" class="pill-select" aria-label="Provider" data-active-model="{{$d.ActiveModelID}}">
+            {{if not $d.Connections}}<option value="">Нет подключений</option>{{end}}
+            {{range $d.Connections}}
+              {{if .Enabled}}
+              <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
+              {{end}}
+            {{end}}
+          </select>
+          <select id="akes-chat-model" name="model_id" class="pill-select" style="max-width:240px" onchange="this.form.submit()" aria-label="Model">
+            {{if $d.ActiveModels}}
+              {{range $d.ActiveModels}}
+                <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
+              {{end}}
+            {{else if $d.ActiveModelID}}
+              <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
+            {{else}}
+              <option value="">Загрузка моделей...</option>
+            {{end}}
+          </select>
+        </form>
         <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" style="margin:0">
           <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
           <select name="project_id" class="pill-select" onchange="this.form.submit()" aria-label="Project">
@@ -27,20 +49,7 @@
             {{end}}
           </select>
         </form>
-        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/model" class="toolbar-row" style="margin:0; gap:0.25rem">
-          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-          <select name="connection_id" class="pill-select" onchange="this.form.submit()" aria-label="Model">
-            <option value="">{{if $d.Connections}}Default model{{else}}No model{{end}}</option>
-            {{range $d.Connections}}
-              {{if .Enabled}}
-              <option value="{{.ID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}} · {{.ModelID}}</option>
-              {{end}}
-            {{end}}
-          </select>
-          {{if $d.HasModelOverride}}
-            <button type="submit" name="mode" value="default" class="icon-btn" title="Reset to default model">↺</button>
-          {{end}}
-        </form>
+        {{if $d.ActiveConv.ProjectID}}
         <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/executor" style="margin:0">
           <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
           <select name="executor_name" class="pill-select" onchange="this.form.submit()" aria-label="Executor">
@@ -51,6 +60,7 @@
             {{end}}
           </select>
         </form>
+        {{end}}
       </div>
     </div>
 
@@ -115,12 +125,34 @@
         <div class="composer-box">
           <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call .T "chat.placeholder"}}" rows="2" required></textarea>
           <div class="composer-actions">
-            <select id="akes-welcome-project" name="project_id" class="pill-select" aria-label="Project">
-              <option value="">{{call .T "chat.no_project"}}</option>
-              {{range $d.Projects}}
-                <option value="{{.ID}}">{{.Name}}</option>
+            <div class="toolbar-row" style="gap:0.35rem; flex-wrap:wrap">
+              {{if $d.Connections}}
+              <select id="akes-welcome-conn" name="connection_id" class="pill-select" aria-label="Provider" data-active-model="{{$d.ActiveModelID}}">
+                {{range $d.Connections}}
+                  {{if .Enabled}}
+                  <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
+                  {{end}}
+                {{end}}
+              </select>
+              <select id="akes-welcome-model" name="model_id" class="pill-select" style="max-width:220px" aria-label="Model">
+                {{if $d.ActiveModels}}
+                  {{range $d.ActiveModels}}
+                    <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
+                  {{end}}
+                {{else if $d.ActiveModelID}}
+                  <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
+                {{else}}
+                  <option value="">Загрузка моделей...</option>
+                {{end}}
+              </select>
               {{end}}
-            </select>
+              <select id="akes-welcome-project" name="project_id" class="pill-select" aria-label="Project">
+                <option value="">{{call .T "chat.no_project"}}</option>
+                {{range $d.Projects}}
+                  <option value="{{.ID}}">{{.Name}}</option>
+                {{end}}
+              </select>
+            </div>
             <button id="akes-send-btn" type="submit" class="send-btn" title="{{call .T "chat.send"}}" aria-label="{{call .T "chat.send"}}">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
             </button>

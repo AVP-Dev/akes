@@ -89,11 +89,13 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 	if baseURL != "" && (strings.TrimSpace(r.FormValue("api_key")) != "" || strings.TrimSpace(r.FormValue("api_key_env")) != "" || kind == "local") {
 		if checked, models, checkErr := a.Providers.CheckConnection(r.Context(), conn.ID); checkErr == nil {
 			conn = checked
+			a.cacheProviderModels(conn.ID, models)
 			if conn.ModelID == "" && len(models) > 0 {
+				picked := pickPreferredChatModel(models)
 				if upd, uErr := a.Providers.UpdateConnection(r.Context(), conn.ID, providers.UpdateConnectionInput{
 					Name:    conn.Name,
 					BaseURL: conn.BaseURL,
-					ModelID: models[0],
+					ModelID: picked,
 				}); uErr == nil {
 					conn = upd
 				}
@@ -178,6 +180,8 @@ func (a *Application) handleListProviderModels(w http.ResponseWriter, r *http.Re
 	errMsg := ""
 	if err != nil {
 		errMsg = err.Error()
+	} else {
+		a.cacheProviderModels(id, models)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -186,6 +190,68 @@ func (a *Application) handleListProviderModels(w http.ResponseWriter, r *http.Re
 		"status":  conn.Status,
 		"error":   errMsg,
 	})
+}
+
+func (a *Application) cacheProviderModels(connID string, models []string) {
+	if connID == "" || len(models) == 0 {
+		return
+	}
+	cp := make([]string, len(models))
+	copy(cp, models)
+	a.modelsMu.Lock()
+	if a.modelsCache == nil {
+		a.modelsCache = make(map[string][]string)
+	}
+	a.modelsCache[connID] = cp
+	a.modelsMu.Unlock()
+}
+
+func (a *Application) cachedProviderModels(connID string) []string {
+	if connID == "" {
+		return nil
+	}
+	a.modelsMu.RLock()
+	defer a.modelsMu.RUnlock()
+	if a.modelsCache == nil {
+		return nil
+	}
+	src := a.modelsCache[connID]
+	if len(src) == 0 {
+		return nil
+	}
+	cp := make([]string, len(src))
+	copy(cp, src)
+	return cp
+}
+
+func pickPreferredChatModel(models []string) string {
+	if len(models) == 0 {
+		return ""
+	}
+	skipSub := []string{"embed", "rerank", "starcoder", "whisper", "tts", "guard", "reward", "parse", "bge-", "e5-"}
+	preferSub := []string{"llama-3.3", "llama-3.1", "gpt-4o", "deepseek", "qwen", "claude", "mistral", "gemma"}
+	isSkipped := func(m string) bool {
+		lm := strings.ToLower(m)
+		for _, s := range skipSub {
+			if strings.Contains(lm, s) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, pref := range preferSub {
+		for _, m := range models {
+			if !isSkipped(m) && strings.Contains(strings.ToLower(m), pref) {
+				return m
+			}
+		}
+	}
+	for _, m := range models {
+		if !isSkipped(m) {
+			return m
+		}
+	}
+	return models[0]
 }
 
 func (a *Application) handleToggleProvider(w http.ResponseWriter, r *http.Request) {

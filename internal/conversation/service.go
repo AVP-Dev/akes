@@ -728,6 +728,15 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		if err != nil {
 			safeErr := s.redactor.Redact(err.Error())
 			s.emit(convID, StreamEvent{Type: "error", Error: safeErr})
+			if !errors.Is(err, context.Canceled) {
+				if errMsg, aErr := s.AppendMessage(context.Background(), StoredMessage{
+					Conversation: convID,
+					Role:         "assistant",
+					Content:      "⚠️ Ошибка модели: " + safeErr,
+				}); aErr == nil {
+					finalMsg = errMsg
+				}
+			}
 			return finalMsg, errors.New(safeErr)
 		}
 
