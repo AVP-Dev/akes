@@ -598,6 +598,11 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	s.limiter.Reset(ip)
 	s.limiter.Reset("user:" + strings.ToLower(username))
+	if security.NeedsRehash(storedHash) {
+		if newHash, hErr := security.HashPassword(password); hErr == nil {
+			_ = s.users.UpdatePassword(r.Context(), u.ID, newHash, u.MustChangePassword)
+		}
+	}
 	_ = s.users.UpdateLastLogin(r.Context(), u.ID)
 	s.store.RecordAudit(r.Context(), "auth", "login_success", u.Username, "user", u.ID, "ok", map[string]any{"ip": ip})
 	target := "/"

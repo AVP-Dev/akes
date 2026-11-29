@@ -403,7 +403,8 @@ func TestMultiUserIsolationAndRBAC(t *testing.T) {
 
 	// 5. Blocking Alice revokes her sessions immediately; blocking last admin is rejected!
 	resp, err = adminCli.PostForm(ts.URL+"/admin/users/"+aliceUser.ID+"/block", url.Values{
-		"csrf_token": {adminCSRF},
+		"csrf_token":     {adminCSRF},
+		"admin_password": {adminPass},
 	})
 	if err != nil || resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("block alice failed: %v", resp)
@@ -419,7 +420,8 @@ func TestMultiUserIsolationAndRBAC(t *testing.T) {
 
 	// Blocking last active admin must fail with 400
 	resp, err = adminCli.PostForm(ts.URL+"/admin/users/"+adminUser.ID+"/block", url.Values{
-		"csrf_token": {adminCSRF},
+		"csrf_token":     {adminCSRF},
+		"admin_password": {adminPass},
 	})
 	if err != nil || resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 when blocking last active admin, got %d", resp.StatusCode)

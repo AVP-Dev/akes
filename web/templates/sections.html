@@ -64,6 +64,8 @@
                 <option value="{{.Name}}" {{if eq .Name $d.ActiveExecutor}}selected{{end}}>Exec: {{.Name}}{{if not .Available}} (unavailable){{end}}</option>
               {{end}}
             </select>
+            <button type="submit" name="mode" value="default" class="btn btn-sm" title="Use default">↺</button>
+            <button type="submit" name="mode" value="make_default" class="btn btn-sm" title="Make default">★</button>
           </form>
           <a href="/settings" class="btn btn-sm">Connections</a>
         </div>
@@ -475,6 +477,12 @@
       <div class="muted" style="font-size:0.85rem; margin-top:0.25rem">
         Model: <code>{{.ModelID}}</code> (verified={{.ModelVerified}}) · URL: <code>{{.BaseURL}}</code> · Auth: <code>{{.AuthMode}}</code>{{if .LastError}} · Error: <code>{{.LastError}}</code>{{end}}
       </div>
+      <form method="post" action="/providers/{{.ID}}/rotate" class="toolbar-row" style="margin-top:0.4rem; gap:0.4rem">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="password" name="api_key" class="input" placeholder="New API key (vault)" style="max-width:200px">
+        <input type="text" name="api_key_env" class="input" placeholder="Or ENV var name" style="max-width:160px">
+        <button type="submit" class="btn btn-sm">Rotate Key</button>
+      </form>
     </div>
   {{else}}
     <p class="muted">No personal provider connections configured yet.</p>
@@ -684,6 +692,19 @@
 </div>
 
 <div class="card">
+  <h3 style="margin-top:0">System Limits &amp; Local Endpoints Policy</h3>
+  <form method="post" action="/admin/system/limits">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="grid-2">
+      <div class="field"><label>Global Max Concurrent Tasks</label><input type="number" name="max_concurrent_tasks" min="1" value="{{$d.MaxConcurrentTasks}}"></div>
+      <div class="field"><label>Allowed Local Endpoints (comma-separated URL/host/CIDR)</label><input type="text" name="allowed_local_endpoints" value="{{$d.AllowedLocalEndpoints}}" placeholder="http://127.0.0.1:11434, 192.168.1.0/24"></div>
+      <div class="field"><label>Admin Current Password (re-auth)</label><input type="password" name="admin_password" required></div>
+    </div>
+    <button type="submit" class="btn btn-primary" style="margin-top:.75rem">Save System Limits</button>
+  </form>
+</div>
+
+<div class="card">
   <h3 style="margin-top:0">Create User</h3>
   <form method="post" action="/admin/users">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -713,6 +734,7 @@
           {{if eq .Status "active"}}
           <form method="post" action="/admin/users/{{.ID}}/block" style="display:inline">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="password" name="admin_password" placeholder="Admin pass" required style="width:100px">
             <button type="submit" class="btn btn-sm">Block</button>
           </form>
           {{else}}
@@ -723,7 +745,14 @@
           {{end}}
           <form method="post" action="/admin/users/{{.ID}}/revoke-sessions" style="display:inline">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="password" name="admin_password" placeholder="Admin pass" required style="width:100px">
             <button type="submit" class="btn btn-sm">Revoke Sessions</button>
+          </form>
+          <form method="post" action="/admin/users/{{.ID}}/limits" style="display:inline;margin-left:.25rem">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="number" name="max_concurrent_tasks" min="0" value="{{.MaxConcurrentTasks}}" title="Max concurrent tasks" style="width:65px">
+            <input type="password" name="admin_password" placeholder="Admin pass" required style="width:100px">
+            <button type="submit" class="btn btn-sm">Limits</button>
           </form>
           <form method="post" action="/admin/users/{{.ID}}/reset-password" style="display:inline;margin-left:.25rem">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">

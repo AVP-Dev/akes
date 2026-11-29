@@ -118,7 +118,7 @@ func (c *OpenAIClient) Stream(ctx context.Context, req ChatRequest, onDelta func
 }
 
 func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
-	if strings.TrimSpace(c.apiKey) == "" && !isLocalLoopbackURL(c.profile.BaseURL) {
+	if strings.TrimSpace(c.apiKey) == "" && !c.profile.AllowPrivateNetwork && !isLocalLoopbackURL(c.profile.BaseURL) {
 		return nil, ErrAPIKeyMissing
 	}
 	model := req.Model

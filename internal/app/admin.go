@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,9 +28,11 @@ type adminPageData struct {
 	TotalUsers       int
 	ActiveTasks      int
 	QueuedTasks      int
-	TotalExecutions  int
-	TotalAuditEvents int
-	Users            []domain.User
+	TotalExecutions       int
+	TotalAuditEvents      int
+	MaxConcurrentTasks    int
+	AllowedLocalEndpoints string
+	Users                 []domain.User
 }
 
 func (a *Application) loadAdminPageData(ctx context.Context) adminPageData {
@@ -48,21 +51,24 @@ func (a *Application) loadAdminPageData(ctx context.Context) adminPageData {
 	_ = a.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM task_executions`).Scan(&totalExecs)
 	_ = a.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events`).Scan(&totalAudits)
 
-	storageBytes := storage.DirSize(a.Config.Storage.DataDir)
+	cfgSnap := a.currentConfig()
+	storageBytes := storage.DirSize(cfgSnap.Storage.DataDir)
 	return adminPageData{
-		Version:          web.Version,
-		Uptime:           time.Since(a.StartedAt).Round(time.Second).String(),
-		MemAllocMB:       fmt.Sprintf("%.1f", float64(ms.Alloc)/(1024*1024)),
-		Goroutines:       runtime.NumGoroutine(),
-		NumCPU:           runtime.NumCPU(),
-		StorageMB:        fmt.Sprintf("%.2f", float64(storageBytes)/(1024*1024)),
-		SQLiteStatus:     sqliteStatus,
-		TotalUsers:       len(userList),
-		ActiveTasks:      activeTasks,
-		QueuedTasks:      queuedTasks,
-		TotalExecutions:  totalExecs,
-		TotalAuditEvents: totalAudits,
-		Users:            userList,
+		Version:               web.Version,
+		Uptime:                time.Since(a.StartedAt).Round(time.Second).String(),
+		MemAllocMB:            fmt.Sprintf("%.1f", float64(ms.Alloc)/(1024*1024)),
+		Goroutines:            runtime.NumGoroutine(),
+		NumCPU:                runtime.NumCPU(),
+		StorageMB:             fmt.Sprintf("%.2f", float64(storageBytes)/(1024*1024)),
+		SQLiteStatus:          sqliteStatus,
+		TotalUsers:            len(userList),
+		ActiveTasks:           activeTasks,
+		QueuedTasks:           queuedTasks,
+		TotalExecutions:       totalExecs,
+		TotalAuditEvents:      totalAudits,
+		MaxConcurrentTasks:    cfgSnap.Execution.MaxConcurrentTasks,
+		AllowedLocalEndpoints: strings.Join(cfgSnap.Execution.AllowedLocalEndpoints, ", "),
+		Users:                 userList,
 	}
 }
 
@@ -113,7 +119,11 @@ func (a *Application) handleAdminCreateUser(w http.ResponseWriter, r *http.Reque
 }
 
 func (a *Application) handleAdminBlockUser(w http.ResponseWriter, r *http.Request) {
-	actor := domain.UserFromContext(r.Context())
+	actor, ok := a.verifyAdminReauth(r)
+	if !ok {
+		http.Error(w, "admin re-authentication failed", http.StatusUnauthorized)
+		return
+	}
 	targetID := r.PathValue("id")
 	if err := a.Users.SetStatus(r.Context(), targetID, domain.UserStatusBlocked); err != nil {
 		if errors.Is(err, users.ErrLastAdmin) || errors.Is(err, users.ErrUserNotFound) {
@@ -175,7 +185,11 @@ func (a *Application) handleAdminResetPassword(w http.ResponseWriter, r *http.Re
 }
 
 func (a *Application) handleAdminRevokeSessions(w http.ResponseWriter, r *http.Request) {
-	actor := domain.UserFromContext(r.Context())
+	actor, ok := a.verifyAdminReauth(r)
+	if !ok {
+		http.Error(w, "admin re-authentication failed", http.StatusUnauthorized)
+		return
+	}
 	targetID := r.PathValue("id")
 	if err := a.Web.Sessions().RevokeByUser(r.Context(), targetID); err != nil {
 		http.Error(w, "failed to revoke sessions", http.StatusInternalServerError)
@@ -196,4 +210,62 @@ func (a *Application) handleAdminIntegrityCheck(w http.ResponseWriter, r *http.R
 	}
 	a.Store.RecordAudit(r.Context(), "admin", "integrity_check", actor.Username, "sqlite", "akes.db", "ok", nil)
 	http.Redirect(w, r, "/admin?notice=integrity_ok", http.StatusSeeOther)
+}
+
+func (a *Application) handleAdminUpdateUserLimits(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.verifyAdminReauth(r)
+	if !ok {
+		http.Error(w, "admin re-authentication failed", http.StatusUnauthorized)
+		return
+	}
+	targetID := r.PathValue("id")
+	maxTasks, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_concurrent_tasks")))
+	maxStorageMB, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("max_storage_mb")), 10, 64)
+	if err := a.Users.SetLimits(r.Context(), targetID, maxTasks, maxStorageMB*1024*1024); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	a.Store.RecordAudit(r.Context(), "admin", "update_user_limits", actor.Username, "user", targetID, "ok", map[string]any{"max_concurrent_tasks": maxTasks})
+	http.Redirect(w, r, "/admin?notice=limits_updated", http.StatusSeeOther)
+}
+
+func (a *Application) handleAdminUpdateSystemLimits(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.verifyAdminReauth(r)
+	if !ok {
+		http.Error(w, "admin re-authentication failed", http.StatusUnauthorized)
+		return
+	}
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	candidate := *a.Config
+	if raw := strings.TrimSpace(r.FormValue("max_concurrent_tasks")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 {
+			http.Error(w, "max_concurrent_tasks must be > 0", http.StatusBadRequest)
+			return
+		}
+		candidate.Execution.MaxConcurrentTasks = v
+	}
+	rawEndpoints := strings.TrimSpace(r.FormValue("allowed_local_endpoints"))
+	var endpoints []string
+	if rawEndpoints != "" {
+		for _, part := range strings.Split(rawEndpoints, ",") {
+			p := strings.TrimSpace(part)
+			if p != "" {
+				endpoints = append(endpoints, p)
+			}
+		}
+	}
+	candidate.Execution.AllowedLocalEndpoints = endpoints
+	if err := candidate.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := candidate.SaveRuntimeOverrides(); err != nil {
+		http.Error(w, "failed to save runtime overrides: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	*a.Config = candidate
+	a.Store.RecordAudit(r.Context(), "admin", "update_system_limits", actor.Username, "system", "limits", "ok", map[string]any{"allowed_local_endpoints_count": len(endpoints)})
+	http.Redirect(w, r, "/admin?notice=system_limits_updated", http.StatusSeeOther)
 }

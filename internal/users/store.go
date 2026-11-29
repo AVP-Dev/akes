@@ -331,6 +331,28 @@ func (s *Store) UpdatePreferences(ctx context.Context, userID, lang, theme strin
 	return err
 }
 
+// SetLimits updates per-user resource limits (max_concurrent_tasks, max_storage_bytes).
+func (s *Store) SetLimits(ctx context.Context, targetID string, maxConcurrentTasks int, maxStorageBytes int64) error {
+	if maxConcurrentTasks < 0 {
+		maxConcurrentTasks = 0
+	}
+	if maxStorageBytes < 0 {
+		maxStorageBytes = 0
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.store.DB().ExecContext(ctx,
+		`UPDATE users SET max_concurrent_tasks = ?, max_storage_bytes = ?, updated_at = ? WHERE id = ?`,
+		maxConcurrentTasks, maxStorageBytes, now, targetID,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
 // MigrateSingleUser idempotently migrates an existing single-user AKES installation to multi-user.
 // It creates the initial admin account from cfg.Auth (preserving its password hash), assigns all
 // pre-existing user-owned rows to that admin, and revokes legacy un-scoped sessions.

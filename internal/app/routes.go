@@ -80,6 +80,8 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /admin/users/{id}/unblock", a.Web.RequireAdmin(a.handleAdminUnblockUser))
 		mux.HandleFunc("POST /admin/users/{id}/reset-password", a.Web.RequireAdmin(a.handleAdminResetPassword))
 		mux.HandleFunc("POST /admin/users/{id}/revoke-sessions", a.Web.RequireAdmin(a.handleAdminRevokeSessions))
+		mux.HandleFunc("POST /admin/users/{id}/limits", a.Web.RequireAdmin(a.handleAdminUpdateUserLimits))
+		mux.HandleFunc("POST /admin/system/limits", a.Web.RequireAdmin(a.handleAdminUpdateSystemLimits))
 		mux.HandleFunc("POST /admin/maintenance/integrity", a.Web.RequireAdmin(a.handleAdminIntegrityCheck))
 
 		a.mountProviderRoutes(mux, authWrap)
@@ -601,6 +603,20 @@ func (a *Application) handleApproveTask(w http.ResponseWriter, r *http.Request) 
 	actor := "user"
 	if u := domain.UserFromContext(r.Context()); u != nil {
 		actor = u.Username
+		if u.MaxConcurrentTasks > 0 {
+			if existing, err := a.Tasks.List(r.Context(), "", "", 200); err == nil {
+				activeCnt := 0
+				for _, t := range existing {
+					if t.Status == domain.TaskApproved || t.Status == domain.TaskQueued || t.Status == domain.TaskRunning || t.Status == domain.TaskVerifying {
+						activeCnt++
+					}
+				}
+				if activeCnt >= u.MaxConcurrentTasks {
+					http.Error(w, "per-user concurrent task limit reached", http.StatusTooManyRequests)
+					return
+				}
+			}
+		}
 	}
 	_, err := a.Tasks.ApproveAndEnqueue(r.Context(), r.PathValue("id"), actor, "approved via UI", allowUniso)
 	if err != nil {
