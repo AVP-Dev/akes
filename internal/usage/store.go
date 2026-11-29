@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -91,12 +92,24 @@ type Quota struct {
 
 // Store manages per-user usage accounting, quotas, and budgets.
 type Store struct {
-	db *storage.Store
+	db         *storage.Store
+	mu         sync.Mutex
+	inFlight   map[string]int            // key: userID + "|" + connectionID -> count
+	resvOwners map[string]reservationKey // reservationID -> key
+}
+
+type reservationKey struct {
+	userID       string
+	connectionID string
 }
 
 // NewStore creates a usage Store.
 func NewStore(db *storage.Store) *Store {
-	return &Store{db: db}
+	return &Store{
+		db:         db,
+		inFlight:   make(map[string]int),
+		resvOwners: make(map[string]reservationKey),
+	}
 }
 
 // RecordEvent persists a usage event scoped to the current user.
@@ -234,7 +247,7 @@ func (s *Store) CheckBudget(ctx context.Context, connectionID, costStatus string
 	if b.BlockUnknownCost && costStatus == "unknown" {
 		return BudgetCheckResult{Allowed: false, Reason: "blocked by strict policy: unknown cost tariff"}, nil
 	}
-	sum, err := s.Summarize(ctx, connectionID)
+	sum, err := s.Summarize(ctx, b.ConnectionID)
 	if err != nil {
 		return BudgetCheckResult{Allowed: false, Reason: err.Error()}, err
 	}
@@ -274,4 +287,163 @@ func (s *Store) PruneOldEvents(ctx context.Context, retentionDays int) (int64, e
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// ReserveBudget atomically checks the user's/connection's budget including in-flight concurrent requests
+// and reserves one request slot if allowed.
+func (s *Store) ReserveBudget(ctx context.Context, connectionID, costStatus string) (string, BudgetCheckResult, error) {
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" {
+		return "", BudgetCheckResult{Allowed: true}, nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	b, ok, err := s.GetBudget(ctx, connectionID)
+	if err != nil || !ok {
+		if connectionID != "" {
+			b, ok, err = s.GetBudget(ctx, "")
+		}
+		if err != nil {
+			return "", BudgetCheckResult{Allowed: false, Reason: err.Error()}, err
+		}
+	}
+
+	if ok {
+		if b.BlockUnknownCost && costStatus == "unknown" {
+			return "", BudgetCheckResult{Allowed: false, Reason: "blocked by strict policy: unknown cost tariff"}, nil
+		}
+		sum, sErr := s.Summarize(ctx, b.ConnectionID)
+		if sErr != nil {
+			return "", BudgetCheckResult{Allowed: false, Reason: sErr.Error()}, sErr
+		}
+		inFlightConn := s.inFlight[userID+"|"+connectionID]
+		if connectionID != "" && b.ConnectionID == "" {
+			// User-level budget: count all in-flight requests for this user.
+			totalInFlight := 0
+			for k, cnt := range s.inFlight {
+				if len(k) > len(userID) && k[:len(userID)+1] == userID+"|" {
+					totalInFlight += cnt
+				}
+			}
+			inFlightConn = totalInFlight
+		}
+		effectiveReqs := sum.Requests + inFlightConn
+		if b.MaxRequests > 0 && effectiveReqs >= b.MaxRequests {
+			return "", BudgetCheckResult{Allowed: false, Reason: "request budget exhausted"}, nil
+		}
+		if b.MaxTokens > 0 && sum.TotalTokens >= b.MaxTokens {
+			return "", BudgetCheckResult{Allowed: false, Reason: "token budget exhausted"}, nil
+		}
+		spent := sum.ConfirmedCostUSD + sum.EstimatedCostUSD
+		if b.MaxCostUSD > 0 && spent >= b.MaxCostUSD {
+			return "", BudgetCheckResult{Allowed: false, Reason: "cost budget exhausted"}, nil
+		}
+	}
+
+	resID := domain.NewID("resv")
+	key := userID + "|" + connectionID
+	s.inFlight[key]++
+	s.resvOwners[resID] = reservationKey{userID: userID, connectionID: connectionID}
+
+	res := BudgetCheckResult{Allowed: true}
+	if ok {
+		sum, _ := s.Summarize(ctx, connectionID)
+		pct := float64(b.SoftWarnPct) / 100.0
+		if b.MaxRequests > 0 && float64(sum.Requests+1) >= float64(b.MaxRequests)*pct {
+			res.SoftWarning = true
+		}
+		if b.MaxTokens > 0 && float64(sum.TotalTokens) >= float64(b.MaxTokens)*pct {
+			res.SoftWarning = true
+		}
+		if b.MaxCostUSD > 0 && (sum.ConfirmedCostUSD+sum.EstimatedCostUSD) >= b.MaxCostUSD*pct {
+			res.SoftWarning = true
+		}
+	}
+	return resID, res, nil
+}
+
+// CommitReservation releases the in-flight slot for reservationID and records ev in SQLite.
+func (s *Store) CommitReservation(ctx context.Context, reservationID string, ev Event) error {
+	if reservationID != "" {
+		s.mu.Lock()
+		if rk, ok := s.resvOwners[reservationID]; ok {
+			delete(s.resvOwners, reservationID)
+			key := rk.userID + "|" + rk.connectionID
+			if s.inFlight[key] > 1 {
+				s.inFlight[key]--
+			} else {
+				delete(s.inFlight, key)
+			}
+			if ev.UserID == "" {
+				ev.UserID = rk.userID
+			}
+		}
+		s.mu.Unlock()
+	}
+	return s.RecordEvent(context.WithoutCancel(ctx), ev)
+}
+
+// UpsertQuota saves or updates a provider/subscription quota window for the current user.
+func (s *Store) UpsertQuota(ctx context.Context, q Quota) error {
+	userID := q.UserID
+	if userID == "" {
+		userID = domain.UserIDFromContext(ctx)
+	}
+	if userID == "" {
+		return errors.New("authenticated user context required")
+	}
+	if q.ID == "" {
+		q.ID = domain.NewID("qta")
+	}
+	if q.SourceStatus == "" {
+		q.SourceStatus = "unknown"
+	}
+	if q.CheckedAt == "" {
+		q.CheckedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	_, err := s.db.DB().ExecContext(ctx, `
+		INSERT INTO provider_quotas(id, user_id, connection_id, window_name, limit_type, total_amount, used_amount, remaining_amount, unit, reset_at, source_status, checked_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user_id, connection_id, window_name) DO UPDATE SET
+			limit_type = excluded.limit_type,
+			total_amount = excluded.total_amount,
+			used_amount = excluded.used_amount,
+			remaining_amount = excluded.remaining_amount,
+			unit = excluded.unit,
+			reset_at = excluded.reset_at,
+			source_status = excluded.source_status,
+			checked_at = excluded.checked_at`,
+		q.ID, userID, q.ConnectionID, q.WindowName, q.LimitType, q.TotalAmount, q.UsedAmount, q.RemainingAmount, q.Unit, q.ResetAt, q.SourceStatus, q.CheckedAt,
+	)
+	return err
+}
+
+// ListQuotas returns recorded quota windows for the current user (optionally filtered by connectionID).
+func (s *Store) ListQuotas(ctx context.Context, connectionID string) ([]Quota, error) {
+	userID := domain.UserIDFromContext(ctx)
+	query := `
+		SELECT id, user_id, connection_id, window_name, limit_type, total_amount, used_amount, remaining_amount, unit, reset_at, source_status, checked_at
+		FROM provider_quotas WHERE user_id = ?`
+	args := []any{userID}
+	if connectionID != "" {
+		query += ` AND connection_id = ?`
+		args = append(args, connectionID)
+	}
+	query += ` ORDER BY checked_at DESC`
+	rows, err := s.db.DB().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Quota
+	for rows.Next() {
+		var q Quota
+		if err := rows.Scan(&q.ID, &q.UserID, &q.ConnectionID, &q.WindowName, &q.LimitType, &q.TotalAmount, &q.UsedAmount, &q.RemainingAmount, &q.Unit, &q.ResetAt, &q.SourceStatus, &q.CheckedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
 }

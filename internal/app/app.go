@@ -173,6 +173,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	}
 
 	llmMgr.SetRoleResolver(app.ResolveRoleSnapshot)
+	llmMgr.SetUsageHook(usageHookAdapter{store: usageStore})
+	_, _ = usageStore.PruneOldEvents(context.Background(), 90)
 	app.mountWebRoutes()
 	return app, nil
 }

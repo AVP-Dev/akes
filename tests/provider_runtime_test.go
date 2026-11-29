@@ -20,6 +20,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tasks"
+	"github.com/AVP-Dev/akes/internal/usage"
 )
 
 func TestMultiUserProviderRuntimeRouting(t *testing.T) {
@@ -253,5 +254,62 @@ func TestMultiUserProviderRuntimeRouting(t *testing.T) {
 	}
 	if aliceCriticHits.Load() == 0 {
 		t.Fatal("expected alice's personal critic endpoint to be called")
+	}
+
+	// 7. DEF-G7-007: Verify real usage accounting, budget enforcement, concurrent reservation, and quotas
+	aliceSum, err := application.Usage.Summarize(aliceCtx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aliceSum.Requests < 3 || aliceSum.TotalTokens < 30 {
+		t.Fatalf("expected alice usage >= 3 requests and >= 30 tokens, got %+v", aliceSum)
+	}
+	bobSum, err := application.Usage.Summarize(bobCtx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bobSum.Requests != 1 || bobSum.TotalTokens != 12 {
+		t.Fatalf("expected bob usage 1 request / 12 tokens, got %+v", bobSum)
+	}
+
+	// Hard request budget blocks Alice's next turn BEFORE hitting aliceChatSrv
+	hitsBefore := aliceChatHits.Load()
+	if err := application.Usage.SetBudget(aliceCtx, usage.Budget{MaxRequests: aliceSum.Requests}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := application.Conversation.RunTurn(aliceCtx, aliceConv.ID, "should be blocked by budget", nil); err == nil {
+		t.Fatal("expected budget exceeded error")
+	}
+	if aliceChatHits.Load() != hitsBefore {
+		t.Fatalf("budget-blocked request must not hit upstream HTTP server")
+	}
+
+	// Concurrent atomic reservation: Bob has 1 request used, set MaxRequests=2 -> only 1 slot left
+	if err := application.Usage.SetBudget(bobCtx, usage.Budget{MaxRequests: 2}); err != nil {
+		t.Fatal(err)
+	}
+	res1, r1, _ := application.Usage.ReserveBudget(bobCtx, bChatConn.ID, "unknown")
+	_, r2, _ := application.Usage.ReserveBudget(bobCtx, bChatConn.ID, "unknown")
+	if !r1.Allowed || r2.Allowed {
+		t.Fatalf("concurrent reservation failed: r1=%+v r2=%+v", r1, r2)
+	}
+	_ = application.Usage.CommitReservation(bobCtx, res1, usage.Event{ConnectionID: bChatConn.ID, RoleName: "conversation", ErrorCode: "canceled"})
+
+	// Quotas store roundtrip
+	if err := application.Usage.UpsertQuota(aliceCtx, usage.Quota{
+		ConnectionID:    aChatConn.ID,
+		WindowName:      "daily",
+		LimitType:       "requests",
+		TotalAmount:     1000,
+		UsedAmount:      3,
+		RemainingAmount: 997,
+		Unit:            "requests",
+		SourceStatus:    "locally_observed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	qs, err := application.Usage.ListQuotas(aliceCtx, aChatConn.ID)
+	if err != nil || len(qs) != 1 || qs[0].SourceStatus != "locally_observed" {
+		t.Fatalf("unexpected quotas: %+v err=%v", qs, err)
 	}
 }

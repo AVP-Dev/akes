@@ -22,6 +22,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/speech"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
+	"github.com/AVP-Dev/akes/internal/usage"
 )
 
 func (a *Application) mountWebRoutes() {
@@ -222,6 +223,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		roles, _ := a.Providers.ListRoleProfiles(ctx)
 		usageSum, _ := a.Usage.Summarize(ctx, "")
 		userBudget, _, _ := a.Usage.GetBudget(ctx, "")
+		quotas, _ := a.Usage.ListQuotas(ctx, "")
 		return map[string]any{
 			"Config":          a.Config,
 			"Connections":     conns,
@@ -230,6 +232,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"RoleProfiles":    roles,
 			"UsageSummary":    usageSum,
 			"UserBudget":      userBudget,
+			"Quotas":          quotas,
 			"Agents":          a.Agents.DetectAll(ctx),
 			"StorageBytes":    storage.DirSize(a.Config.Storage.DataDir),
 			"SandboxDetected": string(security.DetectSandbox(a.Config.Execution.SandboxMode)),
@@ -424,6 +427,27 @@ func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	normalize := r.FormValue("normalize") != "0"
 	asrClient, formatter := a.resolveASRAndFormatter(r.Context(), pid)
 
+	var asrConnID, asrPreset, asrModel string
+	if rp, ok, rErr := a.Providers.ResolveEffectiveRole(r.Context(), "asr", pid, "", ""); rErr == nil && ok && rp.ConnectionID != "" {
+		asrConnID = rp.ConnectionID
+		if c, cErr := a.Providers.GetConnection(r.Context(), rp.ConnectionID); cErr == nil {
+			asrPreset = c.ProviderPreset
+			asrModel = c.ModelID
+		}
+		if rp.ModelID != "" {
+			asrModel = rp.ModelID
+		}
+	}
+	resID, bRes, bErr := a.Usage.ReserveBudget(r.Context(), asrConnID, "unknown")
+	if bErr != nil {
+		http.Error(w, bErr.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !bRes.Allowed {
+		http.Error(w, "budget exceeded: "+bRes.Reason, http.StatusPaymentRequired)
+		return
+	}
+	start := time.Now()
 	tr, err := asrClient.TranscribeWithOptions(r.Context(), speech.TranscribeOptions{
 		Filename:  header.Filename,
 		Audio:     file,
@@ -431,6 +455,21 @@ func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		Hints:     hints,
 		Normalize: normalize,
 		Formatter: formatter,
+	})
+	errCode := ""
+	if err != nil {
+		errCode = "asr_error"
+	}
+	_ = a.Usage.CommitReservation(r.Context(), resID, usage.Event{
+		ConnectionID:   asrConnID,
+		ProviderPreset: asrPreset,
+		ModelID:        asrModel,
+		RoleName:       "asr",
+		ProjectID:      pid,
+		RequestCount:   1,
+		LatencyMS:      time.Since(start).Milliseconds(),
+		CostStatus:     "unknown",
+		ErrorCode:      errCode,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

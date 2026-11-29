@@ -2,7 +2,11 @@ package llm
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -27,6 +31,31 @@ type ResolvedProvider struct {
 	CostStatus     string // "provider_reported", "estimated", "unknown"
 }
 
+// UsageRecord captures telemetry for a single completed or failed LLM request.
+type UsageRecord struct {
+	UserID          string
+	ConnectionID    string
+	ProviderPreset  string
+	ModelID         string
+	RoleName        string
+	ProjectID       string
+	TaskID          string
+	InputTokens     int
+	OutputTokens    int
+	CachedTokens    int
+	ReasoningTokens int
+	LatencyMS       int64
+	CostStatus      string
+	ErrorCode       string
+	RateLimited     bool
+}
+
+// UsageHook enforces per-user budgets before LLM calls and records actual usage after.
+type UsageHook interface {
+	CheckAndReserve(ctx context.Context, connectionID, costStatus string) (reservationID string, allowed bool, reason string, err error)
+	RecordAndRelease(ctx context.Context, reservationID string, rec UsageRecord)
+}
+
 // RoleResolver resolves a user's personal provider connection for a given RoleTarget.
 type RoleResolver func(ctx context.Context, target RoleTarget) (ResolvedProvider, error)
 
@@ -40,6 +69,7 @@ type Manager struct {
 	allowPaidAutoFallback bool
 	redactor              *security.Redactor
 	roleResolver          RoleResolver
+	usageHook             UsageHook
 }
 
 // NewManager builds providers from config.LLMConfig.
@@ -86,16 +116,37 @@ func (m *Manager) SetRoleResolver(fn RoleResolver) {
 	m.roleResolver = fn
 }
 
+// SetUsageHook registers a budget enforcement and usage recording hook.
+func (m *Manager) SetUsageHook(h UsageHook) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.usageHook = h
+}
+
 // ResolveForRole resolves the active provider for ctx and target.
 // When a RoleResolver is registered and ctx carries an authenticated user_id,
 // it resolves strictly from that user's personal connections without falling back to global config.
 func (m *Manager) ResolveForRole(ctx context.Context, target RoleTarget) (ResolvedProvider, error) {
 	m.mu.RLock()
 	resolver := m.roleResolver
+	uh := m.usageHook
 	m.mu.RUnlock()
 
 	if resolver != nil && domain.UserIDFromContext(ctx) != "" {
-		return resolver(ctx, target)
+		res, err := resolver(ctx, target)
+		if err != nil {
+			return res, err
+		}
+		if uh != nil && res.Provider != nil {
+			res.Provider = &meteredProvider{
+				inner:  res.Provider,
+				meta:   res,
+				target: target,
+				userID: domain.UserIDFromContext(ctx),
+				hook:   uh,
+			}
+		}
+		return res, nil
 	}
 
 	switch target.Role {
@@ -151,4 +202,77 @@ func (m *Manager) Memory() Provider {
 		return m.memory
 	}
 	return m.chat
+}
+
+type meteredProvider struct {
+	inner  Provider
+	meta   ResolvedProvider
+	target RoleTarget
+	userID string
+	hook   UsageHook
+}
+
+func (p *meteredProvider) Profile() config.LLMProfile {
+	return p.inner.Profile()
+}
+
+func (p *meteredProvider) Chat(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	resID, allowed, reason, err := p.hook.CheckAndReserve(ctx, p.meta.ConnectionID, p.meta.CostStatus)
+	if err != nil {
+		return ChatResponse{}, err
+	}
+	if !allowed {
+		return ChatResponse{}, fmt.Errorf("budget exceeded: %s", reason)
+	}
+	start := time.Now()
+	resp, callErr := p.inner.Chat(ctx, req)
+	p.record(ctx, resID, time.Since(start), resp.Usage, callErr)
+	return resp, callErr
+}
+
+func (p *meteredProvider) Stream(ctx context.Context, req ChatRequest, onDelta func(StreamDelta)) (ChatResponse, error) {
+	resID, allowed, reason, err := p.hook.CheckAndReserve(ctx, p.meta.ConnectionID, p.meta.CostStatus)
+	if err != nil {
+		return ChatResponse{}, err
+	}
+	if !allowed {
+		return ChatResponse{}, fmt.Errorf("budget exceeded: %s", reason)
+	}
+	start := time.Now()
+	resp, callErr := p.inner.Stream(ctx, req, onDelta)
+	p.record(ctx, resID, time.Since(start), resp.Usage, callErr)
+	return resp, callErr
+}
+
+func (p *meteredProvider) record(ctx context.Context, resID string, dur time.Duration, u Usage, callErr error) {
+	errCode := ""
+	rateLimited := false
+	if callErr != nil {
+		errCode = "llm_error"
+		if errors.Is(callErr, ErrRateLimited) || strings.Contains(strings.ToLower(callErr.Error()), "429") {
+			errCode = "rate_limited"
+			rateLimited = true
+		} else if errors.Is(callErr, context.Canceled) {
+			errCode = "canceled"
+		}
+	}
+	costStatus := p.meta.CostStatus
+	if costStatus == "" {
+		costStatus = "unknown"
+	}
+	p.hook.RecordAndRelease(ctx, resID, UsageRecord{
+		UserID:          p.userID,
+		ConnectionID:    p.meta.ConnectionID,
+		ProviderPreset:  p.meta.ProviderPreset,
+		ModelID:         p.meta.ModelID,
+		RoleName:        p.target.Role,
+		ProjectID:       p.target.ProjectID,
+		TaskID:          p.target.TaskID,
+		InputTokens:     u.PromptTokens,
+		OutputTokens:    u.CompletionTokens,
+		LatencyMS:       dur.Milliseconds(),
+		CostStatus:      costStatus,
+		ErrorCode:       errCode,
+		RateLimited:     rateLimited,
+	})
 }

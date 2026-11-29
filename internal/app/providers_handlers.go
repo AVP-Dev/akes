@@ -341,6 +341,36 @@ func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID stri
 	return asrClient, formatter
 }
 
+type usageHookAdapter struct {
+	store *usage.Store
+}
+
+func (u usageHookAdapter) CheckAndReserve(ctx context.Context, connectionID, costStatus string) (string, bool, string, error) {
+	resID, res, err := u.store.ReserveBudget(ctx, connectionID, costStatus)
+	return resID, res.Allowed, res.Reason, err
+}
+
+func (u usageHookAdapter) RecordAndRelease(ctx context.Context, reservationID string, rec llm.UsageRecord) {
+	_ = u.store.CommitReservation(ctx, reservationID, usage.Event{
+		UserID:          rec.UserID,
+		ConnectionID:    rec.ConnectionID,
+		ProviderPreset:  rec.ProviderPreset,
+		ModelID:         rec.ModelID,
+		RoleName:        rec.RoleName,
+		ProjectID:       rec.ProjectID,
+		TaskID:          rec.TaskID,
+		RequestCount:    1,
+		InputTokens:     rec.InputTokens,
+		OutputTokens:    rec.OutputTokens,
+		CachedTokens:    rec.CachedTokens,
+		ReasoningTokens: rec.ReasoningTokens,
+		LatencyMS:       rec.LatencyMS,
+		CostStatus:      rec.CostStatus,
+		ErrorCode:       rec.ErrorCode,
+		RateLimited:     rec.RateLimited,
+	})
+}
+
 func (a *Application) handleSaveBudget(w http.ResponseWriter, r *http.Request) {
 	maxReq, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_requests")))
 	maxTok, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_tokens")))
