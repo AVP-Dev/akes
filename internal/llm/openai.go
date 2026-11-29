@@ -44,9 +44,9 @@ func NewOpenAIClient(profile config.LLMProfile, redactor *security.Redactor) *Op
 		redactor.AddSecrets(apiKey)
 	}
 	return &OpenAIClient{
-		profile:  profile,
-		apiKey:   apiKey,
-		client:   security.NewSafeHTTPClient(security.OutboundPolicy{
+		profile: profile,
+		apiKey:  apiKey,
+		client: security.NewSafeHTTPClient(security.OutboundPolicy{
 			AllowPrivateNetwork: profile.AllowPrivateNetwork,
 			AllowPlainHTTP:      profile.AllowPrivateNetwork,
 			Timeout:             timeout,

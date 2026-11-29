@@ -261,18 +261,18 @@ func (p *meteredProvider) record(ctx context.Context, resID string, dur time.Dur
 		costStatus = "unknown"
 	}
 	p.hook.RecordAndRelease(ctx, resID, UsageRecord{
-		UserID:          p.userID,
-		ConnectionID:    p.meta.ConnectionID,
-		ProviderPreset:  p.meta.ProviderPreset,
-		ModelID:         p.meta.ModelID,
-		RoleName:        p.target.Role,
-		ProjectID:       p.target.ProjectID,
-		TaskID:          p.target.TaskID,
-		InputTokens:     u.PromptTokens,
-		OutputTokens:    u.CompletionTokens,
-		LatencyMS:       dur.Milliseconds(),
-		CostStatus:      costStatus,
-		ErrorCode:       errCode,
-		RateLimited:     rateLimited,
+		UserID:         p.userID,
+		ConnectionID:   p.meta.ConnectionID,
+		ProviderPreset: p.meta.ProviderPreset,
+		ModelID:        p.meta.ModelID,
+		RoleName:       p.target.Role,
+		ProjectID:      p.target.ProjectID,
+		TaskID:         p.target.TaskID,
+		InputTokens:    u.PromptTokens,
+		OutputTokens:   u.CompletionTokens,
+		LatencyMS:      dur.Milliseconds(),
+		CostStatus:     costStatus,
+		ErrorCode:      errCode,
+		RateLimited:    rateLimited,
 	})
 }

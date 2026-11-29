@@ -57,17 +57,17 @@ type StorageConfig struct {
 }
 
 type LLMProfile struct {
-	Name            string  `yaml:"name"`
-	Provider        string  `yaml:"provider"` // "openai-compatible"
-	BaseURL         string  `yaml:"base_url"`
-	APIKey          string  `yaml:"api_key,omitempty"` // discouraged in YAML; prefer APIKeyEnv
-	APIKeyEnv       string  `yaml:"api_key_env"`
-	ModelID         string  `yaml:"model_id"`
-	ContextLimit    int     `yaml:"context_limit"`
-	MaxOutputTokens int     `yaml:"max_output_tokens"`
-	Temperature     float64 `yaml:"temperature"`
-	UseTemperature  bool    `yaml:"use_temperature"`
-	TimeoutSeconds  int     `yaml:"timeout_seconds"`
+	Name                string  `yaml:"name"`
+	Provider            string  `yaml:"provider"` // "openai-compatible"
+	BaseURL             string  `yaml:"base_url"`
+	APIKey              string  `yaml:"api_key,omitempty"` // discouraged in YAML; prefer APIKeyEnv
+	APIKeyEnv           string  `yaml:"api_key_env"`
+	ModelID             string  `yaml:"model_id"`
+	ContextLimit        int     `yaml:"context_limit"`
+	MaxOutputTokens     int     `yaml:"max_output_tokens"`
+	Temperature         float64 `yaml:"temperature"`
+	UseTemperature      bool    `yaml:"use_temperature"`
+	TimeoutSeconds      int     `yaml:"timeout_seconds"`
 	SupportsTools       bool    `yaml:"supports_tools"`
 	SupportsVision      bool    `yaml:"supports_vision"`
 	SupportsStream      bool    `yaml:"supports_streaming"`

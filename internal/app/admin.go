@@ -18,16 +18,16 @@ import (
 )
 
 type adminPageData struct {
-	Version          string
-	Uptime           string
-	MemAllocMB       string
-	Goroutines       int
-	NumCPU           int
-	StorageMB        string
-	SQLiteStatus     string
-	TotalUsers       int
-	ActiveTasks      int
-	QueuedTasks      int
+	Version               string
+	Uptime                string
+	MemAllocMB            string
+	Goroutines            int
+	NumCPU                int
+	StorageMB             string
+	SQLiteStatus          string
+	TotalUsers            int
+	ActiveTasks           int
+	QueuedTasks           int
 	TotalExecutions       int
 	TotalAuditEvents      int
 	MaxConcurrentTasks    int

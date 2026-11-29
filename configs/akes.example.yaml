@@ -7,7 +7,7 @@ server:
 
 auth:
   username: "admin"
-  # Set password via web /setup on first run or `akes set-password <password>`
+  # Set password via web /setup (using .akes.bootstrap.token) or `akes set-password`
   password_hash: ""
   max_login_attempts: 5
   lockout_seconds: 300
@@ -21,22 +21,9 @@ storage:
   log_keep_files: 5
   workspace_retention_days: 7
 
+# Personal LLM/ASR/Local connections are configured per-user via Settings -> API Providers / Local Models.
+# Legacy single-user defaults are intentionally omitted so clean installs start with no active provider.
 llm:
-  chat:
-    name: "nvidia-chat"
-    provider: "openai-compatible"
-    base_url: "https://integrate.api.nvidia.com/v1"
-    api_key_env: "NVIDIA_API_KEY"
-    model_id: "meta/llama-3.3-70b-instruct"
-    context_limit: 32768
-    max_output_tokens: 4096
-    temperature: 0.2
-    use_temperature: true
-    timeout_seconds: 120
-    supports_tools: true
-    supports_vision: false
-    supports_streaming: true
-    is_paid: false
   allow_paid_auto_fallback: false
 
 asr:
@@ -70,6 +57,8 @@ execution:
     - "LC_ALL"
     - "TERM"
     - "TMPDIR"
+  # Optional admin-approved local/LAN inference endpoints (e.g. "http://127.0.0.1:11434", "192.168.1.0/24")
+  allowed_local_endpoints: []
 
 ui:
   app_name: "AKES"

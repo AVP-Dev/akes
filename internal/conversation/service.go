@@ -91,9 +91,9 @@ type Service struct {
 	activeRuns   map[string]context.CancelFunc
 	activeOwners map[string]string
 	subscribers  map[string][]chan StreamEvent
-	baseCtx     context.Context
-	cancelAll   context.CancelFunc
-	wg          sync.WaitGroup
+	baseCtx      context.Context
+	cancelAll    context.CancelFunc
+	wg           sync.WaitGroup
 }
 
 // NewService creates a Conversation + Agent Loop service.
@@ -117,18 +117,18 @@ func NewService(
 	}
 	baseCtx, cancelAll := context.WithCancel(context.Background())
 	return &Service{
-		store:       store,
-		llmManager:  llmManager,
-		registry:    registry,
-		logger:      logger,
-		redactor:    redactor,
-		maxIter:     maxIter,
-		loopTimeout: time.Duration(loopTimeoutSec) * time.Second,
+		store:        store,
+		llmManager:   llmManager,
+		registry:     registry,
+		logger:       logger,
+		redactor:     redactor,
+		maxIter:      maxIter,
+		loopTimeout:  time.Duration(loopTimeoutSec) * time.Second,
 		activeRuns:   make(map[string]context.CancelFunc),
 		activeOwners: make(map[string]string),
 		subscribers:  make(map[string][]chan StreamEvent),
-		baseCtx:     baseCtx,
-		cancelAll:   cancelAll,
+		baseCtx:      baseCtx,
+		cancelAll:    cancelAll,
 	}
 }
 

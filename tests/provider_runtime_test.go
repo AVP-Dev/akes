@@ -108,13 +108,13 @@ func TestMultiUserProviderRuntimeRouting(t *testing.T) {
 		}
 		aliceCriticHits.Add(1)
 		revJSON, _ := json.Marshal(map[string]any{
-			"task_id":        "tsk_x",
-			"spec_hash":      "sha256:x",
-			"revision_id":    "sha256:rev1",
-			"decision":       "approve",
-			"criteria":       []any{},
-			"findings":       []any{},
-			"summary":        "critic-ok",
+			"task_id":     "tsk_x",
+			"spec_hash":   "sha256:x",
+			"revision_id": "sha256:rev1",
+			"decision":    "approve",
+			"criteria":    []any{},
+			"findings":    []any{},
+			"summary":     "critic-ok",
 		})
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"model": "alice-critic-model",
