@@ -172,6 +172,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		Web:          webSrv,
 	}
 
+	llmMgr.SetRoleResolver(app.ResolveRoleSnapshot)
 	app.mountWebRoutes()
 	return app, nil
 }

@@ -63,22 +63,34 @@ type ReviewResultWithMetrics struct {
 	Tokens   int
 }
 
-func (c *Critic) resolveProvider() llm.Provider {
+func (c *Critic) resolveProvider(ctx context.Context, in ReviewInput) (llm.Provider, error) {
 	if c.customProvider != nil {
-		return c.customProvider
+		return c.customProvider, nil
 	}
 	if c.llmMgr != nil {
-		return c.llmMgr.Chat()
+		res, err := c.llmMgr.ResolveForRole(ctx, llm.RoleTarget{
+			Role:           "critic",
+			ProjectID:      in.Task.ProjectID,
+			ConversationID: in.Task.ConversationID,
+			TaskID:         in.Task.ID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return res.Provider, nil
 	}
-	return nil
+	return nil, llm.ErrAPIKeyMissing
 }
 
 // EvaluateAndSave runs Critic in a clean isolated LLM context, strictly validates the JSON contract,
 // retries once on malformed contract responses, persists to SQLite, and fails closed on validation errors.
 func (c *Critic) EvaluateAndSave(ctx context.Context, in ReviewInput) (ReviewResultWithMetrics, error) {
-	prov := c.resolveProvider()
-	if prov == nil {
-		return ReviewResultWithMetrics{}, llm.ErrAPIKeyMissing
+	prov, provErr := c.resolveProvider(ctx, in)
+	if provErr != nil || prov == nil {
+		if provErr == nil {
+			provErr = llm.ErrAPIKeyMissing
+		}
+		return ReviewResultWithMetrics{}, provErr
 	}
 
 	requiredIDs := extractAllRequiredIDs(in.Task)

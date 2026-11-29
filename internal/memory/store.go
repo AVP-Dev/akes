@@ -640,10 +640,15 @@ func (s *Store) ProposeFromTurn(ctx context.Context, projectID, convID, userMsg,
 	if s.llmManager == nil {
 		return
 	}
-	prov := s.llmManager.Memory()
-	if prov == nil {
+	res, err := s.llmManager.ResolveForRole(ctx, llm.RoleTarget{
+		Role:           "memory",
+		ProjectID:      projectID,
+		ConversationID: convID,
+	})
+	if err != nil || res.Provider == nil {
 		return
 	}
+	prov := res.Provider
 	if strings.TrimSpace(userMsg) == "" || strings.TrimSpace(assistantMsg) == "" {
 		return
 	}

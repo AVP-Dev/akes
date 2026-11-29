@@ -559,7 +559,7 @@ func (r *Runner) resolveExecutor(ctx context.Context, t tasks.Task) (agents.Adap
 		chosen = strings.TrimSpace(r.cfg.Execution.DefaultExecutor)
 	}
 	if strings.EqualFold(chosen, "native") {
-		if r.resolveNativeProvider() == nil {
+		if prov, err := r.resolveNativeProvider(ctx, t); err != nil || prov == nil {
 			return nil, true, errors.New("native executor requested, but no LLM provider is configured")
 		}
 		return nil, true, nil
@@ -578,7 +578,7 @@ func (r *Runner) resolveExecutor(ctx context.Context, t tasks.Task) (agents.Adap
 	if ad, ok := r.agents.FirstAvailable(ctx); ok && ad.ValidateConfiguration() == nil {
 		return ad, false, nil
 	}
-	if r.resolveNativeProvider() != nil {
+	if prov, err := r.resolveNativeProvider(ctx, t); err == nil && prov != nil {
 		return nil, true, nil
 	}
 	return nil, false, errors.New("no available CLI agent adapter or Native LLM executor configured")

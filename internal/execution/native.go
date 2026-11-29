@@ -19,14 +19,23 @@ const (
 	maxNativeToolCallsPerAttempt = 60
 )
 
-func (r *Runner) resolveNativeProvider() llm.Provider {
+func (r *Runner) resolveNativeProvider(ctx context.Context, t tasks.Task) (llm.Provider, error) {
 	if r.nativeLLM != nil {
-		return r.nativeLLM
+		return r.nativeLLM, nil
 	}
 	if r.llmMgr != nil {
-		return r.llmMgr.Chat()
+		res, err := r.llmMgr.ResolveForRole(ctx, llm.RoleTarget{
+			Role:           "writer",
+			ProjectID:      t.ProjectID,
+			ConversationID: t.ConversationID,
+			TaskID:         t.ID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return res.Provider, nil
 	}
-	return nil
+	return nil, errors.New("native executor unavailable: no LLM provider configured")
 }
 
 // runNativeAttempt executes a single bounded Native Writer coding attempt using AKES LLM API
@@ -39,9 +48,12 @@ func (r *Runner) runNativeAttempt(
 	prompt string,
 	budget *AutonomyBudget,
 ) (exitCode int, waitErr error, launchErr error) {
-	prov := r.resolveNativeProvider()
-	if prov == nil {
-		return -1, nil, errors.New("native executor unavailable: no LLM provider configured")
+	prov, provErr := r.resolveNativeProvider(taskCtx, t)
+	if provErr != nil || prov == nil {
+		if provErr == nil {
+			provErr = errors.New("native executor unavailable: no LLM provider configured")
+		}
+		return -1, nil, provErr
 	}
 	profile := prov.Profile()
 	if !profile.SupportsTools {

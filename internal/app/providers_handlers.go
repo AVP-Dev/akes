@@ -229,55 +229,89 @@ func (a *Application) isOnboardingSkipped(ctx context.Context, userID string) bo
 	return err == nil && raw == "true"
 }
 
-// ResolveRoleClient resolves an llm.Provider for the given role using Task -> Chat -> Project -> User defaults.
-func (a *Application) ResolveRoleClient(ctx context.Context, roleName, projectID, convID, taskID string) (llm.Provider, providers.Connection, error) {
-	rp, ok, err := a.Providers.ResolveEffectiveRole(ctx, roleName, projectID, convID, taskID)
+// ResolveRoleSnapshot resolves an immutable llm.ResolvedProvider for the given role using Task -> Chat -> Project -> User defaults.
+// Non-ASR roles (supervisor, writer, critic, memory, vision, text_norm) inherit the user's conversation profile if not explicitly overridden.
+func (a *Application) ResolveRoleSnapshot(ctx context.Context, target llm.RoleTarget) (llm.ResolvedProvider, error) {
+	rp, ok, err := a.Providers.ResolveEffectiveRole(ctx, target.Role, target.ProjectID, target.ConversationID, target.TaskID)
 	if err != nil {
-		return nil, providers.Connection{}, err
+		return llm.ResolvedProvider{}, err
+	}
+	if (!ok || rp.ConnectionID == "") && target.Role != "conversation" && target.Role != "asr" && target.Role != "executor" {
+		rp, ok, err = a.Providers.ResolveEffectiveRole(ctx, "conversation", target.ProjectID, target.ConversationID, target.TaskID)
+		if err != nil {
+			return llm.ResolvedProvider{}, err
+		}
 	}
 	if !ok || rp.ConnectionID == "" {
-		return nil, providers.Connection{}, errors.New("provider not configured for role " + roleName)
+		return llm.ResolvedProvider{}, errors.New("provider not configured for role " + target.Role + "; configure a connection in Settings")
 	}
 	conn, err := a.Providers.GetConnection(ctx, rp.ConnectionID)
 	if err != nil {
-		return nil, providers.Connection{}, err
+		return llm.ResolvedProvider{}, err
 	}
 	if !conn.Enabled {
-		return nil, conn, errors.New("provider connection is disabled: " + conn.Name)
+		return llm.ResolvedProvider{}, errors.New("provider connection is disabled: " + conn.Name)
 	}
-	if roleName == "vision" && conn.Capabilities.Vision == providers.CapUnsupported {
-		return nil, conn, llm.ErrVisionUnsupported
+	if target.Role == "vision" && conn.Capabilities.Vision == providers.CapUnsupported {
+		return llm.ResolvedProvider{}, llm.ErrVisionUnsupported
 	}
 	apiKey, err := a.Providers.ResolveAPIKey(ctx, conn)
 	if err != nil && conn.AuthMode != "none" {
-		return nil, conn, err
+		return llm.ResolvedProvider{}, err
 	}
 	modelID := rp.ModelID
 	if modelID == "" {
 		modelID = conn.ModelID
 	}
 	prof := config.LLMProfile{
-		Name:            conn.Name,
-		Provider:        conn.Protocol,
-		BaseURL:         conn.BaseURL,
-		APIKey:          apiKey,
-		ModelID:         modelID,
-		ContextLimit:    conn.ContextLimit,
-		MaxOutputTokens: conn.MaxOutputTokens,
-		Temperature:     conn.Temperature,
-		UseTemperature:  conn.UseTemperature,
-		TimeoutSeconds:  conn.TimeoutSeconds,
-		SupportsTools:   conn.Capabilities.Tools != providers.CapUnsupported,
-		SupportsVision:  conn.Capabilities.Vision == providers.CapSupported,
+		Name:                conn.Name,
+		Provider:            conn.Protocol,
+		BaseURL:             conn.BaseURL,
+		APIKey:              apiKey,
+		ModelID:             modelID,
+		ContextLimit:        conn.ContextLimit,
+		MaxOutputTokens:     conn.MaxOutputTokens,
+		Temperature:         conn.Temperature,
+		UseTemperature:      conn.UseTemperature,
+		TimeoutSeconds:      conn.TimeoutSeconds,
+		SupportsTools:       conn.Capabilities.Tools != providers.CapUnsupported,
+		SupportsVision:      conn.Capabilities.Vision == providers.CapSupported,
 		SupportsStream:      conn.Capabilities.Streaming != providers.CapUnsupported,
 		IsPaid:              conn.IsPaid,
 		AllowPrivateNetwork: conn.AllowPrivateNetwork,
 	}
-	return llm.NewOpenAIClient(prof, a.Redactor), conn, nil
+	return llm.ResolvedProvider{
+		Provider:       llm.NewOpenAIClient(prof, a.Redactor),
+		ConnectionID:   conn.ID,
+		ProviderPreset: conn.ProviderPreset,
+		ModelID:        modelID,
+		IsPaid:         conn.IsPaid,
+		CostStatus:     "unknown",
+	}, nil
+}
+
+// ResolveRoleClient resolves an llm.Provider for the given role using Task -> Chat -> Project -> User defaults.
+func (a *Application) ResolveRoleClient(ctx context.Context, roleName, projectID, convID, taskID string) (llm.Provider, providers.Connection, error) {
+	res, err := a.ResolveRoleSnapshot(ctx, llm.RoleTarget{
+		Role:           roleName,
+		ProjectID:      projectID,
+		ConversationID: convID,
+		TaskID:         taskID,
+	})
+	if err != nil {
+		return nil, providers.Connection{}, err
+	}
+	conn, _ := a.Providers.GetConnection(ctx, res.ConnectionID)
+	return res.Provider, conn, nil
 }
 
 func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID string) (*speech.OpenAIASR, llm.Provider) {
-	asrClient := a.ASR
+	var asrClient *speech.OpenAIASR
+	if domain.UserIDFromContext(ctx) == "" {
+		asrClient = a.ASR
+	} else {
+		asrClient = speech.NewOpenAIASR(config.ASRConfig{Enabled: false}, a.Redactor)
+	}
 	if rp, ok, err := a.Providers.ResolveEffectiveRole(ctx, "asr", projectID, "", ""); err == nil && ok && rp.ConnectionID != "" {
 		if conn, cErr := a.Providers.GetConnection(ctx, rp.ConnectionID); cErr == nil && conn.Enabled {
 			if apiKey, kErr := a.Providers.ResolveAPIKey(ctx, conn); kErr == nil || conn.AuthMode == "none" {
@@ -286,10 +320,10 @@ func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID stri
 					modelID = conn.ModelID
 				}
 				asrClient = speech.NewOpenAIASR(config.ASRConfig{
-					Enabled:        true,
-					Provider:       conn.Protocol,
-					BaseURL:        conn.BaseURL,
-					APIKey:         apiKey,
+					Enabled:             true,
+					Provider:            conn.Protocol,
+					BaseURL:             conn.BaseURL,
+					APIKey:              apiKey,
 					ModelID:             modelID,
 					TimeoutSeconds:      conn.TimeoutSeconds,
 					AllowPrivateNetwork: conn.AllowPrivateNetwork,
@@ -298,11 +332,11 @@ func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID stri
 		}
 	}
 	var formatter llm.Provider
-	if a.LLM != nil {
+	if domain.UserIDFromContext(ctx) == "" && a.LLM != nil {
 		formatter = a.LLM.Chat()
 	}
-	if fClient, _, err := a.ResolveRoleClient(ctx, "text_norm", projectID, "", ""); err == nil && fClient != nil {
-		formatter = fClient
+	if fRes, err := a.ResolveRoleSnapshot(ctx, llm.RoleTarget{Role: "text_norm", ProjectID: projectID}); err == nil && fRes.Provider != nil {
+		formatter = fRes.Provider
 	}
 	return asrClient, formatter
 }

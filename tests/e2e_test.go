@@ -23,6 +23,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/llm"
+	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
@@ -118,6 +119,7 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 	cfg.ASR.BaseURL = mockAI.URL + "/v1"
 	cfg.ASR.APIKey = "mock-asr-key"
 	cfg.ASR.AllowPrivateNetwork = true
+	cfg.Execution.AllowedLocalEndpoints = []string{"*"}
 	if security.DetectSandbox("auto") == "" {
 		cfg.Execution.SandboxMode = "none"
 		cfg.Execution.AllowUnisolated = true
@@ -175,6 +177,40 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 		t.Fatalf("failed to load admin user: %v", err)
 	}
 	ctx = domain.WithUser(ctx, adminUser)
+
+	// Configure admin's personal Chat/Critic/ASR provider connections (no global fallback)
+	chatConn, err := application.Providers.CreateConnection(ctx, providers.CreateConnectionInput{
+		Name:                "MockE2EChat",
+		Kind:                "local",
+		ProviderPreset:      "custom_local",
+		BaseURL:             mockAI.URL + "/v1",
+		ModelID:             "mock-llm",
+		SecretValue:         "mock-llm-key",
+		AllowPrivateNetwork: true,
+		Capabilities: &providers.Capabilities{
+			Chat:      providers.CapSupported,
+			Streaming: providers.CapUnsupported,
+			Tools:     providers.CapSupported,
+			Vision:    providers.CapSupported,
+		},
+	})
+	if err != nil {
+		t.Fatalf("create chat provider: %v", err)
+	}
+	_ = application.Providers.SetRoleProfile(ctx, "user", "", "conversation", chatConn.ID, "mock-llm", "")
+	asrConn, err := application.Providers.CreateConnection(ctx, providers.CreateConnectionInput{
+		Name:                "MockE2EASR",
+		Kind:                "local",
+		ProviderPreset:      "custom_local",
+		BaseURL:             mockAI.URL + "/v1",
+		ModelID:             "whisper-1",
+		SecretValue:         "mock-asr-key",
+		AllowPrivateNetwork: true,
+	})
+	if err != nil {
+		t.Fatalf("create asr provider: %v", err)
+	}
+	_ = application.Providers.SetRoleProfile(ctx, "user", "", "asr", asrConn.ID, "whisper-1", "")
 
 	// 2. Fetch / and extract CSRF token
 	resp, err = cli.Get(ts.URL + "/")
@@ -255,6 +291,7 @@ func TestFullAppVerticalSliceE2E(t *testing.T) {
 
 	// 6. Create task, approve via HTTP, wait for completion, check diff & backup
 	allowUniso := ""
+	cfg.Execution.AllowedLocalEndpoints = []string{"*"}
 	if security.DetectSandbox("auto") == "" {
 		allowUniso = "1"
 	}

@@ -1,13 +1,37 @@
 package llm
 
 import (
+	"context"
 	"sync"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
-// Manager holds configured chat, vision, and memory LLM providers.
+// RoleTarget identifies the user/project/conversation/task scope for resolving a personal provider.
+type RoleTarget struct {
+	Role           string // "conversation", "supervisor", "writer", "critic", "memory", "vision", "asr", "text_norm"
+	ProjectID      string
+	ConversationID string
+	TaskID         string
+}
+
+// ResolvedProvider is an immutable runtime snapshot of a resolved provider + connection metadata.
+type ResolvedProvider struct {
+	Provider       Provider
+	ConnectionID   string
+	ProviderPreset string
+	ModelID        string
+	IsPaid         bool
+	CostStatus     string // "provider_reported", "estimated", "unknown"
+}
+
+// RoleResolver resolves a user's personal provider connection for a given RoleTarget.
+type RoleResolver func(ctx context.Context, target RoleTarget) (ResolvedProvider, error)
+
+// Manager holds configured chat, vision, and memory LLM providers, and optionally delegates
+// per-user resolution to a RoleResolver.
 type Manager struct {
 	mu                    sync.RWMutex
 	chat                  Provider
@@ -15,6 +39,7 @@ type Manager struct {
 	memory                Provider
 	allowPaidAutoFallback bool
 	redactor              *security.Redactor
+	roleResolver          RoleResolver
 }
 
 // NewManager builds providers from config.LLMConfig.
@@ -52,6 +77,47 @@ func (m *Manager) SetProviders(chat, vision, memory Provider) {
 	m.chat = chat
 	m.vision = vision
 	m.memory = memory
+}
+
+// SetRoleResolver registers a per-user RoleResolver (used in multi-user runtime).
+func (m *Manager) SetRoleResolver(fn RoleResolver) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.roleResolver = fn
+}
+
+// ResolveForRole resolves the active provider for ctx and target.
+// When a RoleResolver is registered and ctx carries an authenticated user_id,
+// it resolves strictly from that user's personal connections without falling back to global config.
+func (m *Manager) ResolveForRole(ctx context.Context, target RoleTarget) (ResolvedProvider, error) {
+	m.mu.RLock()
+	resolver := m.roleResolver
+	m.mu.RUnlock()
+
+	if resolver != nil && domain.UserIDFromContext(ctx) != "" {
+		return resolver(ctx, target)
+	}
+
+	switch target.Role {
+	case "vision":
+		p, err := m.Vision()
+		if err != nil {
+			return ResolvedProvider{}, err
+		}
+		return ResolvedProvider{Provider: p, ModelID: p.Profile().ModelID, IsPaid: p.Profile().IsPaid, CostStatus: "unknown"}, nil
+	case "memory":
+		p := m.Memory()
+		if p == nil {
+			return ResolvedProvider{}, ErrAPIKeyMissing
+		}
+		return ResolvedProvider{Provider: p, ModelID: p.Profile().ModelID, IsPaid: p.Profile().IsPaid, CostStatus: "unknown"}, nil
+	default:
+		p := m.Chat()
+		if p == nil {
+			return ResolvedProvider{}, ErrAPIKeyMissing
+		}
+		return ResolvedProvider{Provider: p, ModelID: p.Profile().ModelID, IsPaid: p.Profile().IsPaid, CostStatus: "unknown"}, nil
+	}
 }
 
 // Chat returns the primary conversation provider.

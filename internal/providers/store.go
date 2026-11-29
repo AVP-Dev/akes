@@ -124,6 +124,7 @@ type CreateConnectionInput struct {
 	IsPaid              bool
 	AllowPrivateNetwork bool
 	KnownLimits         string
+	Capabilities        *Capabilities
 }
 
 // CreateConnection validates and persists a user-owned provider connection.
@@ -198,6 +199,9 @@ func (s *Store) CreateConnection(ctx context.Context, in CreateConnectionInput) 
 	}
 
 	caps := defaultCapabilities()
+	if in.Capabilities != nil {
+		caps = *in.Capabilities
+	}
 	capsJSON, _ := json.Marshal(caps)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	id := domain.NewID("conn")

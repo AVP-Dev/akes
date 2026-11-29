@@ -541,12 +541,19 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		s.mu.Unlock()
 	}()
 
-	provider := s.llmManager.Chat()
-	if provider == nil {
-		err := errors.New("LLM provider is not configured")
+	resolved, err := s.llmManager.ResolveForRole(runCtx, llm.RoleTarget{
+		Role:           "conversation",
+		ProjectID:      conv.ProjectID,
+		ConversationID: convID,
+	})
+	if err != nil || resolved.Provider == nil {
+		if err == nil {
+			err = errors.New("LLM provider is not configured")
+		}
 		s.emit(convID, StreamEvent{Type: "error", Error: err.Error()})
 		return StoredMessage{}, err
 	}
+	provider := resolved.Provider
 
 	// Resolve attachments and switch to Vision provider only when images are present.
 	hasImages := false
@@ -561,13 +568,17 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		lastMsgParts = parts
 	}
 	if hasImages {
-		vp, vErr := s.llmManager.Vision()
+		vpRes, vErr := s.llmManager.ResolveForRole(runCtx, llm.RoleTarget{
+			Role:           "vision",
+			ProjectID:      conv.ProjectID,
+			ConversationID: convID,
+		})
 		if vErr != nil {
 			msg := vErr.Error()
 			s.emit(convID, StreamEvent{Type: "error", Error: msg})
 			return StoredMessage{}, vErr
 		}
-		provider = vp
+		provider = vpRes.Provider
 	}
 
 	var toolDefs []llm.ToolDefinition
@@ -734,10 +745,14 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 }
 
 func (s *Service) trySummarize(ctx context.Context, convID string, oldMsgs []StoredMessage) {
-	prov := s.llmManager.Memory()
-	if prov == nil || len(oldMsgs) == 0 {
+	res, err := s.llmManager.ResolveForRole(ctx, llm.RoleTarget{
+		Role:           "memory",
+		ConversationID: convID,
+	})
+	if err != nil || res.Provider == nil || len(oldMsgs) == 0 {
 		return
 	}
+	prov := res.Provider
 	var sb strings.Builder
 	for _, m := range oldMsgs {
 		if m.Content == "" {
