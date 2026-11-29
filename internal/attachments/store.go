@@ -52,6 +52,9 @@ type Store struct {
 	dir             string
 	maxBytes        int64
 	dataDir         string
+	reposDir        string
+	workspacesDir   string
+	artifactsDir    string
 	maxStorageBytes int64
 }
 
@@ -66,6 +69,13 @@ func NewStore(db *storage.Store, dir string, maxBytes int64) *Store {
 func (s *Store) SetStorageQuota(dataDir string, maxStorageBytes int64) {
 	s.dataDir = dataDir
 	s.maxStorageBytes = maxStorageBytes
+}
+
+// SetUserStorageRoots configures per-user storage directories counted toward u.MaxStorageBytes.
+func (s *Store) SetUserStorageRoots(reposDir, workspacesDir, artifactsDir string) {
+	s.reposDir = reposDir
+	s.workspacesDir = workspacesDir
+	s.artifactsDir = artifactsDir
 }
 
 // Save validates magic bytes, enforces maxBytes, deduplicates by SHA-256, and stores the file safely.
@@ -117,11 +127,9 @@ func (s *Store) Save(ctx context.Context, convID, projectID, filename string, r 
 	if userID != "" {
 		var maxUserBytes int64
 		if err := s.db.DB().QueryRowContext(ctx, `SELECT max_storage_bytes FROM users WHERE id = ?`, userID).Scan(&maxUserBytes); err == nil && maxUserBytes > 0 {
-			var usedUserBytes int64
-			if err := s.db.DB().QueryRowContext(ctx, `SELECT COALESCE(SUM(size_bytes), 0) FROM attachments WHERE user_id = ?`, userID).Scan(&usedUserBytes); err == nil {
-				if usedUserBytes+int64(len(data)) > maxUserBytes {
-					return Attachment{}, ErrStorageQuotaExceeded
-				}
+			usedUserBytes := storage.UserStorageBytes(s.dir, s.reposDir, s.workspacesDir, s.artifactsDir, userID)
+			if usedUserBytes+int64(len(data)) > maxUserBytes {
+				return Attachment{}, ErrStorageQuotaExceeded
 			}
 		}
 	}

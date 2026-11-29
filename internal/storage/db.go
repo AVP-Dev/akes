@@ -217,8 +217,12 @@ func (s *Store) BackupSnapshot(ctx context.Context, destFile string) error {
 	return s.BackupSnapshotWithOptions(ctx, destFile, true)
 }
 
-// BackupSnapshotWithOptions creates a verified VACUUM INTO snapshot with optional overwrite protection.
+// BackupSnapshotWithOptions creates a verified VACUUM INTO snapshot with optional overwrite protection (excluding encrypted credentials).
 func (s *Store) BackupSnapshotWithOptions(ctx context.Context, destFile string, overwrite bool) error {
+	return s.backupSnapshot(ctx, destFile, overwrite, false)
+}
+
+func (s *Store) backupSnapshot(ctx context.Context, destFile string, overwrite bool, includeSecrets bool) error {
 	if err := os.MkdirAll(filepath.Dir(destFile), 0o750); err != nil {
 		return err
 	}
@@ -245,6 +249,15 @@ func (s *Store) BackupSnapshotWithOptions(ctx context.Context, destFile string, 
 		_ = os.Remove(tmpFile)
 		return fmt.Errorf("verify backup snapshot: %w", err)
 	}
+	if !includeSecrets {
+		if _, sErr := checkStore.DB().ExecContext(ctx, `DELETE FROM encrypted_credentials`); sErr != nil {
+			_ = checkStore.Close()
+			_ = os.Remove(tmpFile)
+			return fmt.Errorf("strip encrypted_credentials from backup: %w", sErr)
+		}
+		_, _ = checkStore.DB().ExecContext(ctx, `UPDATE provider_connections SET status = 'auth_required', last_error = 'credentials excluded from backup; re-authorize'`)
+		_, _ = checkStore.DB().ExecContext(ctx, `VACUUM`)
+	}
 	checkErr := checkStore.IntegrityCheck(ctx)
 	_ = checkStore.Close()
 	_ = os.Remove(tmpFile + "-wal")
@@ -268,5 +281,19 @@ func DirSize(dir string) int64 {
 		}
 		return nil
 	})
+	return total
+}
+
+// UserStorageBytes returns the combined size in bytes of a user's attachments, repositories, workspaces, and artifacts.
+func UserStorageBytes(attachmentsDir, repositoriesDir, workspacesDir, artifactsDir, userID string) int64 {
+	if userID == "" {
+		return 0
+	}
+	var total int64
+	for _, root := range []string{attachmentsDir, repositoriesDir, workspacesDir, artifactsDir} {
+		if root != "" {
+			total += DirSize(filepath.Join(root, userID))
+		}
+	}
 	return total
 }

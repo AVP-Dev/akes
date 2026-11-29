@@ -60,7 +60,14 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 	if err != nil {
 		return nil, err
 	}
-	tmpl, err := template.ParseFS(webassets.FS, "templates/*.html")
+	tmpl, err := template.New("").Funcs(template.FuncMap{
+		"bytesToMB": func(b int64) int64 {
+			if b <= 0 {
+				return 0
+			}
+			return b / (1024 * 1024)
+		},
+	}).ParseFS(webassets.FS, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
