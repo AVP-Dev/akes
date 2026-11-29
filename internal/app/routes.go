@@ -312,7 +312,7 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 
 	async := r.Header.Get("Accept") == "application/json" || r.FormValue("async") == "1"
 	if async {
-		a.Conversation.StartTurnAsync(domain.CorrelationID(r.Context()), convID, text, attIDs)
+		a.Conversation.StartTurnAsync(r.Context(), convID, text, attIDs)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]any{"conversation_id": convID, "status": "running"})

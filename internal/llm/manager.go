@@ -132,7 +132,10 @@ func (m *Manager) ResolveForRole(ctx context.Context, target RoleTarget) (Resolv
 	uh := m.usageHook
 	m.mu.RUnlock()
 
-	if resolver != nil && domain.UserIDFromContext(ctx) != "" {
+	if resolver != nil {
+		if domain.UserIDFromContext(ctx) == "" {
+			return ResolvedProvider{}, errors.New("authenticated user context required for LLM resolution")
+		}
 		res, err := resolver(ctx, target)
 		if err != nil {
 			return res, err

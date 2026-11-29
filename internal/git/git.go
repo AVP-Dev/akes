@@ -45,8 +45,13 @@ func NewClient() *Client { return &Client{} }
 func (c *Client) runGit(ctx context.Context, dir string, args ...string) (string, string, error) {
 	// Disable repo-local hooks and fsmonitor so untrusted repositories or tampered worktree
 	// metadata can never execute arbitrary commands on the AKES host.
-	safeArgs := make([]string, 0, 6+len(args))
-	safeArgs = append(safeArgs, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "advice.detachedHead=false")
+	safeArgs := make([]string, 0, 8+len(args))
+	safeArgs = append(safeArgs,
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "core.fsmonitor=false",
+		"-c", "advice.detachedHead=false",
+		"-c", "submodule.recurse=false",
+	)
 	safeArgs = append(safeArgs, args...)
 	cmd := exec.CommandContext(ctx, "git", safeArgs...)
 	if dir != "" {
@@ -166,7 +171,7 @@ func (c *Client) Clone(ctx context.Context, remoteURL, destDir string) error {
 	if strings.HasPrefix(remoteURL, "-") || strings.HasPrefix(destDir, "-") {
 		return errors.New("invalid git clone argument")
 	}
-	_, stderr, err := c.runGit(ctx, "", "clone", "--", remoteURL, destDir)
+	_, stderr, err := c.runGit(ctx, "", "-c", "protocol.file.allow=never", "clone", "--", remoteURL, destDir)
 	if err != nil {
 		return fmt.Errorf("git clone: %w (%s)", err, strings.TrimSpace(stderr))
 	}

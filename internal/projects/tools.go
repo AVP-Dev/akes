@@ -29,7 +29,7 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 		if p.LocalPath == "" {
 			return "", errors.New("project has no local_path")
 		}
-		return p.LocalPath, nil
+		return svc.ValidateUserLocalPath(ctx, p.LocalPath)
 	}
 
 	list := []tools.Tool{

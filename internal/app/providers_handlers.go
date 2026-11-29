@@ -306,11 +306,9 @@ func (a *Application) ResolveRoleClient(ctx context.Context, roleName, projectID
 }
 
 func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID string) (*speech.OpenAIASR, llm.Provider) {
-	var asrClient *speech.OpenAIASR
+	asrClient := speech.NewOpenAIASR(config.ASRConfig{Enabled: false}, a.Redactor)
 	if domain.UserIDFromContext(ctx) == "" {
-		asrClient = a.ASR
-	} else {
-		asrClient = speech.NewOpenAIASR(config.ASRConfig{Enabled: false}, a.Redactor)
+		return asrClient, nil
 	}
 	if rp, ok, err := a.Providers.ResolveEffectiveRole(ctx, "asr", projectID, "", ""); err == nil && ok && rp.ConnectionID != "" {
 		if conn, cErr := a.Providers.GetConnection(ctx, rp.ConnectionID); cErr == nil && conn.Enabled {
@@ -332,9 +330,6 @@ func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID stri
 		}
 	}
 	var formatter llm.Provider
-	if domain.UserIDFromContext(ctx) == "" && a.LLM != nil {
-		formatter = a.LLM.Chat()
-	}
 	if fRes, err := a.ResolveRoleSnapshot(ctx, llm.RoleTarget{Role: "text_norm", ProjectID: projectID}); err == nil && fRes.Provider != nil {
 		formatter = fRes.Provider
 	}

@@ -86,6 +86,11 @@ func (s *Service) SetRestrictLocalPath(restrict bool) {
 	s.restrictLocalPaths = restrict
 }
 
+// ValidateUserLocalPath verifies that rawPath resides inside the authenticated user's repository directory.
+func (s *Service) ValidateUserLocalPath(ctx context.Context, rawPath string) (string, error) {
+	return s.validateUserLocalPath(domain.UserIDFromContext(ctx), rawPath)
+}
+
 func (s *Service) validateUserLocalPath(userID, rawPath string) (string, error) {
 	rawPath = strings.TrimSpace(rawPath)
 	if !s.restrictLocalPaths || rawPath == "" {

@@ -90,6 +90,8 @@ type Service struct {
 	mu           sync.Mutex
 	activeRuns   map[string]context.CancelFunc
 	activeOwners map[string]string
+	bgSeq        uint64
+	bgCancels    map[string]map[uint64]context.CancelFunc
 	subscribers  map[string][]chan StreamEvent
 	baseCtx      context.Context
 	cancelAll    context.CancelFunc
@@ -126,20 +128,51 @@ func NewService(
 		loopTimeout:  time.Duration(loopTimeoutSec) * time.Second,
 		activeRuns:   make(map[string]context.CancelFunc),
 		activeOwners: make(map[string]string),
+		bgCancels:    make(map[string]map[uint64]context.CancelFunc),
 		subscribers:  make(map[string][]chan StreamEvent),
 		baseCtx:      baseCtx,
 		cancelAll:    cancelAll,
 	}
 }
 
-// StartTurnAsync launches RunTurn in a tracked background goroutine bound to the service lifecycle.
-func (s *Service) StartTurnAsync(corrID, convID, userText string, attachmentIDs []string) {
+// StartTurnAsync launches RunTurn in a tracked background goroutine bound to the service lifecycle,
+// preserving the authenticated user identity and correlation ID without inheriting HTTP request cancellation.
+func (s *Service) StartTurnAsync(reqCtx context.Context, convID, userText string, attachmentIDs []string) {
+	corrID := domain.CorrelationID(reqCtx)
+	user := domain.UserFromContext(reqCtx)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		ctx := domain.WithCorrelationID(s.baseCtx, corrID)
+		if user != nil {
+			ctx = domain.WithUser(ctx, user)
+		}
 		_, _ = s.RunTurn(ctx, convID, userText, attachmentIDs)
 	}()
+}
+
+func (s *Service) registerBGCancel(userID string, cancel context.CancelFunc) func() {
+	if userID == "" || cancel == nil {
+		return func() {}
+	}
+	s.mu.Lock()
+	s.bgSeq++
+	id := s.bgSeq
+	if s.bgCancels[userID] == nil {
+		s.bgCancels[userID] = make(map[uint64]context.CancelFunc)
+	}
+	s.bgCancels[userID][id] = cancel
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		if m, ok := s.bgCancels[userID]; ok {
+			delete(m, id)
+			if len(m) == 0 {
+				delete(s.bgCancels, userID)
+			}
+		}
+		s.mu.Unlock()
+	}
 }
 
 // Shutdown cancels all active conversation turns, LLM requests, and memory extraction goroutines,
@@ -508,7 +541,17 @@ func (s *Service) StopByUser(userID string) int {
 			}
 		}
 	}
+	var bgTargets []context.CancelFunc
+	if m, ok := s.bgCancels[userID]; ok {
+		for _, c := range m {
+			bgTargets = append(bgTargets, c)
+		}
+		delete(s.bgCancels, userID)
+	}
 	s.mu.Unlock()
+	for _, c := range bgTargets {
+		c()
+	}
 	for _, t := range targets {
 		t.cancel()
 		s.emit(t.convID, StreamEvent{Type: "error", Error: "session revoked or account blocked"})
@@ -573,8 +616,12 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		s.mu.Unlock()
 	}()
 
+	roleName := "conversation"
+	if conv.ProjectID != "" {
+		roleName = "supervisor"
+	}
 	resolved, err := s.llmManager.ResolveForRole(runCtx, llm.RoleTarget{
-		Role:           "conversation",
+		Role:           roleName,
 		ProjectID:      conv.ProjectID,
 		ConversationID: convID,
 	})
@@ -701,10 +748,20 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		if len(resp.ToolCalls) == 0 {
 			s.emit(convID, StreamEvent{Type: "done", Content: resp.Content})
 			if s.memHook != nil {
+				bgUser := domain.UserFromContext(ctx)
+				bgCorr := domain.CorrelationID(ctx)
 				s.wg.Add(1)
 				go func() {
 					defer s.wg.Done()
-					s.memHook.ProposeFromTurn(s.baseCtx, conv.ProjectID, convID, userText, resp.Content)
+					mCtx := domain.WithCorrelationID(s.baseCtx, bgCorr)
+					if bgUser != nil {
+						mCtx = domain.WithUser(mCtx, bgUser)
+					}
+					mCtx, mCancel := context.WithTimeout(mCtx, 45*time.Second)
+					defer mCancel()
+					unreg := s.registerBGCancel(domain.UserIDFromContext(mCtx), mCancel)
+					defer unreg()
+					s.memHook.ProposeFromTurn(mCtx, conv.ProjectID, convID, userText, resp.Content)
 				}()
 			}
 			return finalMsg, nil

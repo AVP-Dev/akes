@@ -190,7 +190,11 @@ func (r *Runner) WaitWithTimeout(ctx context.Context) error {
 }
 
 // CancelTask cancels an active running task by ID.
+// CancelTask cancels a running task (if active) or transitions a queued/draft task to cancelled after verifying ownership.
 func (r *Runner) CancelTask(ctx context.Context, taskID string) error {
+	if _, err := r.tasks.Get(ctx, taskID); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	cancel, running := r.cancels[taskID]
 	r.mu.Unlock()
@@ -761,6 +765,9 @@ func (r *Runner) prepareWorkspace(ctx context.Context, t tasks.Task) (wsDir stri
 		if pErr == nil {
 			rules = p.RulesMD
 			if p.LocalPath != "" {
+				if _, vErr := r.projects.ValidateUserLocalPath(ctx, p.LocalPath); vErr != nil {
+					return "", "", false, rules, vErr
+				}
 				if _, stErr := os.Stat(filepath.Join(p.LocalPath, ".git")); stErr == nil {
 					isGitRepo = true
 					// Reuse existing worktree if already created, otherwise add at pinned BaseCommitSHA
