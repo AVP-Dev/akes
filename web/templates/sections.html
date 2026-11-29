@@ -17,13 +17,17 @@
 
   <div class="card">
     {{if $d.ShowOnboarding}}
-      <div class="alert" style="margin-bottom:0.75rem; border:1px solid var(--border); padding:0.75rem; border-radius:8px">
-        <strong>Setup Wizard:</strong> Complete your personal AI setup in the multi-step wizard (no single provider required).
-        <a href="/onboarding?step=2" class="btn btn-primary btn-sm" style="margin-left:0.5rem">Launch Setup Wizard</a>
-        <form method="post" action="/onboarding/skip" style="display:inline; margin-left:0.5rem">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <button type="submit" class="btn btn-sm">Skip AI Setup</button>
-        </form>
+      <div class="alert" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem">
+        <div>
+          <strong>{{call .T "onboarding.title"}}:</strong> <span class="muted">{{call .T "onboarding.desc"}}</span>
+        </div>
+        <div class="toolbar-row">
+          <a href="/onboarding?step=2" class="btn btn-primary btn-sm">{{call .T "onboarding.launch"}}</a>
+          <form method="post" action="/onboarding/skip" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <button type="submit" class="btn btn-sm">{{call .T "onboarding.skip"}}</button>
+          </form>
+        </div>
       </div>
     {{end}}
     {{if $d.ActiveConv.ID}}
@@ -119,11 +123,13 @@
         </div>
       </form>
     {{else}}
-      <p class="muted">{{call .T "chat.empty"}}</p>
-      <form method="post" action="/conversations">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <button type="submit" class="btn btn-primary">{{call .T "chat.new"}}</button>
-      </form>
+      <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:2rem 1rem">
+        <p class="muted" style="max-width:420px; margin:0 0 1rem">{{call .T "chat.empty"}}</p>
+        <form method="post" action="/conversations">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="btn btn-primary">+ {{call .T "chat.new"}}</button>
+        </form>
+      </div>
     {{end}}
   </div>
 </div>
