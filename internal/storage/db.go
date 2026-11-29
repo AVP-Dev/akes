@@ -297,3 +297,18 @@ func UserStorageBytes(attachmentsDir, repositoriesDir, workspacesDir, artifactsD
 	}
 	return total
 }
+
+// CheckUserStorageQuota returns an error if userID has reached or exceeded their max_storage_bytes limit.
+func (s *Store) CheckUserStorageQuota(ctx context.Context, attachmentsDir, repositoriesDir, workspacesDir, artifactsDir, userID string) error {
+	if s == nil || userID == "" {
+		return nil
+	}
+	var maxBytes int64
+	if err := s.db.QueryRowContext(ctx, `SELECT max_storage_bytes FROM users WHERE id = ?`, userID).Scan(&maxBytes); err != nil || maxBytes <= 0 {
+		return nil
+	}
+	if UserStorageBytes(attachmentsDir, repositoriesDir, workspacesDir, artifactsDir, userID) >= maxBytes {
+		return errors.New("user storage quota exceeded")
+	}
+	return nil
+}

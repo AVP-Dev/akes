@@ -19,9 +19,11 @@ import (
 	"github.com/AVP-Dev/akes/internal/app"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
+	"github.com/AVP-Dev/akes/internal/tasks"
 	"github.com/AVP-Dev/akes/internal/usage"
 )
 
@@ -294,5 +296,155 @@ func TestFinalPatchBackupExcludesProviderCredentials(t *testing.T) {
 	}
 	if connCnt != 1 || status != "auth_required" {
 		t.Fatalf("expected 1 provider_connections row with status=auth_required, got count=%d status=%q", connCnt, status)
+	}
+}
+
+func TestFinalCheckConcurrentMaxCostUSDAndUnknownCostPolicy(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.Storage.DataDir = dir
+	cfg.ResolveStoragePaths()
+	cfg.Execution.AllowedLocalEndpoints = []string{"*"}
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   "m",
+			"choices": []map[string]any{{"message": map[string]any{"content": "ok"}, "finish_reason": "stop"}},
+		})
+	}))
+	defer srv.Close()
+
+	application, err := app.New(cfg, filepath.Join(dir, "akes.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+
+	ctx := context.Background()
+	h, _ := security.HashPassword("cost-budget-secret-15")
+	alice, err := application.Users.CreateFirstAdmin(ctx, "alice", h, "en", "dark")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceCtx := domain.WithUser(ctx, alice)
+
+	// 1. Concurrent MaxCostUSD reservation: MaxCostUSD=0.05, estCostUSD=0.03 -> only 1 of 3 concurrent calls allowed!
+	if err := application.Usage.SetBudget(aliceCtx, usage.Budget{MaxCostUSD: 0.05}); err != nil {
+		t.Fatal(err)
+	}
+	var allowed atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, res, err := application.Usage.ReserveBudgetWithEstimate(aliceCtx, "c1", "estimated", 100, 0.03); err == nil && res.Allowed {
+				allowed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if allowed.Load() != 1 {
+		t.Fatalf("expected exactly 1 concurrent reservation under MaxCostUSD=0.05 with estCostUSD=0.03, got %d", allowed.Load())
+	}
+
+	// 2. Strict unknown-cost policy blocks mock LLM call BEFORE hitting upstream server.
+	conn, err := application.Providers.CreateConnection(aliceCtx, providers.CreateConnectionInput{
+		Name:                "local-unknown",
+		Kind:                "local",
+		ProviderPreset:      "custom_local",
+		BaseURL:             srv.URL,
+		ModelID:             "m",
+		AllowPrivateNetwork: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := application.Providers.SetRoleProfile(aliceCtx, "user", "", "conversation", conn.ID, "m", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.Usage.SetBudget(aliceCtx, usage.Budget{MaxCostUSD: 1.0, BlockUnknownCost: true}); err != nil {
+		t.Fatal(err)
+	}
+	conv, _ := application.Conversation.CreateConversation(aliceCtx, "", "UnknownCost", "en")
+	if _, err := application.Conversation.RunTurn(aliceCtx, conv.ID, "hi", nil); err == nil {
+		t.Fatal("expected BlockUnknownCost=true to reject unknown-cost LLM call")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("blocked unknown-cost request must not reach mock LLM, got %d hits", hits.Load())
+	}
+}
+
+func TestFinalCheckUserQuotaBlocksRepoAndWorkspaceGrowth(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.Storage.DataDir = dir
+	cfg.ResolveStoragePaths()
+	cfg.Execution.SandboxMode = "none"
+	cfg.Execution.AllowUnisolated = true
+
+	application, err := app.New(cfg, filepath.Join(dir, "akes.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+
+	ctx := context.Background()
+	h, _ := security.HashPassword("repo-quota-secret-15")
+	alice, err := application.Users.CreateFirstAdmin(ctx, "alice", h, "en", "dark")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := application.Users.SetLimits(ctx, alice.ID, 2, 100); err != nil {
+		t.Fatal(err)
+	}
+	alice, _ = application.Users.GetByID(ctx, alice.ID)
+	aliceCtx := domain.WithUser(ctx, alice)
+
+	// Consume 120 bytes in artifacts/<user_id> (> 100 byte limit).
+	artDir := filepath.Join(cfg.Storage.ArtifactsDir, alice.ID)
+	if err := os.MkdirAll(artDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artDir, "big.log"), bytes.Repeat([]byte("a"), 120), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Registering a new project with InitLocalDir=true MUST fail due to user storage quota!
+	if _, err := application.Projects.Register(aliceCtx, projects.RegisterInput{Name: "OverQuotaRepo", InitLocalDir: true}); err == nil {
+		t.Fatal("expected projects.Register(InitLocalDir=true) to fail when user storage quota is exceeded")
+	}
+
+	// Creating and running a task (prepareWorkspace) MUST fail when user storage quota is exceeded!
+	tsk, err := application.Tasks.CreateDraft(aliceCtx, tasks.DraftInput{
+		Title:         "OverQuotaTask",
+		Description:   "test",
+		AssignedAgent: "native",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := application.Tasks.ApproveAndEnqueue(aliceCtx, tsk.ID, "alice", "go", true); err != nil {
+		t.Fatal(err)
+	}
+	runCtx, runCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer runCancel()
+	application.Runner.Start(runCtx)
+	deadline := time.Now().Add(2500 * time.Millisecond)
+	var finalStatus domain.TaskStatus
+	for time.Now().Before(deadline) {
+		cur, gErr := application.Tasks.Get(aliceCtx, tsk.ID)
+		if gErr == nil {
+			finalStatus = cur.Status
+			if finalStatus == domain.TaskFailed || finalStatus == domain.TaskBlocked {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if finalStatus != domain.TaskFailed && finalStatus != domain.TaskBlocked {
+		t.Fatalf("expected task execution to fail/block when user storage quota is exceeded, got status=%s", finalStatus)
 	}
 }

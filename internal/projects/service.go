@@ -69,6 +69,7 @@ type Service struct {
 	gh                 *github.Client
 	repoDir            string
 	restrictLocalPaths bool
+	storageQuotaFn     func(ctx context.Context, userID string) error
 }
 
 // NewService constructs a Project Service.
@@ -89,6 +90,11 @@ func (s *Service) SetRestrictLocalPath(restrict bool) {
 // ValidateUserLocalPath verifies that rawPath resides inside the authenticated user's repository directory.
 func (s *Service) ValidateUserLocalPath(ctx context.Context, rawPath string) (string, error) {
 	return s.validateUserLocalPath(domain.UserIDFromContext(ctx), rawPath)
+}
+
+// SetStorageQuotaCheck registers a callback enforcing per-user storage limits before creating/cloning repositories.
+func (s *Service) SetStorageQuotaCheck(fn func(ctx context.Context, userID string) error) {
+	s.storageQuotaFn = fn
 }
 
 func (s *Service) validateUserLocalPath(userID, rawPath string) (string, error) {
@@ -161,6 +167,11 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, erro
 		localPath = filepath.Join(baseDir, slug)
 	}
 	if in.InitLocalDir && localPath != "" {
+		if s.storageQuotaFn != nil && userID != "" {
+			if qErr := s.storageQuotaFn(ctx, userID); qErr != nil {
+				return Project{}, qErr
+			}
+		}
 		if err := os.MkdirAll(localPath, 0o750); err != nil {
 			return Project{}, err
 		}
@@ -388,6 +399,13 @@ func (s *Service) SyncStatus(ctx context.Context, projectID string) (Project, gi
 	if _, statErr := os.Stat(p.LocalPath); errors.Is(statErr, os.ErrNotExist) {
 		if p.RemoteURL == "" {
 			return p, git.RepoStatus{}, fmt.Errorf("local path %s does not exist and no remote_url is configured", p.LocalPath)
+		}
+		if s.storageQuotaFn != nil {
+			if uid := domain.UserIDFromContext(ctx); uid != "" {
+				if qErr := s.storageQuotaFn(ctx, uid); qErr != nil {
+					return p, git.RepoStatus{}, qErr
+				}
+			}
 		}
 		if err := os.MkdirAll(filepath.Dir(p.LocalPath), 0o750); err != nil {
 			return p, git.RepoStatus{}, err

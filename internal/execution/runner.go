@@ -33,21 +33,22 @@ import (
 // Runner executes approved, queued tasks via isolated Git worktrees, OS/container sandboxes,
 // External CLI adapters, or the built-in Native Coding Executor.
 type Runner struct {
-	cfg       *config.Config
-	cfgPath   string
-	store     *storage.Store
-	tasks     *tasks.Service
-	approvals *approvals.Service
-	projects  *projects.Service
-	agents    *agents.Manager
-	git       *git.Client
-	github    *github.Client
-	critic    *review.Critic
-	llmMgr    *llm.Manager
-	nativeLLM llm.Provider
-	logger    *observability.Logger
-	redactor  *security.Redactor
-	usage     *usage.Store
+	cfg            *config.Config
+	cfgPath        string
+	store          *storage.Store
+	tasks          *tasks.Service
+	approvals      *approvals.Service
+	projects       *projects.Service
+	agents         *agents.Manager
+	git            *git.Client
+	github         *github.Client
+	critic         *review.Critic
+	llmMgr         *llm.Manager
+	nativeLLM      llm.Provider
+	logger         *observability.Logger
+	redactor       *security.Redactor
+	usage          *usage.Store
+	storageQuotaFn func(ctx context.Context, userID string) error
 
 	notifyCh      chan struct{}
 	mu            sync.Mutex
@@ -139,6 +140,13 @@ func (r *Runner) SetUsageStore(u *usage.Store) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.usage = u
+}
+
+// SetStorageQuotaCheck registers a callback enforcing per-user storage limits before creating task workspaces.
+func (r *Runner) SetStorageQuotaCheck(fn func(ctx context.Context, userID string) error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.storageQuotaFn = fn
 }
 
 // SetGitHubClient updates the GitHub client when settings change at runtime.
@@ -785,6 +793,16 @@ func (r *Runner) runWriterSubprocess(
 func (r *Runner) prepareWorkspace(ctx context.Context, t tasks.Task) (wsDir string, branchName string, isGitRepo bool, rules string, err error) {
 	if t.UserID != "" {
 		wsDir = filepath.Join(r.cfg.Storage.WorkspacesDir, t.UserID, t.ID)
+		r.mu.Lock()
+		qFn := r.storageQuotaFn
+		r.mu.Unlock()
+		if qFn != nil {
+			if _, stErr := os.Stat(wsDir); errors.Is(stErr, os.ErrNotExist) {
+				if qErr := qFn(ctx, t.UserID); qErr != nil {
+					return "", "", false, "", qErr
+				}
+			}
+		}
 	} else {
 		wsDir = filepath.Join(r.cfg.Storage.WorkspacesDir, t.ID)
 	}

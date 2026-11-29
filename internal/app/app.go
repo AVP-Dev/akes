@@ -192,6 +192,12 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		})
 	})
 	runner.SetUsageStore(usageStore)
+	quotaFn := func(ctx context.Context, userID string) error {
+		c := app.currentConfig()
+		return store.CheckUserStorageQuota(ctx, c.Storage.AttachmentsDir, c.Storage.RepositoriesDir, c.Storage.WorkspacesDir, c.Storage.ArtifactsDir, userID)
+	}
+	projSvc.SetStorageQuotaCheck(quotaFn)
+	runner.SetStorageQuotaCheck(quotaFn)
 	llmMgr.SetRoleResolver(app.ResolveRoleSnapshot)
 	llmMgr.SetUsageHook(usageHookAdapter{store: usageStore})
 	_, _ = usageStore.PruneOldEvents(context.Background(), 90)
