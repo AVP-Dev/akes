@@ -591,11 +591,11 @@ func restoreToolCallNames(calls []ToolCall, wireToOrig map[string]string) {
 }
 
 var (
-	textToolCallRe    = regexp.MustCompile(`(?:<\|tool_call\|>\s*(?:call:)?)?([a-zA-Z0-9_.-]+)\s*(\{[^{}]*\})(?:\s*<\|/tool_call\|>)?`)
-	unquotedJSONKeyRe = regexp.MustCompile(`([\{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*:`)
+	textToolCallRe    = regexp.MustCompile(`(?:<\|tool_call\|>\s*(?:call:)?)?([a-zA-Z0-9_.-]+)\s*(?:\{([^{}]*)\}|\(([^()]*)\))(?:\s*<\|/tool_call\|>)?`)
+	unquotedJSONKeyRe = regexp.MustCompile(`([\{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*[:=]`)
 )
 
-// recoverTextToolCalls parses leaked text-format tool calls (e.g. "web_search{query:<|"|>...<|"|>}")
+// recoverTextToolCalls parses leaked text-format tool calls (e.g. "web_search{query:<|"|>...<|"|>}" or "web_search(query=\"...\")")
 // emitted by small models when they fail to use structured OpenAI tool_calls.
 func recoverTextToolCalls(content string, tools []ToolDefinition, wireToOrig map[string]string) ([]ToolCall, string) {
 	if strings.TrimSpace(content) == "" || len(tools) == 0 {
@@ -625,7 +625,13 @@ func recoverTextToolCalls(content string, tools []ToolDefinition, wireToOrig map
 		if !ok {
 			continue
 		}
-		rawArgs := strings.ReplaceAll(content[m[4]:m[5]], `<|"|>`, `"`)
+		inner := ""
+		if m[4] >= 0 && m[5] >= 0 {
+			inner = content[m[4]:m[5]]
+		} else if m[6] >= 0 && m[7] >= 0 {
+			inner = content[m[6]:m[7]]
+		}
+		rawArgs := "{" + strings.ReplaceAll(inner, `<|"|>`, `"`) + "}"
 		jsonArgs := unquotedJSONKeyRe.ReplaceAllString(rawArgs, `$1"$2":`)
 		var parsed map[string]any
 		if err := json.Unmarshal([]byte(jsonArgs), &parsed); err != nil {

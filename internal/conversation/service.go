@@ -949,7 +949,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		if err != nil {
 			safeErr := s.redactor.Redact(err.Error())
 			s.emit(convID, StreamEvent{Type: "error", Error: safeErr})
-			if !errors.Is(err, context.Canceled) {
+			if !errors.Is(err, context.Canceled) && !errors.Is(runCtx.Err(), context.Canceled) {
 				if errMsg, aErr := s.AppendMessage(context.Background(), StoredMessage{
 					Conversation: convID,
 					Role:         "assistant",
@@ -1003,6 +1003,9 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 
 		if s.registry == nil {
 			break
+		}
+		if resp.Content == "" {
+			s.emit(convID, StreamEvent{Type: "replace", Content: ""})
 		}
 
 		// Execute tool calls, checking for repeated identical calls to stop infinite loops.

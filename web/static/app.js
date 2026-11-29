@@ -991,6 +991,10 @@
         accumulated += ev.content || "";
         aBody.innerHTML = renderSafeMarkdown(accumulated);
         msgList.scrollTop = msgList.scrollHeight;
+      } else if (ev.type === "replace") {
+        accumulated = ev.content || "";
+        aBody.innerHTML = accumulated ? renderSafeMarkdown(accumulated) : "";
+        if (!accumulated) aBody.classList.remove("streaming-cursor");
       } else if (ev.type === "progress") {
         var stages = document.documentElement.lang === "ru" ? {
           vision: "Анализ изображения…", video_frame: "Анализ кадра…", document: "Обработка документа…",
