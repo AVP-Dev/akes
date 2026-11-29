@@ -22,6 +22,7 @@ func (a *Application) mountProviderRoutes(mux *http.ServeMux, authWrap func(http
 	mux.HandleFunc("POST /providers", authWrap(a.handleCreateProvider))
 	mux.HandleFunc("POST /providers/{id}/update", authWrap(a.handleUpdateProvider))
 	mux.HandleFunc("POST /providers/{id}/check", authWrap(a.handleCheckProvider))
+	mux.HandleFunc("GET /api/providers/{id}/models", authWrap(a.handleListProviderModels))
 	mux.HandleFunc("POST /providers/{id}/toggle", authWrap(a.handleToggleProvider))
 	mux.HandleFunc("POST /providers/{id}/rotate", authWrap(a.handleRotateProvider))
 	mux.HandleFunc("POST /providers/{id}/delete", authWrap(a.handleDeleteProvider))
@@ -38,11 +39,21 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 		kind = "cloud_api"
 	}
 	preset := strings.TrimSpace(r.FormValue("provider_preset"))
+	name := strings.TrimSpace(r.FormValue("name"))
+	modelID := strings.TrimSpace(r.FormValue("model_id"))
 	baseURL := strings.TrimSpace(r.FormValue("base_url"))
-	if baseURL == "" && preset != "" {
+	if preset != "" {
 		if p, ok := providers.FindPreset(preset); ok {
-			baseURL = p.DefaultBaseURL
+			if baseURL == "" {
+				baseURL = p.DefaultBaseURL
+			}
+			if name == "" {
+				name = p.DisplayName
+			}
 		}
+	}
+	if name == "" {
+		name = "Provider"
 	}
 	ctxLim, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("context_limit")))
 	maxOut, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_output_tokens")))
@@ -58,11 +69,11 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 	isPaid := r.FormValue("is_paid") == "on" || r.FormValue("is_paid") == "1"
 
 	conn, err := a.Providers.CreateConnection(r.Context(), providers.CreateConnectionInput{
-		Name:                r.FormValue("name"),
+		Name:                name,
 		Kind:                kind,
 		ProviderPreset:      preset,
 		BaseURL:             baseURL,
-		ModelID:             r.FormValue("model_id"),
+		ModelID:             modelID,
 		APIKeyEnv:           r.FormValue("api_key_env"),
 		SecretValue:         r.FormValue("api_key"),
 		TimeoutSeconds:      timeoutSec,
@@ -74,6 +85,20 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		http.Error(w, "failed to create provider connection: "+err.Error(), http.StatusBadRequest)
 		return
+	}
+	if baseURL != "" && (strings.TrimSpace(r.FormValue("api_key")) != "" || strings.TrimSpace(r.FormValue("api_key_env")) != "" || kind == "local") {
+		if checked, models, checkErr := a.Providers.CheckConnection(r.Context(), conn.ID); checkErr == nil {
+			conn = checked
+			if conn.ModelID == "" && len(models) > 0 {
+				if upd, uErr := a.Providers.UpdateConnection(r.Context(), conn.ID, providers.UpdateConnectionInput{
+					Name:    conn.Name,
+					BaseURL: conn.BaseURL,
+					ModelID: models[0],
+				}); uErr == nil {
+					conn = upd
+				}
+			}
+		}
 	}
 	if r.FormValue("make_default") == "1" || r.FormValue("make_default") == "on" {
 		_ = a.Providers.SetRoleProfile(r.Context(), "user", "", "conversation", conn.ID, conn.ModelID, "")
@@ -145,6 +170,22 @@ func (a *Application) handleCheckProvider(w http.ResponseWriter, r *http.Request
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=provider_checked", http.StatusSeeOther)
+}
+
+func (a *Application) handleListProviderModels(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	conn, models, err := a.Providers.CheckConnection(r.Context(), id)
+	errMsg := ""
+	if err != nil {
+		errMsg = err.Error()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"models":  models,
+		"current": conn.ModelID,
+		"status":  conn.Status,
+		"error":   errMsg,
+	})
 }
 
 func (a *Application) handleToggleProvider(w http.ResponseWriter, r *http.Request) {

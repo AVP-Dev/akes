@@ -503,24 +503,26 @@
     <form method="post" action="/providers">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
-        <div class="field"><label>Название</label><input class="input" name="name" placeholder="Например: Ollama Local или OpenAI" required></div>
-        <div class="field"><label>Пресет</label>
+        <div class="field"><label>Провайдер</label>
           <select class="select" name="provider_preset" onchange="akesApplyPreset(this)">
-            {{range $d.Presets}}<option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}" data-model="{{.DefaultModel}}">{{.DisplayName}}</option>{{end}}
+            {{range $d.Presets}}<option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}">{{.DisplayName}}</option>{{end}}
           </select>
         </div>
-        <div class="field"><label>Тип</label><select class="select" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local / LAN</option></select></div>
-        <div class="field"><label>Модель (Model ID)</label><input class="input" name="model_id" placeholder="gpt-4o-mini или qwen2.5-coder:14b" required></div>
-        <div class="field"><label>Base URL (опционально для пресетов)</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
-        <div class="field"><label>API-ключ (шифруется на сервере)</label><input class="input" type="password" name="api_key" placeholder="sk-..."></div>
+        <div class="field"><label>API-ключ (для Ollama можно пустым)</label><input class="input" type="password" name="api_key" placeholder="sk-... / nvapi-..."></div>
+        <div class="field"><label>Модель (опционально — подтянется с /models)</label><input class="input" name="model_id" placeholder="Авто из пресета или /models"></div>
+        <div class="field"><label>Название (опционально)</label><input class="input" name="name" placeholder="Авто из провайдера"></div>
       </div>
       <details style="margin-bottom:0.75rem">
-        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Или указать имя ENV-переменной вместо ключа</summary>
-        <div class="field" style="margin-top:0.5rem"><label>ENV-переменная</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
+        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Дополнительно (свой Base URL, тип Local/Cloud, ENV-переменная)</summary>
+        <div class="grid-2" style="margin-top:0.5rem">
+          <div class="field"><label>Тип</label><select class="select" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local / LAN</option></select></div>
+          <div class="field"><label>Base URL</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
+          <div class="field"><label>ENV-переменная вместо ключа</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
+        </div>
       </details>
       <div class="toolbar-row" style="justify-content:space-between">
         <label style="font-size:0.86rem"><input type="checkbox" name="make_default" value="1" checked> Сделать моделью по умолчанию</label>
-        <button type="submit" class="btn btn-primary btn-sm">Добавить</button>
+        <button type="submit" class="btn btn-primary btn-sm">Подключить</button>
       </div>
     </form>
   </div>
@@ -536,6 +538,7 @@
             {{if not .Enabled}}<span class="badge badge-err">отключена</span>{{end}}
           </div>
           <div class="toolbar-row">
+            <button type="button" class="btn btn-sm" onclick="akesLoadModels('{{.ID}}', '{{.ModelID}}', '{{$.CSRFToken}}', '{{.Name}}', '{{.BaseURL}}', '{{.AuthMode}}')">Выбрать модель</button>
             <form method="post" action="/providers/{{.ID}}/check" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">Проверить</button></form>
             <form method="post" action="/providers/{{.ID}}/toggle" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if .Enabled}}Выкл{{else}}Вкл{{end}}</button></form>
             <form method="post" action="/providers/{{.ID}}/delete" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm btn-danger">Удалить</button></form>
@@ -544,6 +547,7 @@
         <div class="muted" style="font-size:0.84rem; margin-top:0.35rem">
           Модель: <code>{{.ModelID}}</code> · URL: <code>{{.BaseURL}}</code>{{if .LastError}} · Ошибка: <code>{{.LastError}}</code>{{end}}
         </div>
+        <div id="akes-models-{{.ID}}" hidden style="margin-top:0.6rem"></div>
         <details style="margin-top:0.5rem">
           <summary class="muted" style="cursor:pointer; font-size:0.82rem">Изменить параметры и ключ</summary>
           <form method="post" action="/providers/{{.ID}}/update" style="margin-top:0.6rem">
@@ -706,6 +710,56 @@ function akesApplyPreset(sel) {
   if (kind && form.kind) form.kind.value = kind;
   if (url && form.base_url && !form.base_url.value) form.base_url.value = url;
   if (model && form.model_id && !form.model_id.value) form.model_id.value = model;
+}
+function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
+  var box = document.getElementById("akes-models-" + id);
+  if (!box) return;
+  box.hidden = false;
+  box.textContent = "Загрузка списка моделей с /models...";
+  fetch("/api/providers/" + encodeURIComponent(id) + "/models", { credentials: "same-origin" })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      box.textContent = "";
+      var models = (data && data.models) ? data.models : [];
+      if (!models.length) {
+        box.textContent = data && data.error ? ("Не удалось загрузить модели: " + data.error) : "Провайдер вернул пустой список моделей.";
+        return;
+      }
+      var form = document.createElement("form");
+      form.method = "post";
+      form.action = "/providers/" + encodeURIComponent(id) + "/update";
+      form.className = "toolbar-row";
+      form.style.gap = "0.4rem";
+      function addHidden(k, v) {
+        var inp = document.createElement("input");
+        inp.type = "hidden"; inp.name = k; inp.value = v || "";
+        form.appendChild(inp);
+      }
+      addHidden("csrf_token", csrf);
+      addHidden("name", name);
+      addHidden("base_url", baseURL);
+      addHidden("auth_mode", authMode);
+      var sel = document.createElement("select");
+      sel.name = "model_id";
+      sel.className = "select";
+      sel.style.maxWidth = "340px";
+      models.forEach(function (m) {
+        var o = document.createElement("option");
+        o.value = m; o.textContent = m;
+        if (m === (data.current || current)) o.selected = true;
+        sel.appendChild(o);
+      });
+      var btn = document.createElement("button");
+      btn.type = "submit";
+      btn.className = "btn btn-primary btn-sm";
+      btn.textContent = "Применить модель";
+      form.appendChild(sel);
+      form.appendChild(btn);
+      box.appendChild(form);
+    })
+    .catch(function (err) {
+      box.textContent = "Ошибка загрузки: " + err.message;
+    });
 }
 </script>
 {{end}}
