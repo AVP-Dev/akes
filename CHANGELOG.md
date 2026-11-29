@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-30
+
+### Added
+- Automatically retrieve relevant messages across the user's completed conversations on every turn, without tool calling; inject source message and conversation IDs into context.
+- Include a local overview of all completed conversations, with rolling summaries or short extracts from original messages when no summary exists.
+- Search Russian conversation history using character trigrams to tolerate inflections and common spelling errors.
+- Batch-refresh stale conversation summaries asynchronously with a distinct configured `memory` profile; generate memory candidates in the background without treating them as confirmed facts.
+- Advance rolling-summary watermarks by SQLite rowid in 200-message batches so long conversations continue past the previous window.
+- Add retrieval diagnostics with source, result count, elapsed time, estimated tokens, and explicit errors.
+
+### Fixed
+- Invalidate rolling summaries on message rollback, surface technical retrieval failures, and instruct the assistant not to invent memories or claim unperformed searches.
+
 ## [0.2.0] - 2026-11-29
 
 ### Fixed (G8 readiness audit)

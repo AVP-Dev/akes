@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/config"
@@ -76,6 +77,194 @@ func TestConversationSearchTool_UserScoped(t *testing.T) {
 	}
 	if outU2.Count != 0 {
 		t.Fatalf("expected 0 hits for u2, got %d", outU2.Count)
+	}
+}
+
+func TestConversationOverviewIncludesUnsummaryAndIsUserScoped(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "overview.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	mock := &mockLLM{profile: config.Default().LLM.Chat, handler: func(_ llm.ChatRequest, _ int) (llm.ChatResponse, error) { return llm.ChatResponse{Content: "ok"}, nil }}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, logger, security.NewRedactor(), 2, 30)
+	u1 := domain.WithUser(context.Background(), &domain.User{ID: "overview-u1", Username: "u1", Role: domain.RoleUser})
+	u2 := domain.WithUser(context.Background(), &domain.User{ID: "overview-u2", Username: "u2", Role: domain.RoleUser})
+	c, err := svc.CreateConversation(u1, "", "History marker title", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.AppendMessage(u1, StoredMessage{Conversation: c.ID, Role: "user", Content: "Rare topic: cobalt observability"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.AppendMessage(u1, StoredMessage{Conversation: c.ID, Role: "assistant", Content: "We discussed cobalt observability monitoring."}); err != nil {
+		t.Fatal(err)
+	}
+	overview, err := svc.ConversationOverview(u1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(overview, "cobalt observability") {
+		t.Fatalf("overview omitted original unsummarized history: %q", overview)
+	}
+	other, err := svc.ConversationOverview(u2, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(other, c.ID) || strings.Contains(other, "cobalt") {
+		t.Fatalf("conversation leaked to another user: %q", other)
+	}
+}
+
+func TestRunTurnAutomaticallyInjectsPriorHistoryWithoutTools(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "automatic-history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	var system string
+	mock := &mockLLM{profile: config.Default().LLM.Chat, handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		if len(req.Messages) > 0 {
+			system = req.Messages[0].Content
+		}
+		return llm.ChatResponse{Model: "mock", Content: "recalled"}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, logger, security.NewRedactor(), 2, 30)
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "auto-history-user", Username: "u", Role: domain.RoleUser})
+	old, err := svc.CreateConversation(ctx, "", "Old discussion", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := svc.AppendMessage(ctx, StoredMessage{Conversation: old.ID, Role: "user", Content: "We planned a cobalt telemetry dashboard with weekly alert reviews."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.AppendMessage(ctx, StoredMessage{Conversation: old.ID, Role: "assistant", Content: "The dashboard tracks service health and weekly alert reviews."}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := svc.CreateConversation(ctx, "", "Current discussion", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.RunTurn(ctx, current.ID, "What was the cobalt telemetry dashboard plan?", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(system, source.ID) || !strings.Contains(system, "weekly alert reviews") {
+		t.Fatalf("automatic retrieval did not inject source-linked prior history: %q", system)
+	}
+}
+
+func TestRollbackInvalidatesConversationSummaryAndFTS(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "rollback-memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	mock := &mockLLM{profile: config.Default().LLM.Chat, handler: func(_ llm.ChatRequest, _ int) (llm.ChatResponse, error) { return llm.ChatResponse{Content: "ok"}, nil }}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, logger, security.NewRedactor(), 2, 30)
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "rollback-user", Username: "u", Role: domain.RoleUser})
+	conv, err := svc.CreateConversation(ctx, "", "Rollback", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := svc.AppendMessage(ctx, StoredMessage{Conversation: conv.ID, Role: "user", Content: "unique rollback evidence"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveSummary(ctx, conv.ID, "This evidence was summarized", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteMessagesFrom(ctx, conv.ID, msg.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := svc.GetLatestSummary(ctx, conv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary != "" {
+		t.Fatalf("stale summary survived rollback: %q", summary)
+	}
+	hits, err := svc.SearchMessagesFTS(ctx, "rollback evidence", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 0 {
+		t.Fatalf("deleted message survived FTS rollback: %+v", hits)
+	}
+}
+
+func TestSearchMessagesFTSHandlesRussianInflectionAndTypo(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "russian-fts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	mock := &mockLLM{profile: config.Default().LLM.Chat, handler: func(_ llm.ChatRequest, _ int) (llm.ChatResponse, error) { return llm.ChatResponse{Content: "ok"}, nil }}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, logger, security.NewRedactor(), 2, 30)
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "russian-fts-user", Username: "u", Role: domain.RoleUser})
+	conv, err := svc.CreateConversation(ctx, "", "RU search", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AppendMessage(ctx, StoredMessage{Conversation: conv.ID, Role: "user", Content: "Обсуждали аутентификации пользователей и обновление сессий."}); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"аутентификацию", "аутентифакации"} {
+		hits, err := svc.SearchMessagesFTS(ctx, query, "", 5)
+		if err != nil {
+			t.Fatalf("search %q: %v", query, err)
+		}
+		if len(hits) == 0 {
+			t.Fatalf("Russian inflection/typo %q returned no history hit", query)
+		}
+	}
+}
+
+func TestListMessagesSinceAdvancesBeyond200MessageWindow(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "summary-watermark.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	mock := &mockLLM{profile: config.Default().LLM.Chat, handler: func(_ llm.ChatRequest, _ int) (llm.ChatResponse, error) { return llm.ChatResponse{Content: "ok"}, nil }}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, logger, security.NewRedactor(), 2, 30)
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "summary-watermark-user", Username: "u", Role: domain.RoleUser})
+	conv, err := svc.CreateConversation(ctx, "", "Long history", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 205; i++ {
+		if _, err := svc.AppendMessage(ctx, StoredMessage{Conversation: conv.ID, Role: "user", Content: "message"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, watermark, err := svc.listMessagesSince(ctx, conv.ID, 0, 200)
+	if err != nil || len(first) != 200 || watermark <= 0 {
+		t.Fatalf("first summary page: len=%d watermark=%d err=%v", len(first), watermark, err)
+	}
+	second, next, err := svc.listMessagesSince(ctx, conv.ID, watermark, 200)
+	if err != nil || len(second) != 5 || next <= watermark {
+		t.Fatalf("second summary page: len=%d watermark=%d err=%v", len(second), next, err)
 	}
 }
 

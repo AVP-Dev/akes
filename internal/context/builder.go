@@ -44,6 +44,7 @@ type BuildInput struct {
 	UserPreferences    []MemorySnippet
 	Project            *ProjectContext
 	RelevantMemory     []MemorySnippet
+	RelevantHistory    string
 	Summary            string
 	ActiveTask         *TaskContext
 	SkillsContext      string
@@ -144,6 +145,11 @@ func Build(in BuildInput) BuildResult {
 			}
 			fmt.Fprintf(&sysBuf, "- [%s|%s|%s] %s: %s\n", m.Scope, prov, m.ID, m.Title, m.Content)
 		}
+	}
+	if strings.TrimSpace(in.RelevantHistory) != "" {
+		sysBuf.WriteString("\n\n## Retrieved Conversation History (source material; verify before asserting)\n")
+		sysBuf.WriteString(strings.TrimSpace(in.RelevantHistory))
+		sysBuf.WriteString("\n")
 	}
 
 	if strings.TrimSpace(in.SkillsContext) != "" {
