@@ -52,7 +52,7 @@ type UsageRecord struct {
 
 // UsageHook enforces per-user budgets before LLM calls and records actual usage after.
 type UsageHook interface {
-	CheckAndReserve(ctx context.Context, connectionID, costStatus string) (reservationID string, allowed bool, reason string, err error)
+	CheckAndReserve(ctx context.Context, connectionID, costStatus string, estTokens int, estCostUSD float64) (reservationID string, allowed bool, reason string, err error)
 	RecordAndRelease(ctx context.Context, reservationID string, rec UsageRecord)
 }
 
@@ -219,8 +219,27 @@ func (p *meteredProvider) Profile() config.LLMProfile {
 	return p.inner.Profile()
 }
 
+func (p *meteredProvider) estimateTokens(req ChatRequest) int {
+	inChars := 0
+	for _, m := range req.Messages {
+		inChars += len(m.Content) + 32
+	}
+	inTok := inChars / 4
+	if inTok < 8 {
+		inTok = 8
+	}
+	outTok := req.MaxOutputTokens
+	if outTok <= 0 {
+		outTok = p.inner.Profile().MaxOutputTokens
+	}
+	if outTok <= 0 {
+		outTok = 256
+	}
+	return inTok + outTok
+}
+
 func (p *meteredProvider) Chat(ctx context.Context, req ChatRequest) (ChatResponse, error) {
-	resID, allowed, reason, err := p.hook.CheckAndReserve(ctx, p.meta.ConnectionID, p.meta.CostStatus)
+	resID, allowed, reason, err := p.hook.CheckAndReserve(ctx, p.meta.ConnectionID, p.meta.CostStatus, p.estimateTokens(req), 0)
 	if err != nil {
 		return ChatResponse{}, err
 	}
@@ -234,7 +253,7 @@ func (p *meteredProvider) Chat(ctx context.Context, req ChatRequest) (ChatRespon
 }
 
 func (p *meteredProvider) Stream(ctx context.Context, req ChatRequest, onDelta func(StreamDelta)) (ChatResponse, error) {
-	resID, allowed, reason, err := p.hook.CheckAndReserve(ctx, p.meta.ConnectionID, p.meta.CostStatus)
+	resID, allowed, reason, err := p.hook.CheckAndReserve(ctx, p.meta.ConnectionID, p.meta.CostStatus, p.estimateTokens(req), 0)
 	if err != nil {
 		return ChatResponse{}, err
 	}

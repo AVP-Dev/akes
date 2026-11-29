@@ -410,8 +410,8 @@ type usageHookAdapter struct {
 	store *usage.Store
 }
 
-func (u usageHookAdapter) CheckAndReserve(ctx context.Context, connectionID, costStatus string) (string, bool, string, error) {
-	resID, res, err := u.store.ReserveBudget(ctx, connectionID, costStatus)
+func (u usageHookAdapter) CheckAndReserve(ctx context.Context, connectionID, costStatus string, estTokens int, estCostUSD float64) (string, bool, string, error) {
+	resID, res, err := u.store.ReserveBudgetWithEstimate(ctx, connectionID, costStatus, estTokens, estCostUSD)
 	return resID, res.Allowed, res.Reason, err
 }
 
