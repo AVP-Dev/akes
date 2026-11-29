@@ -23,11 +23,7 @@
       <a class="nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/">{{call .T "nav.chat"}}</a>
       <a class="nav-link {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects">{{call .T "nav.projects"}}</a>
       <a class="nav-link {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks">{{call .T "nav.tasks"}}</a>
-      <a class="nav-link {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory">{{call .T "nav.memory"}}</a>
-      <a class="nav-link {{if eq .ActiveNav "agents"}}active{{end}}" href="/agents">{{call .T "nav.agents"}}</a>
-      <a class="nav-link {{if eq .ActiveNav "settings"}}active{{end}}" href="/settings">{{call .T "nav.settings"}}</a>
-      <a class="nav-link {{if eq .ActiveNav "account"}}active{{end}}" href="/account">{{call .T "nav.account"}} ({{.Username}})</a>
-      {{if .IsAdmin}}<a class="nav-link {{if eq .ActiveNav "admin"}}active{{end}}" href="/admin">{{call .T "nav.admin"}}</a>{{end}}
+      <a class="nav-link {{if or (eq .ActiveNav "settings") (eq .ActiveNav "memory") (eq .ActiveNav "agents") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "onboarding")}}active{{end}}" href="/settings">{{call .T "nav.settings"}}</a>
     </nav>
     <div class="sidebar-footer">
       <div class="toolbar-row">

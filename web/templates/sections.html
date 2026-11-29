@@ -326,6 +326,7 @@
 {{end}}
 
 {{define "memory_body"}}
+{{template "settings_subnav" .}}
 {{$d := .Data}}
 <div class="card">
   <h2 style="margin-top:0; font-size:1.1rem">Add / Update Memory</h2>
@@ -403,6 +404,7 @@
 {{end}}
 
 {{define "agents_body"}}
+{{template "settings_subnav" .}}
 {{$d := .Data}}
 <div class="card">
   <h1 style="margin:0 0 0.5rem; font-size:1.2rem">{{call .T "agents.title"}}</h1>
@@ -439,7 +441,18 @@
 </div>
 {{end}}
 
+{{define "settings_subnav"}}
+<div class="subnav">
+  <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">{{call .T "nav.settings"}}</a>
+  <a href="/memory" class="{{if eq .ActiveNav "memory"}}active{{end}}">{{call .T "nav.memory"}}</a>
+  <a href="/agents" class="{{if eq .ActiveNav "agents"}}active{{end}}">{{call .T "nav.agents"}}</a>
+  <a href="/account" class="{{if eq .ActiveNav "account"}}active{{end}}">{{call .T "nav.account"}} ({{.Username}})</a>
+  {{if .IsAdmin}}<a href="/admin" class="{{if eq .ActiveNav "admin"}}active{{end}}">{{call .T "nav.admin"}}</a>{{end}}
+</div>
+{{end}}
+
 {{define "settings_body"}}
+{{template "settings_subnav" .}}
 {{$d := .Data}}
 {{if $d.Error}}<div class="alert alert-error">Settings error: {{$d.Error}}</div>{{end}}
 {{if $d.Notice}}<div class="alert alert-success">Settings action completed: {{$d.Notice}}</div>{{end}}
@@ -509,6 +522,9 @@
   {{end}}
 </div>
 
+<details class="card">
+  <summary style="cursor:pointer; font-weight:600">Расширенные настройки (Роли, Подписки, Политики)</summary>
+  <div style="margin-top:1rem">
 <div class="card">
   <h2 style="margin-top:0">Model Routing &amp; Role Profiles</h2>
   <form method="post" action="/settings/roles">
@@ -657,9 +673,12 @@
   <p class="muted">Data directory size: {{$d.StorageBytes}} bytes · Backups dir: <code>{{$d.Config.Storage.BackupsDir}}</code></p>
   <p class="muted">Full system backup and restore are host-owner CLI operations (<code>akes backup</code> / <code>akes restore</code>) and are intentionally disabled in the web UI.</p>
 </div>
+  </div>
+</details>
 {{end}}
 
 {{define "account_body"}}
+{{template "settings_subnav" .}}
 <div class="card">
   <h2 style="margin-top:0">{{call .T "account.title"}}</h2>
   <p class="muted">User: <strong>{{.Username}}</strong> (<code>{{.UserID}}</code>){{if .IsAdmin}} · <span class="badge">Admin</span>{{else}} · <span class="badge">User</span>{{end}}</p>
@@ -686,6 +705,7 @@
 {{end}}
 
 {{define "admin_body"}}
+{{template "settings_subnav" .}}
 {{$d := .Data}}
 <div class="card">
   <h2 style="margin-top:0">{{call .T "admin.title"}}</h2>
