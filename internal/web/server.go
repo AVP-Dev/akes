@@ -193,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /memory", s.requireAuth(s.handleMemory))
 	mux.HandleFunc("GET /agents", s.requireAuth(s.handleAgents))
 	mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettings))
+	mux.HandleFunc("GET /onboarding", s.requireAuth(s.handleOnboarding))
 	mux.HandleFunc("GET /account", s.requireAuth(s.handleAccount))
 	mux.HandleFunc("POST /account/password", s.requireAuth(s.handleChangeOwnPassword))
 	mux.HandleFunc("POST /account/revoke-sessions", s.requireAuth(s.handleRevokeOwnSessions))
@@ -713,6 +714,10 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s.renderTemplate(w, "layout.html", s.newPageData(r, "settings", "settings.title"))
+}
+
+func (s *Server) handleOnboarding(w http.ResponseWriter, r *http.Request) {
+	s.renderTemplate(w, "layout.html", s.newPageData(r, "onboarding", "Setup Wizard"))
 }
 
 func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {

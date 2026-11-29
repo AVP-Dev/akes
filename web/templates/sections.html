@@ -18,7 +18,8 @@
   <div class="card">
     {{if $d.ShowOnboarding}}
       <div class="alert" style="margin-bottom:0.75rem; border:1px solid var(--border); padding:0.75rem; border-radius:8px">
-        <strong>Setup Wizard:</strong> No AI provider configured yet. Add a Cloud API, Local Model, or Subscription in <a href="/settings">Settings</a>, or skip for now.
+        <strong>Setup Wizard:</strong> Complete your personal AI setup in the multi-step wizard (no single provider required).
+        <a href="/onboarding?step=2" class="btn btn-primary btn-sm" style="margin-left:0.5rem">Launch Setup Wizard</a>
         <form method="post" action="/onboarding/skip" style="display:inline; margin-left:0.5rem">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <button type="submit" class="btn btn-sm">Skip AI Setup</button>
@@ -483,6 +484,19 @@
         <input type="text" name="api_key_env" class="input" placeholder="Or ENV var name" style="max-width:160px">
         <button type="submit" class="btn btn-sm">Rotate Key</button>
       </form>
+      <details style="margin-top:0.5rem">
+        <summary class="muted" style="cursor:pointer">Edit Connection</summary>
+        <form method="post" action="/providers/{{.ID}}/update" style="margin-top:0.5rem">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <div class="grid-2">
+            <div class="field"><label>Name</label><input type="text" name="name" value="{{.Name}}" required></div>
+            <div class="field"><label>Base URL</label><input type="text" name="base_url" value="{{.BaseURL}}" required></div>
+            <div class="field"><label>Model ID</label><input type="text" name="model_id" value="{{.ModelID}}"></div>
+            <div class="field"><label>Auth Mode</label><select name="auth_mode"><option value="vault_secret" {{if eq .AuthMode "vault_secret"}}selected{{end}}>vault_secret</option><option value="env_ref" {{if eq .AuthMode "env_ref"}}selected{{end}}>env_ref</option><option value="none" {{if eq .AuthMode "none"}}selected{{end}}>none (local)</option></select></div>
+          </div>
+          <button type="submit" class="btn btn-sm" style="margin-top:0.5rem">Save Changes</button>
+        </form>
+      </details>
     </div>
   {{else}}
     <p class="muted">No personal provider connections configured yet.</p>
@@ -763,5 +777,96 @@
     {{end}}
     </tbody>
   </table>
+</div>
+{{end}}
+
+{{define "onboarding_body"}}
+{{$d := .Data}}
+<div class="card">
+  <h2 style="margin-top:0">AKES Setup Wizard — Step {{$d.Step}} of 6</h2>
+  <p class="muted">1. Account/Admin → 2. Add Connection → 3. Primary Model → 4. Executor → 5. Additional Profiles → 6. Finish</p>
+  <form method="post" action="/onboarding/skip" style="margin-bottom:1rem">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button type="submit" class="btn btn-sm">Skip AI Setup</button>
+  </form>
+
+  {{if eq $d.Step 1}}
+    <p>Signed in as <strong>{{$d.User.Username}}</strong> ({{$d.User.Role}}). Initial account setup is complete.</p>
+    <a href="/onboarding?step=2" class="btn btn-primary">Next: Add AI Connection</a>
+  {{else if eq $d.Step 2}}
+    <h3>Step 2: Add AI Connection</h3>
+    <form method="post" action="/providers">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="next" value="/onboarding?step=3">
+      <div class="grid-2">
+        <div class="field"><label>Name</label><input type="text" name="name" value="My Provider" required></div>
+        <div class="field"><label>Kind</label><select name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local Model (LAN / Ollama / vLLM)</option></select></div>
+        <div class="field"><label>Preset</label><select name="provider_preset"><option value="">Custom OpenAI-compatible</option>{{range $d.Presets}}<option value="{{.ID}}">{{.DisplayName}}</option>{{end}}</select></div>
+        <div class="field"><label>Base URL</label><input type="text" name="base_url" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1"></div>
+        <div class="field"><label>Default Model ID</label><input type="text" name="model_id" placeholder="gpt-4o-mini / llama3.1:8b"></div>
+        <div class="field"><label>API Key (stored encrypted, optional for local)</label><input type="password" name="api_key"></div>
+      </div>
+      <div class="toolbar-row" style="margin-top:0.75rem; gap:0.5rem">
+        <a href="/onboarding?step=1" class="btn btn-sm">Back</a>
+        <button type="submit" class="btn btn-primary">Save &amp; Continue</button>
+        <a href="/onboarding?step=3" class="btn btn-sm">Next (Skip Step)</a>
+      </div>
+    </form>
+  {{else if eq $d.Step 3}}
+    <h3>Step 3: Select Primary Conversation Model</h3>
+    <form method="post" action="/settings/roles">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="role_name" value="conversation">
+      <input type="hidden" name="next" value="/onboarding?step=4">
+      <div class="grid-2">
+        <div class="field"><label>Connection</label><select name="connection_id">{{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}</select></div>
+        <div class="field"><label>Model Override (optional)</label><input type="text" name="model_id" placeholder="Leave blank for connection default"></div>
+      </div>
+      <div class="toolbar-row" style="margin-top:0.75rem; gap:0.5rem">
+        <a href="/onboarding?step=2" class="btn btn-sm">Back</a>
+        <button type="submit" class="btn btn-primary">Save &amp; Continue</button>
+        <a href="/onboarding?step=4" class="btn btn-sm">Next</a>
+      </div>
+    </form>
+  {{else if eq $d.Step 4}}
+    <h3>Step 4: Select Default Executor</h3>
+    <form method="post" action="/settings/roles">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="role_name" value="executor">
+      <input type="hidden" name="next" value="/onboarding?step=5">
+      <div class="field"><label>Default Executor</label><select name="executor_name"><option value="auto">auto</option><option value="native">native</option>{{range $d.Agents}}<option value="{{.Name}}">{{.Name}}{{if not .Available}} (unavailable){{end}}</option>{{end}}</select></div>
+      <div class="toolbar-row" style="margin-top:0.75rem; gap:0.5rem">
+        <a href="/onboarding?step=3" class="btn btn-sm">Back</a>
+        <button type="submit" class="btn btn-primary">Save &amp; Continue</button>
+        <a href="/onboarding?step=5" class="btn btn-sm">Next</a>
+      </div>
+    </form>
+  {{else if eq $d.Step 5}}
+    <h3>Step 5: Additional Role Profiles (Optional)</h3>
+    <p class="muted">Supervisor, Native Writer, Critic, Memory, Vision, ASR, and Text Normalization inherit your Conversation profile by default.</p>
+    <form method="post" action="/settings/roles">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="next" value="/onboarding?step=6">
+      <div class="grid-2">
+        <div class="field"><label>Role</label><select name="role_name"><option value="supervisor">supervisor</option><option value="writer">writer</option><option value="critic">critic</option><option value="memory">memory</option><option value="vision">vision</option><option value="asr">asr</option><option value="text_norm">text_norm</option></select></div>
+        <div class="field"><label>Connection</label><select name="connection_id">{{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}</select></div>
+      </div>
+      <div class="toolbar-row" style="margin-top:0.75rem; gap:0.5rem">
+        <a href="/onboarding?step=4" class="btn btn-sm">Back</a>
+        <button type="submit" class="btn btn-primary">Save Role &amp; Continue</button>
+        <a href="/onboarding?step=6" class="btn btn-sm">Next: Finish</a>
+      </div>
+    </form>
+  {{else}}
+    <h3>Step 6: Setup Complete</h3>
+    <p>Configured connections: <strong>{{len $d.Connections}}</strong> · Role profiles: <strong>{{len $d.RoleProfiles}}</strong>.</p>
+    <div class="toolbar-row" style="gap:0.5rem">
+      <a href="/onboarding?step=5" class="btn btn-sm">Back</a>
+      <form method="post" action="/onboarding/skip">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-primary">Finish &amp; Open Chat</button>
+      </form>
+    </div>
+  {{end}}
 </div>
 {{end}}

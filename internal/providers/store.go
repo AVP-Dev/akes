@@ -282,6 +282,89 @@ func (s *Store) ListConnections(ctx context.Context) ([]Connection, error) {
 	return out, rows.Err()
 }
 
+// UpdateConnectionInput configures editable fields of an existing connection.
+type UpdateConnectionInput struct {
+	Name                string
+	BaseURL             string
+	ModelID             string
+	AuthMode            string
+	TimeoutSeconds      int
+	ContextLimit        int
+	MaxOutputTokens     int
+	IsPaid              bool
+	AllowPrivateNetwork bool
+	Capabilities        *Capabilities
+}
+
+// UpdateConnection updates an existing connection owned by the current user without exposing or wiping vault credentials.
+func (s *Store) UpdateConnection(ctx context.Context, id string, in UpdateConnectionInput) (Connection, error) {
+	cur, err := s.GetConnection(ctx, id)
+	if err != nil {
+		return Connection{}, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = cur.Name
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = cur.BaseURL
+	}
+	modelID := strings.TrimSpace(in.ModelID)
+	if modelID == "" {
+		modelID = cur.ModelID
+	}
+	authMode := strings.TrimSpace(in.AuthMode)
+	if authMode == "" {
+		authMode = cur.AuthMode
+	}
+	timeout := in.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = cur.TimeoutSeconds
+	}
+	ctxLim := in.ContextLimit
+	if ctxLim <= 0 {
+		ctxLim = cur.ContextLimit
+	}
+	maxOut := in.MaxOutputTokens
+	if maxOut <= 0 {
+		maxOut = cur.MaxOutputTokens
+	}
+	caps := cur.Capabilities
+	if in.Capabilities != nil {
+		caps = *in.Capabilities
+	}
+	capsJSON, _ := json.Marshal(caps)
+	isPaid := 0
+	if in.IsPaid {
+		isPaid = 1
+	}
+	allowPriv := 0
+	if in.AllowPrivateNetwork || cur.Kind == "local" {
+		allowPriv = 1
+	}
+	policy := security.OutboundPolicy{
+		AllowPrivateNetwork: allowPriv != 0,
+		AllowPlainHTTP:      allowPriv != 0,
+	}
+	if _, err := security.ValidateOutboundURL(baseURL, policy); err != nil {
+		return Connection{}, err
+	}
+	userID := domain.UserIDFromContext(ctx)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = s.db.DB().ExecContext(ctx, `
+		UPDATE provider_connections
+		SET name = ?, base_url = ?, model_id = ?, auth_mode = ?, timeout_seconds = ?, context_limit = ?, max_output_tokens = ?,
+			is_paid = ?, allow_private_network = ?, capabilities_json = ?, updated_at = ?
+		WHERE id = ? AND user_id = ?`,
+		name, baseURL, modelID, authMode, timeout, ctxLim, maxOut, isPaid, allowPriv, string(capsJSON), now, id, userID,
+	)
+	if err != nil {
+		return Connection{}, err
+	}
+	return s.GetConnection(ctx, id)
+}
+
 // SetEnabled enables or disables a user's connection.
 func (s *Store) SetEnabled(ctx context.Context, id string, enabled bool) error {
 	userID := domain.UserIDFromContext(ctx)

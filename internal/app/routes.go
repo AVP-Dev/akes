@@ -266,6 +266,24 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Notice":          r.URL.Query().Get("notice"),
 			"Error":           r.URL.Query().Get("error"),
 		}
+
+	case "onboarding":
+		step := 2
+		if s := strings.TrimSpace(r.URL.Query().Get("step")); s != "" {
+			if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= 6 {
+				step = n
+			}
+		}
+		conns, _ := a.Providers.ListConnections(ctx)
+		roles, _ := a.Providers.ListRoleProfiles(ctx)
+		return map[string]any{
+			"Step":         step,
+			"Connections":  conns,
+			"Presets":      providers.BuiltinPresets,
+			"RoleProfiles": roles,
+			"Agents":       a.Agents.DetectAll(ctx),
+			"User":         domain.UserFromContext(ctx),
+		}
 	}
 	return nil
 }

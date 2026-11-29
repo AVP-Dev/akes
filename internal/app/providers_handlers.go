@@ -20,6 +20,7 @@ import (
 
 func (a *Application) mountProviderRoutes(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("POST /providers", authWrap(a.handleCreateProvider))
+	mux.HandleFunc("POST /providers/{id}/update", authWrap(a.handleUpdateProvider))
 	mux.HandleFunc("POST /providers/{id}/check", authWrap(a.handleCheckProvider))
 	mux.HandleFunc("POST /providers/{id}/toggle", authWrap(a.handleToggleProvider))
 	mux.HandleFunc("POST /providers/{id}/rotate", authWrap(a.handleRotateProvider))
@@ -84,6 +85,58 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
+func (a *Application) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cur, err := a.Providers.GetConnection(r.Context(), id)
+	if err != nil {
+		http.Error(w, "connection not found", http.StatusNotFound)
+		return
+	}
+	baseURL := strings.TrimSpace(r.FormValue("base_url"))
+	if baseURL == "" {
+		baseURL = cur.BaseURL
+	}
+	allowPriv := r.FormValue("allow_private_network") == "on" || r.FormValue("allow_private_network") == "1" || cur.Kind == "local"
+	if allowPriv {
+		allowed := a.currentConfig().Execution.AllowedLocalEndpoints
+		if !security.IsAllowedLocalEndpoint(baseURL, allowed) {
+			http.Error(w, "local/private endpoint is not permitted by admin network policy", http.StatusForbidden)
+			return
+		}
+	}
+	ctxLim, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("context_limit")))
+	maxOut, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_output_tokens")))
+	timeoutSec, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("timeout_seconds")))
+	isPaid := r.FormValue("is_paid") == "on" || r.FormValue("is_paid") == "1"
+	caps := cur.Capabilities
+	if r.FormValue("cap_tools") != "" {
+		caps.Tools = providers.CapState(r.FormValue("cap_tools"))
+	}
+	if r.FormValue("cap_vision") != "" {
+		caps.Vision = providers.CapState(r.FormValue("cap_vision"))
+	}
+	if r.FormValue("cap_streaming") != "" {
+		caps.Streaming = providers.CapState(r.FormValue("cap_streaming"))
+	}
+	_, err = a.Providers.UpdateConnection(r.Context(), id, providers.UpdateConnectionInput{
+		Name:                r.FormValue("name"),
+		BaseURL:             baseURL,
+		ModelID:             r.FormValue("model_id"),
+		AuthMode:            r.FormValue("auth_mode"),
+		TimeoutSeconds:      timeoutSec,
+		ContextLimit:        ctxLim,
+		MaxOutputTokens:     maxOut,
+		IsPaid:              isPaid,
+		AllowPrivateNetwork: allowPriv,
+		Capabilities:        &caps,
+	})
+	if err != nil {
+		http.Error(w, "failed to update provider connection: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=provider_updated", http.StatusSeeOther)
+}
+
 func (a *Application) handleCheckProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	_, _, err := a.Providers.CheckConnection(r.Context(), id)
@@ -146,7 +199,11 @@ func (a *Application) handleSaveRoleProfile(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "failed to save role profile: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	http.Redirect(w, r, "/settings?notice=role_saved", http.StatusSeeOther)
+	next := strings.TrimSpace(r.FormValue("next"))
+	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		next = "/settings?notice=role_saved"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 func (a *Application) handleSwitchConversationModel(w http.ResponseWriter, r *http.Request) {

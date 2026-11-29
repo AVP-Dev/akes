@@ -44,65 +44,70 @@ Web / Mobile PWA (HTML + Go Templates + HTMX + minimal JS)
 # Build binary
 CGO_ENABLED=0 go build -o akes ./cmd/akes
 
-# Copy example config and customize
+# Copy example config and customize (no AI provider is required to start)
 cp configs/akes.example.yaml akes.yaml
 chmod 600 akes.yaml
-
-# Set admin password via interactive TTY prompt (no echo) or stdin (never pass password in argv)
-./akes set-password --config akes.yaml
-
-# Export provider keys (example for NVIDIA NIM & GitHub)
-export NVIDIA_API_KEY="nvapi-..."
-export GITHUB_TOKEN="ghp_..."
 
 # Run diagnostics and start server (listens on 127.0.0.1:8080 by default)
 ./akes doctor --config akes.yaml
 ./akes serve --config akes.yaml
 ```
 
-Open `http://127.0.0.1:8080` in your browser.
+On first start without users, AKES writes a single-use cryptographic bootstrap token (`0600`, 30m TTL) to `./data/.akes.bootstrap.token`. Open `http://127.0.0.1:8080/setup`, enter the bootstrap token, create the first `admin` account (min 15-char password), and complete the multi-step **Setup Wizard** (`/onboarding`) — or skip AI setup and configure providers later.
 
-## Configuration
+## Multi-User, Roles & Account Management
 
-See [configs/akes.example.yaml](configs/akes.example.yaml). Key sections:
+- **Lightweight Multi-User & RBAC:** Supports `admin` and `user` roles. All projects, repositories (`repositories/<user_id>`), conversations, memory + FTS5, tasks, approvals, attachments, provider connections, role profiles, usage events, budgets, and CLI HOME (`cli_home/<user_id>`) are strictly isolated per `user_id`. Admin cannot view other users' private data or credentials.
+- **Creating Users:** Admins create users in `/admin` with a temporary password (`must_change_password = 1`) and can block accounts, revoke sessions, or set per-user `max_concurrent_tasks` and attachment storage quotas (`max_storage_bytes`).
+- **Password Recovery (`set-password --user`):**
+  ```bash
+  ./akes set-password --config akes.yaml --user <username>
+  ```
+  Updates the PBKDF2-SHA256 hash in SQLite and revokes all active sessions (including running SSE/LLM streams via `auth_version` check).
 
-- `server`: `listen_addr` (`127.0.0.1:8080`), `trust_proxy`, `cookie_secure`, `session_ttl_hours`
-- `auth`: `username`, `password_hash`, `max_login_attempts`, `lockout_seconds`
-- `storage`: `data_dir` (`./data` holding `akes.db`, `attachments/`, `repositories/`, `workspaces/`, `artifacts/`, `logs/`, `backups/`), size limits
-- `llm`: `chat` (defaults to NVIDIA NIM `https://integrate.api.nvidia.com/v1` and `meta/llama-3.3-70b-instruct`), optional `vision`, optional `memory`, `allow_paid_auto_fallback: false`
-- `asr`: `enabled`, `base_url`, `api_key_env`, `model_id` (OpenAI-compatible `/audio/transcriptions`)
-- `github`: `api_base_url`, `token_env`, `default_visibility`
-- `execution`: `max_concurrent_tasks` (default `1`), `sandbox_mode` (`auto`), `allow_unisolated` (`false`)
-- `ui`: `default_language` (`ru` / `en`), `default_theme` (`dark` / `light`)
+## Configuration & Personal Providers
 
-## Connecting NVIDIA API, GitHub, and CLI Agents
+See [configs/akes.example.yaml](configs/akes.example.yaml). Clean installs start with **no active LLM/NVIDIA/ASR provider**; each user configures personal connections in `/settings` or `/onboarding`:
 
-- **NVIDIA API:** Generate an API key at NVIDIA Build (`nvapi-...`), set `NVIDIA_API_KEY`, and select a model supporting tool calling (and optionally a `vision` profile for images). Note: NVIDIA's hosted catalog uses OpenAI Chat Completions (`/v1/chat/completions`), while voice ASR uses a separate OpenAI-compatible `/v1/audio/transcriptions` endpoint.
-- **GitHub:** Set `GITHUB_TOKEN` (fine-grained PAT with `repo` scope as needed). Use `Projects -> GitHub Repository` or chat tools to inspect/clone repos. Creating repos/PRs and pushing branches require explicit `PUBLISH` approval.
-- **CLI Agents:** Install any supported CLI (`codex`, `opencode`, `pi`, `omp`, `agy`) or configure custom `execution.generic_agents` entries in `akes.yaml`, then verify on the `Agents` page.
+- **Cloud APIs:** OpenAI, Anthropic, Gemini, OpenRouter, NVIDIA NIM, Kimi/Moonshot, GLM/Zhipu, DeepSeek, or custom OpenAI-compatible endpoints. API keys are encrypted in SQLite with AES-256-GCM bound to `user_id:cred_id` using `.akes.master.key` (`0600`, stored separately from backups).
+- **Local Models (Ollama, vLLM, LM Studio, llama.cpp):** Supported over LAN or WireGuard with or without an API key (`auth_mode: none`), governed by the admin's `execution.allowed_local_endpoints` allowlist (enforced at connection creation, editing, connect time, and redirects).
+- **Role Profiles:** Independent per-user assignment (with `Task → Conversation → Project → User` hierarchy and `conversation` inheritance) for `conversation`, `supervisor`, `writer`, `critic`, `memory`, `vision`, `asr`, and `text_norm`, plus independent executor selection (`auto`, `native`, or CLI agents).
+- **Usage, Budgets & Quotas:** SQLite-persisted atomic budget reservations (`budget_reservations`) jointly enforce both user-level and connection-level `MaxRequests`, `MaxTokens`, `MaxCostUSD`, and `BlockUnknownCost`. External CLI runs are recorded with `cost_status = "unknown"`. Provider quotas display `unsupported` / `locally_observed` when no official quota API is available.
+
+## Connecting CLI Agents & GitHub
+
+- **CLI Agents (Isolated Per-User HOME):** Authenticate per user via:
+  ```bash
+  ./akes cli-login --config akes.yaml --user <username> <codex|claude|opencode|agy|pi|omp>
+  ```
+  Credentials are stored strictly under `data/cli_home/<user_id>` with isolated `HOME` and `XDG_*` variables; host `$HOME` credentials are never inherited, and each sandboxed executor only sees its own adapter subpaths.
+- **GitHub:** Set `GITHUB_TOKEN` (fine-grained PAT with `repo` scope as needed). Creating repos/PRs and pushing branches require explicit `PUBLISH` approval.
 
 ## Private Access (WireGuard + Reverse Proxy)
 
-Bind `server.listen_addr` to `127.0.0.1:8080` or your WireGuard interface IP, place Caddy/Nginx with HTTPS in front (required for mobile browser microphone/PWA APIs), set `server.trust_proxy: true`, and keep AKES single-user authentication enabled.
+Bind `server.listen_addr` to `127.0.0.1:8080` or your WireGuard interface IP, place Caddy/Nginx with HTTPS in front (required for mobile browser microphone/PWA APIs), and set `server.trust_proxy: true`.
 
-## Backup & Restore
+## Backup & Restore (Host-Owner Only)
+
+Full system backup and restore are host-owner CLI operations (intentionally disabled in the web UI):
 
 ```bash
-# Consistent online SQLite snapshot (VACUUM INTO; verifies integrity, refuses overwrite without --force)
+# Consistent online SQLite snapshot or full bundle (excludes .akes.master.key and cli_home by default)
 ./akes backup --config akes.yaml ./data/backups/manual.db
 
-# Note: Back up ./data/attachments, ./data/repositories, ./akes.yaml, and secret env vars separately.
-
-# Restore verified snapshot (refuses if server is running via akes.lock)
+# Restore verified snapshot/bundle (crash-safe journal recovery; refuses if server is running)
 ./akes restore --config akes.yaml ./data/backups/manual.db
 ```
 
-## Security Model & Limitations
+**Restoring without `.akes.master.key`:** Connection metadata is preserved, while encrypted API credentials cannot be decrypted and connections enter `auth_required` until re-authorized by their owners.
+
+## Security Model & Known Limitations
 
 - Access tiers: `READ`, `PREPARE`, `EXECUTE`, `PUBLISH`, `DESTRUCTIVE`. LLM tool calls cannot bypass server approval checks.
 - Untrusted inputs (repos, tool outputs, images, agent logs) are fenced in system instructions and never treated as approvals.
+- Outbound LLM/ASR/GitHub HTTP clients use `security.NewSafeHTTPClient` (connect-time DNS rebinding protection, cloud metadata blocking, cross-origin credential stripping).
 - CLI execution is **blocked by default** if no OS/container sandbox (`bwrap`, `sandbox-exec`, `docker`) is available.
-- **Known v0.1.0 limitations:** Single-user only; local CLI executors only (no remote SSH/cluster scheduling); no vector embeddings (FTS5 BM25 only); offline PWA caches static shell only; live external NVIDIA/ASR API tests require user-supplied credentials.
+- **Known v0.1.0 limitations & `DEF-011`:** Local CLI executors only (no remote SSH/cluster scheduling); no vector embeddings (FTS5 BM25 only); offline PWA caches static shell only; live platform/external checks (`linux/amd64` & `linux/arm64` runtime, `bwrap`, `docker`, cloud/local LLMs, real CLI subscriptions, live ASR/Vision, GitHub API, mobile HTTPS) remain tracked under `DEF-011`.
 
 ## Usage Examples
 
