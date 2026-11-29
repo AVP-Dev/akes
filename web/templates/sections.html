@@ -473,243 +473,246 @@
 {{end}}
 
 {{define "settings_subnav"}}
+<div class="page-wrap">
 <div class="subnav">
-  <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">{{call .T "nav.settings"}}</a>
+  <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">Модели и система</a>
   <a href="/memory" class="{{if eq .ActiveNav "memory"}}active{{end}}">{{call .T "nav.memory"}}</a>
   <a href="/agents" class="{{if eq .ActiveNav "agents"}}active{{end}}">{{call .T "nav.agents"}}</a>
   <a href="/account" class="{{if eq .ActiveNav "account"}}active{{end}}">{{call .T "nav.account"}} ({{.Username}})</a>
   {{if .IsAdmin}}<a href="/admin" class="{{if eq .ActiveNav "admin"}}active{{end}}">{{call .T "nav.admin"}}</a>{{end}}
+</div>
 </div>
 {{end}}
 
 {{define "settings_body"}}
 {{template "settings_subnav" .}}
 {{$d := .Data}}
-{{if $d.Error}}<div class="alert alert-error">Settings error: {{$d.Error}}</div>{{end}}
-{{if $d.Notice}}<div class="alert alert-success">Settings action completed: {{$d.Notice}}</div>{{end}}
+<div class="page-wrap">
+  {{if $d.Error}}<div class="alert alert-error">{{$d.Error}}</div>{{end}}
+  {{if $d.Notice}}<div class="alert alert-success">{{$d.Notice}}</div>{{end}}
 
-<div class="card" id="providers">
-  <h2 style="margin-top:0">API Providers &amp; Local Models</h2>
-  <form method="post" action="/providers" style="margin-bottom:1rem">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <div class="grid-2">
-      <div class="field"><label>Connection Name</label><input class="input" name="name" placeholder="e.g. OpenAI Personal or Local Ollama" required></div>
-      <div class="field"><label>Kind</label><select class="select" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local / LAN Model</option></select></div>
-      <div class="field"><label>Preset</label>
-        <select class="select" name="provider_preset">
-          {{range $d.Presets}}<option value="{{.ID}}">{{.DisplayName}} ({{.Kind}})</option>{{end}}
-        </select>
-      </div>
-      <div class="field"><label>Base URL (optional for presets)</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1"></div>
-      <div class="field"><label>Model ID</label><input class="input" name="model_id" placeholder="gpt-4o-mini or qwen2.5-coder:14b" required></div>
-      <div class="field"><label>API Key Env Var (or leave blank to use Vault)</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
-      <div class="field"><label>API Key (encrypted in server vault; never returned)</label><input class="input" type="password" name="api_key" placeholder="sk-..."></div>
-      <div class="field"><label><input type="checkbox" name="make_default" value="1"> Make default conversation model</label></div>
+  <div class="page-header" id="providers">
+    <div>
+      <h1 class="page-title">Подключения к моделям</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Подключите облачный API (OpenAI, NVIDIA, Anthropic, OpenRouter) или локальную модель (Ollama, LM Studio).</p>
     </div>
-    <button type="submit" class="btn btn-primary">Add Connection</button>
-  </form>
-
-  {{range $d.Connections}}
-    <div class="card" style="margin-bottom:0.6rem">
-      <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap">
-        <div>
-          <strong>{{.Name}}</strong>
-          <span class="badge">{{.Kind}}</span>
-          <span class="badge">{{.ProviderPreset}}</span>
-          <span class="badge">{{.Status}}</span>
-          {{if not .Enabled}}<span class="badge badge-err">disabled</span>{{end}}
-        </div>
-        <div class="toolbar-row">
-          <form method="post" action="/providers/{{.ID}}/check"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">Check /models</button></form>
-          <form method="post" action="/providers/{{.ID}}/toggle"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if .Enabled}}Disable{{else}}Enable{{end}}</button></form>
-          <form method="post" action="/providers/{{.ID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm btn-danger">Delete</button></form>
-        </div>
-      </div>
-      <div class="muted" style="font-size:0.85rem; margin-top:0.25rem">
-        Model: <code>{{.ModelID}}</code> (verified={{.ModelVerified}}) · URL: <code>{{.BaseURL}}</code> · Auth: <code>{{.AuthMode}}</code>{{if .LastError}} · Error: <code>{{.LastError}}</code>{{end}}
-      </div>
-      <form method="post" action="/providers/{{.ID}}/rotate" class="toolbar-row" style="margin-top:0.4rem; gap:0.4rem">
-        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-        <input type="password" name="api_key" class="input" placeholder="New API key (vault)" style="max-width:200px">
-        <input type="text" name="api_key_env" class="input" placeholder="Or ENV var name" style="max-width:160px">
-        <button type="submit" class="btn btn-sm">Rotate Key</button>
-      </form>
-      <details style="margin-top:0.5rem">
-        <summary class="muted" style="cursor:pointer">Edit Connection</summary>
-        <form method="post" action="/providers/{{.ID}}/update" style="margin-top:0.5rem">
-          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-          <div class="grid-2">
-            <div class="field"><label>Name</label><input type="text" name="name" value="{{.Name}}" required></div>
-            <div class="field"><label>Base URL</label><input type="text" name="base_url" value="{{.BaseURL}}" required></div>
-            <div class="field"><label>Model ID</label><input type="text" name="model_id" value="{{.ModelID}}"></div>
-            <div class="field"><label>Auth Mode</label><select name="auth_mode"><option value="vault_secret" {{if eq .AuthMode "vault_secret"}}selected{{end}}>vault_secret</option><option value="env_ref" {{if eq .AuthMode "env_ref"}}selected{{end}}>env_ref</option><option value="none" {{if eq .AuthMode "none"}}selected{{end}}>none (local)</option></select></div>
-          </div>
-          <button type="submit" class="btn btn-sm" style="margin-top:0.5rem">Save Changes</button>
-        </form>
-      </details>
-    </div>
-  {{else}}
-    <p class="muted">No personal provider connections configured yet.</p>
-  {{end}}
-</div>
-
-<details class="card">
-  <summary style="cursor:pointer; font-weight:600">Расширенные настройки (Роли, Подписки, Политики)</summary>
-  <div style="margin-top:1rem">
-<div class="card">
-  <h2 style="margin-top:0">Model Routing &amp; Role Profiles</h2>
-  <form method="post" action="/settings/roles">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <div class="grid-2">
-      <div class="field"><label>Role</label>
-        <select class="select" name="role_name">
-          <option value="conversation">conversation</option>
-          <option value="supervisor">supervisor</option>
-          <option value="writer">writer</option>
-          <option value="critic">critic</option>
-          <option value="memory">memory</option>
-          <option value="vision">vision</option>
-          <option value="asr">asr</option>
-          <option value="text_norm">text_norm</option>
-          <option value="executor">executor</option>
-        </select>
-      </div>
-      <div class="field"><label>Connection</label>
-        <select class="select" name="connection_id">
-          <option value="">(none / inherit)</option>
-          {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
-        </select>
-      </div>
-      <div class="field"><label>Model Override (optional)</label><input class="input" name="model_id"></div>
-      <div class="field"><label>Executor (for role=executor)</label><input class="input" name="executor_name" placeholder="auto, native, codex, claude..."></div>
-    </div>
-    <button type="submit" class="btn btn-sm">Save Role Profile</button>
-  </form>
-  {{if $d.RoleProfiles}}
-    <div style="margin-top:0.6rem">
-      {{range $d.RoleProfiles}}<span class="badge">{{.ScopeType}}:{{.RoleName}} → {{.ModelID}} {{.ExecutorName}}</span> {{end}}
-    </div>
-  {{end}}
-</div>
-
-<div class="card">
-  <h2 style="margin-top:0">Subscriptions</h2>
-  {{range $d.Subscriptions}}
-    <div style="margin-bottom:0.5rem; padding-bottom:0.5rem; border-bottom:1px solid var(--border)">
-      <strong>{{.DisplayName}}</strong>
-      <span class="badge">{{.Status}}</span>
-      {{if .SupportsExternalCLI}}<span class="badge">External CLI: {{.ExternalCLIAdapter}}</span>{{end}}
-      <span class="badge">Quota: {{.QuotaVisibility}}</span>
-      <div class="muted" style="font-size:0.85rem">{{.OfficialAuthMethod}} — {{.Notes}}</div>
-    </div>
-  {{end}}
-</div>
-
-<div class="card">
-  <h2 style="margin-top:0">Usage &amp; Limits</h2>
-  <p class="muted">
-    Requests: <code>{{$d.UsageSummary.Requests}}</code> ·
-    Tokens: <code>{{$d.UsageSummary.TotalTokens}}</code> (in={{$d.UsageSummary.InputTokens}}, out={{$d.UsageSummary.OutputTokens}}) ·
-    Confirmed cost: <code>${{printf "%.4f" $d.UsageSummary.ConfirmedCostUSD}}</code> ·
-    Estimated cost: <code>${{printf "%.4f" $d.UsageSummary.EstimatedCostUSD}}</code> ·
-    Unknown-cost calls: <code>{{$d.UsageSummary.UnknownCostEvents}}</code> ·
-    Rate limits: <code>{{$d.UsageSummary.RateLimitCount}}</code>
-  </p>
-  <form method="post" action="/settings/budget">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <div class="grid-2">
-      <div class="field"><label>Max Requests (0 = unlimited)</label><input class="input" type="number" name="max_requests" value="{{$d.UserBudget.MaxRequests}}"></div>
-      <div class="field"><label>Max Tokens (0 = unlimited)</label><input class="input" type="number" name="max_tokens" value="{{$d.UserBudget.MaxTokens}}"></div>
-      <div class="field"><label>Max Cost USD (0 = unlimited)</label><input class="input" type="number" step="0.01" name="max_cost_usd" value="{{$d.UserBudget.MaxCostUSD}}"></div>
-      <div class="field"><label>Soft Warning %</label><input class="input" type="number" name="soft_warn_pct" value="{{if $d.UserBudget.SoftWarnPct}}{{$d.UserBudget.SoftWarnPct}}{{else}}80{{end}}"></div>
-      <div class="field"><label><input type="checkbox" name="block_unknown_cost" value="1" {{if $d.UserBudget.BlockUnknownCost}}checked{{end}}> Block calls with unknown cost tariff</label></div>
-    </div>
-    <button type="submit" class="btn btn-sm">Save Budget</button>
-  </form>
-</div>
-
-<div class="card">
-  <h1 style="margin:0 0 0.75rem; font-size:1.2rem">{{call .T "settings.title"}}</h1>
-  <form method="post" action="/settings">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <div class="grid-2">
-      <div>
-        <h3 style="margin-top:0">LLM Provider (OpenAI-compatible / NVIDIA NIM)</h3>
-        <div class="field"><label>Base URL</label><input class="input" name="llm_base_url" value="{{$d.Config.LLM.Chat.BaseURL}}"></div>
-        <div class="field"><label>Model ID</label><input class="input" name="llm_model_id" value="{{$d.Config.LLM.Chat.ModelID}}"></div>
-        <div class="field"><label>API Key Env Var (key present: {{$d.HasLLMKey}})</label><input class="input" name="llm_api_key_env" value="{{$d.Config.LLM.Chat.APIKeyEnv}}"></div>
-        <div class="grid-2">
-          <div class="field"><label>Context Limit</label><input class="input" type="number" name="llm_context_limit" value="{{$d.Config.LLM.Chat.ContextLimit}}"></div>
-          <div class="field"><label>Max Output Tokens</label><input class="input" type="number" name="llm_max_output" value="{{$d.Config.LLM.Chat.MaxOutputTokens}}"></div>
-        </div>
-        <div class="toolbar-row">
-          <label><input type="checkbox" name="llm_supports_tools" {{if $d.Config.LLM.Chat.SupportsTools}}checked{{end}}> Tools</label>
-          <label><input type="checkbox" name="llm_supports_vision" {{if $d.Config.LLM.Chat.SupportsVision}}checked{{end}}> Vision</label>
-          <label><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}> Streaming</label>
-        </div>
-        <div class="grid-2" style="margin-top:0.5rem">
-          <div class="field"><label>Vision Profile Model ID (optional)</label><input class="input" name="vision_model_id" value="{{if $d.Config.LLM.Vision}}{{$d.Config.LLM.Vision.ModelID}}{{end}}"></div>
-          <div class="field"><label>Memory Profile Model ID (optional)</label><input class="input" name="memory_model_id" value="{{if $d.Config.LLM.Memory}}{{$d.Config.LLM.Memory.ModelID}}{{end}}"></div>
-        </div>
-      </div>
-
-      <div>
-        <h3 style="margin-top:0">ASR, GitHub &amp; Execution Policy</h3>
-        <div class="field"><label><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}> Enable Voice ASR (key present: {{$d.HasASRKey}})</label></div>
-        <div class="field"><label>ASR Base URL</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}"></div>
-        <div class="field"><label>ASR Model ID</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}"></div>
-        <div class="field"><label>ASR API Key Env Var</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}"></div>
-        <div class="field"><label>GitHub Token Env Var (token present: {{$d.HasGitHubToken}})</label><input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}"></div>
-        <div class="field">
-          <label>Default Executor</label>
-          <select class="select" name="default_executor">
-            <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>auto (CLI first, fallback Native)</option>
-            <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>native (AKES Native Coding Executor)</option>
-            <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
-            <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
-            <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
-            <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
-            <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
-            <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>Sandbox Mode (detected: {{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}none{{end}})</label>
-          <select class="select" name="sandbox_mode">
-            <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>auto</option>
-            <option value="bwrap" {{if eq $d.Config.Execution.SandboxMode "bwrap"}}selected{{end}}>bwrap</option>
-            <option value="sandbox-exec" {{if eq $d.Config.Execution.SandboxMode "sandbox-exec"}}selected{{end}}>sandbox-exec</option>
-            <option value="docker" {{if eq $d.Config.Execution.SandboxMode "docker"}}selected{{end}}>docker</option>
-            <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>none</option>
-          </select>
-        </div>
-        <div class="toolbar-row">
-          <label><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}> Allow Unisolated</label>
-          <label><input type="checkbox" name="allow_network_in_sandbox" {{if $d.Config.Execution.AllowNetworkInSandbox}}checked{{end}}> Network in Sandbox</label>
-        </div>
-        <div class="grid-2" style="margin-top:0.5rem">
-          <div class="field"><label>Max LLM Calls / Task</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
-          <div class="field"><label>Max Tokens / Task</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
-        </div>
-      </div>
-    </div>
-    <div style="margin-top:1rem">
-      <button type="submit" class="btn btn-primary">{{call .T "common.save"}}</button>
-    </div>
-  </form>
-</div>
-
-<div class="card">
-  <h3 style="margin-top:0">Storage &amp; Backups</h3>
-  <p class="muted">Data directory size: {{$d.StorageBytes}} bytes · Backups dir: <code>{{$d.Config.Storage.BackupsDir}}</code></p>
-  <p class="muted">Full system backup and restore are host-owner CLI operations (<code>akes backup</code> / <code>akes restore</code>) and are intentionally disabled in the web UI.</p>
-</div>
+    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">+ Подключить модель</button>
   </div>
-</details>
+
+  <div id="akes-new-provider" class="card" hidden style="margin-bottom:1rem">
+    <form method="post" action="/providers">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Название</label><input class="input" name="name" placeholder="Например: Ollama Local или OpenAI" required></div>
+        <div class="field"><label>Пресет</label>
+          <select class="select" name="provider_preset" onchange="akesApplyPreset(this)">
+            {{range $d.Presets}}<option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}" data-model="{{.DefaultModel}}">{{.DisplayName}}</option>{{end}}
+          </select>
+        </div>
+        <div class="field"><label>Тип</label><select class="select" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local / LAN</option></select></div>
+        <div class="field"><label>Модель (Model ID)</label><input class="input" name="model_id" placeholder="gpt-4o-mini или qwen2.5-coder:14b" required></div>
+        <div class="field"><label>Base URL (опционально для пресетов)</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
+        <div class="field"><label>API-ключ (шифруется на сервере)</label><input class="input" type="password" name="api_key" placeholder="sk-..."></div>
+      </div>
+      <details style="margin-bottom:0.75rem">
+        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Или указать имя ENV-переменной вместо ключа</summary>
+        <div class="field" style="margin-top:0.5rem"><label>ENV-переменная</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
+      </details>
+      <div class="toolbar-row" style="justify-content:space-between">
+        <label style="font-size:0.86rem"><input type="checkbox" name="make_default" value="1" checked> Сделать моделью по умолчанию</label>
+        <button type="submit" class="btn btn-primary btn-sm">Добавить</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="list-stack" style="margin-bottom:1.25rem">
+    {{range $d.Connections}}
+      <div class="card" style="margin-bottom:0">
+        <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap">
+          <div>
+            <strong>{{.Name}}</strong>
+            <span class="badge">{{.ProviderPreset}}</span>
+            <span class="badge">{{.Status}}</span>
+            {{if not .Enabled}}<span class="badge badge-err">отключена</span>{{end}}
+          </div>
+          <div class="toolbar-row">
+            <form method="post" action="/providers/{{.ID}}/check" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">Проверить</button></form>
+            <form method="post" action="/providers/{{.ID}}/toggle" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if .Enabled}}Выкл{{else}}Вкл{{end}}</button></form>
+            <form method="post" action="/providers/{{.ID}}/delete" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm btn-danger">Удалить</button></form>
+          </div>
+        </div>
+        <div class="muted" style="font-size:0.84rem; margin-top:0.35rem">
+          Модель: <code>{{.ModelID}}</code> · URL: <code>{{.BaseURL}}</code>{{if .LastError}} · Ошибка: <code>{{.LastError}}</code>{{end}}
+        </div>
+        <details style="margin-top:0.5rem">
+          <summary class="muted" style="cursor:pointer; font-size:0.82rem">Изменить параметры и ключ</summary>
+          <form method="post" action="/providers/{{.ID}}/update" style="margin-top:0.6rem">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <div class="grid-2">
+              <div class="field"><label>Название</label><input type="text" name="name" value="{{.Name}}" required></div>
+              <div class="field"><label>Base URL</label><input type="text" name="base_url" value="{{.BaseURL}}" required></div>
+              <div class="field"><label>Model ID</label><input type="text" name="model_id" value="{{.ModelID}}"></div>
+              <div class="field"><label>Auth Mode</label><select name="auth_mode"><option value="vault_secret" {{if eq .AuthMode "vault_secret"}}selected{{end}}>vault_secret</option><option value="env_ref" {{if eq .AuthMode "env_ref"}}selected{{end}}>env_ref</option><option value="none" {{if eq .AuthMode "none"}}selected{{end}}>none (local)</option></select></div>
+            </div>
+            <button type="submit" class="btn btn-sm">Сохранить изменения</button>
+          </form>
+          <form method="post" action="/providers/{{.ID}}/rotate" class="toolbar-row" style="margin-top:0.6rem; gap:0.4rem">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="password" name="api_key" class="input" placeholder="Новый API-ключ" style="max-width:220px">
+            <input type="text" name="api_key_env" class="input" placeholder="Или ENV" style="max-width:160px">
+            <button type="submit" class="btn btn-sm">Обновить ключ</button>
+          </form>
+        </details>
+      </div>
+    {{else}}
+      <div class="empty-state">
+        <p class="muted" style="margin:0 0 0.75rem">Нет подключённых моделей.</p>
+        <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-provider').hidden=false">+ Подключить модель</button>
+      </div>
+    {{end}}
+  </div>
+
+  <div class="list-stack">
+    <details class="card" style="margin-bottom:0">
+      <summary style="cursor:pointer; font-weight:600">Роли моделей (чат, код, ревью, память, голос)</summary>
+      <form method="post" action="/settings/roles" style="margin-top:0.85rem">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="grid-2">
+          <div class="field"><label>Роль</label>
+            <select class="select" name="role_name">
+              <option value="conversation">conversation (чат)</option>
+              <option value="supervisor">supervisor</option>
+              <option value="writer">writer (код)</option>
+              <option value="critic">critic (ревью)</option>
+              <option value="memory">memory (память)</option>
+              <option value="vision">vision (картинки)</option>
+              <option value="asr">asr (голос)</option>
+              <option value="text_norm">text_norm</option>
+              <option value="executor">executor</option>
+            </select>
+          </div>
+          <div class="field"><label>Подключение</label>
+            <select class="select" name="connection_id">
+              <option value="">(по умолчанию)</option>
+              {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
+            </select>
+          </div>
+          <div class="field"><label>Model Override (опционально)</label><input class="input" name="model_id"></div>
+          <div class="field"><label>Executor (для роли executor)</label><input class="input" name="executor_name" placeholder="auto, native, codex, claude..."></div>
+        </div>
+        <button type="submit" class="btn btn-sm">Сохранить роль</button>
+      </form>
+      {{if $d.RoleProfiles}}
+        <div style="margin-top:0.6rem">
+          {{range $d.RoleProfiles}}<span class="badge">{{.ScopeType}}:{{.RoleName}} → {{.ModelID}} {{.ExecutorName}}</span> {{end}}
+        </div>
+      {{end}}
+    </details>
+
+    <details class="card" style="margin-bottom:0">
+      <summary style="cursor:pointer; font-weight:600">Расходы и лимиты</summary>
+      <p class="muted" style="margin-top:0.75rem; font-size:0.86rem">
+        Запросы: <code>{{$d.UsageSummary.Requests}}</code> · Токены: <code>{{$d.UsageSummary.TotalTokens}}</code> · Оценка: <code>${{printf "%.4f" $d.UsageSummary.EstimatedCostUSD}}</code>
+      </p>
+      <form method="post" action="/settings/budget">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="grid-2">
+          <div class="field"><label>Макс. запросов (0 = без лимита)</label><input class="input" type="number" name="max_requests" value="{{$d.UserBudget.MaxRequests}}"></div>
+          <div class="field"><label>Макс. токенов (0 = без лимита)</label><input class="input" type="number" name="max_tokens" value="{{$d.UserBudget.MaxTokens}}"></div>
+          <div class="field"><label>Макс. бюджет USD (0 = без лимита)</label><input class="input" type="number" step="0.01" name="max_cost_usd" value="{{$d.UserBudget.MaxCostUSD}}"></div>
+          <div class="field"><label>Предупреждение %</label><input class="input" type="number" name="soft_warn_pct" value="{{if $d.UserBudget.SoftWarnPct}}{{$d.UserBudget.SoftWarnPct}}{{else}}80{{end}}"></div>
+        </div>
+        <div class="field"><label><input type="checkbox" name="block_unknown_cost" value="1" {{if $d.UserBudget.BlockUnknownCost}}checked{{end}}> Блокировать вызовы с неизвестным тарифом</label></div>
+        <button type="submit" class="btn btn-sm">Сохранить лимиты</button>
+      </form>
+    </details>
+
+    <details class="card" style="margin-bottom:0">
+      <summary style="cursor:pointer; font-weight:600">Системный конфиг (LLM по умолчанию, Голос/ASR, GitHub, Sandbox)</summary>
+      <form method="post" action="/settings" style="margin-top:0.85rem">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="grid-2">
+          <div>
+            <h4 style="margin:0 0 0.5rem">Fallback LLM</h4>
+            <div class="field"><label>Base URL</label><input class="input" name="llm_base_url" value="{{$d.Config.LLM.Chat.BaseURL}}"></div>
+            <div class="field"><label>Model ID</label><input class="input" name="llm_model_id" value="{{$d.Config.LLM.Chat.ModelID}}"></div>
+            <div class="field"><label>API Key ENV (есть ключ: {{$d.HasLLMKey}})</label><input class="input" name="llm_api_key_env" value="{{$d.Config.LLM.Chat.APIKeyEnv}}"></div>
+            <div class="grid-2">
+              <div class="field"><label>Context Limit</label><input class="input" type="number" name="llm_context_limit" value="{{$d.Config.LLM.Chat.ContextLimit}}"></div>
+              <div class="field"><label>Max Output</label><input class="input" type="number" name="llm_max_output" value="{{$d.Config.LLM.Chat.MaxOutputTokens}}"></div>
+            </div>
+            <div class="toolbar-row" style="margin-bottom:0.5rem">
+              <label><input type="checkbox" name="llm_supports_tools" {{if $d.Config.LLM.Chat.SupportsTools}}checked{{end}}> Tools</label>
+              <label><input type="checkbox" name="llm_supports_vision" {{if $d.Config.LLM.Chat.SupportsVision}}checked{{end}}> Vision</label>
+              <label><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}> Stream</label>
+            </div>
+          </div>
+          <div>
+            <h4 style="margin:0 0 0.5rem">ASR, GitHub и Песочница</h4>
+            <div class="field"><label><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}> Голосовой ввод ASR (ключ: {{$d.HasASRKey}})</label></div>
+            <div class="field"><label>ASR Base URL</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}"></div>
+            <div class="field"><label>ASR Model ID</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}"></div>
+            <div class="field"><label>ASR API Key ENV</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}"></div>
+            <div class="field"><label>GitHub Token ENV (есть токен: {{$d.HasGitHubToken}})</label><input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}"></div>
+            <div class="grid-2">
+              <div class="field">
+                <label>Исполнитель</label>
+                <select class="select" name="default_executor">
+                  <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>auto</option>
+                  <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>native</option>
+                  <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
+                  <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
+                  <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
+                  <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
+                  <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
+                  <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Sandbox ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}none{{end}})</label>
+                <select class="select" name="sandbox_mode">
+                  <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>auto</option>
+                  <option value="bwrap" {{if eq $d.Config.Execution.SandboxMode "bwrap"}}selected{{end}}>bwrap</option>
+                  <option value="sandbox-exec" {{if eq $d.Config.Execution.SandboxMode "sandbox-exec"}}selected{{end}}>sandbox-exec</option>
+                  <option value="docker" {{if eq $d.Config.Execution.SandboxMode "docker"}}selected{{end}}>docker</option>
+                  <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>none</option>
+                </select>
+              </div>
+            </div>
+            <div class="toolbar-row" style="margin-bottom:0.5rem">
+              <label><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}> Allow Unisolated</label>
+              <label><input type="checkbox" name="allow_network_in_sandbox" {{if $d.Config.Execution.AllowNetworkInSandbox}}checked{{end}}> Network in Sandbox</label>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>Max LLM Calls / Task</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
+              <div class="field"><label>Max Tokens / Task</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
+            </div>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm" style="margin-top:0.5rem">{{call .T "common.save"}}</button>
+      </form>
+    </details>
+  </div>
+</div>
+<script>
+function akesApplyPreset(sel) {
+  var opt = sel.options[sel.selectedIndex];
+  if (!opt) return;
+  var form = sel.form;
+  if (!form) return;
+  var kind = opt.getAttribute("data-kind");
+  var url = opt.getAttribute("data-url");
+  var model = opt.getAttribute("data-model");
+  if (kind && form.kind) form.kind.value = kind;
+  if (url && form.base_url && !form.base_url.value) form.base_url.value = url;
+  if (model && form.model_id && !form.model_id.value) form.model_id.value = model;
+}
+</script>
 {{end}}
 
 {{define "account_body"}}
 {{template "settings_subnav" .}}
+<div class="page-wrap">
 <div class="card">
   <h2 style="margin-top:0">{{call .T "account.title"}}</h2>
   <p class="muted">User: <strong>{{.Username}}</strong> (<code>{{.UserID}}</code>){{if .IsAdmin}} · <span class="badge">Admin</span>{{else}} · <span class="badge">User</span>{{end}}</p>
@@ -733,11 +736,13 @@
     <button type="submit" class="btn" style="margin-top:.5rem">Revoke Other Sessions</button>
   </form>
 </div>
+</div>
 {{end}}
 
 {{define "admin_body"}}
 {{template "settings_subnav" .}}
 {{$d := .Data}}
+<div class="page-wrap">
 <div class="card">
   <h2 style="margin-top:0">{{call .T "admin.title"}}</h2>
   <div class="grid-2">
