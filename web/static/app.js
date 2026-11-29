@@ -713,6 +713,15 @@
         accumulated += ev.content || "";
         aBody.innerHTML = renderSafeMarkdown(accumulated);
         msgList.scrollTop = msgList.scrollHeight;
+      } else if (ev.type === "progress") {
+        var stages = document.documentElement.lang === "ru" ? {
+          vision: "Анализ изображения…", video_frame: "Анализ кадра…", document: "Обработка документа…",
+          asr: "Распознавание речи…", rate_limit: "Ожидание лимита API…", answer: "Формирование ответа…"
+        } : {
+          vision: "Analyzing image…", video_frame: "Analyzing video frame…", document: "Processing document…",
+          asr: "Transcribing audio…", rate_limit: "Waiting for API quota…", answer: "Generating response…"
+        };
+        if (stages[ev.tool]) typingLabel.textContent = stages[ev.tool];
       } else if (ev.type === "tool_start") {
         toolAcc.hidden = false;
         toolCount++;
@@ -800,6 +809,28 @@
       });
     });
   }
+
+  document.querySelectorAll("[data-pipeline-mode]").forEach(function (select) {
+    var saved = select.value;
+    select.addEventListener("change", async function () {
+      var form = select.closest("form");
+      var token = form && form.querySelector('[name="csrf_token"]');
+      var body = new URLSearchParams({ mode: select.value, csrf_token: token ? token.value : "" });
+      select.disabled = true;
+      try {
+        var response = await fetch(select.dataset.pipelineMode, {
+          method: "POST", headers: { Accept: "application/json" }, body: body
+        });
+        if (!response.ok) throw new Error("Could not save pipeline mode");
+        saved = select.value;
+      } catch (error) {
+        select.value = saved;
+        window.alert(document.documentElement.lang === "ru" ? "Не удалось сохранить настройки обработки" : error.message);
+      } finally {
+        select.disabled = false;
+      }
+    });
+  });
 
   document.querySelectorAll("[data-tool-toggle]").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -964,14 +995,24 @@
       });
     }
 
-    function populateModels(connId, preferModel, thenSave) {
+    function populateModels(connId, preferModel, thenSave, cached) {
       if (!connId) return;
-      fetch("/api/providers/" + encodeURIComponent(connId) + "/models", { credentials: "same-origin" })
+      var params = new URLSearchParams({ chat: "1" });
+      if (cached) params.set("cached", "1");
+      if (preferModel) params.set("selected", preferModel);
+      fetch("/api/providers/" + encodeURIComponent(connId) + "/models?" + params, { credentials: "same-origin" })
         .then(function (r) { return r.json(); })
         .then(function (data) {
           var models = (data && data.models) ? data.models : [];
+          if (connSel.value !== connId) return;
           if (!models.length) {
-            if (thenSave) persistModelChoice();
+            if (thenSave) {
+              modelSel.replaceChildren();
+              if (statusEl) {
+                statusEl.textContent = document.documentElement.lang === "ru" ? "Нет моделей чата" : "No chat models";
+                statusEl.hidden = false;
+              }
+            }
             return;
           }
           var target = preferModel || data.current || models[0];
@@ -986,12 +1027,15 @@
           if (thenSave) persistModelChoice();
         })
         .catch(function () {
-          if (thenSave) persistModelChoice();
+          if (thenSave && statusEl) {
+            statusEl.textContent = "!";
+            statusEl.hidden = false;
+          }
         });
     }
 
     if (connSel.value && modelSel.options.length <= 1) {
-      populateModels(connSel.value, connSel.getAttribute("data-active-model") || "", false);
+      populateModels(connSel.value, connSel.getAttribute("data-active-model") || "", false, true);
     }
     connSel.addEventListener("change", function () {
       var opt = connSel.options[connSel.selectedIndex];

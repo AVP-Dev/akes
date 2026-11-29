@@ -24,6 +24,9 @@ storage:
 # Personal LLM/ASR/Local connections are configured per-user via Settings -> API Providers / Local Models.
 # Legacy single-user defaults are intentionally omitted so clean installs start with no active provider.
 llm:
+  # Shared across NVIDIA Catalog endpoints per API credential.
+  nvidia_rpm: 12
+  nvidia_concurrency: 1
   allow_paid_auto_fallback: false
 
 asr:

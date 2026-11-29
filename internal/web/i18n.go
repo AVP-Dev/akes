@@ -135,6 +135,12 @@ var translations = map[domain.Language]map[string]string{
 
 // T translates a message key for the given language, falling back to EN and then the key itself.
 func T(lang domain.Language, key string) string {
+	if v, ok := pipelineTranslations[lang][key]; ok {
+		return v
+	}
+	if v, ok := pipelineTranslations[domain.LangEN][key]; ok {
+		return v
+	}
 	if m, ok := translations[lang]; ok {
 		if v, ok := m[key]; ok {
 			return v
@@ -144,4 +150,99 @@ func T(lang domain.Language, key string) string {
 		return v
 	}
 	return key
+}
+
+var pipelineTranslations = map[domain.Language]map[string]string{
+	domain.LangRU: {
+		"pipeline.status.auth_failed":    "Endpoint отклонил авторизацию",
+		"pipeline.status.model_missing":  "Модель или endpoint недоступны",
+		"pipeline.status.quota":          "Лимит провайдера или бюджета",
+		"pipeline.status.timeout":        "Истекло время ожидания endpoint",
+		"pipeline.status.probe_failed":   "Endpoint не прошёл проверку формата или доступности",
+		"pipeline.default":               "Включать по умолчанию в диалогах",
+		"pipeline.title":                 "Специализированная обработка",
+		"pipeline.title_short":           "Обработка",
+		"pipeline.inherit":               "По умолчанию",
+		"pipeline.on":                    "Вкл.",
+		"pipeline.off":                   "Выкл.",
+		"pipeline.web":                   "Веб-поиск",
+		"pipeline.enabled":               "Включено",
+		"pipeline.local":                 "Только локальный чат и обработка",
+		"pipeline.save":                  "Сохранить",
+		"pipeline.privacy":               "Включённые слоты могут отправлять материалы выбранному провайдеру. Локальный режим разрешает только одобренные локальные подключения и выключает веб-инструменты.",
+		"pipeline.connection":            "Подключение",
+		"pipeline.model":                 "ID модели",
+		"pipeline.revision":              "Версия модели",
+		"pipeline.limit":                 "Лимит токенов ответа",
+		"pipeline.check":                 "Сохранить и проверить",
+		"pipeline.reset":                 "Сбросить слот",
+		"pipeline.reset_all":             "Восстановить весь профиль",
+		"pipeline.custom":                "Перейти на ручные настройки",
+		"pipeline.activate":              "Использовать NVIDIA Free Pipeline",
+		"pipeline.probe_hint":            "Рекомендуется для NVIDIA. Проверка отправляет только сгенерированные данные и расходует квоту.",
+		"pipeline.update":                "Доступно обновление",
+		"pipeline.operation.vision":      "Анализ изображений",
+		"pipeline.operation.document":    "Обработка документов",
+		"pipeline.operation.asr":         "Распознавание речи",
+		"pipeline.operation.text_norm":   "Форматирование текста",
+		"pipeline.operation.translation": "Перевод",
+		"pipeline.operation.tts":         "Синтез речи",
+		"pipeline.operation.embeddings":  "Векторизация",
+		"pipeline.operation.reranking":   "Переранжирование",
+		"pipeline.status.unassigned":     "Без назначения",
+		"pipeline.status.unsupported":    "Адаптер отсутствует",
+		"pipeline.status.disconnected":   "Подключение недоступно",
+		"pipeline.status.unverified":     "Требуется успешная проверка endpoint",
+		"pipeline.status.ready":          "Активно по умолчанию",
+		"pipeline.status.pipeline_off":   "Проверено · pipeline выключен",
+		"pipeline.status.chat_opt_in":    "Проверено · включается в диалоге",
+		"pipeline.status.disabled":       "Слот выключен",
+		"pipeline.status.manual_asr":     "Требуется совместимое подключение ASR",
+	},
+	domain.LangEN: {
+		"pipeline.status.auth_failed":    "Endpoint authentication failed",
+		"pipeline.status.model_missing":  "Model or endpoint unavailable",
+		"pipeline.status.quota":          "Provider or budget limit reached",
+		"pipeline.status.timeout":        "Endpoint check timed out",
+		"pipeline.status.probe_failed":   "Endpoint failed the format or availability check",
+		"pipeline.default":               "Enable by default in chats",
+		"pipeline.title":                 "Capabilities Pipeline",
+		"pipeline.title_short":           "Pipeline",
+		"pipeline.inherit":               "Inherit",
+		"pipeline.on":                    "On",
+		"pipeline.off":                   "Off",
+		"pipeline.web":                   "Web Search",
+		"pipeline.enabled":               "Enabled",
+		"pipeline.local":                 "Local-only chat and processing",
+		"pipeline.save":                  "Save",
+		"pipeline.privacy":               "Enabled slots can send material to the selected provider. Local-only mode permits approved local connections and disables web tools.",
+		"pipeline.connection":            "Connection",
+		"pipeline.model":                 "Model ID",
+		"pipeline.revision":              "Model revision",
+		"pipeline.limit":                 "Output token limit",
+		"pipeline.check":                 "Save and check",
+		"pipeline.reset":                 "Reset slot",
+		"pipeline.reset_all":             "Reset entire profile",
+		"pipeline.custom":                "Use custom settings",
+		"pipeline.activate":              "Use NVIDIA Free Pipeline",
+		"pipeline.probe_hint":            "Recommended for NVIDIA. Checks use generated data and consume quota.",
+		"pipeline.update":                "Update available",
+		"pipeline.operation.vision":      "Vision",
+		"pipeline.operation.document":    "Document Parsing",
+		"pipeline.operation.asr":         "Speech-to-Text",
+		"pipeline.operation.text_norm":   "Text Normalization",
+		"pipeline.operation.translation": "Translation",
+		"pipeline.operation.tts":         "Text-to-Speech",
+		"pipeline.operation.embeddings":  "Embeddings",
+		"pipeline.operation.reranking":   "Reranking",
+		"pipeline.status.unassigned":     "Unassigned",
+		"pipeline.status.unsupported":    "Adapter unavailable",
+		"pipeline.status.disconnected":   "Connection unavailable",
+		"pipeline.status.unverified":     "Endpoint check required",
+		"pipeline.status.ready":          "Active by default",
+		"pipeline.status.pipeline_off":   "Verified · pipeline off",
+		"pipeline.status.chat_opt_in":    "Verified · enable in a chat",
+		"pipeline.status.disabled":       "Slot disabled",
+		"pipeline.status.manual_asr":     "Compatible ASR connection required",
+	},
 }

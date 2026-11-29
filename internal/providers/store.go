@@ -14,8 +14,10 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
+	"github.com/AVP-Dev/akes/internal/usage"
 )
 
 var (
@@ -103,6 +105,7 @@ type Store struct {
 	redactor    *security.Redactor
 	allowlistFn func() []string
 	quotaHook   func(ctx context.Context, userID, connID, status string)
+	usage       *usage.Store
 }
 
 // NewStore creates a provider Store.
@@ -118,6 +121,11 @@ func (s *Store) SetLocalAllowlistProvider(fn func() []string) {
 // SetQuotaHook registers a callback invoked during connection checks to record observed quota availability.
 func (s *Store) SetQuotaHook(fn func(ctx context.Context, userID, connID, status string)) {
 	s.quotaHook = fn
+}
+
+// SetRequestUsage accounts for authenticated NVIDIA catalog requests.
+func (s *Store) SetRequestUsage(store *usage.Store) {
+	s.usage = store
 }
 
 // CreateConnectionInput configures a new connection.
@@ -561,7 +569,33 @@ func (s *Store) CheckConnection(ctx context.Context, id string) (Connection, []s
 	if apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
+	var finish func(*http.Response, error)
+	if s.usage != nil && providerhttp.NVIDIAHost(req.URL.Hostname()) {
+		id, budget, err := s.usage.ReserveBudget(ctx, conn.ID, "unknown")
+		if err != nil {
+			return conn, nil, err
+		}
+		if !budget.Allowed {
+			return conn, nil, errors.New("provider catalog request budget exceeded")
+		}
+		callCtx, attempts := s.usage.TrackProviderRequest(ctx, conn.ID, 0)
+		req = req.WithContext(callCtx)
+		start := time.Now()
+		finish = func(resp *http.Response, err error) {
+			code := ""
+			if err != nil || resp.StatusCode >= 400 {
+				code = "catalog_check_failed"
+			}
+			s.usage.CompleteProviderRequest(ctx, id, *attempts, usage.Event{
+				ConnectionID: conn.ID, ProviderPreset: conn.ProviderPreset, ModelID: conn.ModelID,
+				RoleName: "provider_check", LatencyMS: time.Since(start).Milliseconds(), ErrorCode: code,
+			})
+		}
+	}
 	resp, err := cli.Do(req)
+	if finish != nil {
+		defer finish(resp, err)
+	}
 	if err != nil {
 		updateStatus("unavailable", err.Error(), false)
 		c, _ := s.GetConnection(ctx, id)
@@ -625,6 +659,13 @@ func (s *Store) SetRoleProfile(ctx context.Context, scopeType, scopeID, roleName
 	}
 	if scopeType == "user" {
 		scopeID = ""
+	}
+	if connectionID != "" && modelID == "" && (roleName == "vision" || roleName == "asr" || roleName == "text_norm") {
+		conn, err := s.GetConnection(ctx, connectionID)
+		if err != nil {
+			return err
+		}
+		modelID = conn.ModelID
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.DB().ExecContext(ctx, `

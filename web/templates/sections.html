@@ -109,7 +109,7 @@
           <div class="toolbar-row" style="gap:0.35rem; flex-wrap:wrap">
             <label class="icon-btn" title="{{call $.T "chat.attach"}}" aria-label="{{call $.T "chat.attach"}}" style="cursor:pointer">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-              <input id="akes-file-input" type="file" multiple accept="image/*,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
+              <input id="akes-file-input" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,audio/*,video/mp4,video/webm,.pdf,.docx,.xlsx,.csv,.xml,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
             </label>
             <button id="akes-voice-btn" type="button" class="icon-btn" title="{{call $.T "chat.voice"}}" aria-label="{{call $.T "chat.voice"}}">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
@@ -137,8 +137,15 @@
               </select>
               <span id="akes-model-status" class="muted" style="font-size:0.75rem" hidden></span>
             </div>
-            <button type="button" class="tool-toggle {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту веб-поиск и чтение сайтов">🌐 Веб</button>
-            <button type="button" class="tool-toggle {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту просмотр разрешённых папок хоста">🖥 Хост</button>
+            <label class="toolbar-row"><span>{{call $.T "pipeline.title_short"}}</span>
+              <select class="pill-select" data-pipeline-mode="/conversations/{{$d.ActiveConv.ID}}/pipeline" aria-label="{{call $.T "pipeline.title_short"}}">
+                <option value="inherit" {{if eq $d.ActiveConv.PipelineMode "inherit"}}selected{{end}}>{{call $.T "pipeline.inherit"}}</option>
+                <option value="on" {{if eq $d.ActiveConv.PipelineMode "on"}}selected{{end}}>{{call $.T "pipeline.on"}}</option>
+                <option value="off" {{if eq $d.ActiveConv.PipelineMode "off"}}selected{{end}}>{{call $.T "pipeline.off"}}</option>
+              </select>
+            </label>
+            <button type="button" class="tool-toggle {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">{{call $.T "pipeline.web"}}</button>
+            <button type="button" class="tool-toggle {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту просмотр разрешённых папок хоста">🖥 Хост</button>
           </div>
           <div class="toolbar-row" style="gap:0.35rem">
             <button id="akes-stop-btn" type="button" class="stop-circle-btn" title="{{call $.T "chat.stop"}}" aria-label="{{call $.T "chat.stop"}}" {{if not $d.IsRunning}}hidden{{end}}>
@@ -165,7 +172,7 @@
             <div class="toolbar-row" style="gap:0.35rem; flex-wrap:wrap">
               <label class="icon-btn" title="{{call .T "chat.attach"}}" aria-label="{{call .T "chat.attach"}}" style="cursor:pointer">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                <input id="akes-file-input" type="file" multiple accept="image/*,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
+                <input id="akes-file-input" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,audio/*,video/mp4,video/webm,.pdf,.docx,.xlsx,.csv,.xml,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
               </label>
               {{if $d.Connections}}
               <select id="akes-welcome-conn" name="connection_id" class="pill-select" aria-label="Provider" data-active-model="{{$d.ActiveModelID}}">
@@ -597,6 +604,8 @@
   {{if $d.Error}}<div class="alert alert-error">{{$d.Error}}</div>{{end}}
   {{if $d.Notice}}<div class="alert alert-success">{{$d.Notice}}</div>{{end}}
 
+  {{template "capabilities_settings" .}}
+
   <div class="page-header" id="providers">
     <div>
       <h1 class="page-title">Модели и провайдеры</h1>
@@ -627,7 +636,7 @@
         </div>
       </details>
       <div class="toolbar-row" style="justify-content:space-between">
-        <label style="font-size:0.86rem"><input type="checkbox" name="make_default" value="1" checked> Использовать по умолчанию</label>
+        <label style="font-size:0.86rem"><input type="checkbox" name="make_default" value="1" > Использовать по умолчанию</label>
         <button type="submit" class="btn btn-primary btn-sm">Подключить</button>
       </div>
     </form>
@@ -1058,7 +1067,7 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
         <select id="wiz-preset" name="provider_preset" onchange="akesApplyPreset(this)">
           <option value="" data-kind="cloud_api" data-url="" data-model="">Свой OpenAI-совместимый API</option>
           {{range $d.Presets}}
-            <option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}" data-model="{{.DefaultModel}}">{{.DisplayName}}</option>
+            <option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}" data-model="">{{.DisplayName}}</option>
           {{end}}
         </select>
       </div>
@@ -1093,6 +1102,7 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
       }
     </script>
   {{else if eq $d.Step 3}}
+    {{template "pipeline_preset_offer" .}}
     <h3>Step 3: Select Primary Conversation Model</h3>
     <form method="post" action="/settings/roles">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -1149,4 +1159,86 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
     </div>
   {{end}}
 </div>
+{{end}}
+
+{{define "pipeline_preset_offer"}}
+{{$p := .Data.Pipeline}}
+{{if and $p.Eligible (not $p.LocalOnly)}}
+<form method="post" action="/settings/capabilities" class="toolbar-row">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  {{if .Data.Step}}<input type="hidden" name="onboarding" value="1">{{end}}
+  <label>{{call .T "pipeline.connection"}}
+    <select class="select" name="connection_id">
+      {{range $p.Eligible}}<option value="{{.ID}}" {{if eq .ID $p.ConnectionID}}selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+  </label>
+  <button class="btn btn-primary btn-sm" name="action" value="preset">{{call .T "pipeline.activate"}}</button>
+  {{if $p.Preset}}<button class="btn btn-sm" name="action" value="reset_profile">{{call .T "pipeline.reset_all"}}</button>{{end}}
+  <small class="muted">{{call .T "pipeline.probe_hint"}}</small>
+</form>
+{{end}}
+{{end}}
+
+{{define "capabilities_settings"}}
+{{$p := .Data.Pipeline}}
+<section id="capabilities" class="card">
+  <h2>{{call .T "pipeline.title"}}</h2>
+  <p>{{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}Custom{{end}}
+    {{if gt $p.CatalogVersion $p.Version}}{{if $p.Preset}} · {{call .T "pipeline.update"}} v{{$p.CatalogVersion}}{{end}}{{end}}
+  </p>
+  <form method="post" action="/settings/capabilities" class="toolbar-row">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label><input type="checkbox" name="enabled" {{if $p.Enabled}}checked{{end}}> {{call .T "pipeline.enabled"}}</label>
+    <label><input type="checkbox" name="inherit_default" {{if not $p.DefaultOff}}checked{{end}}> {{call .T "pipeline.default"}}</label>
+    <label><input type="checkbox" name="local_only" {{if $p.LocalOnly}}checked{{end}}> {{call .T "pipeline.local"}}</label>
+    <button class="btn btn-sm" name="action" value="controls">{{call .T "pipeline.save"}}</button>
+  </form>
+  <p class="muted">{{call .T "pipeline.privacy"}}</p>
+  {{template "pipeline_preset_offer" .}}
+  {{if $p.Preset}}
+  <form method="post" action="/settings/capabilities">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-sm" name="action" value="custom">{{call .T "pipeline.custom"}}</button>
+  </form>
+  {{end}}
+  <div class="list-stack">
+  {{range $p.Rows}}
+    <details>
+      <summary>
+        <strong>{{call $.T (printf "pipeline.operation.%s" .Operation)}}</strong>
+        · {{if .Slot.Enabled}}{{call $.T "pipeline.on"}}{{else}}{{call $.T "pipeline.off"}}{{end}}
+        · {{call $.T (printf "pipeline.status.%s" .Status)}}
+        {{if .ConnectionName}} · {{.ConnectionName}}{{end}}
+        {{if .Slot.ModelID}} · <code style="overflow-wrap:anywhere">{{.Slot.ModelID}}</code>{{end}}
+      </summary>
+      {{$row := .}}
+      {{if .Source}}<p><a href="{{.Source}}">{{.Suggested}}</a></p>{{end}}
+      {{if ne .Status "unsupported"}}
+      <form method="post" action="/settings/capabilities">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="hidden" name="operation" value="{{.Operation}}">
+        <div class="grid-2">
+          <label class="field">{{call $.T "pipeline.connection"}}
+            <select class="select" name="connection_id">
+              <option value="">{{call $.T "pipeline.status.unassigned"}}</option>
+              {{if eq .Status "disconnected"}}<option value="{{.Slot.ConnectionID}}" selected>{{call $.T "pipeline.status.disconnected"}}</option>{{end}}
+              {{range $p.Connections}}<option value="{{.ID}}" {{if and (ne $row.Status "disconnected") (eq .ID $row.Slot.ConnectionID)}}selected{{end}}>{{.Name}}</option>{{end}}
+            </select>
+          </label>
+          <label class="field">{{call $.T "pipeline.model"}}<input class="input" name="model_id" value="{{.Slot.ModelID}}" maxlength="256"></label>
+          <label class="field">{{call $.T "pipeline.limit"}}<input class="input" name="max_output" type="number" value="{{if .Slot.MaxOutput}}{{.Slot.MaxOutput}}{{else}}1024{{end}}" min="1" max="4096"></label>
+          <label class="field">{{call $.T "pipeline.revision"}}<input class="input" name="revision" value="{{.Slot.Revision}}" maxlength="128"></label>
+        </div>
+        <div class="toolbar-row">
+          <label><input type="checkbox" name="slot_enabled" {{if .Slot.Enabled}}checked{{end}}> {{call $.T "pipeline.enabled"}}</label>
+          <button class="btn btn-sm" name="action" value="save_slot">{{call $.T "pipeline.save"}}</button>
+          <button class="btn btn-sm" name="action" value="check_slot">{{call $.T "pipeline.check"}}</button>
+          <button class="btn btn-sm" name="action" value="reset_slot">{{call $.T "pipeline.reset"}}</button>
+        </div>
+      </form>
+      {{end}}
+    </details>
+  {{end}}
+  </div>
+</section>
 {{end}}

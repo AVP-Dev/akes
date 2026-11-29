@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+### Fixed (G8 readiness audit)
+- Kept ordinary chat to one model call, removed the obsolete Vision model switch, and filtered specialist assignments out of automatic chat model options.
+- Added PDF page coverage, arbitrary page access, seekable timestamped video frames, and persisted media evidence metadata.
+- Made the shared NVIDIA RPM and concurrency configurable and applied Retry-After as soon as response headers arrive.
+- Distinguished active, inactive, unverified, disabled, and unavailable slot states.
+
+### Added (G8 — Capabilities Pipeline & Provider Presets)
+- Added per-user opt-in capability settings, per-chat mode, local-only chat, and NVIDIA Free v1 with synthetic endpoint checks and independent model assignments.
+- Added local-first document and video processing, dedicated Vision, Parse, ASR and translation adapters, authorized history reanalysis, and scoped SQLite caching.
+- Added a shared NVIDIA credential queue with bounded retries, usage accounting and SSE progress.
+
 ### Fixed (G7 Final Patch)
 - **DEF-G7-007 (Token/Cost Budget Reservation):** Wired pre-call token estimation into `meteredProvider` (`llm.UsageHook.CheckAndReserve` -> `ReserveBudgetWithEstimate`) to block concurrent `MaxTokens` overruns against real mock LLM requests.
 - **DEF-G7-008/009 (SSE-Independent Revocation):** Added background `authWatcher` in `Application` polling `users.auth_version` and `status` in SQLite so cross-process `akes set-password --user` cancels active LLM/conversation/task operations even without an open browser SSE stream.

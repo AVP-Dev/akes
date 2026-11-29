@@ -12,12 +12,12 @@ import (
 	"net"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
@@ -256,6 +256,9 @@ func (c *OpenAIClient) doWithRetry(ctx context.Context, body []byte) (*http.Resp
 
 		resp, err := c.client.Do(httpReq)
 		if err != nil {
+			if errors.Is(err, providerhttp.ErrRetryBudget) || errors.Is(err, providerhttp.ErrQueueFull) {
+				return nil, err
+			}
 			lastErr = c.redactErr(err)
 			var netErr net.Error
 			isTimeout := errors.As(err, &netErr) && netErr.Timeout()
@@ -275,17 +278,12 @@ func (c *OpenAIClient) doWithRetry(ctx context.Context, body []byte) (*http.Resp
 			return resp, nil
 		}
 
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
-		msg := strings.TrimSpace(string(errBody))
-		if c.redactor != nil {
-			msg = c.redactor.Redact(msg)
-		}
 		if resp.StatusCode == http.StatusTooManyRequests {
-			lastErr = fmt.Errorf("%w (HTTP 429): %s", ErrRateLimited, msg)
+			lastErr = fmt.Errorf("%w (HTTP 429)", ErrRateLimited)
 		} else {
-			lastErr = fmt.Errorf("LLM HTTP %d: %s", resp.StatusCode, msg)
+			lastErr = fmt.Errorf("LLM HTTP %d", resp.StatusCode)
 		}
 
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
@@ -308,17 +306,7 @@ func (c *OpenAIClient) redactErr(err error) error {
 }
 
 func parseRetryAfter(h string) time.Duration {
-	h = strings.TrimSpace(h)
-	if h == "" {
-		return 0
-	}
-	if secs, err := strconv.Atoi(h); err == nil && secs > 0 {
-		if secs > 30 {
-			secs = 30
-		}
-		return time.Duration(secs) * time.Second
-	}
-	return 0
+	return providerhttp.RetryAfter(h)
 }
 
 func sleepBackoff(ctx context.Context, attempt int, retryAfter time.Duration) error {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/agents"
+	"github.com/AVP-Dev/akes/internal/capabilities"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/github"
@@ -149,7 +150,15 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		for _, m := range msgs {
 			totalTokens += m.TokenInput + m.TokenOutput
 		}
+		var modelOptions []string
+		for _, conn := range conns {
+			if activeConnID == conn.ID {
+				modelOptions = a.chatModelOptions(ctx, conn, a.cachedProviderModels(conn.ID), activeModelID)
+				break
+			}
+		}
 		showOnboarding := len(conns) == 0 && !a.isOnboardingSkipped(ctx, domain.UserIDFromContext(ctx))
+		pipelineSettings, _ := capabilities.Load(ctx, a.Store.DB())
 		return map[string]any{
 			"Conversations":     convs,
 			"ActiveConv":        activeConv,
@@ -160,7 +169,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Connections":       conns,
 			"ActiveModelConnID": activeConnID,
 			"ActiveModelID":     activeModelID,
-			"ActiveModels":      a.cachedProviderModels(activeConnID),
+			"ActiveModels":      modelOptions,
 			"HasModelOverride":  hasRole && activeRole.ScopeType == "conversation",
 			"ActiveExecutor":    execVal,
 			"Agents":            a.Agents.DetectAll(ctx),
@@ -168,8 +177,9 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Presets":           providers.BuiltinPresets,
 			"IsRunning":         a.Conversation.IsRunning(activeConv.ID),
 			"ASREnabled":        a.getASR().Enabled(),
-			"WebToolsEnabled":   a.isToolGroupEnabled(ctx, "web"),
-			"HostToolsEnabled":  a.isToolGroupEnabled(ctx, "host"),
+			"WebToolsEnabled":   !pipelineSettings.LocalOnly && a.isToolGroupEnabled(ctx, "web"),
+			"LocalOnly":         pipelineSettings.LocalOnly,
+			"HostToolsEnabled":  !pipelineSettings.LocalOnly && a.isToolGroupEnabled(ctx, "host"),
 		}
 
 	case "projects":
@@ -307,6 +317,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Presets":           providers.BuiltinPresets,
 			"Subscriptions":     providers.BuiltinSubscriptions,
 			"RoleProfiles":      roles,
+			"Pipeline":          a.capabilitySettingsView(ctx, conns),
 			"UsageSummary":      usageSum,
 			"UserBudget":        userBudget,
 			"Quotas":            quotas,
@@ -334,6 +345,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Connections":  conns,
 			"Presets":      providers.BuiltinPresets,
 			"RoleProfiles": roles,
+			"Pipeline":     a.capabilitySettingsView(ctx, conns),
 			"Agents":       a.Agents.DetectAll(ctx),
 			"User":         domain.UserFromContext(ctx),
 		}
@@ -478,6 +490,10 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 				attIDs = append(attIDs, id)
 			}
 		}
+	}
+	if len(attIDs) > 8 {
+		http.Error(w, "a message may include up to eight attachments", http.StatusBadRequest)
+		return
 	}
 	if convID == "" {
 		conv, err := a.Conversation.CreateConversation(r.Context(), r.FormValue("project_id"), "", a.currentConfig().UI.DefaultLanguage)
@@ -711,7 +727,9 @@ func (a *Application) handleToggleToolGroup(w http.ResponseWriter, r *http.Reque
 }
 
 func (a *Application) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(a.currentConfig().Storage.MaxAttachmentBytes + (1 << 20)); err != nil {
+	maxBytes := a.currentConfig().Storage.MaxAttachmentBytes
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
+	if err := r.ParseMultipartForm(maxBytes); err != nil {
 		http.Error(w, "invalid upload", http.StatusBadRequest)
 		return
 	}
@@ -767,6 +785,20 @@ func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	normalize := r.FormValue("normalize") != "0"
+	pipeline, err := capabilities.Load(r.Context(), a.Store.DB())
+	if err != nil {
+		http.Error(w, "capability settings unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if pipeline.LocalOnly {
+		role, _, _ := a.Providers.ResolveEffectiveRole(r.Context(), "asr", pid, "", "")
+		conn, err := a.Providers.GetConnection(r.Context(), role.ConnectionID)
+		if err != nil || conn.Kind != "local" || !security.IsPrivateEndpoint(conn.BaseURL) {
+			http.Error(w, "local-only mode requires a local ASR connection", http.StatusForbidden)
+			return
+		}
+		r = r.WithContext(security.LocalOutbound(capabilities.Local(r.Context())))
+	}
 	asrClient, formatter := a.resolveASRAndFormatter(r.Context(), pid)
 
 	var asrConnID, asrPreset, asrModel string
@@ -790,7 +822,8 @@ func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := time.Now()
-	tr, err := asrClient.TranscribeWithOptions(r.Context(), speech.TranscribeOptions{
+	callCtx, attempts := a.Usage.TrackProviderRequest(r.Context(), asrConnID, 0)
+	tr, err := asrClient.TranscribeWithOptions(callCtx, speech.TranscribeOptions{
 		Filename:  header.Filename,
 		Audio:     file,
 		Language:  r.FormValue("language"),
@@ -802,13 +835,13 @@ func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		errCode = "asr_error"
 	}
-	_ = a.Usage.CommitReservation(r.Context(), resID, usage.Event{
+	a.Usage.CompleteProviderRequest(r.Context(), resID, *attempts, usage.Event{
 		ConnectionID:   asrConnID,
 		ProviderPreset: asrPreset,
 		ModelID:        asrModel,
 		RoleName:       "asr",
 		ProjectID:      pid,
-		RequestCount:   1,
+		RequestCount:   attempts.Count,
 		LatencyMS:      time.Since(start).Milliseconds(),
 		CostStatus:     "unknown",
 		ErrorCode:      errCode,

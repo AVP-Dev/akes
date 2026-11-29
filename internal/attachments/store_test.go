@@ -11,7 +11,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/storage"
 )
 
-func TestAttachmentValidationDeduplicationAndVisionParts(t *testing.T) {
+func TestAttachmentValidationDeduplicationAndOriginalRead(t *testing.T) {
 	dir := t.TempDir()
 	db, err := storage.Open(filepath.Join(dir, "akes.db"))
 	if err != nil {
@@ -46,9 +46,9 @@ func TestAttachmentValidationDeduplicationAndVisionParts(t *testing.T) {
 		t.Fatalf("expected SHA-256 deduplication to reuse ID %s, got %+v err=%v", a1.ID, a2, err)
 	}
 
-	parts, hasImages, err := st.ResolveMessageParts(ctx, "look at this", []string{a1.ID})
-	if err != nil || !hasImages || len(parts) != 2 {
-		t.Fatalf("expected 2 multimodal parts with hasImages=true, got %+v hasImages=%v err=%v", parts, hasImages, err)
+	original, err := st.ReadOriginal(a1)
+	if err != nil || !bytes.Equal(original, pngHeader) {
+		t.Fatalf("original attachment mismatch: %v", err)
 	}
 
 	// Enforce total storage quota for new non-deduplicated uploads

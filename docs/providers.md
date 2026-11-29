@@ -25,3 +25,7 @@ AKES разделяет:
 - Профили `asr`, `text_norm` и `vision` настраиваются независимо. Отключение одного профиля не ломает другие.
 - При недоступности `text_norm` возвращается `RawText` (`FormattingFallback=true`).
 - Изображения никогда не отправляются модели с `Capabilities.Vision == unsupported` (`ErrVisionUnsupported`).
+
+## G8 — Capabilities Pipeline
+
+Инструкция по пресету NVIDIA Free, назначениям слотов, ограничениям и локальному режиму находится в [документации G8](capabilities-pipeline.md).

@@ -1,0 +1,33 @@
+{
+  "ID": "nvidia-free",
+  "Version": 1,
+  "Provider": "nvidia",
+  "BaseURL": "https://integrate.api.nvidia.com/v1",
+  "Reviewed": "2026-11-29",
+  "Slots": {
+    "vision": {
+      "Enabled": true,
+      "ModelID": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "Adapter": "chat-vision",
+      "MaxOutput": 1024,
+      "Source": "https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning/apireference",
+      "Endpoint": "https://integrate.api.nvidia.com/v1/chat/completions"
+    },
+    "document": {
+      "Enabled": true,
+      "ModelID": "nvidia/nemotron-3.5-parse",
+      "Adapter": "nvidia-parse",
+      "MaxOutput": 2048,
+      "Source": "https://build.nvidia.com/nvidia/nemotron-3.5-parse/apireference",
+      "Endpoint": "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-parse/parse"
+    },
+    "translation": {
+      "Enabled": true,
+      "ModelID": "nvidia/riva-translate-4b-instruct-v2",
+      "Adapter": "chat-translation",
+      "MaxOutput": 1024,
+      "Source": "https://build.nvidia.com/nvidia/riva-translate-4b-instruct-v2/apireference",
+      "Endpoint": "https://integrate.api.nvidia.com/v1/chat/completions"
+    }
+  }
+}

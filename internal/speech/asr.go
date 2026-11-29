@@ -15,6 +15,7 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/llm"
+	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
@@ -117,7 +118,7 @@ func (a *OpenAIASR) TranscribeWithOptions(ctx context.Context, opts TranscribeOp
 	if !a.cfg.Enabled {
 		return Transcript{}, ErrASRDisabled
 	}
-	if strings.TrimSpace(a.apiKey) == "" && !strings.HasPrefix(a.cfg.BaseURL, "http://127.0.0.1") && !strings.HasPrefix(a.cfg.BaseURL, "http://localhost") {
+	if strings.TrimSpace(a.apiKey) == "" && !strings.HasPrefix(a.cfg.BaseURL, "http://127.0.0.1") && !strings.HasPrefix(a.cfg.BaseURL, "http://localhost") && !(a.cfg.AllowPrivateNetwork && security.IsPrivateEndpoint(a.cfg.BaseURL)) {
 		return Transcript{}, ErrASRKeyMissing
 	}
 	if opts.Audio == nil {
@@ -209,9 +210,10 @@ func (a *OpenAIASR) TranscribeWithOptions(ctx context.Context, opts TranscribeOp
 
 func (a *OpenAIASR) postWithRetry(ctx context.Context, endpoint, contentType string, payload []byte) ([]byte, error) {
 	var lastErr error
+	var retryAfter time.Duration
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
-			timer := time.NewTimer(time.Duration(attempt*250) * time.Millisecond)
+			timer := time.NewTimer(max(retryAfter, 250*time.Millisecond<<(attempt-1)))
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -230,6 +232,9 @@ func (a *OpenAIASR) postWithRetry(ctx context.Context, endpoint, contentType str
 
 		resp, err := a.client.Do(req)
 		if err != nil {
+			if errors.Is(err, providerhttp.ErrRetryBudget) || errors.Is(err, providerhttp.ErrQueueFull) {
+				return nil, err
+			}
 			lastErr = err
 			if a.redactor != nil {
 				lastErr = errors.New(a.redactor.Redact(err.Error()))
@@ -245,11 +250,9 @@ func (a *OpenAIASR) postWithRetry(ctx context.Context, endpoint, contentType str
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return raw, nil
 		}
-		msg := strings.TrimSpace(string(raw))
-		if a.redactor != nil {
-			msg = a.redactor.Redact(msg)
-		}
-		lastErr = fmt.Errorf("ASR HTTP %d: %s", resp.StatusCode, msg)
+		lastErr = fmt.Errorf("ASR HTTP %d", resp.StatusCode)
+		retryAfter = providerhttp.RetryAfter(resp.Header.Get("Retry-After"))
+
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			continue
 		}

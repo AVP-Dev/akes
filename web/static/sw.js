@@ -1,4 +1,4 @@
-const CACHE_NAME = "akes-static-v0.1.0";
+const CACHE_NAME = "akes-static-v4";
 const STATIC_ASSETS = ["/static/app.css", "/static/app.js", "/static/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

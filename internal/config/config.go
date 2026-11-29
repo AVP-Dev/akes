@@ -82,6 +82,8 @@ type LLMConfig struct {
 	Vision                *LLMProfile `yaml:"vision,omitempty"`
 	Memory                *LLMProfile `yaml:"memory,omitempty"`
 	AllowPaidAutoFallback bool        `yaml:"allow_paid_auto_fallback"`
+	NVIDIARPM             int         `yaml:"nvidia_rpm"`
+	NVIDIAConcurrency     int         `yaml:"nvidia_concurrency"`
 }
 
 type ASRConfig struct {
@@ -155,6 +157,7 @@ func Default() *Config {
 			WorkspaceRetentionDays: 7,
 		},
 		LLM: LLMConfig{
+			NVIDIARPM: 12, NVIDIAConcurrency: 1,
 			Chat: LLMProfile{
 				ContextLimit:    32768,
 				MaxOutputTokens: 4096,
@@ -467,6 +470,9 @@ func (c *Config) EnsureStorageDirs() error {
 
 // Validate checks critical invariants of the configuration.
 func (c *Config) Validate() error {
+	if c.LLM.NVIDIARPM < 0 || c.LLM.NVIDIARPM > 600 || c.LLM.NVIDIAConcurrency < 0 || c.LLM.NVIDIAConcurrency > 32 {
+		return errors.New("llm.nvidia_rpm must be 0–600 and llm.nvidia_concurrency 0–32 (0 uses the default)")
+	}
 	if strings.TrimSpace(c.Server.ListenAddr) == "" {
 		return errors.New("server.listen_addr must not be empty")
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/agents"
 	"github.com/AVP-Dev/akes/internal/approvals"
 	"github.com/AVP-Dev/akes/internal/attachments"
+	"github.com/AVP-Dev/akes/internal/capabilities"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -20,6 +21,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/projects"
+	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -96,6 +98,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	}
 	provStore := providers.NewStore(store, vault, redactor)
 	usageStore := usage.NewStore(store)
+	provStore.SetRequestUsage(usageStore)
 
 	userStore := users.NewStore(store)
 	if migrated, adminID, mErr := userStore.MigrateSingleUser(context.Background(), cfg); mErr != nil {
@@ -107,6 +110,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		_ = provStore.MigrateLegacyLLMConfig(context.Background(), adminID, cfg)
 	}
 
+	providerhttp.ConfigureNVIDIA(cfg.LLM.NVIDIARPM, cfg.LLM.NVIDIAConcurrency)
 	llmMgr := llm.NewManager(cfg.LLM, redactor)
 	reg := tools.NewRegistry(cfg.Storage.MaxToolOutputBytes, nil, redactor, store)
 	memStore := memory.NewStore(store, llmMgr)
@@ -129,7 +133,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	attStore.SetUserStorageRoots(cfg.Storage.RepositoriesDir, cfg.Storage.WorkspacesDir, cfg.Storage.ArtifactsDir)
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
-	convSvc.SetHooks(memStore, projSvc, attStore)
+	convSvc.SetHooks(memStore, projSvc)
 
 	var appRef *Application
 	// Register all internal tools
@@ -142,6 +146,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		agents.RegisterTools(reg, agentMgr),
 		agents.RegisterStatusTool(reg, agentMgr, store, cfg.Storage.DataDir),
 		webtools.RegisterTools(reg),
+		capabilities.Register(reg),
 		hosttools.RegisterTools(reg, cfg.Storage.RepositoriesDir, func() []string {
 			if appRef != nil {
 				return appRef.currentConfig().Execution.AllowedProjectRoots
@@ -193,14 +198,23 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		authDone:     make(chan struct{}),
 	}
 	appRef = app
+	convSvc.SetCapabilityPipeline(app.prepareCapabilities)
 	convSvc.SetToolFilter(func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition {
-		webOn := app.isToolGroupEnabled(ctx, "web")
-		hostOn := app.isToolGroupEnabled(ctx, "host")
+		localOnly := capabilities.IsLocal(ctx)
+		webOn := !localOnly && app.isToolGroupEnabled(ctx, "web")
+		hostOn := !localOnly && app.isToolGroupEnabled(ctx, "host")
 		if webOn && hostOn {
 			return defs
 		}
 		out := make([]llm.ToolDefinition, 0, len(defs))
 		for _, d := range defs {
+			if localOnly {
+				switch d.Function.Name {
+				case "analyze_image", "analyze_video", "parse_document", "transcribe_audio", "translate_text":
+				default:
+					continue
+				}
+			}
 			if !webOn && len(d.Function.Name) >= 4 && d.Function.Name[:4] == "web." {
 				continue
 			}

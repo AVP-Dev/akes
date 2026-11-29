@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/AVP-Dev/akes/internal/providerhttp"
 )
 
 var (
@@ -105,6 +107,17 @@ func NewSafeHTTPClient(policy OutboundPolicy) *http.Client {
 	}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if ctx.Value(localOutboundKey{}) != nil {
+				localDialer := *dialer
+				localDialer.Control = func(network, address string, c syscall.RawConn) error {
+					host, _, _ := net.SplitHostPort(address)
+					if !isPrivateOrLocalIP(net.ParseIP(host)) {
+						return ErrPrivateIPBlocked
+					}
+					return dialer.Control(network, address, c)
+				}
+				return localDialer.DialContext(ctx, network, addr)
+			}
 			return dialer.DialContext(ctx, network, addr)
 		},
 		TLSHandshakeTimeout:   10 * time.Second,
@@ -114,7 +127,7 @@ func NewSafeHTTPClient(policy OutboundPolicy) *http.Client {
 	}
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: tr,
+		Transport: providerhttp.Transport{Inner: tr},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("stopped after 5 redirects")
@@ -125,6 +138,9 @@ func NewSafeHTTPClient(policy OutboundPolicy) *http.Client {
 			if len(via) > 0 {
 				prev := via[len(via)-1].URL
 				if !sameOrigin(prev, req.URL) {
+					if req.Method != http.MethodGet || (req.Context().Value(localOutboundKey{}) != nil) {
+						return errors.New("cross-origin redirect denied by outbound policy")
+					}
 					req.Header.Del("Authorization")
 					req.Header.Del("X-API-Key")
 					req.Header.Del("Api-Key")
@@ -263,4 +279,20 @@ func IsAllowedLocalEndpoint(rawURL string, allowed []string) bool {
 		}
 	}
 	return false
+}
+
+type localOutboundKey struct{}
+
+// LocalOutbound confines safe HTTP requests to the configured local endpoint.
+func LocalOutbound(ctx context.Context) context.Context {
+	return context.WithValue(ctx, localOutboundKey{}, true)
+}
+
+// IsPrivateEndpoint requires a literal private address or loopback hostname.
+func IsPrivateEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "localhost") || isPrivateOrLocalIP(net.ParseIP(u.Hostname()))
 }

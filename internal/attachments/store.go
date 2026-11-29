@@ -1,14 +1,13 @@
 package attachments
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -19,7 +18,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/AVP-Dev/akes/internal/domain"
-	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/storage"
 )
 
@@ -195,49 +193,6 @@ func (s *Store) Get(ctx context.Context, id string) (Attachment, error) {
 	return att, err
 }
 
-// ResolveMessageParts builds multimodal ContentPart blocks for LLM requests (images as base64 data URLs, text as untrusted excerpts).
-func (s *Store) ResolveMessageParts(ctx context.Context, text string, attachmentIDs []string) ([]llm.ContentPart, bool, error) {
-	parts := []llm.ContentPart{}
-	var textBuf strings.Builder
-	if strings.TrimSpace(text) != "" {
-		textBuf.WriteString(text)
-	}
-	hasImages := false
-	var imgParts []llm.ContentPart
-
-	for _, id := range attachmentIDs {
-		att, err := s.Get(ctx, id)
-		if err != nil {
-			return nil, false, err
-		}
-		data, err := os.ReadFile(att.StoragePath)
-		if err != nil {
-			return nil, false, err
-		}
-		switch att.Kind {
-		case "image":
-			hasImages = true
-			dataURL := fmt.Sprintf("data:%s;base64,%s", att.MimeType, base64.StdEncoding.EncodeToString(data))
-			imgParts = append(imgParts, llm.ContentPart{
-				Type:     "image_url",
-				ImageURL: &llm.ImageURL{URL: dataURL, Detail: "auto"},
-			})
-		case "text":
-			excerpt := string(data)
-			if len(excerpt) > 16384 {
-				excerpt = excerpt[:16384] + "\n...[truncated]"
-			}
-			fmt.Fprintf(&textBuf, "\n\n[Attached File: %s (%s)]\n```\n%s\n```", att.SafeName, att.MimeType, excerpt)
-		}
-	}
-
-	if textBuf.Len() > 0 {
-		parts = append(parts, llm.ContentPart{Type: "text", Text: textBuf.String()})
-	}
-	parts = append(parts, imgParts...)
-	return parts, hasImages, nil
-}
-
 func sanitizeFilename(name string) string {
 	base := filepath.Base(strings.TrimSpace(name))
 	base = strings.ReplaceAll(base, "..", "_")
@@ -275,7 +230,15 @@ func detectSafeType(filename string, data []byte) (mime string, kind string, err
 
 	// Audio containers (WebM, Ogg, WAV, MP3, MP4/M4A)
 	ext := strings.ToLower(filepath.Ext(filename))
-	if bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}) || ext == ".webm" {
+	if bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}) && ext == ".webm" &&
+		(bytes.Contains(data[:min(len(data), 4096)], []byte("V_VP8")) || bytes.Contains(data[:min(len(data), 4096)], []byte("V_VP9")) ||
+			bytes.Contains(data[:min(len(data), 4096)], []byte("V_AV1"))) {
+		return "video/webm", "video", nil
+	}
+	if ext == ".mp4" && len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")) {
+		return "video/mp4", "video", nil
+	}
+	if bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}) && ext == ".webm" {
 		return "audio/webm", "audio", nil
 	}
 	if bytes.HasPrefix(data, []byte("OggS")) || baseMime == "application/ogg" {
@@ -284,11 +247,31 @@ func detectSafeType(filename string, data []byte) (mime string, kind string, err
 	if baseMime == "audio/wave" || baseMime == "audio/x-wav" || (len(data) > 12 && bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WAVE"))) {
 		return "audio/wav", "audio", nil
 	}
-	if baseMime == "audio/mpeg" || bytes.HasPrefix(data, []byte("ID3")) || ext == ".mp3" {
+	if baseMime == "audio/mpeg" || bytes.HasPrefix(data, []byte("ID3")) {
 		return "audio/mpeg", "audio", nil
 	}
 	if ext == ".m4a" && len(data) > 8 && bytes.Equal(data[4:8], []byte("ftyp")) {
 		return "audio/mp4", "audio", nil
+	}
+
+	if baseMime == "application/pdf" && ext == ".pdf" {
+		return baseMime, "document", nil
+	}
+	if (ext == ".docx" || ext == ".xlsx") && baseMime == "application/zip" {
+		z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil || len(z.File) > 2048 {
+			return "", "", ErrUnsupportedType
+		}
+		target, mime := "word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+		if ext == ".xlsx" {
+			target, mime = "xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+		}
+		for _, f := range z.File {
+			if f.Name == target && f.UncompressedSize64 <= 1<<20 {
+				return mime, "document", nil
+			}
+		}
+		return "", "", ErrUnsupportedType
 	}
 
 	// Plain text / source code / config formats (must be valid UTF-8 without NUL bytes)

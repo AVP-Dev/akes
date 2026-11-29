@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/storage"
 )
 
@@ -552,4 +553,50 @@ func (s *Store) ListQuotas(ctx context.Context, connectionID string) ([]Quota, e
 		out = append(out, q)
 	}
 	return out, rows.Err()
+}
+
+// RecordProviderTiming records attempt and queue telemetry without input or output data.
+func (s *Store) RecordProviderTiming(ctx context.Context, connectionID, modelID string, attempts int, waitMS int64) {
+	s.db.RecordAudit(context.WithoutCancel(ctx), "provider", "http_attempts", "runtime", "provider_connection", connectionID, "recorded",
+		map[string]any{"model_id": modelID, "request_count": attempts, "wait_ms": waitMS})
+}
+
+// CompleteProviderRequest settles each HTTP attempt against the existing budget.
+// Token usage belongs to the final response; earlier attempts only consume requests.
+func (s *Store) CompleteProviderRequest(ctx context.Context, initial string, a providerhttp.Attempts, ev Event) {
+	s.RecordProviderTiming(ctx, ev.ConnectionID, ev.ModelID, a.Count, a.Wait.Milliseconds())
+	ctx = context.WithoutCancel(ctx)
+	if a.Count == 0 {
+		if initial != "" {
+			_, _ = s.db.DB().ExecContext(ctx, `UPDATE budget_reservations SET status='released', updated_at=? WHERE id=? AND user_id=? AND status='reserved'`,
+				time.Now().UTC().Format(time.RFC3339Nano), initial, domain.UserIDFromContext(ctx))
+		}
+		return
+	}
+	ids := append([]string{initial}, a.RetryReservations...)
+	for _, id := range ids[:len(ids)-1] {
+		retry := ev
+		retry.ErrorCode, retry.RequestCount = "retried", 1
+		retry.InputTokens, retry.OutputTokens, retry.CachedTokens, retry.ReasoningTokens = 0, 0, 0, 0
+		retry.LatencyMS, retry.CostUSD = 0, 0
+		_ = s.CommitReservation(ctx, id, retry)
+	}
+	ev.RequestCount = a.Count - len(ids) + 1
+	ev.RateLimited = ev.RateLimited || a.RateLimited
+	ev.RetryAfterSeconds = int(a.RetryAfter.Seconds())
+	_ = s.CommitReservation(ctx, ids[len(ids)-1], ev)
+}
+
+// TrackProviderRequest binds additional budget reservations to retries of an already
+// reserved request.
+func (s *Store) TrackProviderRequest(ctx context.Context, connID string, estTokens int) (context.Context, *providerhttp.Attempts) {
+	ctx, a := providerhttp.Track(ctx)
+	a.ReserveRetry = func(ctx context.Context) (string, error) {
+		id, b, err := s.ReserveBudgetWithEstimate(ctx, connID, "unknown", estTokens, 0)
+		if !b.Allowed && err == nil {
+			err = providerhttp.ErrRetryBudget
+		}
+		return id, err
+	}
+	return ctx, a
 }

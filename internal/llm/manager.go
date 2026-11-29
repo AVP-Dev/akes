@@ -10,6 +10,7 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
@@ -33,21 +34,25 @@ type ResolvedProvider struct {
 
 // UsageRecord captures telemetry for a single completed or failed LLM request.
 type UsageRecord struct {
-	UserID          string
-	ConnectionID    string
-	ProviderPreset  string
-	ModelID         string
-	RoleName        string
-	ProjectID       string
-	TaskID          string
-	InputTokens     int
-	OutputTokens    int
-	CachedTokens    int
-	ReasoningTokens int
-	LatencyMS       int64
-	CostStatus      string
-	ErrorCode       string
-	RateLimited     bool
+	UserID            string
+	ConnectionID      string
+	ProviderPreset    string
+	ModelID           string
+	RoleName          string
+	ProjectID         string
+	TaskID            string
+	InputTokens       int
+	OutputTokens      int
+	CachedTokens      int
+	ReasoningTokens   int
+	LatencyMS         int64
+	RequestCount      int
+	WaitMS            int64
+	RetryAfterSeconds int
+	RetryReservations []string
+	CostStatus        string
+	ErrorCode         string
+	RateLimited       bool
 }
 
 // UsageHook enforces per-user budgets before LLM calls and records actual usage after.
@@ -140,15 +145,7 @@ func (m *Manager) ResolveForRole(ctx context.Context, target RoleTarget) (Resolv
 		if err != nil {
 			return res, err
 		}
-		if uh != nil && res.Provider != nil {
-			res.Provider = &meteredProvider{
-				inner:  res.Provider,
-				meta:   res,
-				target: target,
-				userID: domain.UserIDFromContext(ctx),
-				hook:   uh,
-			}
-		}
+		res.Provider = meter(ctx, res, target, uh)
 		return res, nil
 	}
 
@@ -207,6 +204,21 @@ func (m *Manager) Memory() Provider {
 	return m.chat
 }
 
+// Meter applies the same budget and usage hook to explicitly assigned providers.
+func (m *Manager) Meter(ctx context.Context, res ResolvedProvider, target RoleTarget) Provider {
+	m.mu.RLock()
+	hook := m.usageHook
+	m.mu.RUnlock()
+	return meter(ctx, res, target, hook)
+}
+
+func meter(ctx context.Context, res ResolvedProvider, target RoleTarget, hook UsageHook) Provider {
+	if hook == nil || res.Provider == nil {
+		return res.Provider
+	}
+	return &meteredProvider{inner: res.Provider, meta: res, target: target, userID: domain.UserIDFromContext(ctx), hook: hook}
+}
+
 type meteredProvider struct {
 	inner  Provider
 	meta   ResolvedProvider
@@ -223,6 +235,12 @@ func (p *meteredProvider) estimateTokens(req ChatRequest) int {
 	inChars := 0
 	for _, m := range req.Messages {
 		inChars += len(m.Content) + 32
+		for _, part := range m.Parts {
+			inChars += len(part.Text)
+			if part.ImageURL != nil {
+				inChars += 4096
+			}
+		}
 	}
 	inTok := inChars / 4
 	if inTok < 8 {
@@ -247,8 +265,16 @@ func (p *meteredProvider) Chat(ctx context.Context, req ChatRequest) (ChatRespon
 		return ChatResponse{}, fmt.Errorf("budget exceeded: %s", reason)
 	}
 	start := time.Now()
+	ctx, attempts := providerhttp.Track(ctx)
+	attempts.ReserveRetry = func(ctx context.Context) (string, error) {
+		id, allowed, _, err := p.hook.CheckAndReserve(ctx, p.meta.ConnectionID, p.meta.CostStatus, p.estimateTokens(req), 0)
+		if !allowed && err == nil {
+			err = providerhttp.ErrRetryBudget
+		}
+		return id, err
+	}
 	resp, callErr := p.inner.Chat(ctx, req)
-	p.record(ctx, resID, time.Since(start), resp.Usage, callErr)
+	p.record(ctx, resID, time.Since(start), resp.Usage, callErr, attempts)
 	return resp, callErr
 }
 
@@ -261,12 +287,20 @@ func (p *meteredProvider) Stream(ctx context.Context, req ChatRequest, onDelta f
 		return ChatResponse{}, fmt.Errorf("budget exceeded: %s", reason)
 	}
 	start := time.Now()
+	ctx, attempts := providerhttp.Track(ctx)
+	attempts.ReserveRetry = func(ctx context.Context) (string, error) {
+		id, allowed, _, err := p.hook.CheckAndReserve(ctx, p.meta.ConnectionID, p.meta.CostStatus, p.estimateTokens(req), 0)
+		if !allowed && err == nil {
+			err = providerhttp.ErrRetryBudget
+		}
+		return id, err
+	}
 	resp, callErr := p.inner.Stream(ctx, req, onDelta)
-	p.record(ctx, resID, time.Since(start), resp.Usage, callErr)
+	p.record(ctx, resID, time.Since(start), resp.Usage, callErr, attempts)
 	return resp, callErr
 }
 
-func (p *meteredProvider) record(ctx context.Context, resID string, dur time.Duration, u Usage, callErr error) {
+func (p *meteredProvider) record(ctx context.Context, resID string, dur time.Duration, u Usage, callErr error, attempts *providerhttp.Attempts) {
 	errCode := ""
 	rateLimited := false
 	if callErr != nil {
@@ -283,18 +317,22 @@ func (p *meteredProvider) record(ctx context.Context, resID string, dur time.Dur
 		costStatus = "unknown"
 	}
 	p.hook.RecordAndRelease(ctx, resID, UsageRecord{
-		UserID:         p.userID,
-		ConnectionID:   p.meta.ConnectionID,
-		ProviderPreset: p.meta.ProviderPreset,
-		ModelID:        p.meta.ModelID,
-		RoleName:       p.target.Role,
-		ProjectID:      p.target.ProjectID,
-		TaskID:         p.target.TaskID,
-		InputTokens:    u.PromptTokens,
-		OutputTokens:   u.CompletionTokens,
-		LatencyMS:      dur.Milliseconds(),
-		CostStatus:     costStatus,
-		ErrorCode:      errCode,
-		RateLimited:    rateLimited,
+		UserID:            p.userID,
+		ConnectionID:      p.meta.ConnectionID,
+		ProviderPreset:    p.meta.ProviderPreset,
+		ModelID:           p.meta.ModelID,
+		RoleName:          p.target.Role,
+		ProjectID:         p.target.ProjectID,
+		TaskID:            p.target.TaskID,
+		InputTokens:       u.PromptTokens,
+		OutputTokens:      u.CompletionTokens,
+		LatencyMS:         dur.Milliseconds(),
+		RequestCount:      attempts.Count,
+		WaitMS:            attempts.Wait.Milliseconds(),
+		CostStatus:        costStatus,
+		ErrorCode:         errCode,
+		RateLimited:       rateLimited || attempts.RateLimited,
+		RetryAfterSeconds: int(attempts.RetryAfter.Seconds()),
+		RetryReservations: attempts.RetryReservations,
 	})
 }

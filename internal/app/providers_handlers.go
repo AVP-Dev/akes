@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/capabilities"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/llm"
+	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/speech"
@@ -26,6 +28,8 @@ func (a *Application) mountProviderRoutes(mux *http.ServeMux, authWrap func(http
 	mux.HandleFunc("POST /providers/{id}/toggle", authWrap(a.handleToggleProvider))
 	mux.HandleFunc("POST /providers/{id}/rotate", authWrap(a.handleRotateProvider))
 	mux.HandleFunc("POST /providers/{id}/delete", authWrap(a.handleDeleteProvider))
+	mux.HandleFunc("POST /settings/capabilities", authWrap(a.handlePipelineSettings))
+	mux.HandleFunc("POST /conversations/{id}/pipeline", authWrap(a.handleConversationPipeline))
 	mux.HandleFunc("POST /settings/roles", authWrap(a.handleSaveRoleProfile))
 	mux.HandleFunc("POST /settings/budget", authWrap(a.handleSaveBudget))
 	mux.HandleFunc("POST /conversations/{id}/model", authWrap(a.handleSwitchConversationModel))
@@ -90,8 +94,8 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 		if checked, models, checkErr := a.Providers.CheckConnection(r.Context(), conn.ID); checkErr == nil {
 			conn = checked
 			a.cacheProviderModels(conn.ID, models)
-			if conn.ModelID == "" && len(models) > 0 {
-				picked := pickPreferredChatModel(models)
+			if (r.FormValue("make_default") == "1" || r.FormValue("make_default") == "on") && conn.ModelID == "" {
+				picked := pickPreferredChatModel(a.chatModelOptions(r.Context(), conn, models, ""))
 				if upd, uErr := a.Providers.UpdateConnection(r.Context(), conn.ID, providers.UpdateConnectionInput{
 					Name:    conn.Name,
 					BaseURL: conn.BaseURL,
@@ -185,22 +189,44 @@ func (a *Application) syncModelSelection(ctx context.Context, connID, modelID st
 
 func (a *Application) handleCheckProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	_, _, err := a.Providers.CheckConnection(r.Context(), id)
+	_, models, err := a.Providers.CheckConnection(r.Context(), id)
 	if err != nil {
 		http.Redirect(w, r, "/settings?notice=provider_check_failed", http.StatusSeeOther)
 		return
 	}
+	a.cacheProviderModels(id, models)
 	http.Redirect(w, r, "/settings?notice=provider_checked", http.StatusSeeOther)
 }
 
 func (a *Application) handleListProviderModels(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	conn, models, err := a.Providers.CheckConnection(r.Context(), id)
+	conn, err := a.Providers.GetConnection(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	models := a.cachedProviderModels(id)
+	if r.URL.Query().Get("cached") != "1" {
+		conn, models, err = a.Providers.CheckConnection(r.Context(), id)
+		if err == nil {
+			a.cacheProviderModels(id, models)
+		}
+	}
 	errMsg := ""
 	if err != nil {
 		errMsg = err.Error()
-	} else {
-		a.cacheProviderModels(id, models)
+	}
+	if r.URL.Query().Get("chat") == "1" {
+		selected := conn.ModelID
+		if r.URL.Query().Get("selected") != "" {
+			selected = ""
+			for _, rp := range a.chatRolesForConnection(r.Context(), conn.ID) {
+				if rp.ModelID == r.URL.Query().Get("selected") {
+					selected = rp.ModelID
+				}
+			}
+		}
+		models = a.chatModelOptions(r.Context(), conn, models, selected)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -243,31 +269,77 @@ func (a *Application) cachedProviderModels(connID string) []string {
 	return cp
 }
 
+func (a *Application) chatRolesForConnection(ctx context.Context, connID string) []providers.RoleProfile {
+	roles, _ := a.Providers.ListRoleProfiles(ctx)
+	var active []providers.RoleProfile
+	for _, role := range roles {
+		if role.RoleName == "conversation" && role.ConnectionID == connID {
+			active = append(active, role)
+		}
+	}
+	return active
+}
+
+func (a *Application) chatModelOptions(ctx context.Context, conn providers.Connection, models []string, selected string) []string {
+	if conn.ID == "" {
+		return nil
+	}
+	specialized := map[string]bool{}
+	if conn.ProviderPreset == "nvidia" {
+		for _, slot := range capabilities.NVIDIAFree().Slots {
+			specialized[slot.ModelID] = true
+		}
+	}
+	s, _ := capabilities.Load(ctx, a.Store.DB())
+	for _, slots := range []map[string]capabilities.Slot{s.Recommended, s.Overrides} {
+		for _, slot := range slots {
+			if slot.ConnectionID == conn.ID {
+				specialized[slot.ModelID] = true
+			}
+		}
+	}
+	profiles, _ := a.Providers.ListRoleProfiles(ctx)
+	for _, role := range profiles {
+		if role.ConnectionID == conn.ID && (role.RoleName == "vision" || role.RoleName == "asr" || role.RoleName == "text_norm") {
+			specialized[role.ModelID] = true
+		}
+	}
+	out := make([]string, 0, len(models)+1)
+	seen := map[string]bool{}
+	if selected != "" {
+		seen[selected] = true
+		out = append(out, selected)
+	}
+	for _, id := range models {
+		if id != "" && !seen[id] && !specialized[id] && !specializedCatalogModel(id) {
+			out = append(out, id)
+			seen[id] = true
+		}
+	}
+	return out
+}
+
+func specializedCatalogModel(id string) bool {
+	for _, token := range strings.FieldsFunc(strings.ToLower(id), func(r rune) bool {
+		return r == '/' || r == '-' || r == '_' || r == ':' || r == '.'
+	}) {
+		switch token {
+		case "embed", "embedding", "embeddings", "rerank", "reranker", "whisper", "parakeet", "asr", "transcribe", "transcription", "tts", "parse", "translate", "ocr", "bge":
+			return true
+		}
+	}
+	return false
+}
+
 func pickPreferredChatModel(models []string) string {
 	if len(models) == 0 {
 		return ""
 	}
-	skipSub := []string{"embed", "rerank", "starcoder", "whisper", "tts", "guard", "reward", "parse", "bge-", "e5-"}
-	preferSub := []string{"llama-3.3", "llama-3.1", "gpt-4o", "deepseek", "qwen", "claude", "mistral", "gemma"}
-	isSkipped := func(m string) bool {
-		lm := strings.ToLower(m)
-		for _, s := range skipSub {
-			if strings.Contains(lm, s) {
-				return true
+	for _, pref := range []string{"llama-3.3", "llama-3.1", "gpt-4o", "deepseek", "qwen", "claude", "mistral", "gemma"} {
+		for _, id := range models {
+			if strings.Contains(strings.ToLower(id), pref) {
+				return id
 			}
-		}
-		return false
-	}
-	for _, pref := range preferSub {
-		for _, m := range models {
-			if !isSkipped(m) && strings.Contains(strings.ToLower(m), pref) {
-				return m
-			}
-		}
-	}
-	for _, m := range models {
-		if !isSkipped(m) {
-			return m
 		}
 	}
 	return models[0]
@@ -365,6 +437,7 @@ func (a *Application) handleSwitchConversationModel(w http.ResponseWriter, r *ht
 			if modelID != "" {
 				_, _ = a.Providers.UpdateConnection(r.Context(), connID, providers.UpdateConnectionInput{ModelID: modelID})
 			}
+
 		}
 	}
 	if r.Header.Get("Accept") == "application/json" {
@@ -428,13 +501,13 @@ func (a *Application) isOnboardingSkipped(ctx context.Context, userID string) bo
 }
 
 // ResolveRoleSnapshot resolves an immutable llm.ResolvedProvider for the given role using Task -> Chat -> Project -> User defaults.
-// Non-ASR roles (supervisor, writer, critic, memory, vision, text_norm) inherit the user's conversation profile if not explicitly overridden.
+// Supervisor, writer and critic may inherit the conversation profile.
 func (a *Application) ResolveRoleSnapshot(ctx context.Context, target llm.RoleTarget) (llm.ResolvedProvider, error) {
 	rp, ok, err := a.Providers.ResolveEffectiveRole(ctx, target.Role, target.ProjectID, target.ConversationID, target.TaskID)
 	if err != nil {
 		return llm.ResolvedProvider{}, err
 	}
-	if (!ok || rp.ConnectionID == "") && target.Role != "conversation" && target.Role != "asr" && target.Role != "executor" {
+	if (!ok || rp.ConnectionID == "") && target.Role != "conversation" && target.Role != "asr" && target.Role != "executor" && target.Role != "memory" && target.Role != "vision" && target.Role != "text_norm" {
 		rp, ok, err = a.Providers.ResolveEffectiveRole(ctx, "conversation", target.ProjectID, target.ConversationID, target.TaskID)
 		if err != nil {
 			return llm.ResolvedProvider{}, err
@@ -447,25 +520,39 @@ func (a *Application) ResolveRoleSnapshot(ctx context.Context, target llm.RoleTa
 	if err != nil {
 		return llm.ResolvedProvider{}, err
 	}
-	if !conn.Enabled {
-		return llm.ResolvedProvider{}, errors.New("provider connection is disabled: " + conn.Name)
-	}
-	cfgSnap := a.currentConfig()
-	if conn.AllowPrivateNetwork || conn.Kind == "local" {
-		if !security.IsAllowedLocalEndpoint(conn.BaseURL, cfgSnap.Execution.AllowedLocalEndpoints) {
-			return llm.ResolvedProvider{}, errors.New("local/private endpoint is not permitted by admin network policy")
-		}
-	}
 	if target.Role == "vision" && conn.Capabilities.Vision == providers.CapUnsupported {
 		return llm.ResolvedProvider{}, llm.ErrVisionUnsupported
-	}
-	apiKey, err := a.Providers.ResolveAPIKey(ctx, conn)
-	if err != nil && conn.AuthMode != "none" {
-		return llm.ResolvedProvider{}, err
 	}
 	modelID := rp.ModelID
 	if modelID == "" {
 		modelID = conn.ModelID
+	}
+	return a.connectionLLM(ctx, conn, modelID, 0, false)
+}
+
+func (a *Application) connectionKey(ctx context.Context, conn providers.Connection) (string, error) {
+	if !conn.Enabled || conn.BaseURL == "" {
+		return "", errors.New("provider connection is unavailable")
+	}
+	if capabilities.IsLocal(ctx) && (conn.Kind != "local" || !security.IsPrivateEndpoint(conn.BaseURL)) {
+		return "", errors.New("local-only mode requires an approved local model")
+	}
+	if conn.AllowPrivateNetwork || conn.Kind == "local" {
+		if !security.IsAllowedLocalEndpoint(conn.BaseURL, a.currentConfig().Execution.AllowedLocalEndpoints) {
+			return "", errors.New("local endpoint is not permitted by admin network policy")
+		}
+	}
+	return a.Providers.ResolveAPIKey(ctx, conn)
+}
+
+func (a *Application) connectionLLM(ctx context.Context, conn providers.Connection, modelID string, maxOutput int, vision bool) (llm.ResolvedProvider, error) {
+	apiKey, err := a.connectionKey(ctx, conn)
+	if err != nil {
+		return llm.ResolvedProvider{}, err
+	}
+	cfgSnap := a.currentConfig()
+	if maxOutput <= 0 {
+		maxOutput = conn.MaxOutputTokens
 	}
 	prof := config.LLMProfile{
 		Name:                  conn.Name,
@@ -474,12 +561,12 @@ func (a *Application) ResolveRoleSnapshot(ctx context.Context, target llm.RoleTa
 		APIKey:                apiKey,
 		ModelID:               modelID,
 		ContextLimit:          conn.ContextLimit,
-		MaxOutputTokens:       conn.MaxOutputTokens,
+		MaxOutputTokens:       maxOutput,
 		Temperature:           conn.Temperature,
 		UseTemperature:        conn.UseTemperature,
 		TimeoutSeconds:        conn.TimeoutSeconds,
 		SupportsTools:         conn.Capabilities.Tools != providers.CapUnsupported,
-		SupportsVision:        conn.Capabilities.Vision != providers.CapUnsupported,
+		SupportsVision:        vision || conn.Capabilities.Vision != providers.CapUnsupported,
 		SupportsStream:        conn.Capabilities.Streaming != providers.CapUnsupported,
 		IsPaid:                conn.IsPaid,
 		AllowPrivateNetwork:   conn.AllowPrivateNetwork,
@@ -541,7 +628,7 @@ func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID stri
 		}
 	}
 	var formatter llm.Provider
-	if fRes, err := a.ResolveRoleSnapshot(ctx, llm.RoleTarget{Role: "text_norm", ProjectID: projectID}); err == nil && fRes.Provider != nil {
+	if fRes, err := a.LLM.ResolveForRole(ctx, llm.RoleTarget{Role: "text_norm", ProjectID: projectID}); err == nil && fRes.Provider != nil {
 		formatter = fRes.Provider
 	}
 	return asrClient, formatter
@@ -557,7 +644,8 @@ func (u usageHookAdapter) CheckAndReserve(ctx context.Context, connectionID, cos
 }
 
 func (u usageHookAdapter) RecordAndRelease(ctx context.Context, reservationID string, rec llm.UsageRecord) {
-	_ = u.store.CommitReservation(ctx, reservationID, usage.Event{
+
+	u.store.CompleteProviderRequest(ctx, reservationID, providerhttp.Attempts{Count: rec.RequestCount, Wait: time.Duration(rec.WaitMS) * time.Millisecond, RateLimited: rec.RateLimited, RetryAfter: time.Duration(rec.RetryAfterSeconds) * time.Second, RetryReservations: rec.RetryReservations}, usage.Event{
 		UserID:          rec.UserID,
 		ConnectionID:    rec.ConnectionID,
 		ProviderPreset:  rec.ProviderPreset,
@@ -565,7 +653,7 @@ func (u usageHookAdapter) RecordAndRelease(ctx context.Context, reservationID st
 		RoleName:        rec.RoleName,
 		ProjectID:       rec.ProjectID,
 		TaskID:          rec.TaskID,
-		RequestCount:    1,
+		RequestCount:    rec.RequestCount,
 		InputTokens:     rec.InputTokens,
 		OutputTokens:    rec.OutputTokens,
 		CachedTokens:    rec.CachedTokens,
