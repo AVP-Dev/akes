@@ -239,6 +239,7 @@ func (a *Application) handleAdminUpdateSystemLimits(w http.ResponseWriter, r *ht
 	a.cfgMu.Lock()
 	defer a.cfgMu.Unlock()
 	candidate := *a.Config
+	oldMaxTasks := a.Config.Execution.MaxConcurrentTasks
 	if raw := strings.TrimSpace(r.FormValue("max_concurrent_tasks")); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v <= 0 {
@@ -268,5 +269,9 @@ func (a *Application) handleAdminUpdateSystemLimits(w http.ResponseWriter, r *ht
 	}
 	*a.Config = candidate
 	a.Store.RecordAudit(r.Context(), "admin", "update_system_limits", actor.Username, "system", "limits", "ok", map[string]any{"allowed_local_endpoints_count": len(endpoints)})
-	http.Redirect(w, r, "/admin?notice=system_limits_updated", http.StatusSeeOther)
+	notice := "system_limits_updated"
+	if candidate.Execution.MaxConcurrentTasks != oldMaxTasks {
+		notice = "system_limits_restart_required"
+	}
+	http.Redirect(w, r, "/admin?notice="+notice, http.StatusSeeOther)
 }

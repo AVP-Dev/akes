@@ -498,8 +498,10 @@ func runCLILogin(cfg *config.Config, targetUsername string, args []string) error
 		bin, cmdArgs = "codex", []string{"login"}
 	case "claude":
 		bin, cmdArgs = "claude", []string{"auth", "login"}
-	default:
+	case "opencode", "agy", "pi", "omp":
 		bin, cmdArgs = agentName, []string{"login"}
+	default:
+		return fmt.Errorf("unsupported CLI adapter %q (allowed: codex, claude, opencode, agy, pi, omp)", agentName)
 	}
 	if _, lookErr := exec.LookPath(bin); lookErr != nil {
 		return fmt.Errorf("CLI binary %q not found in PATH", bin)

@@ -270,11 +270,15 @@ func (s *Store) SetStatus(ctx context.Context, targetID string, status domain.Us
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET status = ?, updated_at = ? WHERE id = ?`, string(status), now, targetID); err != nil {
-		return err
-	}
 	if status == domain.UserStatusBlocked {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET status = ?, auth_version = auth_version + 1, updated_at = ? WHERE id = ?`, string(status), now, targetID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM auth_sessions WHERE user_id = ?`, targetID); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET status = ?, updated_at = ? WHERE id = ?`, string(status), now, targetID); err != nil {
 			return err
 		}
 	}
@@ -298,7 +302,7 @@ func (s *Store) UpdatePassword(ctx context.Context, targetID, newHash string, mu
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := tx.ExecContext(ctx,
-		`UPDATE users SET password_hash = ?, must_change_password = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE users SET password_hash = ?, must_change_password = ?, auth_version = auth_version + 1, updated_at = ? WHERE id = ?`,
 		newHash, mc, now, targetID,
 	)
 	if err != nil {
@@ -311,6 +315,14 @@ func (s *Store) UpdatePassword(ctx context.Context, targetID, newHash string, mu
 		return err
 	}
 	return tx.Commit()
+}
+
+// GetAuthState returns the user's current status and auth_version from SQLite (for cross-process revocation detection).
+func (s *Store) GetAuthState(ctx context.Context, userID string) (string, int, error) {
+	var st string
+	var ver int
+	err := s.store.DB().QueryRowContext(ctx, `SELECT status, auth_version FROM users WHERE id = ?`, userID).Scan(&st, &ver)
+	return st, ver, err
 }
 
 // UpdateLastLogin records the timestamp of the user's most recent successful login.

@@ -19,9 +19,10 @@ import (
 )
 
 var (
-	ErrTaskNotFound      = errors.New("task not found")
-	ErrInvalidTransition = errors.New("invalid task state transition")
-	ErrTaskImmutable     = errors.New("task specification cannot be edited while approved/queued/running")
+	ErrTaskNotFound           = errors.New("task not found")
+	ErrInvalidTransition      = errors.New("invalid task state transition")
+	ErrTaskImmutable          = errors.New("task specification cannot be edited while approved/queued/running")
+	ErrConcurrentLimitReached = errors.New("per-user concurrent task limit reached")
 )
 
 // AllowedTransitions enforces the server-side task finite state machine.
@@ -508,6 +509,17 @@ func (s *Service) ApproveAndEnqueue(ctx context.Context, id, grantedBy, note str
 	}
 	if cur.Status != domain.TaskAwaitingApproval {
 		return Task{}, fmt.Errorf("%w: task must be awaiting_approval, got %s", ErrInvalidTransition, cur.Status)
+	}
+	if ownerID := domain.UserIDFromContext(ctx); ownerID != "" {
+		var maxConc int
+		if err := s.store.DB().QueryRowContext(ctx, `SELECT max_concurrent_tasks FROM users WHERE id = ?`, ownerID).Scan(&maxConc); err == nil && maxConc > 0 {
+			var activeCnt int
+			if err := s.store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE user_id = ? AND status IN ('approved','queued','running','verifying')`, ownerID).Scan(&activeCnt); err == nil {
+				if activeCnt >= maxConc {
+					return Task{}, ErrConcurrentLimitReached
+				}
+			}
+		}
 	}
 
 	if allowUnisolated {

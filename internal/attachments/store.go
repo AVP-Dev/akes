@@ -114,6 +114,17 @@ func (s *Store) Save(ctx context.Context, convID, projectID, filename string, r 
 			return Attachment{}, ErrStorageQuotaExceeded
 		}
 	}
+	if userID != "" {
+		var maxUserBytes int64
+		if err := s.db.DB().QueryRowContext(ctx, `SELECT max_storage_bytes FROM users WHERE id = ?`, userID).Scan(&maxUserBytes); err == nil && maxUserBytes > 0 {
+			var usedUserBytes int64
+			if err := s.db.DB().QueryRowContext(ctx, `SELECT COALESCE(SUM(size_bytes), 0) FROM attachments WHERE user_id = ?`, userID).Scan(&usedUserBytes); err == nil {
+				if usedUserBytes+int64(len(data)) > maxUserBytes {
+					return Attachment{}, ErrStorageQuotaExceeded
+				}
+			}
+		}
+	}
 
 	id := domain.NewID("att")
 	ext := filepath.Ext(safeName)

@@ -747,7 +747,8 @@
           </form>
           <form method="post" action="/admin/users/{{.ID}}/limits" style="display:inline;margin-left:.25rem">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <input type="number" name="max_concurrent_tasks" min="0" value="{{.MaxConcurrentTasks}}" title="Max concurrent tasks" style="width:65px">
+            <input type="number" name="max_concurrent_tasks" min="0" value="{{.MaxConcurrentTasks}}" title="Max concurrent tasks" style="width:60px">
+            <input type="number" name="max_storage_mb" min="0" value="{{.MaxStorageBytes}}" title="Max attachment quota (bytes/MB: enter MB)" placeholder="Att MB" style="width:65px">
             <input type="password" name="admin_password" placeholder="Admin pass" required style="width:100px">
             <button type="submit" class="btn btn-sm">Limits</button>
           </form>

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -343,10 +344,13 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 
+	uid := domain.UserIDFromContext(r.Context())
 	ch, unsub := a.Conversation.Subscribe(convID)
 	defer unsub()
-	revokedCh, unregStream := a.Web.RegisterUserStream(domain.UserIDFromContext(r.Context()))
+	revokedCh, unregStream := a.Web.RegisterUserStream(uid)
 	defer unregStream()
+
+	_, initAuthVer, _ := a.Users.GetAuthState(r.Context(), uid)
 
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
@@ -360,11 +364,21 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 
 	keepAlive := time.NewTicker(15 * time.Second)
 	defer keepAlive.Stop()
+	revCheck := time.NewTicker(1 * time.Second)
+	defer revCheck.Stop()
 
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-revCheck.C:
+			if uid != "" {
+				if st, ver, err := a.Users.GetAuthState(r.Context(), uid); err == nil && (st != string(domain.UserStatusActive) || ver != initAuthVer) {
+					a.Conversation.StopByUser(uid)
+					a.Web.CloseUserStreams(uid)
+					return
+				}
+			}
 		case <-revokedCh:
 			b, _ := json.Marshal(conversation.StreamEvent{Type: "error", Error: "session revoked"})
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
@@ -606,23 +620,13 @@ func (a *Application) handleApproveTask(w http.ResponseWriter, r *http.Request) 
 	actor := "user"
 	if u := domain.UserFromContext(r.Context()); u != nil {
 		actor = u.Username
-		if u.MaxConcurrentTasks > 0 {
-			if existing, err := a.Tasks.List(r.Context(), "", "", 200); err == nil {
-				activeCnt := 0
-				for _, t := range existing {
-					if t.Status == domain.TaskApproved || t.Status == domain.TaskQueued || t.Status == domain.TaskRunning || t.Status == domain.TaskVerifying {
-						activeCnt++
-					}
-				}
-				if activeCnt >= u.MaxConcurrentTasks {
-					http.Error(w, "per-user concurrent task limit reached", http.StatusTooManyRequests)
-					return
-				}
-			}
-		}
 	}
 	_, err := a.Tasks.ApproveAndEnqueue(r.Context(), r.PathValue("id"), actor, "approved via UI", allowUniso)
 	if err != nil {
+		if errors.Is(err, tasks.ErrConcurrentLimitReached) {
+			http.Error(w, err.Error(), http.StatusTooManyRequests)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
