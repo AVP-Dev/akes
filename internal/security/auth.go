@@ -18,7 +18,7 @@ const (
 	pbkdf2Iterations  = 210000
 	pbkdf2SaltBytes   = 16
 	pbkdf2KeyBytes    = 32
-	MinPasswordLength = 15
+	MinPasswordLength = 8
 	MaxPasswordLength = 1024
 )
 

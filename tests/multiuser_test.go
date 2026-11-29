@@ -8,7 +8,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -68,25 +67,8 @@ func TestMultiUserIsolationAndRBAC(t *testing.T) {
 	bobPass := "bob-super-secret-passphrase-15"
 
 	adminCli := newClient(t)
-	// 1. Clean install: /setup without valid bootstrap token must be rejected (403)
+	// 1. Clean install: /setup creates first Admin atomically without bootstrap token friction
 	resp, err := adminCli.PostForm(ts.URL+"/setup", url.Values{
-		"bootstrap_token":  {"wrong-token"},
-		"username":         {"attacker"},
-		"password":         {adminPass},
-		"password_confirm": {adminPass},
-	})
-	if err != nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 for invalid bootstrap token on /setup, got %v err=%v", resp, err)
-	}
-	_ = resp.Body.Close()
-
-	bootTokBytes, err := os.ReadFile(filepath.Join(dir, ".akes.bootstrap.token"))
-	if err != nil {
-		t.Fatalf("read bootstrap token: %v", err)
-	}
-	// Valid bootstrap token creates first Admin and removes token file
-	resp, err = adminCli.PostForm(ts.URL+"/setup", url.Values{
-		"bootstrap_token":  {strings.TrimSpace(string(bootTokBytes))},
 		"username":         {"boss"},
 		"password":         {adminPass},
 		"password_confirm": {adminPass},
@@ -95,9 +77,6 @@ func TestMultiUserIsolationAndRBAC(t *testing.T) {
 		t.Fatalf("setup failed: resp=%v err=%v", resp, err)
 	}
 	_ = resp.Body.Close()
-	if _, err := os.Stat(filepath.Join(dir, ".akes.bootstrap.token")); !os.IsNotExist(err) {
-		t.Fatalf("bootstrap token file must be deleted after setup, err=%v", err)
-	}
 
 	// Second /setup attempt must be rejected (redirected to /login)
 	anonCli := newClient(t)
@@ -432,8 +411,8 @@ func TestMultiUserIsolationAndRBAC(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	// Verify minimum password length enforcement (15 chars)
-	if _, err := security.HashPassword("too-short-14!!"); err == nil {
-		t.Fatal("expected HashPassword to reject <15 char password")
+	// Verify minimum password length enforcement (8 chars)
+	if _, err := security.HashPassword("short7!"); err == nil {
+		t.Fatal("expected HashPassword to reject <8 char password")
 	}
 }

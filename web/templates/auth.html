@@ -20,28 +20,18 @@
     {{end}}
     {{if .IsSetup}}
       <p class="muted">{{call .T "auth.setup_hint"}}</p>
-      {{if .BootstrapTokenPath}}
-        <div class="alert" style="margin-bottom:0.75rem; font-size:0.88rem">
-          <div>{{call .T "auth.bootstrap_hint"}}</div>
-          <code style="display:block; margin-top:0.35rem; word-break:break-all">cat {{.BootstrapTokenPath}}</code>
-        </div>
-      {{end}}
       <form method="post" action="/setup">
-        <div class="field">
-          <label for="bootstrap_token">{{call .T "auth.bootstrap_token"}}</label>
-          <input id="bootstrap_token" name="bootstrap_token" class="input" type="password" required autocomplete="one-time-code">
-        </div>
         <div class="field">
           <label for="username">{{call .T "auth.username"}}</label>
           <input id="username" name="username" class="input" type="text" value="{{.Username}}" required autocomplete="username">
         </div>
         <div class="field">
           <label for="password">{{call .T "auth.password"}}</label>
-          <input id="password" name="password" class="input" type="password" minlength="15" required autocomplete="new-password">
+          <input id="password" name="password" class="input" type="password" minlength="8" required autocomplete="new-password">
         </div>
         <div class="field">
           <label for="password_confirm">{{call .T "auth.password_confirm"}}</label>
-          <input id="password_confirm" name="password_confirm" class="input" type="password" minlength="15" required autocomplete="new-password">
+          <input id="password_confirm" name="password_confirm" class="input" type="password" minlength="8" required autocomplete="new-password">
         </div>
         <button type="submit" class="btn btn-primary" style="width:100%">{{call .T "auth.submit_setup"}}</button>
       </form>

@@ -395,7 +395,7 @@ func runSetPasswordForUser(cfg *config.Config, cfgPath, targetUsername string, a
 		}
 		secretInput = strings.TrimRight(line, "\r\n")
 	} else {
-		p1, err := readPasswordNoEcho("New password (min 15 chars): ")
+		p1, err := readPasswordNoEcho("New password (min 8 chars): ")
 		if err != nil {
 			return fmt.Errorf("read password from tty (use --stdin for non-interactive input): %w", err)
 		}

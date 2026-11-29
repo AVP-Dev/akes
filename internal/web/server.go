@@ -500,17 +500,6 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderTemplate(w, "auth.html", pd)
 		return
 	}
-	bootstrapToken := r.FormValue("bootstrap_token")
-	if !s.verifyBootstrapToken(bootstrapToken) {
-		s.limiter.RecordFailure("setup:" + ip)
-		s.store.RecordAudit(r.Context(), "auth", "setup_bootstrap_denied", ip, "auth", "setup", "denied", nil)
-		pd := s.newPageData(r, "", "auth.setup_title")
-		pd.IsSetup = true
-		pd.Error = T(lang, "auth.bootstrap_invalid")
-		w.WriteHeader(http.StatusForbidden)
-		s.renderTemplate(w, "auth.html", pd)
-		return
-	}
 	username := strings.TrimSpace(r.FormValue("username"))
 	password := r.FormValue("password")
 	confirm := r.FormValue("password_confirm")
