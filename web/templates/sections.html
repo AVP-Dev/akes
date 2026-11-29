@@ -808,36 +808,63 @@
 
 {{define "onboarding_body"}}
 {{$d := .Data}}
-<div class="card">
-  <h2 style="margin-top:0">AKES Setup Wizard — Step {{$d.Step}} of 6</h2>
-  <p class="muted">1. Account/Admin → 2. Add Connection → 3. Primary Model → 4. Executor → 5. Additional Profiles → 6. Finish</p>
-  <form method="post" action="/onboarding/skip" style="margin-bottom:1rem">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <button type="submit" class="btn btn-sm">Skip AI Setup</button>
-  </form>
+<div class="card" style="max-width:580px; width:100%; margin:1.5rem auto; padding:1.5rem">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:0.5rem">
+    <h2 style="margin:0; font-size:1.2rem">Setup Wizard — Step {{$d.Step}} of 6</h2>
+    <form method="post" action="/onboarding/skip" style="margin:0">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button type="submit" class="btn btn-sm">{{call .T "onboarding.skip"}}</button>
+    </form>
+  </div>
+  <p class="muted" style="margin:0 0 1.25rem; font-size:0.85rem">1. Аккаунт → 2. Подключение → 3. Модель → 4. Исполнитель → 5. Профили → 6. Готово</p>
 
   {{if eq $d.Step 1}}
-    <p>Signed in as <strong>{{$d.User.Username}}</strong> ({{$d.User.Role}}). Initial account setup is complete.</p>
-    <a href="/onboarding?step=2" class="btn btn-primary">Next: Add AI Connection</a>
+    <p>Вы вошли как <strong>{{$d.User.Username}}</strong> ({{$d.User.Role}}).</p>
+    <a href="/onboarding?step=2" class="btn btn-primary">Далее: подключить модель</a>
   {{else if eq $d.Step 2}}
-    <h3>Step 2: Add AI Connection</h3>
     <form method="post" action="/providers">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="next" value="/onboarding?step=3">
-      <div class="grid-2">
-        <div class="field"><label>Name</label><input type="text" name="name" value="My Provider" required></div>
-        <div class="field"><label>Kind</label><select name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local Model (LAN / Ollama / vLLM)</option></select></div>
-        <div class="field"><label>Preset</label><select name="provider_preset"><option value="">Custom OpenAI-compatible</option>{{range $d.Presets}}<option value="{{.ID}}">{{.DisplayName}}</option>{{end}}</select></div>
-        <div class="field"><label>Base URL</label><input type="text" name="base_url" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1"></div>
-        <div class="field"><label>Default Model ID</label><input type="text" name="model_id" placeholder="gpt-4o-mini / llama3.1:8b"></div>
-        <div class="field"><label>API Key (stored encrypted, optional for local)</label><input type="password" name="api_key"></div>
+      <input type="hidden" name="make_default" value="1">
+      <div class="field">
+        <label>Провайдер (Preset)</label>
+        <select id="wiz-preset" name="provider_preset" onchange="akesApplyPreset(this)">
+          <option value="" data-kind="cloud_api" data-url="" data-model="">Свой OpenAI-совместимый API</option>
+          {{range $d.Presets}}
+            <option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}" data-model="{{.DefaultModel}}">{{.DisplayName}}</option>
+          {{end}}
+        </select>
       </div>
-      <div class="toolbar-row" style="margin-top:0.75rem; gap:0.5rem">
-        <a href="/onboarding?step=1" class="btn btn-sm">Back</a>
-        <button type="submit" class="btn btn-primary">Save &amp; Continue</button>
-        <a href="/onboarding?step=3" class="btn btn-sm">Next (Skip Step)</a>
+      <div class="grid-2">
+        <div class="field"><label>Название</label><input type="text" id="wiz-name" name="name" value="My Provider" required></div>
+        <div class="field"><label>Тип</label><select id="wiz-kind" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local (Ollama / vLLM)</option></select></div>
+      </div>
+      <div class="field"><label>Base URL</label><input type="text" id="wiz-url" name="base_url" placeholder="https://api.openai.com/v1 или http://127.0.0.1:11434/v1"></div>
+      <div class="grid-2">
+        <div class="field"><label>Модель (Model ID)</label><input type="text" id="wiz-model" name="model_id" placeholder="gpt-4o-mini / llama3.1:8b"></div>
+        <div class="field"><label>API Key (для Local не нужен)</label><input type="password" name="api_key" placeholder="sk-... (шифруется в Vault)"></div>
+      </div>
+      <div class="toolbar-row" style="margin-top:1rem; justify-content:space-between">
+        <a href="/onboarding?step=1" class="btn btn-sm">Назад</a>
+        <div class="toolbar-row">
+          <a href="/onboarding?step=3" class="btn btn-sm">Пропустить шаг</a>
+          <button type="submit" class="btn btn-primary">Сохранить и далее</button>
+        </div>
       </div>
     </form>
+    <script>
+      function akesApplyPreset(sel) {
+        var opt = sel.options[sel.selectedIndex];
+        if (!opt) return;
+        var url = opt.getAttribute('data-url') || '';
+        var model = opt.getAttribute('data-model') || '';
+        var kind = opt.getAttribute('data-kind') || 'cloud_api';
+        if (url) document.getElementById('wiz-url').value = url;
+        if (model) document.getElementById('wiz-model').value = model;
+        document.getElementById('wiz-kind').value = kind;
+        if (opt.value) document.getElementById('wiz-name').value = opt.text;
+      }
+    </script>
   {{else if eq $d.Step 3}}
     <h3>Step 3: Select Primary Conversation Model</h3>
     <form method="post" action="/settings/roles">

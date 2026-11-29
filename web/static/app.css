@@ -5,13 +5,13 @@
   --card-foreground: #0f172a;
   --muted: #f1f5f9;
   --muted-foreground: #475569;
-  --primary: #0f766e;
+  --primary: #2563eb;
   --primary-foreground: #ffffff;
   --secondary: #e2e8f0;
   --secondary-foreground: #0f172a;
-  --border: #cbd5e1;
+  --border: #e2e8f0;
   --input: #cbd5e1;
-  --ring: #0f766e;
+  --ring: #2563eb;
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
   --success: #15803d;
@@ -148,12 +148,16 @@ a:hover { text-decoration: underline; }
 .btn-sm { min-height: 34px; padding: 0.25rem 0.6rem; font-size: 0.82rem; }
 .btn-recording { background: var(--destructive); color: #fff; border-color: var(--destructive); }
 
-.input, .select, .textarea {
+.input, .select, .textarea,
+input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+select,
+textarea {
   width: 100%; background: var(--background); color: var(--foreground);
   border: 1px solid var(--input); border-radius: var(--radius);
-  padding: 0.55rem 0.75rem; font-size: 0.95rem; font-family: inherit;
+  padding: 0.5rem 0.75rem; font-size: 0.92rem; font-family: inherit;
+  min-height: 40px;
 }
-.textarea { min-height: 80px; resize: vertical; }
+.textarea, textarea { min-height: 80px; resize: vertical; }
 
 .field { margin-bottom: 0.85rem; }
 .field label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; color: var(--muted-foreground); }
@@ -173,7 +177,7 @@ a:hover { text-decoration: underline; }
 .auth-wrap { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .auth-card { width: 100%; max-width: 420px; }
 
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 1rem; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .chat-layout { display: grid; grid-template-columns: 260px 1fr; gap: 1rem; align-items: stretch; flex: 1; min-height: calc(100dvh - 2.5rem); }
 .chat-layout > .card { margin-bottom: 0; display: flex; flex-direction: column; }
 .chat-messages { display: flex; flex-direction: column; gap: 0.75rem; flex: 1; min-height: 240px; max-height: calc(100dvh - 240px); overflow-y: auto; padding: 0.75rem 0; max-width: 820px; width: 100%; margin: 0 auto; }
@@ -204,4 +208,5 @@ code { padding: 0.1rem 0.3rem; font-size: 0.88em; }
   .mobile-header { display: flex; }
   .content { padding: 0.85rem; }
   .chat-layout { grid-template-columns: 1fr; }
+  .grid-2 { grid-template-columns: 1fr; }
 }
