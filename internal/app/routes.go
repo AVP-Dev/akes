@@ -111,9 +111,6 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		convs, _ := a.Conversation.ListConversations(ctx, "", 30)
 		projs, _ := a.Projects.List(ctx, "")
 		convID := strings.TrimSpace(r.URL.Query().Get("conv"))
-		if convID == "" && len(convs) > 0 {
-			convID = convs[0].ID
-		}
 		var activeConv conversation.Conversation
 		var msgs []conversation.StoredMessage
 		var relatedTasks []tasks.Task

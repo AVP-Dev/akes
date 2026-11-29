@@ -333,10 +333,41 @@ func (a *Application) handlePipelineSettings(w http.ResponseWriter, r *http.Requ
 	var change func(*capabilities.Settings)
 	switch action {
 	case "controls":
+		enabled := r.FormValue("enabled") == "on"
+		localOnly := r.FormValue("local_only") == "on"
+		defaultOff := r.FormValue("inherit_default") != "on"
 		change = func(s *capabilities.Settings) {
-			s.Enabled = r.FormValue("enabled") == "on"
-			s.LocalOnly = r.FormValue("local_only") == "on"
-			s.DefaultOff = r.FormValue("inherit_default") != "on"
+			s.Enabled = enabled
+			s.LocalOnly = localOnly
+			s.DefaultOff = defaultOff
+		}
+		if enabled && !localOnly {
+			if cur, err := capabilities.Load(ctx, a.Store.DB()); err == nil && cur.Preset == "" && len(cur.Recommended) == 0 && len(cur.Overrides) == 0 {
+				p := capabilities.NVIDIAFree()
+				if conns, cErr := a.Providers.ListConnections(ctx); cErr == nil {
+					for _, conn := range conns {
+						if presetConnection(conn, p) {
+							if key, kErr := a.connectionKey(ctx, conn); kErr == nil && key != "" {
+								recommended := make(map[string]capabilities.Slot)
+								for _, name := range capabilityOrder {
+									if rec, ok := p.Slots[name]; ok {
+										slot := rec.Slot
+										slot.ConnectionID = conn.ID
+										recommended[name] = a.checkCapability(ctx, name, conn, slot)
+									}
+								}
+								change = func(s *capabilities.Settings) {
+									s.Enabled = true
+									s.LocalOnly = false
+									s.DefaultOff = defaultOff
+									s.Preset, s.Version, s.ConnectionID, s.Recommended = p.ID, p.Version, conn.ID, recommended
+								}
+							}
+							break
+						}
+					}
+				}
+			}
 		}
 	case "preset", "reset_profile":
 		p := capabilities.NVIDIAFree()
@@ -427,7 +458,7 @@ func (a *Application) handlePipelineSettings(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, "/onboarding?step=3", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/settings#capabilities", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings#interface", http.StatusSeeOther)
 }
 
 func (a *Application) handleConversationPipeline(w http.ResponseWriter, r *http.Request) {

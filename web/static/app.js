@@ -353,6 +353,9 @@
       });
     }
     var initial = (window.location.hash || "").replace(/^#/, "");
+    if (initial === "capabilities" || initial === "appearance") initial = "interface";
+    if (initial === "budget") initial = "system";
+    if (initial === "providers") initial = "models";
     if (initial && document.querySelector('[data-settings-panel="' + initial + '"]')) {
       activate(initial);
     }
