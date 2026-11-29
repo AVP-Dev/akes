@@ -525,35 +525,35 @@
 
   <div class="page-header" id="providers">
     <div>
-      <h1 class="page-title">Подключения к моделям</h1>
-      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Подключите облачный API (OpenAI, NVIDIA, Anthropic, OpenRouter) или локальную модель (Ollama, LM Studio).</p>
+      <h1 class="page-title">Модели и операторы</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Добавьте API-ключ провайдера (OpenAI, NVIDIA, DeepSeek, OpenRouter) или локальную Ollama — модели подтянутся автоматически.</p>
     </div>
-    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">+ Подключить модель</button>
+    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">+ Подключить</button>
   </div>
 
   <div id="akes-new-provider" class="card" hidden style="margin-bottom:1rem">
     <form method="post" action="/providers">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
-        <div class="field"><label>Провайдер</label>
+        <div class="field"><label>Оператор</label>
           <select class="select" name="provider_preset" onchange="akesApplyPreset(this)">
             {{range $d.Presets}}<option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}">{{.DisplayName}}</option>{{end}}
           </select>
         </div>
-        <div class="field"><label>API-ключ (для Ollama можно пустым)</label><input class="input" type="password" name="api_key" placeholder="sk-... / nvapi-..."></div>
-        <div class="field"><label>Модель (опционально — подтянется с /models)</label><input class="input" name="model_id" placeholder="Авто из пресета или /models"></div>
-        <div class="field"><label>Название (опционально)</label><input class="input" name="name" placeholder="Авто из провайдера"></div>
+        <div class="field"><label>API-ключ (для Ollama оставьте пустым)</label><input class="input" type="password" name="api_key" placeholder="sk-... / nvapi-..."></div>
       </div>
       <details style="margin-bottom:0.75rem">
-        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Дополнительно (свой Base URL, тип Local/Cloud, ENV-переменная)</summary>
+        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Дополнительно (название, конкретная модель, свой URL)</summary>
         <div class="grid-2" style="margin-top:0.5rem">
+          <div class="field"><label>Название</label><input class="input" name="name" placeholder="Авто из оператора"></div>
+          <div class="field"><label>Модель по умолчанию</label><input class="input" name="model_id" placeholder="Авто с /models"></div>
           <div class="field"><label>Тип</label><select class="select" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local / LAN</option></select></div>
           <div class="field"><label>Base URL</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
           <div class="field"><label>ENV-переменная вместо ключа</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
         </div>
       </details>
       <div class="toolbar-row" style="justify-content:space-between">
-        <label style="font-size:0.86rem"><input type="checkbox" name="make_default" value="1" checked> Сделать моделью по умолчанию</label>
+        <label style="font-size:0.86rem"><input type="checkbox" name="make_default" value="1" checked> Использовать по умолчанию</label>
         <button type="submit" class="btn btn-primary btn-sm">Подключить</button>
       </div>
     </form>
@@ -565,23 +565,24 @@
         <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap">
           <div>
             <strong>{{.Name}}</strong>
-            <span class="badge">{{.ProviderPreset}}</span>
             <span class="badge">{{.Status}}</span>
             {{if not .Enabled}}<span class="badge badge-err">отключена</span>{{end}}
           </div>
           <div class="toolbar-row">
             <button type="button" class="btn btn-sm" onclick="akesLoadModels('{{.ID}}', '{{.ModelID}}', '{{$.CSRFToken}}', '{{.Name}}', '{{.BaseURL}}', '{{.AuthMode}}')">Выбрать модель</button>
-            <form method="post" action="/providers/{{.ID}}/check" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">Проверить</button></form>
-            <form method="post" action="/providers/{{.ID}}/toggle" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if .Enabled}}Выкл{{else}}Вкл{{end}}</button></form>
             <form method="post" action="/providers/{{.ID}}/delete" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm btn-danger">Удалить</button></form>
           </div>
         </div>
         <div class="muted" style="font-size:0.84rem; margin-top:0.35rem">
-          Модель: <code>{{.ModelID}}</code> · URL: <code>{{.BaseURL}}</code>{{if .LastError}} · Ошибка: <code>{{.LastError}}</code>{{end}}
+          Модель: <code>{{.ModelID}}</code>{{if .LastError}} · Ошибка: <code>{{.LastError}}</code>{{end}}
         </div>
         <div id="akes-models-{{.ID}}" hidden style="margin-top:0.6rem"></div>
         <details style="margin-top:0.5rem">
-          <summary class="muted" style="cursor:pointer; font-size:0.82rem">Изменить параметры и ключ</summary>
+          <summary class="muted" style="cursor:pointer; font-size:0.82rem">Настроить</summary>
+          <div class="toolbar-row" style="margin-top:0.5rem; gap:0.4rem">
+            <form method="post" action="/providers/{{.ID}}/check" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">Проверить соединение</button></form>
+            <form method="post" action="/providers/{{.ID}}/toggle" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if .Enabled}}Отключить{{else}}Включить{{end}}</button></form>
+          </div>
           <form method="post" action="/providers/{{.ID}}/update" style="margin-top:0.6rem">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
             <div class="grid-2">
@@ -590,7 +591,7 @@
               <div class="field"><label>Model ID</label><input type="text" name="model_id" value="{{.ModelID}}"></div>
               <div class="field"><label>Auth Mode</label><select name="auth_mode"><option value="vault_secret" {{if eq .AuthMode "vault_secret"}}selected{{end}}>vault_secret</option><option value="env_ref" {{if eq .AuthMode "env_ref"}}selected{{end}}>env_ref</option><option value="none" {{if eq .AuthMode "none"}}selected{{end}}>none (local)</option></select></div>
             </div>
-            <button type="submit" class="btn btn-sm">Сохранить изменения</button>
+            <button type="submit" class="btn btn-sm">Сохранить</button>
           </form>
           <form method="post" action="/providers/{{.ID}}/rotate" class="toolbar-row" style="margin-top:0.6rem; gap:0.4rem">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -608,7 +609,32 @@
     {{end}}
   </div>
 
-  <div class="list-stack">
+  <div class="card" style="margin-bottom:1rem">
+    <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap; gap:0.75rem">
+      <div>
+        <strong>Внешний вид</strong>
+        <div class="muted" style="font-size:0.84rem">Тема оформления и язык интерфейса.</div>
+      </div>
+      <div class="toolbar-row" style="gap:0.5rem">
+        <form method="post" action="/ui/theme" style="margin:0">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="next" value="/settings">
+          <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else}}dark{{end}}">
+          <button type="submit" class="btn btn-sm">Тема: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else}}{{call .T "theme.light"}}{{end}}</button>
+        </form>
+        <form method="post" action="/ui/lang" style="margin:0">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="next" value="/settings">
+          <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
+          <button type="submit" class="btn btn-sm">Язык: {{if eq .Lang "ru"}}Русский{{else}}English{{end}}</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <details class="card">
+    <summary style="cursor:pointer; font-weight:600">Расширенные параметры (для продвинутых)</summary>
+    <div class="list-stack" style="margin-top:0.85rem">
     <details class="card" style="margin-bottom:0">
       <summary style="cursor:pointer; font-weight:600">Роли моделей (чат, код, ревью, память, голос)</summary>
       <form method="post" action="/settings/roles" style="margin-top:0.85rem">
@@ -728,7 +754,8 @@
         <button type="submit" class="btn btn-primary btn-sm" style="margin-top:0.5rem">{{call .T "common.save"}}</button>
       </form>
     </details>
-  </div>
+    </div>
+  </details>
 </div>
 <script>
 function akesApplyPreset(sel) {
