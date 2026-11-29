@@ -134,192 +134,226 @@
 
 {{define "projects_body"}}
 {{$d := .Data}}
-<div class="grid-2">
-  <div class="card">
-    <h2 style="margin-top:0; font-size:1.1rem">{{call .T "projects.add"}} (Local / Draft)</h2>
-    <form method="post" action="/projects">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <div class="field"><label>Name</label><input class="input" name="name" required></div>
-      <div class="field"><label>Local Path (optional)</label><input class="input" name="local_path" placeholder="/path/to/repo"></div>
-      <div class="field"><label>Description</label><input class="input" name="description"></div>
-      <button type="submit" class="btn btn-primary">{{call .T "common.save"}}</button>
-    </form>
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{call .T "nav.projects"}}</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Подключите GitHub-репозиторий или локальную папку для работы с кодом.</p>
+    </div>
+    <div class="toolbar-row">
+      <form method="get" action="/projects" class="toolbar-row" style="margin:0">
+        <input class="input" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}}..." style="width:200px; min-height:36px">
+      </form>
+      <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-project'); el.hidden=!el.hidden">+ {{call .T "projects.add"}}</button>
+    </div>
   </div>
-  <div class="card">
-    <h2 style="margin-top:0; font-size:1.1rem">GitHub Repository</h2>
-    <form method="post" action="/projects/github">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <div class="field"><label>owner/repo</label><input class="input" name="owner_repo" placeholder="octocat/hello-world" required></div>
-      <button type="submit" class="btn btn-primary">{{call .T "projects.add"}}</button>
-    </form>
-  </div>
-</div>
 
-<div class="card">
-  <form method="get" action="/projects" class="toolbar-row" style="margin-bottom:0.75rem">
-    <input class="input" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}}..." style="max-width:320px">
-    <button type="submit" class="btn btn-sm">{{call .T "common.search"}}</button>
-  </form>
-  {{range $d.Projects}}
-    {{$p := .Project}}
-    <div class="card" style="margin-bottom:0.75rem">
-      <div class="toolbar-row" style="justify-content:space-between">
-        <div>
-          <strong>{{$p.Name}}</strong> <span class="badge">{{$p.DefaultBranch}}</span> <span class="badge">{{$p.LastSyncStatus}}</span>
-          {{if $p.PreferredAgent}}<span class="badge">agent: {{$p.PreferredAgent}}</span>{{end}}
-          {{if $p.GitHubFullName}}<span class="badge">{{$p.GitHubFullName}} (#{{$p.GitHubRepoID}})</span>{{end}}
-        </div>
-        <form method="post" action="/projects/{{$p.ID}}/sync">
-          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-          <button type="submit" class="btn btn-sm">Sync &amp; Pin SHA</button>
+  <div id="akes-new-project" class="card" hidden style="margin-bottom:1rem">
+    <div class="grid-2">
+      <div>
+        <h3 style="margin:0 0 0.65rem; font-size:0.95rem">GitHub</h3>
+        <form method="post" action="/projects/github">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <div class="field"><label>Репозиторий (owner/repo)</label><input class="input" name="owner_repo" placeholder="octocat/hello-world" required></div>
+          <button type="submit" class="btn btn-primary btn-sm">{{call .T "projects.add"}}</button>
         </form>
       </div>
-      <div class="muted" style="margin-top:0.35rem">{{$p.LocalPath}} {{if $p.LastSyncSHA}}· SHA: <code>{{$p.LastSyncSHA}}</code>{{end}}</div>
-      <details style="margin-top:0.5rem">
-        <summary class="muted" style="cursor:pointer; font-size:0.85rem">Preferred Executor &amp; Verification Checks</summary>
-        <form method="post" action="/projects/{{$p.ID}}/config" style="margin-top:0.5rem">
-          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-          <div class="field">
-            <label>Preferred Agent</label>
-            <select class="select" name="preferred_agent">
-              <option value="" {{if eq $p.PreferredAgent ""}}selected{{end}}>Default (Auto)</option>
-              <option value="native" {{if eq $p.PreferredAgent "native"}}selected{{end}}>native</option>
-              {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $p.PreferredAgent}}selected{{end}}>{{.Name}}</option>{{end}}
-            </select>
-          </div>
-          <div class="field"><label>Checks JSON (allowlisted tools: go, cargo, npm, pytest, make...)</label><textarea class="textarea" name="checks_json" rows="3">{{.ChecksJSON}}</textarea></div>
-          <button type="submit" class="btn btn-sm">Save Project Config</button>
+      <div>
+        <h3 style="margin:0 0 0.65rem; font-size:0.95rem">Локальная папка / черновик</h3>
+        <form method="post" action="/projects">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <div class="field"><label>Название</label><input class="input" name="name" placeholder="my-app" required></div>
+          <div class="field"><label>Путь на сервере (опционально)</label><input class="input" name="local_path" placeholder="/path/to/repo"></div>
+          <div class="field"><label>Описание</label><input class="input" name="description"></div>
+          <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
         </form>
-      </details>
+      </div>
     </div>
-  {{else}}
-    <p class="muted">No projects registered yet.</p>
-  {{end}}
+  </div>
+
+  <div class="list-stack">
+    {{range $d.Projects}}
+      {{$p := .Project}}
+      <div class="card" style="margin-bottom:0">
+        <div class="toolbar-row" style="justify-content:space-between">
+          <div>
+            <strong>{{$p.Name}}</strong> <span class="badge">{{$p.DefaultBranch}}</span> <span class="badge">{{$p.LastSyncStatus}}</span>
+            {{if $p.PreferredAgent}}<span class="badge">{{$p.PreferredAgent}}</span>{{end}}
+            {{if $p.GitHubFullName}}<span class="badge">{{$p.GitHubFullName}}</span>{{end}}
+          </div>
+          <form method="post" action="/projects/{{$p.ID}}/sync" style="margin:0">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button type="submit" class="btn btn-sm">Sync</button>
+          </form>
+        </div>
+        {{if or $p.LocalPath $p.LastSyncSHA}}
+          <div class="muted" style="margin-top:0.35rem; font-size:0.84rem">{{$p.LocalPath}} {{if $p.LastSyncSHA}}· <code>{{$p.LastSyncSHA}}</code>{{end}}</div>
+        {{end}}
+        <details style="margin-top:0.5rem">
+          <summary class="muted" style="cursor:pointer; font-size:0.82rem">Параметры исполнителя и проверок</summary>
+          <form method="post" action="/projects/{{$p.ID}}/config" style="margin-top:0.5rem">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <div class="field">
+              <label>Исполнитель по умолчанию</label>
+              <select class="select" name="preferred_agent">
+                <option value="" {{if eq $p.PreferredAgent ""}}selected{{end}}>Auto</option>
+                <option value="native" {{if eq $p.PreferredAgent "native"}}selected{{end}}>native</option>
+                {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $p.PreferredAgent}}selected{{end}}>{{.Name}}</option>{{end}}
+              </select>
+            </div>
+            <div class="field"><label>Checks JSON</label><textarea class="textarea" name="checks_json" rows="2">{{.ChecksJSON}}</textarea></div>
+            <button type="submit" class="btn btn-sm">{{call $.T "common.save"}}</button>
+          </form>
+        </details>
+      </div>
+    {{else}}
+      <div class="empty-state">
+        <p class="muted" style="margin:0 0 0.75rem">Пока нет подключённых проектов.</p>
+        <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-project').hidden=false">+ {{call .T "projects.add"}}</button>
+      </div>
+    {{end}}
+  </div>
 </div>
 {{end}}
 
 {{define "tasks_body"}}
 {{$d := .Data}}
-<div class="card">
-  <h2 style="margin-top:0; font-size:1.1rem">New Task Draft (Sandbox: {{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}unavailable{{end}})</h2>
-  <form method="post" action="/tasks">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <div class="grid-2">
-      <div class="field"><label>Title</label><input class="input" name="title" required></div>
-      <div class="field">
-        <label>Project</label>
-        <select class="select" name="project_id">
-          <option value="">(none)</option>
-          {{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-        </select>
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <div class="toolbar-row" style="gap:0.5rem">
+        <h1 class="page-title">{{call .T "nav.tasks"}}</h1>
+        <span class="badge">Sandbox: {{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}off{{end}}</span>
       </div>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Фоновые задачи по изменению кода в изолированных worktree-ветках.</p>
     </div>
-    <div class="field"><label>Description</label><textarea class="textarea" name="description" required></textarea></div>
-    <div class="grid-2">
-      <div class="field"><label>Allowed Scope (one path prefix per line)</label><textarea class="textarea" name="allowed_scope" placeholder="internal/auth"></textarea></div>
-      <div class="field">
-        <label>Executor (Native or External CLI)</label>
-        <select class="select" name="assigned_agent">
-          <option value="">Auto (Default / Preferred)</option>
-          <option value="native">Native Coding Executor (AKES LLM)</option>
-          {{range $d.Agents}}<option value="{{.Name}}">{{.DisplayName}} {{if .Available}}(ok){{else}}(missing){{end}}</option>{{end}}
-        </select>
-        <label style="margin-top:0.4rem">Max Corrections</label>
-        <input class="input" type="number" name="max_corrections" min="0" max="10" value="3">
-      </div>
-    </div>
-    <details style="margin-bottom:0.75rem">
-      <summary class="muted" style="cursor:pointer; font-size:0.85rem">Specification Details (Requirements, Acceptance Criteria, Constraints, Forbidden, Decisions)</summary>
-      <div class="grid-2" style="margin-top:0.5rem">
-        <div class="field"><label>Requirements (one per line)</label><textarea class="textarea" name="requirements" placeholder="REQ-01: ..."></textarea></div>
-        <div class="field"><label>Acceptance Criteria (one per line)</label><textarea class="textarea" name="acceptance_criteria" placeholder="AC-01: ..."></textarea></div>
-        <div class="field"><label>Constraints (one per line)</label><textarea class="textarea" name="constraints"></textarea></div>
-        <div class="field"><label>Forbidden Actions (one per line)</label><textarea class="textarea" name="forbidden_actions"></textarea></div>
-      </div>
-      <div class="field"><label>Linked Architectural Decisions (one per line, e.g. ADR-001)</label><textarea class="textarea" name="linked_decisions" rows="2"></textarea></div>
-    </details>
-    <button type="submit" class="btn btn-primary">Create &amp; Request Approval</button>
-  </form>
-</div>
+    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-task'); el.hidden=!el.hidden">+ Новая задача</button>
+  </div>
 
-{{range $d.Tasks}}
-  <div class="card">
-    <div class="toolbar-row" style="justify-content:space-between">
-      <div>
-        <strong>{{.Task.Title}}</strong>
-        <span class="badge">{{.Task.Status}}</span>
-        {{if .Task.AssignedAgent}}<span class="badge">{{.Task.AssignedAgent}}</span>{{end}}
-        {{if .Task.BranchName}}<span class="badge">{{.Task.BranchName}}</span>{{end}}
-        {{if .Task.LatestRevisionID}}<span class="badge" title="{{.Task.LatestRevisionID}}">rev:{{printf "%.14s" .Task.LatestRevisionID}}</span>{{end}}
+  <div id="akes-new-task" class="card" hidden style="margin-bottom:1rem">
+    <form method="post" action="/tasks">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Название</label><input class="input" name="title" placeholder="Например: Добавить экспорт в CSV" required></div>
+        <div class="field">
+          <label>Проект</label>
+          <select class="select" name="project_id">
+            <option value="">Без проекта</option>
+            {{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+          </select>
+        </div>
       </div>
-      <div class="toolbar-row">
-        {{if or (eq (printf "%s" .Task.Status) "awaiting_approval") (eq (printf "%s" .Task.Status) "draft")}}
-          <form method="post" action="/tasks/{{.Task.ID}}/approve" class="toolbar-row">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            {{if not $d.SandboxDetected}}
-              <label style="font-size:0.8rem"><input type="checkbox" name="allow_unisolated" value="1"> Allow unisolated</label>
-            {{end}}
-            <button type="submit" class="btn btn-primary btn-sm">{{call $.T "common.approve"}} &amp; Run</button>
-          </form>
-        {{end}}
-        {{if or (eq (printf "%s" .Task.Status) "running") (eq (printf "%s" .Task.Status) "queued") (eq (printf "%s" .Task.Status) "awaiting_approval")}}
-          <form method="post" action="/tasks/{{.Task.ID}}/cancel">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <button type="submit" class="btn btn-danger btn-sm">{{call $.T "common.cancel"}}</button>
-          </form>
-        {{end}}
-        {{if eq (printf "%s" .Task.Status) "completed"}}
-          <form method="post" action="/tasks/{{.Task.ID}}/publish" class="toolbar-row">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <label style="font-size:0.8rem"><input type="checkbox" name="create_pr" value="1"> Create PR</label>
-            <button type="submit" class="btn btn-sm">Commit &amp; Push</button>
-          </form>
-        {{end}}
-        {{if or (eq (printf "%s" .Task.Status) "blocked") (eq (printf "%s" .Task.Status) "failed") (eq (printf "%s" .Task.Status) "interrupted") (eq (printf "%s" .Task.Status) "cancelled")}}
-          {{if and (eq (printf "%s" .Task.Status) "blocked") .Task.LatestRevisionID}}
-            <form method="post" action="/tasks/{{.Task.ID}}/retry-review">
-              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-              <button type="submit" class="btn btn-primary btn-sm">Retry Review</button>
-            </form>
-          {{end}}
-          <form method="post" action="/tasks/{{.Task.ID}}/reopen">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <button type="submit" class="btn btn-sm">Reopen Draft</button>
-          </form>
-          <form method="post" action="/tasks/{{.Task.ID}}/switch-executor" class="toolbar-row">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            {{$taskAgent := .Task.AssignedAgent}}
-            <select class="select" name="assigned_agent" style="width:auto">
-              <option value="native" {{if eq $taskAgent "native"}}selected{{end}}>Native Coding Executor</option>
-              {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $taskAgent}}selected{{end}}>{{.DisplayName}}</option>{{end}}
+      <div class="field"><label>Что нужно сделать</label><textarea class="textarea" name="description" rows="3" placeholder="Опишите задачу, контекст и ожидаемый результат..." required></textarea></div>
+      <details style="margin-bottom:0.75rem">
+        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Дополнительные параметры (исполнитель, scope, спецификация)</summary>
+        <div class="grid-2" style="margin-top:0.65rem">
+          <div class="field">
+            <label>Исполнитель</label>
+            <select class="select" name="assigned_agent">
+              <option value="">Auto</option>
+              <option value="native">Native LLM</option>
+              {{range $d.Agents}}<option value="{{.Name}}">{{.DisplayName}} {{if .Available}}(ok){{else}}(missing){{end}}</option>{{end}}
             </select>
-            <button type="submit" class="btn btn-sm">Switch Executor</button>
-          </form>
+          </div>
+          <div class="field"><label>Макс. итераций исправления</label><input class="input" type="number" name="max_corrections" min="0" max="10" value="3"></div>
+        </div>
+        <div class="field"><label>Allowed Scope (префиксы путей, по одному на строку)</label><textarea class="textarea" name="allowed_scope" rows="2" placeholder="internal/auth"></textarea></div>
+        <div class="grid-2">
+          <div class="field"><label>Requirements</label><textarea class="textarea" name="requirements" rows="2"></textarea></div>
+          <div class="field"><label>Acceptance Criteria</label><textarea class="textarea" name="acceptance_criteria" rows="2"></textarea></div>
+          <div class="field"><label>Constraints</label><textarea class="textarea" name="constraints" rows="2"></textarea></div>
+          <div class="field"><label>Forbidden Actions</label><textarea class="textarea" name="forbidden_actions" rows="2"></textarea></div>
+        </div>
+        <div class="field"><label>Linked Decisions</label><textarea class="textarea" name="linked_decisions" rows="2"></textarea></div>
+      </details>
+      <button type="submit" class="btn btn-primary btn-sm">Создать задачу</button>
+    </form>
+  </div>
+
+  <div class="list-stack">
+    {{range $d.Tasks}}
+      <div class="card" style="margin-bottom:0">
+        <div class="toolbar-row" style="justify-content:space-between">
+          <div>
+            <strong>{{.Task.Title}}</strong>
+            <span class="badge">{{.Task.Status}}</span>
+            {{if .Task.AssignedAgent}}<span class="badge">{{.Task.AssignedAgent}}</span>{{end}}
+            {{if .Task.BranchName}}<span class="badge">{{.Task.BranchName}}</span>{{end}}
+            {{if .Task.LatestRevisionID}}<span class="badge" title="{{.Task.LatestRevisionID}}">rev:{{printf "%.14s" .Task.LatestRevisionID}}</span>{{end}}
+          </div>
+          <div class="toolbar-row">
+            {{if or (eq (printf "%s" .Task.Status) "awaiting_approval") (eq (printf "%s" .Task.Status) "draft")}}
+              <form method="post" action="/tasks/{{.Task.ID}}/approve" class="toolbar-row">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                {{if not $d.SandboxDetected}}
+                  <label style="font-size:0.8rem"><input type="checkbox" name="allow_unisolated" value="1"> Allow unisolated</label>
+                {{end}}
+                <button type="submit" class="btn btn-primary btn-sm">{{call $.T "common.approve"}} &amp; Run</button>
+              </form>
+            {{end}}
+            {{if or (eq (printf "%s" .Task.Status) "running") (eq (printf "%s" .Task.Status) "queued") (eq (printf "%s" .Task.Status) "awaiting_approval")}}
+              <form method="post" action="/tasks/{{.Task.ID}}/cancel">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-danger btn-sm">{{call $.T "common.cancel"}}</button>
+              </form>
+            {{end}}
+            {{if eq (printf "%s" .Task.Status) "completed"}}
+              <form method="post" action="/tasks/{{.Task.ID}}/publish" class="toolbar-row">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <label style="font-size:0.8rem"><input type="checkbox" name="create_pr" value="1"> Create PR</label>
+                <button type="submit" class="btn btn-sm">Commit &amp; Push</button>
+              </form>
+            {{end}}
+            {{if or (eq (printf "%s" .Task.Status) "blocked") (eq (printf "%s" .Task.Status) "failed") (eq (printf "%s" .Task.Status) "interrupted") (eq (printf "%s" .Task.Status) "cancelled")}}
+              {{if and (eq (printf "%s" .Task.Status) "blocked") .Task.LatestRevisionID}}
+                <form method="post" action="/tasks/{{.Task.ID}}/retry-review">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <button type="submit" class="btn btn-primary btn-sm">Retry Review</button>
+                </form>
+              {{end}}
+              <form method="post" action="/tasks/{{.Task.ID}}/reopen">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-sm">Reopen</button>
+              </form>
+              <form method="post" action="/tasks/{{.Task.ID}}/switch-executor" class="toolbar-row">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                {{$taskAgent := .Task.AssignedAgent}}
+                <select class="pill-select" name="assigned_agent">
+                  <option value="native" {{if eq $taskAgent "native"}}selected{{end}}>Native LLM</option>
+                  {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $taskAgent}}selected{{end}}>{{.DisplayName}}</option>{{end}}
+                </select>
+                <button type="submit" class="btn btn-sm">Switch</button>
+              </form>
+            {{end}}
+          </div>
+        </div>
+        <p class="muted" style="margin:0.4rem 0">{{.Task.Description}}</p>
+        <div class="muted" style="font-size:0.8rem; margin-bottom:0.4rem">
+          Итерации: {{.Task.CorrectionCount}}/{{.Task.MaxCorrections}} · LLM: {{.Task.LLMCallsUsed}} · Токены: {{.Task.TokensUsed}}{{if .Task.TokensUnknown}} (+CLI){{end}} · {{.Task.ElapsedSeconds}}s
+        </div>
+        {{if .LatestReview}}
+          <div class="muted" style="font-size:0.82rem; margin-bottom:0.4rem">
+            Review: <strong>{{.LatestReview.Decision}}</strong> ({{.LatestReview.ReviewerModel}}) — {{.LatestReview.Summary}}
+          </div>
+        {{end}}
+        {{if .Task.Summary}}<div class="alert alert-success">{{.Task.Summary}}</div>{{end}}
+        {{if .Task.PRURL}}<p><a href="{{.Task.PRURL}}" target="_blank" rel="noopener">PR: {{.Task.PRURL}}</a></p>{{end}}
+        {{if .Executions}}
+          <div class="toolbar-row">
+            <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/diff" target="_blank">Diff</a>
+            <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/log" target="_blank">Log</a>
+            <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/review" target="_blank">Review</a>
+          </div>
         {{end}}
       </div>
-    </div>
-    <p class="muted" style="margin:0.4rem 0">{{.Task.Description}}</p>
-    <div class="muted" style="font-size:0.8rem; margin-bottom:0.4rem">
-      Budget: corrections {{.Task.CorrectionCount}}/{{.Task.MaxCorrections}} · LLM calls {{.Task.LLMCallsUsed}} · tokens {{.Task.TokensUsed}}{{if .Task.TokensUnknown}} (+unknown CLI){{end}} · elapsed {{.Task.ElapsedSeconds}}s
-    </div>
-    {{if .LatestReview}}
-      <div class="muted" style="font-size:0.82rem; margin-bottom:0.4rem">
-        Critic: <strong>{{.LatestReview.Decision}}</strong> ({{.LatestReview.ReviewerModel}}) — {{.LatestReview.Summary}}
-      </div>
-    {{end}}
-    {{if .Task.Summary}}<div class="alert alert-success">{{.Task.Summary}}</div>{{end}}
-    {{if .Task.PRURL}}<p><a href="{{.Task.PRURL}}" target="_blank" rel="noopener">PR: {{.Task.PRURL}}</a></p>{{end}}
-    {{if .Executions}}
-      <div class="toolbar-row">
-        <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/diff" target="_blank">View Diff</a>
-        <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/log" target="_blank">View Log</a>
-        <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/review" target="_blank">View Review</a>
+    {{else}}
+      <div class="empty-state">
+        <p class="muted" style="margin:0 0 0.75rem">Задач пока нет. Создайте задачу вручную или попросите агента в чате.</p>
+        <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-task').hidden=false">+ Новая задача</button>
       </div>
     {{end}}
   </div>
-{{else}}
-  <div class="card"><p class="muted">No tasks yet.</p></div>
-{{end}}
+</div>
 {{end}}
 
 {{define "memory_body"}}
