@@ -47,9 +47,11 @@ func NewOpenAIClient(profile config.LLMProfile, redactor *security.Redactor) *Op
 		profile: profile,
 		apiKey:  apiKey,
 		client: security.NewSafeHTTPClient(security.OutboundPolicy{
-			AllowPrivateNetwork: profile.AllowPrivateNetwork,
-			AllowPlainHTTP:      profile.AllowPrivateNetwork,
-			Timeout:             timeout,
+			AllowPrivateNetwork:   profile.AllowPrivateNetwork,
+			AllowPlainHTTP:        profile.AllowPrivateNetwork,
+			EnforceLocalAllowlist: profile.EnforceLocalAllowlist,
+			AllowedLocalEndpoints: profile.AllowedLocalEndpoints,
+			Timeout:               timeout,
 		}),
 		redactor: redactor,
 	}

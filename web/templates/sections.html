@@ -635,10 +635,7 @@
 <div class="card">
   <h3 style="margin-top:0">Storage &amp; Backups</h3>
   <p class="muted">Data directory size: {{$d.StorageBytes}} bytes · Backups dir: <code>{{$d.Config.Storage.BackupsDir}}</code></p>
-  <form method="post" action="/settings/backup">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <button type="submit" class="btn">Create SQLite Backup Snapshot</button>
-  </form>
+  <p class="muted">Full system backup and restore are host-owner CLI operations (<code>akes backup</code> / <code>akes restore</code>) and are intentionally disabled in the web UI.</p>
 </div>
 {{end}}
 

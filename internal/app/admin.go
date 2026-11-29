@@ -105,7 +105,8 @@ func (a *Application) handleAdminCreateUser(w http.ResponseWriter, r *http.Reque
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	created, err := a.Users.CreateUser(r.Context(), username, role, hash, true, a.Config.UI.DefaultLanguage, a.Config.UI.DefaultTheme)
+	cfgSnap := a.currentConfig()
+	created, err := a.Users.CreateUser(r.Context(), username, role, hash, true, cfgSnap.UI.DefaultLanguage, cfgSnap.UI.DefaultTheme)
 	if errors.Is(err, users.ErrInvalidUsername) || errors.Is(err, users.ErrUserExists) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

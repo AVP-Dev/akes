@@ -20,9 +20,11 @@ var (
 
 // OutboundPolicy configures SSRF and DNS-rebinding protections for outbound HTTP requests.
 type OutboundPolicy struct {
-	AllowPrivateNetwork bool
-	AllowPlainHTTP      bool
-	Timeout             time.Duration
+	AllowPrivateNetwork   bool
+	AllowPlainHTTP        bool
+	EnforceLocalAllowlist bool
+	AllowedLocalEndpoints []string
+	Timeout               time.Duration
 }
 
 // ValidateOutboundURL performs static validation of scheme, host, and literal IPs before dialing.
@@ -52,8 +54,18 @@ func ValidateOutboundURL(rawURL string, policy OutboundPolicy) (*url.URL, error)
 		if err := checkIP(ip, policy.AllowPrivateNetwork); err != nil {
 			return nil, err
 		}
-	} else if !policy.AllowPrivateNetwork && (host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local")) {
-		return nil, ErrPrivateIPBlocked
+		if policy.AllowPrivateNetwork && policy.EnforceLocalAllowlist && isPrivateOrLocalIP(ip) {
+			if !IsAllowedLocalEndpoint(u.String(), policy.AllowedLocalEndpoints) {
+				return nil, ErrPrivateIPBlocked
+			}
+		}
+	} else if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") {
+		if !policy.AllowPrivateNetwork {
+			return nil, ErrPrivateIPBlocked
+		}
+		if policy.EnforceLocalAllowlist && !IsAllowedLocalEndpoint(u.String(), policy.AllowedLocalEndpoints) {
+			return nil, ErrPrivateIPBlocked
+		}
 	}
 	return u, nil
 }
@@ -80,7 +92,15 @@ func NewSafeHTTPClient(policy OutboundPolicy) *http.Client {
 			if ip == nil {
 				return fmt.Errorf("%w: unresolved connect address %q", ErrUnsafeURL, address)
 			}
-			return checkIP(ip, policy.AllowPrivateNetwork)
+			if err := checkIP(ip, policy.AllowPrivateNetwork); err != nil {
+				return err
+			}
+			if policy.AllowPrivateNetwork && policy.EnforceLocalAllowlist && isPrivateOrLocalIP(ip) {
+				if !isAllowedConnectTarget(address, ip, policy.AllowedLocalEndpoints) {
+					return ErrPrivateIPBlocked
+				}
+			}
+			return nil
 		},
 	}
 	tr := &http.Transport{
@@ -135,10 +155,67 @@ func checkIP(ip net.IP, allowPrivate bool) error {
 	if allowPrivate {
 		return nil
 	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || isCGNAT(ip) {
+	if isPrivateOrLocalIP(ip) {
 		return ErrPrivateIPBlocked
 	}
 	return nil
+}
+
+func isPrivateOrLocalIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || isCGNAT(ip)
+}
+
+func isAllowedConnectTarget(address string, ip net.IP, allowed []string) bool {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		host = ip.String()
+		port = ""
+	}
+	for _, rawRule := range allowed {
+		rule := strings.TrimSpace(rawRule)
+		if rule == "" {
+			continue
+		}
+		if rule == "*" {
+			return true
+		}
+		if _, cidr, cErr := net.ParseCIDR(rule); cErr == nil && ip != nil {
+			if cidr.Contains(ip) {
+				return true
+			}
+			continue
+		}
+		if strings.Contains(rule, "://") {
+			if rU, rErr := url.Parse(rule); rErr == nil && rU.Host != "" {
+				rHost := rU.Hostname()
+				rPort := rU.Port()
+				if rPort == "" {
+					if strings.EqualFold(rU.Scheme, "https") {
+						rPort = "443"
+					} else {
+						rPort = "80"
+					}
+				}
+				if (strings.EqualFold(rHost, host) || (net.ParseIP(rHost) != nil && net.ParseIP(rHost).Equal(ip))) && (port == "" || rPort == port) {
+					return true
+				}
+			}
+			continue
+		}
+		if rHost, rPort, sErr := net.SplitHostPort(rule); sErr == nil {
+			if (strings.EqualFold(rHost, host) || (net.ParseIP(rHost) != nil && net.ParseIP(rHost).Equal(ip))) && rPort == port {
+				return true
+			}
+			continue
+		}
+		if strings.EqualFold(host, rule) || (net.ParseIP(rule) != nil && net.ParseIP(rule).Equal(ip)) {
+			return true
+		}
+	}
+	return false
 }
 
 func isCGNAT(ip net.IP) bool {

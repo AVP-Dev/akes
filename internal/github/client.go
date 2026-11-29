@@ -84,9 +84,11 @@ func NewClient(cfg config.GitHubConfig, redactor *security.Redactor) *Client {
 		redactor.AddSecrets(tok)
 	}
 	return &Client{
-		baseURL:  base,
-		token:    tok,
-		http:     &http.Client{Timeout: 30 * time.Second},
+		baseURL: base,
+		token:   tok,
+		http: security.NewSafeHTTPClient(security.OutboundPolicy{
+			Timeout: 30 * time.Second,
+		}),
 		redactor: redactor,
 	}
 }

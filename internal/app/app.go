@@ -172,6 +172,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		Web:          webSrv,
 	}
 
+	provStore.SetLocalAllowlistProvider(func() []string {
+		return app.currentConfig().Execution.AllowedLocalEndpoints
+	})
 	llmMgr.SetRoleResolver(app.ResolveRoleSnapshot)
 	llmMgr.SetUsageHook(usageHookAdapter{store: usageStore})
 	_, _ = usageStore.PruneOldEvents(context.Background(), 90)
@@ -190,6 +193,12 @@ func (a *Application) currentConfig() config.Config {
 		return config.Config{}
 	}
 	return *a.Config
+}
+
+func (a *Application) getASR() *speech.OpenAIASR {
+	a.cfgMu.RLock()
+	defer a.cfgMu.RUnlock()
+	return a.ASR
 }
 
 func (a *Application) Close() {

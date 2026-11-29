@@ -98,14 +98,20 @@ type RoleProfile struct {
 
 // Store manages per-user provider connections, encrypted credentials, and role profiles.
 type Store struct {
-	db       *storage.Store
-	vault    *security.Vault
-	redactor *security.Redactor
+	db             *storage.Store
+	vault          *security.Vault
+	redactor       *security.Redactor
+	allowlistFn    func() []string
 }
 
 // NewStore creates a provider Store.
 func NewStore(db *storage.Store, vault *security.Vault, redactor *security.Redactor) *Store {
 	return &Store{db: db, vault: vault, redactor: redactor}
+}
+
+// SetLocalAllowlistProvider registers a callback returning the current admin-approved local endpoints.
+func (s *Store) SetLocalAllowlistProvider(fn func() []string) {
+	s.allowlistFn = fn
 }
 
 // CreateConnectionInput configures a new connection.
@@ -430,10 +436,18 @@ func (s *Store) CheckConnection(ctx context.Context, id string) (Connection, []s
 		c, _ := s.GetConnection(ctx, id)
 		return c, nil, errors.New("base_url is not configured")
 	}
+	var allowedLocal []string
+	enforceAllowlist := false
+	if s.allowlistFn != nil {
+		allowedLocal = s.allowlistFn()
+		enforceAllowlist = true
+	}
 	policy := security.OutboundPolicy{
-		AllowPrivateNetwork: conn.AllowPrivateNetwork || conn.Kind == "local",
-		AllowPlainHTTP:      conn.Kind == "local",
-		Timeout:             10 * time.Second,
+		AllowPrivateNetwork:   conn.AllowPrivateNetwork || conn.Kind == "local",
+		AllowPlainHTTP:        conn.Kind == "local" || conn.AllowPrivateNetwork,
+		EnforceLocalAllowlist: enforceAllowlist,
+		AllowedLocalEndpoints: allowedLocal,
+		Timeout:               10 * time.Second,
 	}
 	if _, err := security.ValidateOutboundURL(conn.BaseURL, policy); err != nil {
 		updateStatus("unavailable", err.Error(), false)

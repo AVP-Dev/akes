@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -72,7 +71,6 @@ func (a *Application) mountWebRoutes() {
 
 		// Settings & Backup (system-wide settings & backup restricted to Admin)
 		mux.HandleFunc("POST /settings", a.Web.RequireAdmin(a.handleUpdateSettings))
-		mux.HandleFunc("POST /settings/backup", a.Web.RequireAdmin(a.handleCreateBackup))
 
 		// Admin Panel (admin role only)
 		mux.HandleFunc("POST /admin/users", a.Web.RequireAdmin(a.handleAdminCreateUser))
@@ -114,7 +112,8 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		conns, _ := a.Providers.ListConnections(ctx)
 		activeRole, hasRole, _ := a.Providers.ResolveEffectiveRole(ctx, "conversation", activeConv.ProjectID, activeConv.ID, "")
 		activeExec, hasExec, _ := a.Providers.ResolveEffectiveRole(ctx, "executor", activeConv.ProjectID, activeConv.ID, "")
-		execVal := a.Config.Execution.DefaultExecutor
+		cfgSnap := a.currentConfig()
+		execVal := cfgSnap.Execution.DefaultExecutor
 		if hasExec && activeExec.ExecutorName != "" {
 			execVal = activeExec.ExecutorName
 		}
@@ -133,7 +132,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"ShowOnboarding":    showOnboarding,
 			"Presets":           providers.BuiltinPresets,
 			"IsRunning":         a.Conversation.IsRunning(activeConv.ID),
-			"ASREnabled":        a.ASR.Enabled(),
+			"ASREnabled":        a.getASR().Enabled(),
 		}
 
 	case "projects":
@@ -164,7 +163,8 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		list, _ := a.Tasks.List(ctx, "", st, 50)
 		projs, _ := a.Projects.List(ctx, "")
 		agentsList := a.Agents.DetectAll(ctx)
-		sbKind := security.DetectSandbox(a.Config.Execution.SandboxMode)
+		cfgSnap := a.currentConfig()
+		sbKind := security.DetectSandbox(cfgSnap.Execution.SandboxMode)
 		type taskView struct {
 			Task         tasks.Task
 			Executions   []tasks.Execution
@@ -188,7 +188,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Projects":        projs,
 			"Agents":          agentsList,
 			"SandboxDetected": string(sbKind),
-			"AllowUnisolated": a.Config.Execution.AllowUnisolated,
+			"AllowUnisolated": cfgSnap.Execution.AllowUnisolated,
 			"FilterStatus":    string(st),
 		}
 
@@ -217,8 +217,9 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		agentsList := a.Agents.DetectAll(ctx)
 		userID := domain.UserIDFromContext(ctx)
 		cliStatuses := make(map[string]agents.UserCLIStatus, len(agentsList))
+		dataDir := a.currentConfig().Storage.DataDir
 		for _, ag := range agentsList {
-			cliStatuses[ag.Name] = agents.CheckUserCLIAuth(ctx, a.Store, a.Config.Storage.DataDir, userID, ag.Name, ag.Available)
+			cliStatuses[ag.Name] = agents.CheckUserCLIAuth(ctx, a.Store, dataDir, userID, ag.Name, ag.Available)
 		}
 		nativeModel := ""
 		nativeToolsOK := false
@@ -228,24 +229,26 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			nativeToolsOK = res.Provider.Profile().SupportsTools
 			hasLLMKey = true
 		}
+		cfgSnap := a.currentConfig()
 		return map[string]any{
 			"Agents":          agentsList,
 			"UserCLIStatuses": cliStatuses,
-			"SandboxDetected": string(security.DetectSandbox(a.Config.Execution.SandboxMode)),
+			"SandboxDetected": string(security.DetectSandbox(cfgSnap.Execution.SandboxMode)),
 			"NativeModel":     nativeModel,
 			"NativeToolsOK":   nativeToolsOK,
 			"HasLLMKey":       hasLLMKey,
-			"DefaultExecutor": a.Config.Execution.DefaultExecutor,
+			"DefaultExecutor": cfgSnap.Execution.DefaultExecutor,
 		}
 
 	case "settings":
+		cfgSnap := a.currentConfig()
 		conns, _ := a.Providers.ListConnections(ctx)
 		roles, _ := a.Providers.ListRoleProfiles(ctx)
 		usageSum, _ := a.Usage.Summarize(ctx, "")
 		userBudget, _, _ := a.Usage.GetBudget(ctx, "")
 		quotas, _ := a.Usage.ListQuotas(ctx, "")
 		return map[string]any{
-			"Config":          a.Config,
+			"Config":          &cfgSnap,
 			"Connections":     conns,
 			"Presets":         providers.BuiltinPresets,
 			"Subscriptions":   providers.BuiltinSubscriptions,
@@ -254,11 +257,11 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"UserBudget":      userBudget,
 			"Quotas":          quotas,
 			"Agents":          a.Agents.DetectAll(ctx),
-			"StorageBytes":    storage.DirSize(a.Config.Storage.DataDir),
-			"SandboxDetected": string(security.DetectSandbox(a.Config.Execution.SandboxMode)),
-			"HasLLMKey":       a.Config.LLM.Chat.APIKey != "" || os.Getenv(a.Config.LLM.Chat.APIKeyEnv) != "",
-			"HasGitHubToken":  a.Config.GitHub.Token != "" || os.Getenv(a.Config.GitHub.TokenEnv) != "",
-			"HasASRKey":       a.Config.ASR.APIKey != "" || os.Getenv(a.Config.ASR.APIKeyEnv) != "",
+			"StorageBytes":    storage.DirSize(cfgSnap.Storage.DataDir),
+			"SandboxDetected": string(security.DetectSandbox(cfgSnap.Execution.SandboxMode)),
+			"HasLLMKey":       cfgSnap.LLM.Chat.APIKey != "" || os.Getenv(cfgSnap.LLM.Chat.APIKeyEnv) != "",
+			"HasGitHubToken":  cfgSnap.GitHub.Token != "" || os.Getenv(cfgSnap.GitHub.TokenEnv) != "",
+			"HasASRKey":       cfgSnap.ASR.APIKey != "" || os.Getenv(cfgSnap.ASR.APIKeyEnv) != "",
 			"Notice":          r.URL.Query().Get("notice"),
 			"Error":           r.URL.Query().Get("error"),
 		}
@@ -269,7 +272,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 func (a *Application) handleCreateConversation(w http.ResponseWriter, r *http.Request) {
 	pid := strings.TrimSpace(r.FormValue("project_id"))
 	title := strings.TrimSpace(r.FormValue("title"))
-	lang := a.Config.UI.DefaultLanguage
+	lang := a.currentConfig().UI.DefaultLanguage
 	if c, err := r.Cookie("akes_lang"); err == nil && (c.Value == "ru" || c.Value == "en") {
 		lang = c.Value
 	}
@@ -302,7 +305,7 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if convID == "" {
-		conv, err := a.Conversation.CreateConversation(r.Context(), r.FormValue("project_id"), "", a.Config.UI.DefaultLanguage)
+		conv, err := a.Conversation.CreateConversation(r.Context(), r.FormValue("project_id"), "", a.currentConfig().UI.DefaultLanguage)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -396,7 +399,7 @@ func (a *Application) handleStopConversation(w http.ResponseWriter, r *http.Requ
 }
 
 func (a *Application) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(a.Config.Storage.MaxAttachmentBytes + (1 << 20)); err != nil {
+	if err := r.ParseMultipartForm(a.currentConfig().Storage.MaxAttachmentBytes + (1 << 20)); err != nil {
 		http.Error(w, "invalid upload", http.StatusBadRequest)
 		return
 	}
@@ -772,7 +775,7 @@ func (a *Application) handleCheckAgent(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	st, _ := a.Agents.CheckOne(r.Context(), name)
 	if uid := domain.UserIDFromContext(r.Context()); uid != "" {
-		agents.CheckUserCLIAuth(r.Context(), a.Store, a.Config.Storage.DataDir, uid, name, st.Available)
+		agents.CheckUserCLIAuth(r.Context(), a.Store, a.currentConfig().Storage.DataDir, uid, name, st.Available)
 	}
 	http.Redirect(w, r, "/agents", http.StatusSeeOther)
 }
@@ -780,7 +783,7 @@ func (a *Application) handleCheckAgent(w http.ResponseWriter, r *http.Request) {
 func (a *Application) handleRevokeAgentAuth(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if uid := domain.UserIDFromContext(r.Context()); uid != "" {
-		agents.RevokeUserCLIAuth(r.Context(), a.Store, a.Config.Storage.DataDir, uid, name)
+		agents.RevokeUserCLIAuth(r.Context(), a.Store, a.currentConfig().Storage.DataDir, uid, name)
 		a.Store.RecordAudit(r.Context(), "agents", "revoke_cli_auth", uid, "cli_agent", name, "ok", nil)
 	}
 	http.Redirect(w, r, "/agents", http.StatusSeeOther)
@@ -906,13 +909,4 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	a.Runner.SetGitHubClient(a.GitHub)
 	a.Redactor.AddSecrets(a.Config.KnownSecrets()...)
 	http.Redirect(w, r, "/settings?notice=saved", http.StatusSeeOther)
-}
-
-func (a *Application) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
-	dest := filepath.Join(a.Config.Storage.BackupsDir, fmt.Sprintf("akes-backup-%s.db", time.Now().UTC().Format("20060102-150405")))
-	if err := a.Store.BackupSnapshot(r.Context(), dest); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	http.Redirect(w, r, "/settings?notice=backup_created", http.StatusSeeOther)
 }

@@ -71,8 +71,10 @@ type LLMProfile struct {
 	SupportsTools       bool    `yaml:"supports_tools"`
 	SupportsVision      bool    `yaml:"supports_vision"`
 	SupportsStream      bool    `yaml:"supports_streaming"`
-	IsPaid              bool    `yaml:"is_paid"`
-	AllowPrivateNetwork bool    `yaml:"allow_private_network,omitempty"`
+	IsPaid                bool     `yaml:"is_paid"`
+	AllowPrivateNetwork   bool     `yaml:"allow_private_network,omitempty"`
+	EnforceLocalAllowlist bool     `yaml:"-"`
+	AllowedLocalEndpoints []string `yaml:"-"`
 }
 
 type LLMConfig struct {
@@ -90,8 +92,10 @@ type ASRConfig struct {
 	APIKeyEnv           string `yaml:"api_key_env"`
 	ModelID             string `yaml:"model_id"`
 	Language            string `yaml:"language"`
-	TimeoutSeconds      int    `yaml:"timeout_seconds"`
-	AllowPrivateNetwork bool   `yaml:"allow_private_network,omitempty"`
+	TimeoutSeconds        int      `yaml:"timeout_seconds"`
+	AllowPrivateNetwork   bool     `yaml:"allow_private_network,omitempty"`
+	EnforceLocalAllowlist bool     `yaml:"-"`
+	AllowedLocalEndpoints []string `yaml:"-"`
 }
 
 type GitHubConfig struct {

@@ -252,6 +252,12 @@ func (a *Application) ResolveRoleSnapshot(ctx context.Context, target llm.RoleTa
 	if !conn.Enabled {
 		return llm.ResolvedProvider{}, errors.New("provider connection is disabled: " + conn.Name)
 	}
+	cfgSnap := a.currentConfig()
+	if conn.AllowPrivateNetwork || conn.Kind == "local" {
+		if !security.IsAllowedLocalEndpoint(conn.BaseURL, cfgSnap.Execution.AllowedLocalEndpoints) {
+			return llm.ResolvedProvider{}, errors.New("local/private endpoint is not permitted by admin network policy")
+		}
+	}
 	if target.Role == "vision" && conn.Capabilities.Vision == providers.CapUnsupported {
 		return llm.ResolvedProvider{}, llm.ErrVisionUnsupported
 	}
@@ -264,21 +270,23 @@ func (a *Application) ResolveRoleSnapshot(ctx context.Context, target llm.RoleTa
 		modelID = conn.ModelID
 	}
 	prof := config.LLMProfile{
-		Name:                conn.Name,
-		Provider:            conn.Protocol,
-		BaseURL:             conn.BaseURL,
-		APIKey:              apiKey,
-		ModelID:             modelID,
-		ContextLimit:        conn.ContextLimit,
-		MaxOutputTokens:     conn.MaxOutputTokens,
-		Temperature:         conn.Temperature,
-		UseTemperature:      conn.UseTemperature,
-		TimeoutSeconds:      conn.TimeoutSeconds,
-		SupportsTools:       conn.Capabilities.Tools != providers.CapUnsupported,
-		SupportsVision:      conn.Capabilities.Vision == providers.CapSupported,
-		SupportsStream:      conn.Capabilities.Streaming != providers.CapUnsupported,
-		IsPaid:              conn.IsPaid,
-		AllowPrivateNetwork: conn.AllowPrivateNetwork,
+		Name:                  conn.Name,
+		Provider:              conn.Protocol,
+		BaseURL:               conn.BaseURL,
+		APIKey:                apiKey,
+		ModelID:               modelID,
+		ContextLimit:          conn.ContextLimit,
+		MaxOutputTokens:       conn.MaxOutputTokens,
+		Temperature:           conn.Temperature,
+		UseTemperature:        conn.UseTemperature,
+		TimeoutSeconds:        conn.TimeoutSeconds,
+		SupportsTools:         conn.Capabilities.Tools != providers.CapUnsupported,
+		SupportsVision:        conn.Capabilities.Vision == providers.CapSupported,
+		SupportsStream:        conn.Capabilities.Streaming != providers.CapUnsupported,
+		IsPaid:                conn.IsPaid,
+		AllowPrivateNetwork:   conn.AllowPrivateNetwork,
+		EnforceLocalAllowlist: true,
+		AllowedLocalEndpoints: cfgSnap.Execution.AllowedLocalEndpoints,
 	}
 	return llm.ResolvedProvider{
 		Provider:       llm.NewOpenAIClient(prof, a.Redactor),
@@ -312,20 +320,25 @@ func (a *Application) resolveASRAndFormatter(ctx context.Context, projectID stri
 	}
 	if rp, ok, err := a.Providers.ResolveEffectiveRole(ctx, "asr", projectID, "", ""); err == nil && ok && rp.ConnectionID != "" {
 		if conn, cErr := a.Providers.GetConnection(ctx, rp.ConnectionID); cErr == nil && conn.Enabled {
-			if apiKey, kErr := a.Providers.ResolveAPIKey(ctx, conn); kErr == nil || conn.AuthMode == "none" {
-				modelID := rp.ModelID
-				if modelID == "" {
-					modelID = conn.ModelID
+			cfgSnap := a.currentConfig()
+			if (!conn.AllowPrivateNetwork && conn.Kind != "local") || security.IsAllowedLocalEndpoint(conn.BaseURL, cfgSnap.Execution.AllowedLocalEndpoints) {
+				if apiKey, kErr := a.Providers.ResolveAPIKey(ctx, conn); kErr == nil || conn.AuthMode == "none" {
+					modelID := rp.ModelID
+					if modelID == "" {
+						modelID = conn.ModelID
+					}
+					asrClient = speech.NewOpenAIASR(config.ASRConfig{
+						Enabled:               true,
+						Provider:              conn.Protocol,
+						BaseURL:               conn.BaseURL,
+						APIKey:                apiKey,
+						ModelID:               modelID,
+						TimeoutSeconds:        conn.TimeoutSeconds,
+						AllowPrivateNetwork:   conn.AllowPrivateNetwork,
+						EnforceLocalAllowlist: true,
+						AllowedLocalEndpoints: cfgSnap.Execution.AllowedLocalEndpoints,
+					}, a.Redactor)
 				}
-				asrClient = speech.NewOpenAIASR(config.ASRConfig{
-					Enabled:             true,
-					Provider:            conn.Protocol,
-					BaseURL:             conn.BaseURL,
-					APIKey:              apiKey,
-					ModelID:             modelID,
-					TimeoutSeconds:      conn.TimeoutSeconds,
-					AllowPrivateNetwork: conn.AllowPrivateNetwork,
-				}, a.Redactor)
 			}
 		}
 	}
