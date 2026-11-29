@@ -1,151 +1,134 @@
 {{define "chat_body"}}
 {{$d := .Data}}
-<div class="chat-layout">
-  <aside class="chat-history">
-    <form method="post" action="/conversations" style="margin-bottom:0.25rem">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <button type="submit" class="btn btn-primary" style="width:100%">+ {{call .T "chat.new"}}</button>
-    </form>
-    <div style="display:flex; flex-direction:column; gap:0.2rem">
-      {{range $d.Conversations}}
-        <a class="nav-link {{if eq .ID $d.ActiveConv.ID}}active{{end}}" href="/?conv={{.ID}}" style="font-size:0.88rem; min-height:36px">{{.Title}}</a>
-      {{else}}
-        <span class="muted" style="font-size:0.84rem; padding:0.25rem 0.5rem">{{call .T "chat.empty"}}</span>
-      {{end}}
+<div class="chat-main">
+  {{if $d.ShowOnboarding}}
+    <div class="setup-pill">
+      <span>{{call .T "onboarding.desc"}}</span>
+      <div class="toolbar-row" style="gap:0.35rem">
+        <a href="/onboarding?step=2" class="btn btn-primary btn-sm">{{call .T "onboarding.launch"}}</a>
+        <form method="post" action="/onboarding/skip" style="margin:0">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="btn btn-sm" title="{{call .T "onboarding.skip"}}">×</button>
+        </form>
+      </div>
     </div>
-  </aside>
+  {{end}}
 
-  <div class="chat-main">
-    {{if $d.ShowOnboarding}}
-      <div class="alert" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem; padding:0.5rem 0.85rem">
-        <div style="font-size:0.88rem">
-          <strong>{{call .T "onboarding.title"}}:</strong> <span class="muted">{{call .T "onboarding.desc"}}</span>
-        </div>
-        <div class="toolbar-row">
-          <a href="/onboarding?step=2" class="btn btn-primary btn-sm">{{call .T "onboarding.launch"}}</a>
-          <form method="post" action="/onboarding/skip" style="display:inline">
-            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <button type="submit" class="btn btn-sm">{{call .T "onboarding.skip"}}</button>
-          </form>
-        </div>
-      </div>
-    {{end}}
-    {{if $d.ActiveConv.ID}}
-      <div class="chat-topbar">
-        <strong>{{$d.ActiveConv.Title}}</strong>
-        <div class="toolbar-row" style="flex-wrap:wrap; gap:0.4rem">
-          <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" class="toolbar-row">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <select name="project_id" class="select" style="width:auto; min-width:130px" onchange="this.form.submit()">
-              <option value="">{{call $.T "chat.no_project"}}</option>
-              {{range $d.Projects}}
-                <option value="{{.ID}}" {{if eq .ID $d.ActiveConv.ProjectID}}selected{{end}}>{{.Name}}</option>
-              {{end}}
-            </select>
-          </form>
-          <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/model" class="toolbar-row">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <select name="connection_id" class="select" style="width:auto; min-width:160px" onchange="this.form.submit()">
-              <option value="">Model: {{if $d.Connections}}Default{{else}}Not configured{{end}}</option>
-              {{range $d.Connections}}
-                {{if .Enabled}}
-                <option value="{{.ID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}} ({{.ModelID}}) [{{.Status}}]</option>
-                {{end}}
-              {{end}}
-            </select>
-            {{if $d.HasModelOverride}}
-              <button type="submit" name="mode" value="default" class="btn btn-sm" title="Use default">↺</button>
+  {{if $d.ActiveConv.ID}}
+    <div class="chat-topbar">
+      <strong class="chat-title">{{$d.ActiveConv.Title}}</strong>
+      <div class="toolbar-row" style="flex-wrap:wrap; gap:0.35rem">
+        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" style="margin:0">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <select name="project_id" class="pill-select" onchange="this.form.submit()" aria-label="Project">
+            <option value="">{{call $.T "chat.no_project"}}</option>
+            {{range $d.Projects}}
+              <option value="{{.ID}}" {{if eq .ID $d.ActiveConv.ProjectID}}selected{{end}}>{{.Name}}</option>
             {{end}}
-            {{if $d.ActiveModelConnID}}
-              <button type="submit" name="mode" value="make_default" class="btn btn-sm" title="Make default">★</button>
+          </select>
+        </form>
+        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/model" class="toolbar-row" style="margin:0; gap:0.25rem">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <select name="connection_id" class="pill-select" onchange="this.form.submit()" aria-label="Model">
+            <option value="">{{if $d.Connections}}Default model{{else}}No model{{end}}</option>
+            {{range $d.Connections}}
+              {{if .Enabled}}
+              <option value="{{.ID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}} · {{.ModelID}}</option>
+              {{end}}
             {{end}}
-          </form>
-          <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/executor" class="toolbar-row">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <select name="executor_name" class="select" style="width:auto; min-width:130px" onchange="this.form.submit()">
-              <option value="auto" {{if eq $d.ActiveExecutor "auto"}}selected{{end}}>Exec: auto</option>
-              <option value="native" {{if eq $d.ActiveExecutor "native"}}selected{{end}}>Exec: native</option>
-              {{range $d.Agents}}
-                <option value="{{.Name}}" {{if eq .Name $d.ActiveExecutor}}selected{{end}}>Exec: {{.Name}}{{if not .Available}} (unavailable){{end}}</option>
-              {{end}}
-            </select>
-            <button type="submit" name="mode" value="default" class="btn btn-sm" title="Use default">↺</button>
-            <button type="submit" name="mode" value="make_default" class="btn btn-sm" title="Make default">★</button>
-          </form>
-          <a href="/settings" class="btn btn-sm">Connections</a>
-        </div>
+          </select>
+          {{if $d.HasModelOverride}}
+            <button type="submit" name="mode" value="default" class="icon-btn" title="Reset to default model">↺</button>
+          {{end}}
+        </form>
+        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/executor" style="margin:0">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <select name="executor_name" class="pill-select" onchange="this.form.submit()" aria-label="Executor">
+            <option value="auto" {{if eq $d.ActiveExecutor "auto"}}selected{{end}}>Exec: auto</option>
+            <option value="native" {{if eq $d.ActiveExecutor "native"}}selected{{end}}>Exec: native</option>
+            {{range $d.Agents}}
+              <option value="{{.Name}}" {{if eq .Name $d.ActiveExecutor}}selected{{end}}>{{.Name}}{{if not .Available}} (off){{end}}</option>
+            {{end}}
+          </select>
+        </form>
       </div>
+    </div>
 
-      {{if $d.RelatedTasks}}
-        <div class="toolbar-row" style="margin-bottom:0.6rem; max-width:780px; width:100%; margin-left:auto; margin-right:auto">
-          {{range $d.RelatedTasks}}
-            <a href="/tasks" class="badge">{{.Title}} [{{.Status}}]</a>
-          {{end}}
-        </div>
-      {{end}}
-
-      <div id="akes-messages" class="chat-messages">
-        {{range $d.Messages}}
-          {{if eq .Role "tool"}}
-            <div class="msg msg-tool">⚙ <strong>{{.ToolName}}</strong>: {{.Content}}</div>
-          {{else}}
-            <div class="msg msg-{{.Role}}">
-              <div class="msg-role">{{.Role}} {{if .ModelID}}<span class="badge">{{.ModelID}}</span>{{end}}</div>
-              <div class="msg-body" data-md="1">{{.Content}}</div>
-              {{range .ToolCalls}}
-                <div class="badge">tool: {{.Function.Name}}</div>
-              {{end}}
-            </div>
-          {{end}}
-        {{else}}
-          <p class="muted" style="text-align:center; margin:auto">{{call $.T "chat.empty"}}</p>
+    {{if $d.RelatedTasks}}
+      <div class="toolbar-row" style="margin-bottom:0.5rem; max-width:760px; width:100%; margin-left:auto; margin-right:auto">
+        {{range $d.RelatedTasks}}
+          <a href="/tasks" class="badge">{{.Title}} · {{.Status}}</a>
         {{end}}
       </div>
+    {{end}}
 
-      <form id="akes-chat-form" class="composer" method="post" action="/api/conversations/{{$d.ActiveConv.ID}}/messages" data-conv-id="{{$d.ActiveConv.ID}}" data-running="{{if $d.IsRunning}}1{{else}}0{{end}}">
-        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-        <input type="hidden" id="akes-attachment-ids" name="attachment_ids" value="">
-        <div id="akes-attachment-badges" class="toolbar-row"></div>
+    <div id="akes-messages" class="chat-messages">
+      {{range $d.Messages}}
+        {{if eq .Role "tool"}}
+          <div class="msg msg-tool">⚙ <strong>{{.ToolName}}</strong>: {{.Content}}</div>
+        {{else}}
+          <div class="msg msg-{{.Role}}">
+            {{if ne .Role "user"}}<div class="msg-role">{{.Role}}{{if .ModelID}} · {{.ModelID}}{{end}}</div>{{end}}
+            <div class="msg-body" data-md="1">{{.Content}}</div>
+            {{range .ToolCalls}}
+              <div class="badge" style="margin-top:0.35rem">{{.Function.Name}}</div>
+            {{end}}
+          </div>
+        {{end}}
+      {{else}}
+        <p class="muted" style="text-align:center; margin:auto">{{call $.T "chat.empty"}}</p>
+      {{end}}
+    </div>
+
+    <form id="akes-chat-form" class="composer" method="post" action="/api/conversations/{{$d.ActiveConv.ID}}/messages" data-conv-id="{{$d.ActiveConv.ID}}" data-running="{{if $d.IsRunning}}1{{else}}0{{end}}">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" id="akes-attachment-ids" name="attachment_ids" value="">
+      <div id="akes-attachment-badges" class="toolbar-row"></div>
+      <div class="composer-box">
+        <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call $.T "chat.placeholder"}}" rows="1"></textarea>
+        <div class="composer-actions">
+          <div class="toolbar-row" style="gap:0.25rem">
+            <label class="icon-btn" title="{{call $.T "chat.attach"}}" aria-label="{{call $.T "chat.attach"}}" style="cursor:pointer">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              <input id="akes-file-input" type="file" multiple accept="image/*,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
+            </label>
+            <button id="akes-voice-btn" type="button" class="icon-btn" title="{{call $.T "chat.voice"}}" aria-label="{{call $.T "chat.voice"}}">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </button>
+            <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
+          </div>
+          <div class="toolbar-row" style="gap:0.35rem">
+            <button id="akes-stop-btn" type="button" class="btn btn-danger btn-sm" {{if not $d.IsRunning}}hidden{{end}}>{{call $.T "chat.stop"}}</button>
+            <button id="akes-send-btn" type="submit" class="send-btn" title="{{call $.T "chat.send"}}" aria-label="{{call $.T "chat.send"}}" {{if $d.IsRunning}}disabled{{end}}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </form>
+  {{else}}
+    <div class="chat-welcome">
+      <h1>{{.AppName}}</h1>
+      <p class="muted" style="margin:0; text-align:center">{{call .T "chat.empty"}}</p>
+      <form id="akes-chat-form" class="composer" method="post" action="/api/chat" data-conv-id="" style="margin-top:0.25rem">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <div class="composer-box">
-          <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call $.T "chat.placeholder"}}" rows="2"></textarea>
-          <div class="toolbar-row" style="justify-content:space-between">
-            <div class="toolbar-row">
-              <label class="btn btn-sm" style="cursor:pointer">
-                {{call $.T "chat.attach"}}
-                <input id="akes-file-input" type="file" multiple accept="image/*,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
-              </label>
-              <button id="akes-voice-btn" type="button" class="btn btn-sm" {{if not $d.ASREnabled}}title="Configure ASR in Settings"{{end}}>{{call $.T "chat.voice"}}</button>
-              <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
-            </div>
-            <div class="toolbar-row">
-              <button id="akes-stop-btn" type="button" class="btn btn-danger btn-sm" {{if not $d.IsRunning}}hidden{{end}}>{{call $.T "chat.stop"}}</button>
-              <button id="akes-send-btn" type="submit" class="btn btn-primary btn-sm" {{if $d.IsRunning}}disabled{{end}}>{{call $.T "chat.send"}}</button>
-            </div>
+          <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call .T "chat.placeholder"}}" rows="2" required></textarea>
+          <div class="composer-actions">
+            <select id="akes-welcome-project" name="project_id" class="pill-select" aria-label="Project">
+              <option value="">{{call .T "chat.no_project"}}</option>
+              {{range $d.Projects}}
+                <option value="{{.ID}}">{{.Name}}</option>
+              {{end}}
+            </select>
+            <button id="akes-send-btn" type="submit" class="send-btn" title="{{call .T "chat.send"}}" aria-label="{{call .T "chat.send"}}">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+            </button>
           </div>
         </div>
       </form>
-    {{else}}
-      <div class="chat-welcome">
-        <h1>AKES</h1>
-        <p class="muted" style="margin:0; text-align:center">{{call .T "chat.empty"}}</p>
-        <form id="akes-chat-form" class="composer" method="post" action="/api/chat" data-conv-id="" style="margin-top:0.25rem">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <div class="composer-box">
-            <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call .T "chat.placeholder"}}" rows="3" required></textarea>
-            <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap; gap:0.5rem">
-              <select name="project_id" class="select" style="width:auto; min-width:150px">
-                <option value="">{{call .T "chat.no_project"}}</option>
-                {{range $d.Projects}}
-                  <option value="{{.ID}}">{{.Name}}</option>
-                {{end}}
-              </select>
-              <button id="akes-send-btn" type="submit" class="btn btn-primary">{{call .T "chat.send"}}</button>
-            </div>
-          </div>
-        </form>
-      </div>
-    {{end}}
-  </div>
+    </div>
+  {{end}}
 </div>
 {{end}}
 

@@ -268,8 +268,55 @@
     });
   }
 
+  if (msgInput) {
+    msgInput.addEventListener("input", function () {
+      msgInput.style.height = "auto";
+      msgInput.style.height = Math.min(msgInput.scrollHeight, 200) + "px";
+    });
+    msgInput.addEventListener("keydown", function (evt) {
+      if (evt.key === "Enter" && !evt.shiftKey && !evt.isComposing) {
+        evt.preventDefault();
+        if (chatForm.requestSubmit) {
+          chatForm.requestSubmit();
+        } else {
+          chatForm.dispatchEvent(new Event("submit", { cancelable: true }));
+        }
+      }
+    });
+  }
+
   chatForm.addEventListener("submit", function (evt) {
-    if (!convId || !window.EventSource) return; // fallback to normal form POST
+    if (!convId) {
+      evt.preventDefault();
+      var firstText = msgInput ? msgInput.value.trim() : "";
+      if (!firstText) return;
+      if (sendBtn) sendBtn.disabled = true;
+      var projSel = document.getElementById("akes-welcome-project");
+      var initBody = new URLSearchParams();
+      initBody.set("content", firstText);
+      if (projSel && projSel.value) initBody.set("project_id", projSel.value);
+      initBody.set("async", "1");
+      initBody.set("csrf_token", csrfToken());
+      fetch("/api/chat", {
+        method: "POST",
+        headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
+        body: initBody.toString(),
+        credentials: "same-origin",
+      }).then(function (r) {
+        if (!r.ok) return r.text().then(function (t) { throw new Error(t || ("HTTP " + r.status)); });
+        return r.json();
+      }).then(function (data) {
+        if (data && data.conversation_id) {
+          window.location.href = "/?conv=" + encodeURIComponent(data.conversation_id);
+        } else {
+          window.location.reload();
+        }
+      }).catch(function () {
+        if (sendBtn) sendBtn.disabled = false;
+      });
+      return;
+    }
+    if (!window.EventSource) return; // fallback to normal form POST
     evt.preventDefault();
     var text = msgInput.value.trim();
     var attIds = attHidden.value;
