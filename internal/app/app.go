@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"path/filepath"
 	"sync"
 	"time"
@@ -199,6 +200,26 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	}
 	appRef = app
 	convSvc.SetCapabilityPipeline(app.prepareCapabilities)
+	convSvc.SetAttachmentResolver(func(ctx context.Context, text string, ids []string) ([]llm.ContentPart, bool, error) {
+		parts := []llm.ContentPart{{Type: "text", Text: text}}
+		hasImages := false
+		for _, id := range ids {
+			att, err := attStore.Get(ctx, id)
+			if err != nil || att.Kind != "image" {
+				continue
+			}
+			raw, err := attStore.ReadOriginal(att)
+			if err != nil {
+				continue
+			}
+			hasImages = true
+			parts = append(parts, llm.ContentPart{
+				Type:     "image_url",
+				ImageURL: &llm.ImageURL{URL: "data:" + att.MimeType + ";base64," + base64.StdEncoding.EncodeToString(raw)},
+			})
+		}
+		return parts, hasImages, nil
+	})
 	convSvc.SetToolFilter(func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition {
 		localOnly := capabilities.IsLocal(ctx)
 		webOn := !localOnly && app.isToolGroupEnabled(ctx, "web")

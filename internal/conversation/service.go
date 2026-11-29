@@ -86,6 +86,7 @@ type Service struct {
 	memHook         MemoryHook
 	projHook        ProjectHook
 	preparePipeline func(context.Context, Conversation, func(string)) (context.Context, *capabilities.Turn, error)
+	attResolver     func(ctx context.Context, text string, attachmentIDs []string) ([]llm.ContentPart, bool, error)
 	toolFilter      func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition
 
 	mu           sync.Mutex
@@ -217,6 +218,11 @@ func (s *Service) SetHooks(mem MemoryHook, proj ProjectHook) {
 // SetToolFilter registers an optional per-turn tool filter (e.g. for user web/host tool toggles).
 func (s *Service) SetToolFilter(fn func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition) {
 	s.toolFilter = fn
+}
+
+// SetAttachmentResolver registers a fallback multimodal resolver when no dedicated Vision capability tool is active.
+func (s *Service) SetAttachmentResolver(fn func(ctx context.Context, text string, attachmentIDs []string) ([]llm.ContentPart, bool, error)) {
+	s.attResolver = fn
 }
 
 // CreateConversation creates and persists a new conversation.
@@ -799,6 +805,14 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		evidence := pipeline.Current(runCtx, attachmentIDs, userText, budget*2/3) + pipeline.History(runCtx, historyIDs, budget/3)
 		if evidence != "" {
 			lastMsgParts = []llm.ContentPart{{Type: "text", Text: userText + evidence}}
+		}
+	}
+
+	// Direct multimodal fallback: when the Capabilities pipeline is not enabled,
+	// pass attached images directly to any vision-capable chat model.
+	if pipeline == nil && len(attachmentIDs) > 0 && s.attResolver != nil && provider.Profile().SupportsVision {
+		if parts, imgs, rErr := s.attResolver(runCtx, userText, attachmentIDs); rErr == nil && imgs && len(parts) > 0 {
+			lastMsgParts = parts
 		}
 	}
 
