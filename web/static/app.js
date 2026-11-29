@@ -1005,6 +1005,10 @@
         .then(function (data) {
           var models = (data && data.models) ? data.models : [];
           if (connSel.value !== connId) return;
+          if (cached && models.length <= 1) {
+            populateModels(connId, preferModel, thenSave, false);
+            return;
+          }
           if (!models.length) {
             if (thenSave) {
               modelSel.replaceChildren();
