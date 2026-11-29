@@ -810,7 +810,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 
 	// Direct multimodal fallback: when the Capabilities pipeline is not enabled,
 	// pass attached images directly to any vision-capable chat model.
-	if pipeline == nil && len(attachmentIDs) > 0 && s.attResolver != nil && provider.Profile().SupportsVision {
+	if (pipeline == nil || !pipeline.Enabled) && len(attachmentIDs) > 0 && s.attResolver != nil && provider.Profile().SupportsVision {
 		if parts, imgs, rErr := s.attResolver(runCtx, userText, attachmentIDs); rErr == nil && imgs && len(parts) > 0 {
 			lastMsgParts = parts
 		}
