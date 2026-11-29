@@ -11,6 +11,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/attachments"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/conversation"
+	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/execution"
 	"github.com/AVP-Dev/akes/internal/git"
 	"github.com/AVP-Dev/akes/internal/github"
@@ -58,6 +59,9 @@ type Application struct {
 	ASR          *speech.OpenAIASR
 	Conversation *conversation.Service
 	Web          *web.Server
+
+	authStop chan struct{}
+	authDone chan struct{}
 }
 
 // New initializes the complete AKES application stack.
@@ -117,6 +121,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	runner.SetNativeExecutorDeps(store, llmMgr)
 	attStore := attachments.NewStore(store, cfg.Storage.AttachmentsDir, cfg.Storage.MaxAttachmentBytes)
 	attStore.SetStorageQuota(cfg.Storage.DataDir, cfg.Storage.MaxStorageBytes)
+	attStore.SetUserStorageRoots(cfg.Storage.RepositoriesDir, cfg.Storage.WorkspacesDir, cfg.Storage.ArtifactsDir)
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
 	convSvc.SetHooks(memStore, projSvc, attStore)
@@ -170,6 +175,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		ASR:          asrProv,
 		Conversation: convSvc,
 		Web:          webSrv,
+		authStop:     make(chan struct{}),
+		authDone:     make(chan struct{}),
 	}
 
 	provStore.SetLocalAllowlistProvider(func() []string {
@@ -189,6 +196,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	llmMgr.SetUsageHook(usageHookAdapter{store: usageStore})
 	_, _ = usageStore.PruneOldEvents(context.Background(), 90)
 	app.mountWebRoutes()
+	app.startAuthWatcher()
 	return app, nil
 }
 
@@ -211,7 +219,77 @@ func (a *Application) getASR() *speech.OpenAIASR {
 	return a.ASR
 }
 
+func (a *Application) startAuthWatcher() {
+	type authSnap struct {
+		status string
+		ver    int
+	}
+	seen := make(map[string]authSnap)
+	load := func() map[string]authSnap {
+		rows, err := a.Store.DB().Query(`SELECT id, status, auth_version FROM users`)
+		if err != nil {
+			return nil
+		}
+		defer rows.Close()
+		out := make(map[string]authSnap)
+		for rows.Next() {
+			var id, st string
+			var ver int
+			if rows.Scan(&id, &st, &ver) == nil {
+				out[id] = authSnap{status: st, ver: ver}
+			}
+		}
+		return out
+	}
+	if init := load(); init != nil {
+		seen = init
+	}
+	go func() {
+		defer close(a.authDone)
+		tk := time.NewTicker(250 * time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-a.authStop:
+				return
+			case <-tk.C:
+				cur := load()
+				for uid, snap := range cur {
+					prev, ok := seen[uid]
+					revoked := false
+					if !ok {
+						if snap.status != string(domain.UserStatusActive) || snap.ver > 1 {
+							revoked = true
+						}
+					} else if snap.ver != prev.ver || (snap.status != string(domain.UserStatusActive) && prev.status == string(domain.UserStatusActive)) {
+						revoked = true
+					}
+					seen[uid] = snap
+					if revoked {
+						a.Conversation.StopByUser(uid)
+						a.Web.CloseUserStreams(uid)
+						if snap.status != string(domain.UserStatusActive) {
+							uCtx := domain.WithUser(context.Background(), &domain.User{ID: uid})
+							if list, err := a.Tasks.List(uCtx, "", "", 200); err == nil {
+								for _, t := range list {
+									if t.Status == domain.TaskApproved || t.Status == domain.TaskQueued || t.Status == domain.TaskRunning || t.Status == domain.TaskVerifying {
+										_ = a.Runner.CancelTask(uCtx, t.ID)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}()
+}
+
 func (a *Application) Close() {
+	if a.authStop != nil {
+		close(a.authStop)
+		<-a.authDone
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
