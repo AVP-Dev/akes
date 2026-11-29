@@ -64,6 +64,9 @@ type UsageHook interface {
 // RoleResolver resolves a user's personal provider connection for a given RoleTarget.
 type RoleResolver func(ctx context.Context, target RoleTarget) (ResolvedProvider, error)
 
+// FallbackResolver resolves ordered secondary providers for a given RoleTarget and primary provider.
+type FallbackResolver func(ctx context.Context, target RoleTarget, primary ResolvedProvider) []ResolvedProvider
+
 // Manager holds configured chat, vision, and memory LLM providers, and optionally delegates
 // per-user resolution to a RoleResolver.
 type Manager struct {
@@ -74,6 +77,7 @@ type Manager struct {
 	allowPaidAutoFallback bool
 	redactor              *security.Redactor
 	roleResolver          RoleResolver
+	fallbackResolver      FallbackResolver
 	usageHook             UsageHook
 }
 
@@ -121,6 +125,13 @@ func (m *Manager) SetRoleResolver(fn RoleResolver) {
 	m.roleResolver = fn
 }
 
+// SetFallbackResolver registers an optional per-user fallback resolver.
+func (m *Manager) SetFallbackResolver(fn FallbackResolver) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fallbackResolver = fn
+}
+
 // SetUsageHook registers a budget enforcement and usage recording hook.
 func (m *Manager) SetUsageHook(h UsageHook) {
 	m.mu.Lock()
@@ -134,6 +145,8 @@ func (m *Manager) SetUsageHook(h UsageHook) {
 func (m *Manager) ResolveForRole(ctx context.Context, target RoleTarget) (ResolvedProvider, error) {
 	m.mu.RLock()
 	resolver := m.roleResolver
+	fbResolver := m.fallbackResolver
+	allowPaid := m.allowPaidAutoFallback
 	uh := m.usageHook
 	m.mu.RUnlock()
 
@@ -145,7 +158,20 @@ func (m *Manager) ResolveForRole(ctx context.Context, target RoleTarget) (Resolv
 		if err != nil {
 			return res, err
 		}
-		res.Provider = meter(ctx, res, target, uh)
+		primary := meter(ctx, res, target, uh)
+		if fbResolver != nil {
+			fbs := fbResolver(ctx, target, res)
+			if len(fbs) > 0 {
+				fbProvs := make([]Provider, 0, len(fbs))
+				for _, fb := range fbs {
+					if fb.Provider != nil {
+						fbProvs = append(fbProvs, meter(ctx, fb, target, uh))
+					}
+				}
+				primary = NewFallbackProvider(primary, fbProvs, allowPaid)
+			}
+		}
+		res.Provider = primary
 		return res, nil
 	}
 

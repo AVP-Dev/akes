@@ -169,6 +169,9 @@ func (m *WorkspaceExecManager) run(ctx context.Context, toolName string, args []
 	if !AllowedExecTools[toolName] {
 		return nil, fmt.Errorf("tool %q is not permitted in workspace exec allowlist", toolName)
 	}
+	if err := security.InspectExecCommand(toolName, args); err != nil {
+		return nil, err
+	}
 
 	workDir := m.wsDir
 	if wd := strings.TrimSpace(workingDir); wd != "" && wd != "." {

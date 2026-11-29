@@ -80,6 +80,7 @@ type ChatRequest struct {
 	MaxOutputTokens int
 	Temperature     *float64
 	Stream          bool
+	PromptCacheKey  string
 }
 
 // ChatResponse is the assembled response from an LLM provider.

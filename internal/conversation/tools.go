@@ -1,0 +1,156 @@
+package conversation
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/tools"
+)
+
+// RegisterTools registers conversation.search, conversation.clarify, and conversation.todo_update in the Tool Registry.
+func RegisterTools(reg *tools.Registry, svc *Service) error {
+	if err := reg.Register(tools.Tool{
+		Name:        "conversation.search",
+		Description: "Search past conversation transcripts using SQLite FTS5, scoped to the current user and optionally filtered by project_id.",
+		AccessLevel: domain.AccessRead,
+		Timeout:     10 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query":      map[string]any{"type": "string", "description": "Search query in Russian or English"},
+				"project_id": map[string]any{"type": "string", "description": "Optional project ID filter"},
+				"limit":      map[string]any{"type": "integer", "description": "Maximum results (1-20, default 10)"},
+			},
+			"required": []string{"query"},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			q, _ := args["query"].(string)
+			q = strings.TrimSpace(q)
+			if q == "" {
+				return map[string]any{"results": []any{}, "count": 0}, nil
+			}
+			projectID, _ := args["project_id"].(string)
+			limit := 10
+			if l, ok := args["limit"].(float64); ok && l > 0 {
+				limit = int(l)
+			}
+			if limit > 20 {
+				limit = 20
+			}
+			msgs, err := svc.SearchMessagesFTS(ctx, q, strings.TrimSpace(projectID), limit)
+			if err != nil {
+				return nil, err
+			}
+			type searchHit struct {
+				MessageID      string `json:"message_id"`
+				ConversationID string `json:"conversation_id"`
+				Role           string `json:"role"`
+				Snippet        string `json:"snippet"`
+				CreatedAt      string `json:"created_at"`
+			}
+			hits := make([]searchHit, 0, len(msgs))
+			for _, m := range msgs {
+				hits = append(hits, searchHit{
+					MessageID:      m.ID,
+					ConversationID: m.Conversation,
+					Role:           m.Role,
+					Snippet:        truncatePreview(m.Content, 500),
+					CreatedAt:      m.CreatedAt,
+				})
+			}
+			return map[string]any{
+				"results": hits,
+				"count":   len(hits),
+			}, nil
+		},
+	}); err != nil {
+		return err
+	}
+
+	if err := reg.Register(tools.Tool{
+		Name:        "conversation.clarify",
+		Description: "Ask the user a structured clarifying question with optional choices when requirements are ambiguous.",
+		AccessLevel: domain.AccessRead,
+		Timeout:     5 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"question": map[string]any{"type": "string"},
+				"options":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			},
+			"required": []string{"question"},
+		},
+		Handler: func(_ context.Context, args map[string]any) (any, error) {
+			q, _ := args["question"].(string)
+			var opts []string
+			if rawOpts, ok := args["options"].([]any); ok {
+				for _, o := range rawOpts {
+					if s, ok := o.(string); ok && strings.TrimSpace(s) != "" {
+						opts = append(opts, strings.TrimSpace(s))
+					}
+				}
+			}
+			return map[string]any{
+				"status":   "awaiting_user_clarification",
+				"question": strings.TrimSpace(q),
+				"options":  opts,
+			}, nil
+		},
+	}); err != nil {
+		return err
+	}
+
+	return reg.Register(tools.Tool{
+		Name:        "conversation.todo_update",
+		Description: "Update the working checklist/todo list for the current conversation.",
+		AccessLevel: domain.AccessPrepare,
+		Timeout:     5 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"conversation_id": map[string]any{"type": "string"},
+				"items": map[string]any{
+					"type": "array",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"title":  map[string]any{"type": "string"},
+							"status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done", "skipped"}},
+						},
+						"required": []string{"title", "status"},
+					},
+				},
+			},
+			"required": []string{"conversation_id", "items"},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			convID, _ := args["conversation_id"].(string)
+			convID = strings.TrimSpace(convID)
+			rawItems, _ := args["items"].([]any)
+			items := make([]TodoItem, 0, len(rawItems))
+			for _, r := range rawItems {
+				m, ok := r.(map[string]any)
+				if !ok {
+					continue
+				}
+				title, _ := m["title"].(string)
+				status, _ := m["status"].(string)
+				if strings.TrimSpace(title) == "" {
+					continue
+				}
+				switch status {
+				case "pending", "in_progress", "done", "skipped":
+				default:
+					status = "pending"
+				}
+				items = append(items, TodoItem{Title: strings.TrimSpace(title), Status: status})
+			}
+			if err := svc.SaveTodos(ctx, convID, items); err != nil {
+				return nil, err
+			}
+			return map[string]any{"conversation_id": convID, "count": len(items), "items": items}, nil
+		},
+	})
+}

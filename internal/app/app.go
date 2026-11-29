@@ -25,7 +25,9 @@ import (
 	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/review"
+	"github.com/AVP-Dev/akes/internal/scheduler"
 	"github.com/AVP-Dev/akes/internal/security"
+	"github.com/AVP-Dev/akes/internal/skills"
 	"github.com/AVP-Dev/akes/internal/speech"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
@@ -134,12 +136,34 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	attStore.SetUserStorageRoots(cfg.Storage.RepositoriesDir, cfg.Storage.WorkspacesDir, cfg.Storage.ArtifactsDir)
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
+	skillStore := skills.NewStore(store)
 	convSvc.SetHooks(memStore, projSvc)
+	convSvc.SetSkillsHook(skillStore)
+	sched := scheduler.New(store, func(ctx context.Context, job scheduler.Job) error {
+		if job.Kind == "task_draft" {
+			_, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
+				ProjectID:   job.ProjectID,
+				Title:       "[Scheduled] " + job.Name,
+				Description: job.Prompt,
+			})
+			return err
+		}
+		conv, err := convSvc.CreateConversation(ctx, job.ProjectID, "[Scheduled] "+job.Name, "en")
+		if err != nil {
+			return err
+		}
+		_, err = convSvc.RunTurn(ctx, conv.ID, job.Prompt, nil)
+		return err
+	})
 
 	var appRef *Application
 	// Register all internal tools
 	for _, err := range []error{
 		memory.RegisterTools(reg, memStore),
+		skills.RegisterTools(reg, skillStore),
+		conversation.RegisterTools(reg, convSvc),
+		conversation.RegisterSubagentTool(reg, convSvc),
+		scheduler.RegisterTools(reg, sched),
 		projects.RegisterTools(reg, projSvc, gitCli, ghCli),
 		tasks.RegisterTools(reg, taskSvc, func(ctx context.Context, taskID string) (any, error) {
 			return revStore.ListByTask(ctx, taskID)

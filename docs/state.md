@@ -1,5 +1,23 @@
 # Текущее состояние проекта (Session Ledger) — AKES
 
+## Core Hardening & Autonomy (Этапы 1–4)
+
+- **Этап 1 (Ядро):**
+  - Многофазное сжатие контекста: обрезка старых тяжёлых `tool`-выходов (`pruneOldToolOutputs`) до усечения групп + инкрементальная rolling-суммаризация (`GetLatestSummaryState`, `trySummarize`) для любых диалогов с сохранением принципа G8 (обычный чат = 1 запрос к модели).
+  - `Stable / Context / Volatile` порядок блоков в [internal/context/builder.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/context/builder.go) (дата вынесена в `CurrentDate` в хвосте промпта) + провайдер-зависимый `PromptCacheKey` в [internal/llm/openai.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/llm/openai.go).
+  - Инструмент `conversation.search` поверх существующего `SearchMessagesFTS` с user-isolation.
+  - Pre-execution Security Filter (`InspectExecCommand` в [internal/security/cmdfilter.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/security/cmdfilter.go)) перед запуском `exec.run` в [internal/execution/toolbox.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/execution/toolbox.go).
+- **Этап 2 (Опыт и надёжность):**
+  - Версионные user-isolated `Skills` (`migrations/012_skills_and_todos.sql`, [internal/skills/](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/skills/store.go): `skill.list`, `skill.view`, `skill.save`, `skill.archive` + ревизии).
+  - `FallbackProvider` и `Manager.SetFallbackResolver` в [internal/llm/fallback.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/llm/fallback.go) с защитой от платного fallback и переключения после начала стрима.
+  - Инструменты `conversation.clarify` и `conversation.todo_update` (`conversation_todos` + SSE `todo`).
+- **Этап 3 (Расширение и автономность):**
+  - Pure-Go SSRF-safe JSON-RPC 2.0 `MCP Client` ([internal/mcp/client.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/mcp/client.go)) с разделением `AccessRead` / `AccessExecute` без обхода серверных approvals.
+  - SQLite-планировщик автономных задач (`migrations/013_scheduler.sql`, [internal/scheduler/scheduler.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/scheduler/scheduler.go): `schedule.list`, `schedule.create`, `schedule.toggle`, `schedule.delete`).
+  - Read-only субагенты (`conversation.delegate_readonly` в [internal/conversation/subagent.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/conversation/subagent.go)), наследующие `toolFilter` родителя без расширения прав.
+- **Этап 4 (Транспорт):**
+  - Fail-closed Telegram Gateway ([internal/gateway/telegram.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/gateway/telegram.go)) с `AllowedChatUsers` маппингом и чанкингом сообщений.
+
 ## G8 — Capabilities Pipeline & Provider Presets
 
 - Этап 1: независимые назначения, Settings/Onboarding, версионированный пресет NVIDIA Free, общий лимитер, резервирование HTTP-попыток в Usage.

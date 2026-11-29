@@ -46,6 +46,9 @@ type BuildInput struct {
 	RelevantMemory     []MemorySnippet
 	Summary            string
 	ActiveTask         *TaskContext
+	SkillsContext      string
+	TodoContext        string
+	CurrentDate        string
 	RecentMessages     []llm.Message
 	Tools              []llm.ToolDefinition
 	ContextLimit       int
@@ -54,11 +57,12 @@ type BuildInput struct {
 
 // BuildResult contains the budgeted message list and diagnostic token counts.
 type BuildResult struct {
-	Messages        []llm.Message
-	EstimatedTokens int
-	TruncatedOld    int
-	NeedsSummary    bool
-	BudgetExceeded  bool
+	Messages          []llm.Message
+	EstimatedTokens   int
+	TruncatedOld      int
+	PrunedToolOutputs int
+	NeedsSummary      bool
+	BudgetExceeded    bool
 }
 
 const promptInjectionPreamble = `SECURITY BOUNDARY:
@@ -83,19 +87,13 @@ func Build(in BuildInput) BuildResult {
 		budget = 1024
 	}
 
+	// Tier 1: Stable prefix (maximizes provider prefix/KV cache hits).
 	var sysBuf strings.Builder
 	if strings.TrimSpace(in.SystemInstructions) != "" {
 		sysBuf.WriteString(strings.TrimSpace(in.SystemInstructions))
 		sysBuf.WriteString("\n\n")
 	}
 	sysBuf.WriteString(promptInjectionPreamble)
-
-	if len(in.UserPreferences) > 0 {
-		sysBuf.WriteString("\n\n## User Preferences\n")
-		for _, m := range in.UserPreferences {
-			fmt.Fprintf(&sysBuf, "- [%s] %s: %s\n", m.ID, m.Title, m.Content)
-		}
-	}
 
 	if in.Project != nil {
 		sysBuf.WriteString("\n\n## Active Project\n")
@@ -117,6 +115,26 @@ func Build(in BuildInput) BuildResult {
 		}
 	}
 
+	// Tier 2: Semi-stable session context.
+	if strings.TrimSpace(in.Summary) != "" {
+		sysBuf.WriteString("\n\n## Previous Discussion Summary\n")
+		sysBuf.WriteString(strings.TrimSpace(in.Summary))
+		sysBuf.WriteString("\n")
+	}
+
+	if in.ActiveTask != nil {
+		sysBuf.WriteString("\n\n## Active Task\n")
+		fmt.Fprintf(&sysBuf, "ID: %s | Status: %s | Title: %s\n%s\n", in.ActiveTask.ID, in.ActiveTask.Status, in.ActiveTask.Title, in.ActiveTask.Description)
+	}
+
+	// Tier 3: Volatile per-turn context (preferences, memory, skills, todo, date).
+	if len(in.UserPreferences) > 0 {
+		sysBuf.WriteString("\n\n## User Preferences\n")
+		for _, m := range in.UserPreferences {
+			fmt.Fprintf(&sysBuf, "- [%s] %s: %s\n", m.ID, m.Title, m.Content)
+		}
+	}
+
 	if len(in.RelevantMemory) > 0 {
 		sysBuf.WriteString("\n\n## Relevant Long-Term Memory\n")
 		for _, m := range in.RelevantMemory {
@@ -128,15 +146,20 @@ func Build(in BuildInput) BuildResult {
 		}
 	}
 
-	if in.ActiveTask != nil {
-		sysBuf.WriteString("\n\n## Active Task\n")
-		fmt.Fprintf(&sysBuf, "ID: %s | Status: %s | Title: %s\n%s\n", in.ActiveTask.ID, in.ActiveTask.Status, in.ActiveTask.Title, in.ActiveTask.Description)
+	if strings.TrimSpace(in.SkillsContext) != "" {
+		sysBuf.WriteString("\n\n## Available Skills\n")
+		sysBuf.WriteString(strings.TrimSpace(in.SkillsContext))
+		sysBuf.WriteString("\n")
 	}
 
-	if strings.TrimSpace(in.Summary) != "" {
-		sysBuf.WriteString("\n\n## Previous Discussion Summary\n")
-		sysBuf.WriteString(strings.TrimSpace(in.Summary))
+	if strings.TrimSpace(in.TodoContext) != "" {
+		sysBuf.WriteString("\n\n## Current Plan / Todo List\n")
+		sysBuf.WriteString(strings.TrimSpace(in.TodoContext))
 		sysBuf.WriteString("\n")
+	}
+
+	if strings.TrimSpace(in.CurrentDate) != "" {
+		fmt.Fprintf(&sysBuf, "\n\nCurrent date: %s\n", strings.TrimSpace(in.CurrentDate))
 	}
 
 	sysMsg := llm.Message{
@@ -147,6 +170,11 @@ func Build(in BuildInput) BuildResult {
 
 	// Fit recent messages from newest to oldest, keeping tool_call / tool response groups atomic.
 	groups := groupMessages(in.RecentMessages)
+	prunedTools := 0
+	if totalGroupTokens(groups)+used > budget {
+		groups, prunedTools = pruneOldToolOutputs(groups, 2, 600, 240)
+	}
+
 	var keptGroups [][]llm.Message
 	truncated := 0
 	for i := len(groups) - 1; i >= 0; i-- {
@@ -172,12 +200,50 @@ func Build(in BuildInput) BuildResult {
 	}
 
 	return BuildResult{
-		Messages:        out,
-		EstimatedTokens: used + toolTokens,
-		TruncatedOld:    truncated,
-		NeedsSummary:    truncated >= 4,
-		BudgetExceeded:  used > budget,
+		Messages:          out,
+		EstimatedTokens:   used + toolTokens,
+		TruncatedOld:      truncated,
+		PrunedToolOutputs: prunedTools,
+		NeedsSummary:      truncated >= 4 || prunedTools >= 3,
+		BudgetExceeded:    used > budget,
 	}
+}
+
+func totalGroupTokens(groups [][]llm.Message) int {
+	total := 0
+	for _, grp := range groups {
+		for _, m := range grp {
+			total += estimateMessageTokens(m)
+		}
+	}
+	return total
+}
+
+// pruneOldToolOutputs trims oversized historical tool responses while keeping the most recent groups intact.
+func pruneOldToolOutputs(groups [][]llm.Message, keepLastGroups, maxChars, previewChars int) ([][]llm.Message, int) {
+	if len(groups) <= keepLastGroups {
+		return groups, 0
+	}
+	cutoff := len(groups) - keepLastGroups
+	out := make([][]llm.Message, len(groups))
+	pruned := 0
+	for i, grp := range groups {
+		if i >= cutoff {
+			out[i] = grp
+			continue
+		}
+		cloned := make([]llm.Message, len(grp))
+		copy(cloned, grp)
+		for j, m := range cloned {
+			if m.Role == "tool" && utf8.RuneCountInString(m.Content) > maxChars {
+				runes := []rune(m.Content)
+				cloned[j].Content = fmt.Sprintf("%s\n[... pruned tool output: %d chars total ...]", string(runes[:previewChars]), len(runes))
+				pruned++
+			}
+		}
+		out[i] = cloned
+	}
+	return out, pruned
 }
 
 // groupMessages keeps an assistant message with tool_calls together with its subsequent tool response messages.

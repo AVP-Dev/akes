@@ -247,7 +247,15 @@ func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
 	if req.Stream {
 		payload["stream_options"] = map[string]any{"include_usage": true}
 	}
+	if strings.TrimSpace(req.PromptCacheKey) != "" && supportsPromptCacheKey(c.profile.BaseURL) {
+		payload["prompt_cache_key"] = strings.TrimSpace(req.PromptCacheKey)
+	}
 	return json.Marshal(payload)
+}
+
+func supportsPromptCacheKey(baseURL string) bool {
+	u := strings.ToLower(strings.TrimSpace(baseURL))
+	return strings.Contains(u, "api.openai.com") || strings.Contains(u, "openrouter.ai")
 }
 
 func (c *OpenAIClient) doWithRetry(ctx context.Context, body []byte) (*http.Response, error) {
