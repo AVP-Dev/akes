@@ -206,3 +206,22 @@ func TestOpenAISanitizesDottedToolNamesOnWire(t *testing.T) {
 		t.Fatalf("expected restored tool call name memory.search, got %+v", res.ToolCalls)
 	}
 }
+
+func TestRecoverTextToolCalls(t *testing.T) {
+	tools := []ToolDefinition{{
+		Type:     "function",
+		Function: FunctionSchema{Name: "web.search", Description: "search"},
+	}}
+	wireToOrig := buildWireToolMap(tools)
+
+	calls, cleaned := recoverTextToolCalls(`web_search{query:<|"|>маранда<|"|>}`, tools, wireToOrig)
+	if len(calls) != 1 || calls[0].Function.Name != "web.search" {
+		t.Fatalf("expected recovered web.search call, got %+v", calls)
+	}
+	if calls[0].Function.Arguments != `{"query":"маранда"}` {
+		t.Fatalf("unexpected args: %s", calls[0].Function.Arguments)
+	}
+	if cleaned != "" {
+		t.Fatalf("expected cleaned content to be empty, got %q", cleaned)
+	}
+}

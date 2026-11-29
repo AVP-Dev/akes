@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -103,11 +104,18 @@ func (c *OpenAIClient) Chat(ctx context.Context, req ChatRequest) (ChatResponse,
 		reasoning += inlineThink
 		content = cleanContent
 	}
+	toolCalls := choice.Message.ToolCalls
+	if len(toolCalls) == 0 && len(req.Tools) > 0 {
+		if recovered, cleaned := recoverTextToolCalls(content, req.Tools, wireToOrig); len(recovered) > 0 {
+			toolCalls = recovered
+			content = cleaned
+		}
+	}
 	return ChatResponse{
 		Model:        parsed.Model,
 		Content:      content,
 		Reasoning:    reasoning,
-		ToolCalls:    choice.Message.ToolCalls,
+		ToolCalls:    toolCalls,
 		FinishReason: choice.FinishReason,
 		Usage:        parsed.Usage,
 	}, nil
@@ -151,6 +159,12 @@ func (c *OpenAIClient) Stream(ctx context.Context, req ChatRequest, onDelta func
 		return res, errors.New("LLM stream stalled (no data for 60s)")
 	}
 	restoreToolCallNames(res.ToolCalls, wireToOrig)
+	if len(res.ToolCalls) == 0 && len(req.Tools) > 0 {
+		if recovered, cleaned := recoverTextToolCalls(res.Content, req.Tools, wireToOrig); len(recovered) > 0 {
+			res.ToolCalls = recovered
+			res.Content = cleaned
+		}
+	}
 	return res, err
 }
 
@@ -574,4 +588,65 @@ func restoreToolCallNames(calls []ToolCall, wireToOrig map[string]string) {
 			calls[i].Function.Name = orig
 		}
 	}
+}
+
+var (
+	textToolCallRe    = regexp.MustCompile(`(?:<\|tool_call\|>\s*(?:call:)?)?([a-zA-Z0-9_.-]+)\s*(\{[^{}]*\})(?:\s*<\|/tool_call\|>)?`)
+	unquotedJSONKeyRe = regexp.MustCompile(`([\{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*:`)
+)
+
+// recoverTextToolCalls parses leaked text-format tool calls (e.g. "web_search{query:<|"|>...<|"|>}")
+// emitted by small models when they fail to use structured OpenAI tool_calls.
+func recoverTextToolCalls(content string, tools []ToolDefinition, wireToOrig map[string]string) ([]ToolCall, string) {
+	if strings.TrimSpace(content) == "" || len(tools) == 0 {
+		return nil, content
+	}
+	allowed := make(map[string]string, len(tools)*2)
+	for _, t := range tools {
+		allowed[t.Function.Name] = t.Function.Name
+		allowed[sanitizeToolName(t.Function.Name)] = t.Function.Name
+	}
+	matches := textToolCallRe.FindAllStringSubmatchIndex(content, 4)
+	if len(matches) == 0 {
+		return nil, content
+	}
+	var calls []ToolCall
+	cleaned := content
+	for idx := len(matches) - 1; idx >= 0; idx-- {
+		m := matches[idx]
+		rawName := content[m[2]:m[3]]
+		origName, ok := allowed[rawName]
+		if !ok {
+			if mapped, mok := wireToOrig[rawName]; mok {
+				origName = mapped
+				ok = true
+			}
+		}
+		if !ok {
+			continue
+		}
+		rawArgs := strings.ReplaceAll(content[m[4]:m[5]], `<|"|>`, `"`)
+		jsonArgs := unquotedJSONKeyRe.ReplaceAllString(rawArgs, `$1"$2":`)
+		var parsed map[string]any
+		if err := json.Unmarshal([]byte(jsonArgs), &parsed); err != nil {
+			continue
+		}
+		normBytes, _ := json.Marshal(parsed)
+		calls = append(calls, ToolCall{
+			ID:   fmt.Sprintf("call_recovered_%d", idx),
+			Type: "function",
+			Function: FunctionCall{
+				Name:      origName,
+				Arguments: string(normBytes),
+			},
+		})
+		cleaned = cleaned[:m[0]] + cleaned[m[1]:]
+	}
+	if len(calls) == 0 {
+		return nil, content
+	}
+	for i, j := 0, len(calls)-1; i < j; i, j = i+1, j-1 {
+		calls[i], calls[j] = calls[j], calls[i]
+	}
+	return calls, strings.TrimSpace(cleaned)
 }
