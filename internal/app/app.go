@@ -15,6 +15,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/execution"
 	"github.com/AVP-Dev/akes/internal/git"
 	"github.com/AVP-Dev/akes/internal/github"
+	"github.com/AVP-Dev/akes/internal/hosttools"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/observability"
@@ -29,6 +30,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/usage"
 	"github.com/AVP-Dev/akes/internal/users"
 	"github.com/AVP-Dev/akes/internal/web"
+	"github.com/AVP-Dev/akes/internal/webtools"
 )
 
 // Application wires all AKES modular monolith subsystems together.
@@ -112,6 +114,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	ghCli := github.NewClient(cfg.GitHub, redactor)
 	projSvc := projects.NewService(store, gitCli, ghCli, cfg.Storage.RepositoriesDir)
 	projSvc.SetRestrictLocalPath(true)
+	projSvc.SetAllowedRoots(cfg.Execution.AllowedProjectRoots)
 	aprSvc := approvals.NewService(store)
 	taskSvc := tasks.NewService(store, aprSvc)
 	revStore := review.NewStore(store)
@@ -128,6 +131,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
 	convSvc.SetHooks(memStore, projSvc, attStore)
 
+	var appRef *Application
 	// Register all internal tools
 	for _, err := range []error{
 		memory.RegisterTools(reg, memStore),
@@ -136,6 +140,14 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			return revStore.ListByTask(ctx, taskID)
 		}),
 		agents.RegisterTools(reg, agentMgr),
+		agents.RegisterStatusTool(reg, agentMgr, store, cfg.Storage.DataDir),
+		webtools.RegisterTools(reg),
+		hosttools.RegisterTools(reg, cfg.Storage.RepositoriesDir, func() []string {
+			if appRef != nil {
+				return appRef.currentConfig().Execution.AllowedProjectRoots
+			}
+			return cfg.Execution.AllowedProjectRoots
+		}),
 	} {
 		if err != nil {
 			_ = store.Close()
@@ -180,6 +192,25 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		authStop:     make(chan struct{}),
 		authDone:     make(chan struct{}),
 	}
+	appRef = app
+	convSvc.SetToolFilter(func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition {
+		webOn := app.isToolGroupEnabled(ctx, "web")
+		hostOn := app.isToolGroupEnabled(ctx, "host")
+		if webOn && hostOn {
+			return defs
+		}
+		out := make([]llm.ToolDefinition, 0, len(defs))
+		for _, d := range defs {
+			if !webOn && len(d.Function.Name) >= 4 && d.Function.Name[:4] == "web." {
+				continue
+			}
+			if !hostOn && len(d.Function.Name) >= 5 && d.Function.Name[:5] == "host." {
+				continue
+			}
+			out = append(out, d)
+		}
+		return out
+	})
 
 	provStore.SetLocalAllowlistProvider(func() []string {
 		return app.currentConfig().Execution.AllowedLocalEndpoints

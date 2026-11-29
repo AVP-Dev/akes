@@ -122,6 +122,7 @@ type ExecutionConfig struct {
 	MaxMemoryMB            int               `yaml:"max_memory_mb"`
 	AllowedEnvVars         []string          `yaml:"allowed_env_vars"`
 	AllowedLocalEndpoints  []string          `yaml:"allowed_local_endpoints,omitempty"`
+	AllowedProjectRoots    []string          `yaml:"allowed_project_roots,omitempty"`
 	GenericAgents          map[string]string `yaml:"generic_agents,omitempty"`
 }
 

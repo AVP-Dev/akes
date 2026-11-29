@@ -154,6 +154,15 @@ func (r *Registry) Execute(ctx context.Context, name string, argsJSON string) Re
 	start := time.Now()
 	r.mu.RLock()
 	t, ok := r.tools[name]
+	if !ok {
+		for k, cand := range r.tools {
+			if strings.ReplaceAll(k, ".", "_") == name {
+				t = cand
+				ok = true
+				break
+			}
+		}
+	}
 	r.mu.RUnlock()
 	if !ok {
 		return r.finishAudit(ctx, name, "denied", Result{

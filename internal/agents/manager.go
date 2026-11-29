@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -199,4 +201,92 @@ func RegisterTools(reg *tools.Registry, mgr *Manager) error {
 			return mgr.CheckOne(ctx, args["name"].(string))
 		},
 	})
+}
+
+// RegisterStatusTool registers agent.status, exposing per-user CLI auth state and non-secret config summary.
+func RegisterStatusTool(reg *tools.Registry, mgr *Manager, st *storage.Store, dataDir string) error {
+	return reg.Register(tools.Tool{
+		Name:        "agent.status",
+		Description: "Inspect CLI agent availability, per-user authentication state, and non-secret config (e.g. model, reasoning effort) without leaking tokens.",
+		AccessLevel: domain.AccessRead,
+		Timeout:     10 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name": map[string]any{
+					"type":        "string",
+					"description": "Optional CLI agent name (e.g. codex, agy). Omit to inspect all agents.",
+				},
+			},
+			"additionalProperties": false,
+		},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			target, _ := args["name"].(string)
+			target = strings.TrimSpace(target)
+			userID := domain.UserIDFromContext(ctx)
+			all := mgr.DetectAll(ctx)
+			type statusEntry struct {
+				Name       string         `json:"name"`
+				Available  bool           `json:"available"`
+				Version    string         `json:"version,omitempty"`
+				Auth       UserCLIStatus  `json:"auth"`
+				ConfigHint map[string]any `json:"config_hint,omitempty"`
+			}
+			out := make([]statusEntry, 0, len(all))
+			for _, ag := range all {
+				if target != "" && ag.Name != target {
+					continue
+				}
+				authSt := CheckUserCLIAuth(ctx, st, dataDir, userID, ag.Name, ag.Available)
+				entry := statusEntry{
+					Name:      ag.Name,
+					Available: ag.Available,
+					Version:   ag.Version,
+					Auth:      authSt,
+				}
+				if ag.Name == "codex" {
+					entry.ConfigHint = readCodexConfigHint(authSt.CLIHomeDir)
+				}
+				out = append(out, entry)
+			}
+			return out, nil
+		},
+	})
+}
+
+func readCodexConfigHint(cliHome string) map[string]any {
+	candidates := []string{}
+	if cliHome != "" {
+		candidates = append(candidates, filepath.Join(cliHome, ".codex", "config.toml"))
+	}
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		candidates = append(candidates, filepath.Join(h, ".codex", "config.toml"))
+	}
+	for _, p := range candidates {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		hint := map[string]any{}
+		for _, ln := range strings.Split(string(raw), "\n") {
+			ln = strings.TrimSpace(ln)
+			if ln == "" || strings.HasPrefix(ln, "#") {
+				continue
+			}
+			k, v, ok := strings.Cut(ln, "=")
+			if !ok {
+				continue
+			}
+			k = strings.TrimSpace(k)
+			v = strings.Trim(strings.TrimSpace(v), `"'`)
+			switch k {
+			case "model", "model_reasoning_effort", "approval_policy", "sandbox_mode":
+				hint[k] = v
+			}
+		}
+		if len(hint) > 0 {
+			return hint
+		}
+	}
+	return nil
 }

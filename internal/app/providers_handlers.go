@@ -145,7 +145,7 @@ func (a *Application) handleUpdateProvider(w http.ResponseWriter, r *http.Reques
 	if r.FormValue("cap_streaming") != "" {
 		caps.Streaming = providers.CapState(r.FormValue("cap_streaming"))
 	}
-	_, err = a.Providers.UpdateConnection(r.Context(), id, providers.UpdateConnectionInput{
+	updated, err := a.Providers.UpdateConnection(r.Context(), id, providers.UpdateConnectionInput{
 		Name:                r.FormValue("name"),
 		BaseURL:             baseURL,
 		ModelID:             r.FormValue("model_id"),
@@ -161,7 +161,26 @@ func (a *Application) handleUpdateProvider(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "failed to update provider connection: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	a.syncModelSelection(r.Context(), updated.ID, updated.ModelID)
 	http.Redirect(w, r, "/settings?notice=provider_updated", http.StatusSeeOther)
+}
+
+// syncModelSelection keeps the user's default conversation role and existing conversation overrides
+// aligned when a provider's model is updated in Settings, preventing stale model mismatches in Chat.
+func (a *Application) syncModelSelection(ctx context.Context, connID, modelID string) {
+	if connID == "" || modelID == "" {
+		return
+	}
+	if rp, ok, _ := a.Providers.ResolveEffectiveRole(ctx, "conversation", "", "", ""); !ok || rp.ConnectionID == "" || rp.ConnectionID == connID {
+		_ = a.Providers.SetRoleProfile(ctx, "user", "", "conversation", connID, modelID, "")
+	}
+	if roles, err := a.Providers.ListRoleProfiles(ctx); err == nil {
+		for _, rp := range roles {
+			if rp.RoleName == "conversation" && rp.ScopeType == "conversation" && rp.ConnectionID == connID && rp.ModelID != modelID {
+				_ = a.Providers.SetRoleProfile(ctx, "conversation", rp.ScopeID, "conversation", connID, modelID, "")
+			}
+		}
+	}
 }
 
 func (a *Application) handleCheckProvider(w http.ResponseWriter, r *http.Request) {
@@ -331,16 +350,31 @@ func (a *Application) handleSwitchConversationModel(w http.ResponseWriter, r *ht
 	switch mode {
 	case "default":
 		_ = a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", "", "", "")
-	case "make_default":
-		if connID != "" {
-			_ = a.Providers.SetRoleProfile(r.Context(), "user", "", "conversation", connID, modelID, "")
-			_ = a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", connID, modelID, "")
+	case "conv_only":
+		if err := a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", connID, modelID, ""); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 	default:
 		if err := a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", connID, modelID, ""); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if connID != "" {
+			_ = a.Providers.SetRoleProfile(r.Context(), "user", "", "conversation", connID, modelID, "")
+			if modelID != "" {
+				_, _ = a.Providers.UpdateConnection(r.Context(), connID, providers.UpdateConnectionInput{ModelID: modelID})
+			}
+		}
+	}
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":            true,
+			"connection_id": connID,
+			"model_id":      modelID,
+		})
+		return
 	}
 	http.Redirect(w, r, "/?conv="+convID, http.StatusSeeOther)
 }
@@ -445,7 +479,7 @@ func (a *Application) ResolveRoleSnapshot(ctx context.Context, target llm.RoleTa
 		UseTemperature:        conn.UseTemperature,
 		TimeoutSeconds:        conn.TimeoutSeconds,
 		SupportsTools:         conn.Capabilities.Tools != providers.CapUnsupported,
-		SupportsVision:        conn.Capabilities.Vision == providers.CapSupported,
+		SupportsVision:        conn.Capabilities.Vision != providers.CapUnsupported,
 		SupportsStream:        conn.Capabilities.Streaming != providers.CapUnsupported,
 		IsPaid:                conn.IsPaid,
 		AllowPrivateNetwork:   conn.AllowPrivateNetwork,

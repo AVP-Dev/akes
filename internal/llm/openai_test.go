@@ -112,3 +112,97 @@ func TestOpenAIRateLimitRetryAndVisionGuard(t *testing.T) {
 		t.Fatalf("expected ErrVisionUnsupported, got %v", err)
 	}
 }
+
+func TestOpenAIStreamReasoningAndInlineThinkTags(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunks := []string{
+			`{"model":"deepseek-r1","choices":[{"delta":{"reasoning_content":"step 1 "},"finish_reason":""}]}`,
+			`{"model":"deepseek-r1","choices":[{"delta":{"content":"<thi"},"finish_reason":""}]}`,
+			`{"model":"deepseek-r1","choices":[{"delta":{"content":"nk>step 2</thi"},"finish_reason":""}]}`,
+			`{"model":"deepseek-r1","choices":[{"delta":{"content":"nk>\nПривет!"},"finish_reason":"stop"}]}`,
+		}
+		for _, c := range chunks {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", c)
+		}
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.ModelID = "deepseek-r1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
+
+	var gotReasoning, gotContent string
+	res, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, func(d StreamDelta) {
+		gotReasoning += d.Reasoning
+		gotContent += d.Content
+	})
+	if err != nil {
+		t.Fatalf("stream failed: %v", err)
+	}
+	if gotReasoning != "step 1 step 2" || res.Reasoning != "step 1 step 2" {
+		t.Fatalf("unexpected reasoning: streamed=%q res=%q", gotReasoning, res.Reasoning)
+	}
+	if res.Content != "Привет!" || gotContent != "\nПривет!" {
+		t.Fatalf("unexpected content: streamed=%q res=%q", gotContent, res.Content)
+	}
+}
+
+func TestOpenAISanitizesDottedToolNamesOnWire(t *testing.T) {
+	var seenToolName string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if tools, ok := body["tools"].([]any); ok && len(tools) > 0 {
+			fn := tools[0].(map[string]any)["function"].(map[string]any)
+			seenToolName = fn["name"].(string)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "test-model",
+			"choices": []map[string]any{{
+				"message": map[string]any{
+					"content": "",
+					"tool_calls": []map[string]any{{
+						"id":       "call_1",
+						"type":     "function",
+						"function": map[string]any{"name": "memory_search", "arguments": `{"query":"test"}`},
+					}},
+				},
+				"finish_reason": "tool_calls",
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsTools = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
+
+	res, err := client.Chat(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+		Tools: []ToolDefinition{{
+			Type:     "function",
+			Function: FunctionSchema{Name: "memory.search", Description: "search"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("chat failed: %v", err)
+	}
+	if seenToolName != "memory_search" {
+		t.Fatalf("expected sanitized wire tool name memory_search, got %q", seenToolName)
+	}
+	if len(res.ToolCalls) != 1 || res.ToolCalls[0].Function.Name != "memory.search" {
+		t.Fatalf("expected restored tool call name memory.search, got %+v", res.ToolCalls)
+	}
+}

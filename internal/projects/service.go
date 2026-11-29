@@ -69,6 +69,7 @@ type Service struct {
 	gh                 *github.Client
 	repoDir            string
 	restrictLocalPaths bool
+	allowedRoots       []string
 	storageQuotaFn     func(ctx context.Context, userID string) error
 }
 
@@ -85,6 +86,36 @@ func NewService(store *storage.Store, gitClient *git.Client, ghClient *github.Cl
 // SetRestrictLocalPath enforces that project local_path values stay strictly within repositories/<user_id>.
 func (s *Service) SetRestrictLocalPath(restrict bool) {
 	s.restrictLocalPaths = restrict
+}
+
+// SetAllowedRoots configures additional host directories permitted for project registration.
+func (s *Service) SetAllowedRoots(roots []string) {
+	cleaned := make([]string, 0, len(roots))
+	for _, r := range roots {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		if strings.HasPrefix(r, "~/") || r == "~" {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				if r == "~" {
+					r = home
+				} else {
+					r = filepath.Join(home, r[2:])
+				}
+			}
+		}
+		if abs, err := filepath.Abs(r); err == nil {
+			if real, rErr := filepath.EvalSymlinks(abs); rErr == nil {
+				abs = real
+			}
+			// Never allow filesystem root "/" as an allowed root.
+			if abs != string(filepath.Separator) {
+				cleaned = append(cleaned, abs)
+			}
+		}
+	}
+	s.allowedRoots = cleaned
 }
 
 // ValidateUserLocalPath verifies that rawPath resides inside the authenticated user's repository directory.
@@ -124,10 +155,15 @@ func (s *Service) validateUserLocalPath(userID, rawPath string) (string, error) 
 			absTarget = filepath.Join(realParent, filepath.Base(absTarget))
 		}
 		rel, err := filepath.Rel(absRoot, absTarget)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return "", fmt.Errorf("%w: project local_path must reside inside user repository directory", security.ErrPathTraversal)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return security.SafeJoin(absRoot, rel)
 		}
-		return security.SafeJoin(absRoot, rel)
+		for _, ar := range s.allowedRoots {
+			if relA, errA := filepath.Rel(ar, absTarget); errA == nil && relA != ".." && !strings.HasPrefix(relA, ".."+string(filepath.Separator)) {
+				return security.SafeJoin(ar, relA)
+			}
+		}
+		return "", fmt.Errorf("%w: project local_path must reside inside user repository directory or allowed_project_roots", security.ErrPathTraversal)
 	}
 	return security.SafeJoin(absRoot, rawPath)
 }

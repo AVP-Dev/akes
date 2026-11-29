@@ -86,6 +86,7 @@ type ChatRequest struct {
 type ChatResponse struct {
 	Model        string
 	Content      string
+	Reasoning    string
 	ToolCalls    []ToolCall
 	FinishReason string
 	Usage        Usage
@@ -94,6 +95,7 @@ type ChatResponse struct {
 // StreamDelta conveys incremental streaming chunks.
 type StreamDelta struct {
 	Content      string
+	Reasoning    string
 	ToolCalls    []ToolCall
 	FinishReason string
 }

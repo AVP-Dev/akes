@@ -49,8 +49,9 @@ type StoredMessage struct {
 
 // StreamEvent is emitted over SSE to connected clients.
 type StreamEvent struct {
-	Type    string `json:"type"` // "delta", "tool_start", "tool_result", "done", "error"
+	Type    string `json:"type"` // "user_saved", "thinking", "delta", "tool_start", "tool_result", "done", "error", "idle"
 	Content string `json:"content,omitempty"`
+	MsgID   string `json:"msg_id,omitempty"`
 	Tool    string `json:"tool,omitempty"`
 	Args    string `json:"args,omitempty"`
 	OK      bool   `json:"ok,omitempty"`
@@ -86,9 +87,12 @@ type Service struct {
 	memHook     MemoryHook
 	projHook    ProjectHook
 	attResolver AttachmentPartResolver
+	toolFilter  func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition
 
 	mu           sync.Mutex
 	activeRuns   map[string]context.CancelFunc
+	pendingRuns  map[string]bool
+	activeEvents map[string][]StreamEvent
 	activeOwners map[string]string
 	bgSeq        uint64
 	bgCancels    map[string]map[uint64]context.CancelFunc
@@ -127,6 +131,8 @@ func NewService(
 		maxIter:      maxIter,
 		loopTimeout:  time.Duration(loopTimeoutSec) * time.Second,
 		activeRuns:   make(map[string]context.CancelFunc),
+		pendingRuns:  make(map[string]bool),
+		activeEvents: make(map[string][]StreamEvent),
 		activeOwners: make(map[string]string),
 		bgCancels:    make(map[string]map[uint64]context.CancelFunc),
 		subscribers:  make(map[string][]chan StreamEvent),
@@ -140,6 +146,10 @@ func NewService(
 func (s *Service) StartTurnAsync(reqCtx context.Context, convID, userText string, attachmentIDs []string) {
 	corrID := domain.CorrelationID(reqCtx)
 	user := domain.UserFromContext(reqCtx)
+	s.mu.Lock()
+	s.pendingRuns[convID] = true
+	delete(s.activeEvents, convID)
+	s.mu.Unlock()
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -147,7 +157,11 @@ func (s *Service) StartTurnAsync(reqCtx context.Context, convID, userText string
 		if user != nil {
 			ctx = domain.WithUser(ctx, user)
 		}
-		_, _ = s.RunTurn(ctx, convID, userText, attachmentIDs)
+		if _, err := s.RunTurn(ctx, convID, userText, attachmentIDs); err != nil {
+			s.mu.Lock()
+			delete(s.pendingRuns, convID)
+			s.mu.Unlock()
+		}
 	}()
 }
 
@@ -198,6 +212,11 @@ func (s *Service) SetHooks(mem MemoryHook, proj ProjectHook, att AttachmentPartR
 	s.memHook = mem
 	s.projHook = proj
 	s.attResolver = att
+}
+
+// SetToolFilter registers an optional per-turn tool filter (e.g. for user web/host tool toggles).
+func (s *Service) SetToolFilter(fn func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition) {
+	s.toolFilter = fn
 }
 
 // CreateConversation creates and persists a new conversation.
@@ -288,6 +307,29 @@ func (s *Service) UpdateConversationProject(ctx context.Context, convID, project
 	return err
 }
 
+// DeleteConversation stops any active run and removes the conversation owned by the current user.
+func (s *Service) DeleteConversation(ctx context.Context, convID string) error {
+	userID := domain.UserIDFromContext(ctx)
+	s.Stop(convID)
+	tx, err := s.store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM conversations WHERE id = ? AND user_id = ?`, convID, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	_, _ = tx.ExecContext(ctx, `DELETE FROM messages WHERE conversation_id = ?`, convID)
+	_, _ = tx.ExecContext(ctx, `DELETE FROM conversation_summaries WHERE conversation_id = ?`, convID)
+	_, _ = tx.ExecContext(ctx, `DELETE FROM role_profiles WHERE user_id = ? AND scope_type = 'conversation' AND scope_id = ?`, userID, convID)
+	return tx.Commit()
+}
+
 // AppendMessage persists a message and bumps conversation updated_at.
 func (s *Service) AppendMessage(ctx context.Context, m StoredMessage) (StoredMessage, error) {
 	if m.ID == "" {
@@ -361,6 +403,31 @@ func (s *Service) ListMessages(ctx context.Context, convID string, limit int) ([
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// DeleteMessagesFrom stops any active turn and deletes msgID (if inclusive) and all subsequent messages in convID.
+func (s *Service) DeleteMessagesFrom(ctx context.Context, convID, msgID string, inclusive bool) error {
+	userID := domain.UserIDFromContext(ctx)
+	s.Stop(convID)
+	var targetRowID int64
+	err := s.store.DB().QueryRowContext(ctx,
+		`SELECT m.rowid FROM messages m
+		 JOIN conversations c ON c.id = m.conversation_id
+		 WHERE m.id = ? AND m.conversation_id = ? AND c.user_id = ?`,
+		msgID, convID, userID,
+	).Scan(&targetRowID)
+	if err != nil {
+		return err
+	}
+	op := ">"
+	if inclusive {
+		op = ">="
+	}
+	_, err = s.store.DB().ExecContext(ctx,
+		`DELETE FROM messages WHERE conversation_id = ? AND rowid `+op+` ?`,
+		convID, targetRowID,
+	)
+	return err
 }
 
 // SearchMessagesFTS searches original conversation history via SQLite FTS5 (unicode61 + trigram).
@@ -478,8 +545,18 @@ func (s *Service) GetLatestSummary(ctx context.Context, convID string) (string, 
 
 // Subscribe creates an SSE event channel for convID.
 func (s *Service) Subscribe(convID string) (<-chan StreamEvent, func()) {
-	ch := make(chan StreamEvent, 64)
+	_, ch, unsub := s.SubscribeWithReplay(convID)
+	return ch, unsub
+}
+
+// SubscribeWithReplay atomically returns any buffered events for the currently active turn along with a live channel.
+func (s *Service) SubscribeWithReplay(convID string) ([]StreamEvent, <-chan StreamEvent, func()) {
+	ch := make(chan StreamEvent, 256)
 	s.mu.Lock()
+	var replay []StreamEvent
+	if _, running := s.activeRuns[convID]; running || s.pendingRuns[convID] {
+		replay = append([]StreamEvent(nil), s.activeEvents[convID]...)
+	}
 	s.subscribers[convID] = append(s.subscribers[convID], ch)
 	s.mu.Unlock()
 	unsub := func() {
@@ -494,17 +571,34 @@ func (s *Service) Subscribe(convID string) (<-chan StreamEvent, func()) {
 			}
 		}
 	}
-	return ch, unsub
+	return replay, ch, unsub
 }
 
 func (s *Service) emit(convID string, evt StreamEvent) {
 	s.mu.Lock()
+	if _, running := s.activeRuns[convID]; running || s.pendingRuns[convID] {
+		buf := s.activeEvents[convID]
+		if len(buf) < 4096 {
+			s.activeEvents[convID] = append(buf, evt)
+		}
+	}
 	subs := append([]chan StreamEvent(nil), s.subscribers[convID]...)
 	s.mu.Unlock()
+	isTerminal := evt.Type == "done" || evt.Type == "error"
 	for _, ch := range subs {
 		select {
 		case ch <- evt:
 		default:
+			if isTerminal {
+				select {
+				case <-ch:
+				default:
+				}
+				select {
+				case ch <- evt:
+				default:
+				}
+			}
 		}
 	}
 }
@@ -561,10 +655,13 @@ func (s *Service) StopByUser(userID string) int {
 
 // IsRunning reports whether an Agent Loop turn is active for convID.
 func (s *Service) IsRunning(convID string) bool {
+	if convID == "" {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.activeRuns[convID]
-	return ok
+	return ok || s.pendingRuns[convID]
 }
 
 // RunTurn executes a full user turn through the Core Agent Loop.
@@ -580,12 +677,13 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	}
 
 	// Persist user message immediately so original history is never lost.
-	if _, err := s.AppendMessage(ctx, StoredMessage{
+	userMsg, err := s.AppendMessage(ctx, StoredMessage{
 		Conversation:  convID,
 		Role:          "user",
 		Content:       userText,
 		AttachmentIDs: attachmentIDs,
-	}); err != nil {
+	})
+	if err != nil {
 		return StoredMessage{}, err
 	}
 
@@ -605,13 +703,18 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	if prev, running := s.activeRuns[convID]; running && prev != nil {
 		prev()
 	}
+	delete(s.pendingRuns, convID)
 	s.activeRuns[convID] = cancel
+	s.activeEvents[convID] = nil
 	s.activeOwners[convID] = domain.UserIDFromContext(ctx)
 	s.mu.Unlock()
+	s.emit(convID, StreamEvent{Type: "user_saved", MsgID: userMsg.ID})
 
 	defer func() {
 		s.mu.Lock()
 		delete(s.activeRuns, convID)
+		delete(s.pendingRuns, convID)
+		delete(s.activeEvents, convID)
 		delete(s.activeOwners, convID)
 		s.mu.Unlock()
 	}()
@@ -664,6 +767,9 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	if s.registry != nil {
 		// Strictly exclude EXECUTE/PUBLISH/DESTRUCTIVE tools from conversational Supervisor Agent Loop.
 		toolDefs = s.registry.DefinitionsForAccess(domain.AccessRead, domain.AccessPrepare)
+		if s.toolFilter != nil {
+			toolDefs = s.toolFilter(runCtx, toolDefs)
+		}
 	}
 
 	var userPrefs, relMem []contextbuilder.MemorySnippet
@@ -721,6 +827,9 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			Messages: built.Messages,
 			Tools:    toolDefs,
 		}, func(d llm.StreamDelta) {
+			if d.Reasoning != "" {
+				s.emit(convID, StreamEvent{Type: "thinking", Content: d.Reasoning})
+			}
 			if d.Content != "" {
 				s.emit(convID, StreamEvent{Type: "delta", Content: d.Content})
 			}
@@ -740,10 +849,14 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			return finalMsg, errors.New(safeErr)
 		}
 
+		storedContent := resp.Content
+		if strings.TrimSpace(resp.Reasoning) != "" {
+			storedContent = "<think>\n" + strings.TrimSpace(resp.Reasoning) + "\n</think>\n" + resp.Content
+		}
 		assistantMsg, err := s.AppendMessage(runCtx, StoredMessage{
 			Conversation: convID,
 			Role:         "assistant",
-			Content:      resp.Content,
+			Content:      storedContent,
 			ToolCalls:    resp.ToolCalls,
 			ModelID:      resp.Model,
 			TokenInput:   resp.Usage.PromptTokens,
@@ -755,7 +868,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		finalMsg = assistantMsg
 
 		if len(resp.ToolCalls) == 0 {
-			s.emit(convID, StreamEvent{Type: "done", Content: resp.Content})
+			s.emit(convID, StreamEvent{Type: "done", Content: resp.Content, MsgID: assistantMsg.ID})
 			if s.memHook != nil {
 				bgUser := domain.UserFromContext(ctx)
 				bgCorr := domain.CorrelationID(ctx)
@@ -879,9 +992,13 @@ func toLLMMessages(stored []StoredMessage, latestUserParts []llm.ContentPart) []
 		}
 	}
 	for i, m := range stored {
+		content := m.Content
+		if m.Role == "assistant" {
+			content = stripThinkBlocks(content)
+		}
 		lm := llm.Message{
 			Role:       m.Role,
-			Content:    m.Content,
+			Content:    content,
 			ToolCalls:  m.ToolCalls,
 			ToolCallID: m.ToolCallID,
 			Name:       m.ToolName,
@@ -894,13 +1011,31 @@ func toLLMMessages(stored []StoredMessage, latestUserParts []llm.ContentPart) []
 	return out
 }
 
+func stripThinkBlocks(s string) string {
+	for {
+		start := strings.Index(s, "<think>")
+		if start < 0 {
+			break
+		}
+		end := strings.Index(s[start:], "</think>")
+		if end < 0 {
+			s = strings.TrimSpace(s[:start])
+			break
+		}
+		s = s[:start] + s[start+end+len("</think>"):]
+	}
+	return strings.TrimSpace(s)
+}
+
 func systemPromptForLang(lang string) string {
-	base := `You are AKES, a self-hosted Personal AI Harness.
+	today := time.Now().UTC().Format("2006-01-02")
+	base := fmt.Sprintf(`You are AKES, a self-hosted Personal AI Harness. Current date: %s.
 You help the user analyze software projects, restore prior discussion context, propose architectures, draft tasks, and inspect verified execution results.
 Rules:
 1. Explore projects using read-only tools before drawing conclusions; cite exact file paths and line numbers.
-2. Never claim a file was modified, a test passed, or an external action happened unless a server tool confirmed it.
-3. Creating or executing code-modifying tasks requires explicit user approval via task.create_draft + task.request_approval.`
+2. When the user provides a URL or asks to analyze a website/blog, IMMEDIATELY call web.fetch (and web.sitemap to discover all pages/articles, or web.search for broader queries) before replying — never say you cannot access a URL without calling the web tools first.
+3. Never claim a file was modified, a test passed, or an external action happened unless a server tool confirmed it.
+4. Creating or executing code-modifying tasks requires explicit user approval via task.create_draft + task.request_approval.`, today)
 	if lang == "ru" {
 		return base + "\nRespond in Russian unless the user writes in another language."
 	}

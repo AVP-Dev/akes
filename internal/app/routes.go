@@ -32,11 +32,17 @@ func (a *Application) mountWebRoutes() {
 	a.Web.RegisterExtraRoutes(func(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc) {
 		// Conversations & Agent Loop
 		mux.HandleFunc("POST /conversations", authWrap(a.handleCreateConversation))
+		mux.HandleFunc("POST /conversations/{id}/delete", authWrap(a.handleDeleteConversation))
 		mux.HandleFunc("POST /conversations/{id}/project", authWrap(a.handleBindConversationProject))
 		mux.HandleFunc("POST /api/conversations/{id}/messages", authWrap(a.handlePostMessage))
+		mux.HandleFunc("POST /api/conversations/{id}/messages/{msgId}/delete", authWrap(a.handleDeleteMessage))
+		mux.HandleFunc("POST /api/conversations/{id}/messages/{msgId}/retry", authWrap(a.handleRetryMessage))
+		mux.HandleFunc("POST /api/conversations/{id}/messages/{msgId}/edit", authWrap(a.handleEditMessage))
 		mux.HandleFunc("POST /api/chat", authWrap(a.handlePostMessage))
 		mux.HandleFunc("GET /api/conversations/{id}/stream", authWrap(a.handleStreamConversation))
 		mux.HandleFunc("POST /api/conversations/{id}/stop", authWrap(a.handleStopConversation))
+		mux.HandleFunc("GET /api/conversations/{id}/export", authWrap(a.handleExportConversation))
+		mux.HandleFunc("POST /api/tools/toggle", authWrap(a.handleToggleToolGroup))
 
 		// Attachments & Speech ASR
 		mux.HandleFunc("POST /api/attachments", authWrap(a.handleUploadAttachment))
@@ -139,11 +145,16 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 				}
 			}
 		}
+		totalTokens := 0
+		for _, m := range msgs {
+			totalTokens += m.TokenInput + m.TokenOutput
+		}
 		showOnboarding := len(conns) == 0 && !a.isOnboardingSkipped(ctx, domain.UserIDFromContext(ctx))
 		return map[string]any{
 			"Conversations":     convs,
 			"ActiveConv":        activeConv,
 			"Messages":          msgs,
+			"TotalTokens":       formatTokenCount(totalTokens),
 			"Projects":          projs,
 			"RelatedTasks":      relatedTasks,
 			"Connections":       conns,
@@ -157,6 +168,8 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Presets":           providers.BuiltinPresets,
 			"IsRunning":         a.Conversation.IsRunning(activeConv.ID),
 			"ASREnabled":        a.getASR().Enabled(),
+			"WebToolsEnabled":   a.isToolGroupEnabled(ctx, "web"),
+			"HostToolsEnabled":  a.isToolGroupEnabled(ctx, "host"),
 		}
 
 	case "projects":
@@ -255,39 +268,56 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		}
 		cfgSnap := a.currentConfig()
 		return map[string]any{
-			"Agents":          agentsList,
-			"UserCLIStatuses": cliStatuses,
-			"SandboxDetected": string(security.DetectSandbox(cfgSnap.Execution.SandboxMode)),
-			"NativeModel":     nativeModel,
-			"NativeToolsOK":   nativeToolsOK,
-			"HasLLMKey":       hasLLMKey,
-			"DefaultExecutor": cfgSnap.Execution.DefaultExecutor,
+			"Agents":              agentsList,
+			"UserCLIStatuses":     cliStatuses,
+			"SandboxDetected":     string(security.DetectSandbox(cfgSnap.Execution.SandboxMode)),
+			"AllowedProjectRoots": strings.Join(cfgSnap.Execution.AllowedProjectRoots, ", "),
+			"NativeModel":         nativeModel,
+			"NativeToolsOK":       nativeToolsOK,
+			"HasLLMKey":           hasLLMKey,
+			"DefaultExecutor":     cfgSnap.Execution.DefaultExecutor,
 		}
 
 	case "settings":
 		cfgSnap := a.currentConfig()
 		conns, _ := a.Providers.ListConnections(ctx)
 		roles, _ := a.Providers.ListRoleProfiles(ctx)
+		activeRole, _, _ := a.Providers.ResolveEffectiveRole(ctx, "conversation", "", "", "")
+		activeConnID := activeRole.ConnectionID
+		activeModelID := activeRole.ModelID
+		if activeConnID == "" {
+			for _, c := range conns {
+				if c.Enabled {
+					activeConnID = c.ID
+					if activeModelID == "" {
+						activeModelID = c.ModelID
+					}
+					break
+				}
+			}
+		}
 		usageSum, _ := a.Usage.Summarize(ctx, "")
 		userBudget, _, _ := a.Usage.GetBudget(ctx, "")
 		quotas, _ := a.Usage.ListQuotas(ctx, "")
 		return map[string]any{
-			"Config":          &cfgSnap,
-			"Connections":     conns,
-			"Presets":         providers.BuiltinPresets,
-			"Subscriptions":   providers.BuiltinSubscriptions,
-			"RoleProfiles":    roles,
-			"UsageSummary":    usageSum,
-			"UserBudget":      userBudget,
-			"Quotas":          quotas,
-			"Agents":          a.Agents.DetectAll(ctx),
-			"StorageBytes":    storage.DirSize(cfgSnap.Storage.DataDir),
-			"SandboxDetected": string(security.DetectSandbox(cfgSnap.Execution.SandboxMode)),
-			"HasLLMKey":       cfgSnap.LLM.Chat.APIKey != "" || os.Getenv(cfgSnap.LLM.Chat.APIKeyEnv) != "",
-			"HasGitHubToken":  cfgSnap.GitHub.Token != "" || os.Getenv(cfgSnap.GitHub.TokenEnv) != "",
-			"HasASRKey":       cfgSnap.ASR.APIKey != "" || os.Getenv(cfgSnap.ASR.APIKeyEnv) != "",
-			"Notice":          r.URL.Query().Get("notice"),
-			"Error":           r.URL.Query().Get("error"),
+			"Config":            &cfgSnap,
+			"Connections":       conns,
+			"ActiveModelConnID": activeConnID,
+			"ActiveModelID":     activeModelID,
+			"Presets":           providers.BuiltinPresets,
+			"Subscriptions":     providers.BuiltinSubscriptions,
+			"RoleProfiles":      roles,
+			"UsageSummary":      usageSum,
+			"UserBudget":        userBudget,
+			"Quotas":            quotas,
+			"Agents":            a.Agents.DetectAll(ctx),
+			"StorageBytes":      storage.DirSize(cfgSnap.Storage.DataDir),
+			"SandboxDetected":   string(security.DetectSandbox(cfgSnap.Execution.SandboxMode)),
+			"HasLLMKey":         cfgSnap.LLM.Chat.APIKey != "" || os.Getenv(cfgSnap.LLM.Chat.APIKeyEnv) != "",
+			"HasGitHubToken":    cfgSnap.GitHub.Token != "" || os.Getenv(cfgSnap.GitHub.TokenEnv) != "",
+			"HasASRKey":         cfgSnap.ASR.APIKey != "" || os.Getenv(cfgSnap.ASR.APIKeyEnv) != "",
+			"Notice":            r.URL.Query().Get("notice"),
+			"Error":             r.URL.Query().Get("error"),
 		}
 
 	case "onboarding":
@@ -333,6 +363,109 @@ func (a *Application) handleBindConversationProject(w http.ResponseWriter, r *ht
 	http.Redirect(w, r, "/?conv="+id, http.StatusSeeOther)
 }
 
+func (a *Application) handleDeleteConversation(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	_ = a.Conversation.DeleteConversation(r.Context(), id)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (a *Application) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	msgID := r.PathValue("msgId")
+	if err := a.Conversation.DeleteMessagesFrom(r.Context(), convID, msgID, true); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		return
+	}
+	http.Redirect(w, r, "/?conv="+convID, http.StatusSeeOther)
+}
+
+func (a *Application) handleRetryMessage(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	msgID := r.PathValue("msgId")
+	msgs, err := a.Conversation.ListMessages(r.Context(), convID, 500)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var targetUser *conversation.StoredMessage
+	for i := range msgs {
+		if msgs[i].ID == msgID {
+			if msgs[i].Role == "user" {
+				targetUser = &msgs[i]
+			} else {
+				for j := i - 1; j >= 0; j-- {
+					if msgs[j].Role == "user" {
+						targetUser = &msgs[j]
+						break
+					}
+				}
+			}
+			break
+		}
+	}
+	if targetUser == nil {
+		http.Error(w, "user message to retry not found", http.StatusNotFound)
+		return
+	}
+	if err := a.Conversation.DeleteMessagesFrom(r.Context(), convID, targetUser.ID, true); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	a.Conversation.StartTurnAsync(r.Context(), convID, targetUser.Content, targetUser.AttachmentIDs)
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"conversation_id": convID, "status": "running"})
+		return
+	}
+	http.Redirect(w, r, "/?conv="+convID, http.StatusSeeOther)
+}
+
+func (a *Application) handleEditMessage(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	msgID := r.PathValue("msgId")
+	newText := strings.TrimSpace(r.FormValue("content"))
+	if newText == "" {
+		http.Error(w, "content is required", http.StatusBadRequest)
+		return
+	}
+	msgs, err := a.Conversation.ListMessages(r.Context(), convID, 500)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var attIDs []string
+	found := false
+	for _, m := range msgs {
+		if m.ID == msgID && m.Role == "user" {
+			found = true
+			attIDs = m.AttachmentIDs
+			break
+		}
+	}
+	if !found {
+		http.Error(w, "user message not found", http.StatusNotFound)
+		return
+	}
+	if err := a.Conversation.DeleteMessagesFrom(r.Context(), convID, msgID, true); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	a.Conversation.StartTurnAsync(r.Context(), convID, newText, attIDs)
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"conversation_id": convID, "status": "running"})
+		return
+	}
+	http.Redirect(w, r, "/?conv="+convID, http.StatusSeeOther)
+}
+
 func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	convID := r.PathValue("id")
 	text := r.FormValue("content")
@@ -354,7 +487,12 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 		}
 		convID = conv.ID
 		if cID := strings.TrimSpace(r.FormValue("connection_id")); cID != "" {
-			_ = a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", cID, strings.TrimSpace(r.FormValue("model_id")), "")
+			mID := strings.TrimSpace(r.FormValue("model_id"))
+			_ = a.Providers.SetRoleProfile(r.Context(), "conversation", convID, "conversation", cID, mID, "")
+			_ = a.Providers.SetRoleProfile(r.Context(), "user", "", "conversation", cID, mID, "")
+			if mID != "" {
+				_, _ = a.Providers.UpdateConnection(r.Context(), cID, providers.UpdateConnectionInput{ModelID: mID})
+			}
 		}
 	}
 
@@ -389,7 +527,7 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Connection", "keep-alive")
 
 	uid := domain.UserIDFromContext(r.Context())
-	ch, unsub := a.Conversation.Subscribe(convID)
+	replay, ch, unsub := a.Conversation.SubscribeWithReplay(convID)
 	defer unsub()
 	revokedCh, unregStream := a.Web.RegisterUserStream(uid)
 	defer unregStream()
@@ -398,6 +536,15 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
+
+	for _, evt := range replay {
+		b, _ := json.Marshal(evt)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		flusher.Flush()
+		if evt.Type == "done" || evt.Type == "error" {
+			return
+		}
+	}
 
 	if !a.Conversation.IsRunning(convID) {
 		// Emit a sync hint if the client connected right as a turn finished, while keeping stream open for new events if triggered immediately.
@@ -454,6 +601,113 @@ func (a *Application) handleStopConversation(w http.ResponseWriter, r *http.Requ
 	stopped := a.Conversation.Stop(convID)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"stopped": stopped})
+}
+
+func (a *Application) handleExportConversation(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	conv, err := a.Conversation.GetConversation(r.Context(), convID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	msgs, err := a.Conversation.ListMessages(r.Context(), convID, 1000)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "json" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", "chat-"+conv.ID+".json"))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"conversation": conv,
+			"messages":     msgs,
+		})
+		return
+	}
+	var sb strings.Builder
+	sb.WriteString("# " + conv.Title + "\n\n")
+	sb.WriteString("ID: `" + conv.ID + "` · Создан: " + conv.CreatedAt + "\n\n---\n\n")
+	for _, m := range msgs {
+		switch m.Role {
+		case "user":
+			sb.WriteString("## Пользователь\n\n")
+		case "assistant":
+			label := "Ассистент"
+			if m.ModelID != "" {
+				label += " (" + m.ModelID + ")"
+			}
+			sb.WriteString("## " + label + "\n\n")
+		case "tool":
+			sb.WriteString("### Инструмент: `" + m.ToolName + "`\n\n")
+		default:
+			sb.WriteString("## " + m.Role + "\n\n")
+		}
+		sb.WriteString(m.Content + "\n\n")
+	}
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", "chat-"+conv.ID+".md"))
+	_, _ = w.Write([]byte(sb.String()))
+}
+
+func formatTokenCount(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n >= 1000 {
+		return fmt.Sprintf("%.1fk", float64(n)/1000.0)
+	}
+	return strconv.Itoa(n)
+}
+
+func (a *Application) isToolGroupEnabled(ctx context.Context, group string) bool {
+	uid := domain.UserIDFromContext(ctx)
+	if uid == "" {
+		return true
+	}
+	var raw string
+	err := a.Store.DB().QueryRowContext(ctx,
+		`SELECT value_json FROM user_settings WHERE user_id = ? AND key = ?`,
+		uid, "tools."+group+"_enabled",
+	).Scan(&raw)
+	if err != nil {
+		return true
+	}
+	return raw != "false"
+}
+
+func (a *Application) handleToggleToolGroup(w http.ResponseWriter, r *http.Request) {
+	u := domain.UserFromContext(r.Context())
+	if u == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	group := strings.TrimSpace(r.FormValue("group"))
+	if group != "web" && group != "host" {
+		http.Error(w, "unsupported tool group", http.StatusBadRequest)
+		return
+	}
+	enabled := r.FormValue("enabled") == "1" || r.FormValue("enabled") == "true"
+	val := "false"
+	if enabled {
+		val = "true"
+	}
+	_, err := a.Store.DB().ExecContext(r.Context(), `
+		INSERT INTO user_settings(user_id, key, value_json, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(user_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+		u.ID, "tools."+group+"_enabled", val, time.Now().UTC().Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      true,
+		"group":   group,
+		"enabled": enabled,
+	})
 }
 
 func (a *Application) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
@@ -895,6 +1149,15 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	if v := strings.TrimSpace(r.FormValue("sandbox_mode")); v != "" {
 		candidate.Execution.SandboxMode = v
 	}
+	if r.Form.Has("allowed_project_roots") {
+		var roots []string
+		for _, p := range strings.Split(r.FormValue("allowed_project_roots"), ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				roots = append(roots, p)
+			}
+		}
+		candidate.Execution.AllowedProjectRoots = roots
+	}
 	if v := strings.TrimSpace(r.FormValue("default_executor")); v != "" {
 		candidate.Execution.DefaultExecutor = v
 	}
@@ -951,6 +1214,7 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 
 	*a.Config = candidate
+	a.Projects.SetAllowedRoots(a.Config.Execution.AllowedProjectRoots)
 	a.LLM.Reload(a.Config.LLM)
 	a.ASR = speech.NewOpenAIASR(a.Config.ASR, a.Redactor)
 	a.GitHub = github.NewClient(a.Config.GitHub, a.Redactor)

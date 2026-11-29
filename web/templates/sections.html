@@ -18,28 +18,6 @@
     <div class="chat-topbar">
       <strong class="chat-title">{{$d.ActiveConv.Title}}</strong>
       <div class="toolbar-row" style="flex-wrap:wrap; gap:0.35rem">
-        <form id="akes-model-switch-form" method="post" action="/conversations/{{$d.ActiveConv.ID}}/model" class="toolbar-row" style="margin:0; gap:0.3rem">
-          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-          <select id="akes-chat-conn" name="connection_id" class="pill-select" aria-label="Provider" data-active-model="{{$d.ActiveModelID}}">
-            {{if not $d.Connections}}<option value="">Нет подключений</option>{{end}}
-            {{range $d.Connections}}
-              {{if .Enabled}}
-              <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
-              {{end}}
-            {{end}}
-          </select>
-          <select id="akes-chat-model" name="model_id" class="pill-select" style="max-width:240px" onchange="this.form.submit()" aria-label="Model">
-            {{if $d.ActiveModels}}
-              {{range $d.ActiveModels}}
-                <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
-              {{end}}
-            {{else if $d.ActiveModelID}}
-              <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
-            {{else}}
-              <option value="">Загрузка моделей...</option>
-            {{end}}
-          </select>
-        </form>
         <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" style="margin:0">
           <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
           <select name="project_id" class="pill-select" onchange="this.form.submit()" aria-label="Project">
@@ -61,6 +39,8 @@
           </select>
         </form>
         {{end}}
+        {{if $d.TotalTokens}}<span class="badge" title="Использовано токенов в диалоге">{{$d.TotalTokens}} tok</span>{{end}}
+        <a href="/api/conversations/{{$d.ActiveConv.ID}}/export?format=md" class="pill-select export-pill" download title="Выгрузить диалог в Markdown">⬇ Экспорт</a>
       </div>
     </div>
 
@@ -77,12 +57,41 @@
         {{if eq .Role "tool"}}
           <div class="msg msg-tool">⚙ <strong>{{.ToolName}}</strong>: {{.Content}}</div>
         {{else}}
-          <div class="msg msg-{{.Role}}">
-            {{if ne .Role "user"}}<div class="msg-role">{{.Role}}{{if .ModelID}} · {{.ModelID}}{{end}}</div>{{end}}
+          <div class="msg msg-{{.Role}}" data-msg-id="{{.ID}}" data-role="{{.Role}}">
+            {{if ne .Role "user"}}<div class="msg-role">{{if .ModelID}}{{.ModelID}}{{else}}AKES{{end}}</div>{{end}}
+            {{if .AttachmentIDs}}
+              <div class="msg-atts">
+                {{range .AttachmentIDs}}
+                  <a href="/attachments/{{.}}" target="_blank" class="msg-att-link">
+                    <img src="/attachments/{{.}}" alt="Вложение" class="msg-att-img" loading="lazy" onerror="this.outerHTML='<span class=\'badge\'>📎 Вложение</span>'">
+                  </a>
+                {{end}}
+              </div>
+            {{end}}
             <div class="msg-body" data-md="1">{{.Content}}</div>
             {{range .ToolCalls}}
               <div class="badge" style="margin-top:0.35rem">{{.Function.Name}}</div>
             {{end}}
+            <div class="msg-actions">
+              {{if eq .Role "user"}}
+                <button type="button" class="msg-act-btn" data-msg-edit="{{.ID}}" title="Редактировать" aria-label="Редактировать">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                </button>
+                <button type="button" class="msg-act-btn" data-msg-retry="{{.ID}}" title="Повторить запрос" aria-label="Повторить запрос">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                </button>
+              {{else}}
+                <button type="button" class="msg-act-btn" data-msg-retry="{{.ID}}" title="Перегенерировать ответ" aria-label="Перегенерировать ответ">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                </button>
+                <button type="button" class="msg-act-btn" data-msg-copy="{{.ID}}" title="Копировать" aria-label="Копировать">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                </button>
+              {{end}}
+              <button type="button" class="msg-act-btn msg-act-del" data-msg-delete="{{.ID}}" title="Откатить (удалить отсюда)" aria-label="Откатить">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+              </button>
+            </div>
           </div>
         {{end}}
       {{else}}
@@ -97,7 +106,7 @@
       <div class="composer-box">
         <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call $.T "chat.placeholder"}}" rows="1"></textarea>
         <div class="composer-actions">
-          <div class="toolbar-row" style="gap:0.25rem">
+          <div class="toolbar-row" style="gap:0.35rem; flex-wrap:wrap">
             <label class="icon-btn" title="{{call $.T "chat.attach"}}" aria-label="{{call $.T "chat.attach"}}" style="cursor:pointer">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               <input id="akes-file-input" type="file" multiple accept="image/*,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
@@ -106,10 +115,36 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
             </button>
             <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
+            <div class="model-picker" id="akes-model-switch-wrap">
+              <select id="akes-chat-conn" name="connection_id" class="pill-select" aria-label="Provider" data-active-model="{{$d.ActiveModelID}}" data-conv-id="{{$d.ActiveConv.ID}}">
+                {{if not $d.Connections}}<option value="">Нет подключений</option>{{end}}
+                {{range $d.Connections}}
+                  {{if .Enabled}}
+                  <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
+                  {{end}}
+                {{end}}
+              </select>
+              <select id="akes-chat-model" name="model_id" class="pill-select" style="max-width:220px" aria-label="Model">
+                {{if $d.ActiveModels}}
+                  {{range $d.ActiveModels}}
+                    <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
+                  {{end}}
+                {{else if $d.ActiveModelID}}
+                  <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
+                {{else}}
+                  <option value="">Выбрать модель...</option>
+                {{end}}
+              </select>
+              <span id="akes-model-status" class="muted" style="font-size:0.75rem" hidden></span>
+            </div>
+            <button type="button" class="tool-toggle {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту веб-поиск и чтение сайтов">🌐 Веб</button>
+            <button type="button" class="tool-toggle {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту просмотр разрешённых папок хоста">🖥 Хост</button>
           </div>
           <div class="toolbar-row" style="gap:0.35rem">
-            <button id="akes-stop-btn" type="button" class="btn btn-danger btn-sm" {{if not $d.IsRunning}}hidden{{end}}>{{call $.T "chat.stop"}}</button>
-            <button id="akes-send-btn" type="submit" class="send-btn" title="{{call $.T "chat.send"}}" aria-label="{{call $.T "chat.send"}}" {{if $d.IsRunning}}disabled{{end}}>
+            <button id="akes-stop-btn" type="button" class="stop-circle-btn" title="{{call $.T "chat.stop"}}" aria-label="{{call $.T "chat.stop"}}" {{if not $d.IsRunning}}hidden{{end}}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            </button>
+            <button id="akes-send-btn" type="submit" class="send-btn" title="{{call $.T "chat.send"}}" aria-label="{{call $.T "chat.send"}}" {{if $d.IsRunning}}hidden{{end}}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
             </button>
           </div>
@@ -122,10 +157,16 @@
       <p class="muted" style="margin:0; text-align:center">{{call .T "chat.empty"}}</p>
       <form id="akes-chat-form" class="composer" method="post" action="/api/chat" data-conv-id="" style="margin-top:0.25rem">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" id="akes-attachment-ids" name="attachment_ids" value="">
+        <div id="akes-attachment-badges" class="toolbar-row"></div>
         <div class="composer-box">
           <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call .T "chat.placeholder"}}" rows="2" required></textarea>
           <div class="composer-actions">
             <div class="toolbar-row" style="gap:0.35rem; flex-wrap:wrap">
+              <label class="icon-btn" title="{{call .T "chat.attach"}}" aria-label="{{call .T "chat.attach"}}" style="cursor:pointer">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                <input id="akes-file-input" type="file" multiple accept="image/*,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
+              </label>
               {{if $d.Connections}}
               <select id="akes-welcome-conn" name="connection_id" class="pill-select" aria-label="Provider" data-active-model="{{$d.ActiveModelID}}">
                 {{range $d.Connections}}
@@ -161,6 +202,39 @@
       </form>
     </div>
   {{end}}
+</div>
+
+<div id="akes-img-modal" class="img-modal" hidden aria-hidden="true">
+  <div class="img-modal-backdrop" data-modal-close="1"></div>
+  <div class="img-modal-dialog" role="dialog" aria-modal="true" aria-label="Просмотр изображения">
+    <div class="img-modal-bar">
+      <div class="toolbar-row" style="gap:0.35rem">
+        <button type="button" id="akes-img-edit-toggle" class="btn btn-sm">✎ Выделить / Редактировать</button>
+        <div id="akes-img-tools" class="toolbar-row" style="gap:0.3rem" hidden>
+          <button type="button" class="btn btn-sm img-tool-btn active" data-draw-tool="pen">Кисть</button>
+          <button type="button" class="btn btn-sm img-tool-btn" data-draw-tool="rect">Рамка</button>
+          <button type="button" class="btn btn-sm img-tool-btn" data-draw-tool="arrow">Стрелка</button>
+          <span class="img-color-row">
+            <button type="button" class="img-color active" data-draw-color="#ef4444" style="background:#ef4444" aria-label="Красный"></button>
+            <button type="button" class="img-color" data-draw-color="#f59e0b" style="background:#f59e0b" aria-label="Жёлтый"></button>
+            <button type="button" class="img-color" data-draw-color="#22c55e" style="background:#22c55e" aria-label="Зелёный"></button>
+            <button type="button" class="img-color" data-draw-color="#3b82f6" style="background:#3b82f6" aria-label="Синий"></button>
+          </span>
+          <button type="button" id="akes-img-undo" class="btn btn-sm">↩ Отменить</button>
+          <button type="button" id="akes-img-clear" class="btn btn-sm">Очистить</button>
+        </div>
+      </div>
+      <div class="toolbar-row" style="gap:0.35rem">
+        <button type="button" id="akes-img-attach" class="btn btn-primary btn-sm" hidden>Прикрепить в чат</button>
+        <a id="akes-img-download" href="#" download class="btn btn-sm">Скачать</a>
+        <button type="button" class="icon-btn" data-modal-close="1" aria-label="Закрыть" style="color:#fff">×</button>
+      </div>
+    </div>
+    <div class="img-modal-stage">
+      <img id="akes-img-preview" alt="Изображение">
+      <canvas id="akes-img-canvas" hidden></canvas>
+    </div>
+  </div>
 </div>
 {{end}}
 
@@ -525,31 +599,31 @@
 
   <div class="page-header" id="providers">
     <div>
-      <h1 class="page-title">Модели и операторы</h1>
-      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Добавьте API-ключ провайдера (OpenAI, NVIDIA, DeepSeek, OpenRouter) или локальную Ollama — модели подтянутся автоматически.</p>
+      <h1 class="page-title">Модели и провайдеры</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Подключите облачный API (OpenAI, NVIDIA, DeepSeek, OpenRouter) или локальную Ollama — список моделей загрузится автоматически.</p>
     </div>
-    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">+ Подключить</button>
+    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">+ Добавить</button>
   </div>
 
   <div id="akes-new-provider" class="card" hidden style="margin-bottom:1rem">
     <form method="post" action="/providers">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
-        <div class="field"><label>Оператор</label>
+        <div class="field"><label>Провайдер</label>
           <select class="select" name="provider_preset" onchange="akesApplyPreset(this)">
             {{range $d.Presets}}<option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}">{{.DisplayName}}</option>{{end}}
           </select>
         </div>
-        <div class="field"><label>API-ключ (для Ollama оставьте пустым)</label><input class="input" type="password" name="api_key" placeholder="sk-... / nvapi-..."></div>
+        <div class="field"><label>API-ключ (для локальной Ollama оставьте пустым)</label><input class="input" type="password" name="api_key" placeholder="sk-... / nvapi-..."></div>
       </div>
       <details style="margin-bottom:0.75rem">
-        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Дополнительно (название, конкретная модель, свой URL)</summary>
+        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Дополнительные параметры подключения</summary>
         <div class="grid-2" style="margin-top:0.5rem">
-          <div class="field"><label>Название</label><input class="input" name="name" placeholder="Авто из оператора"></div>
-          <div class="field"><label>Модель по умолчанию</label><input class="input" name="model_id" placeholder="Авто с /models"></div>
-          <div class="field"><label>Тип</label><select class="select" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local / LAN</option></select></div>
-          <div class="field"><label>Base URL</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
-          <div class="field"><label>ENV-переменная вместо ключа</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
+          <div class="field"><label>Название</label><input class="input" name="name" placeholder="Подставится автоматически"></div>
+          <div class="field"><label>Модель по умолчанию</label><input class="input" name="model_id" placeholder="Загрузится автоматически"></div>
+          <div class="field"><label>Тип подключения</label><select class="select" name="kind"><option value="cloud_api">Облачный API</option><option value="local">Локальный / LAN</option></select></div>
+          <div class="field"><label>Адрес API</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
+          <div class="field"><label>Переменная среды с ключом (вместо ввода)</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
         </div>
       </details>
       <div class="toolbar-row" style="justify-content:space-between">
@@ -566,6 +640,7 @@
           <div>
             <strong>{{.Name}}</strong>
             <span class="badge">{{.Status}}</span>
+            {{if eq .ID $d.ActiveModelConnID}}<span class="badge badge-ok">Активна в чате</span>{{end}}
             {{if not .Enabled}}<span class="badge badge-err">отключена</span>{{end}}
           </div>
           <div class="toolbar-row">
@@ -587,9 +662,9 @@
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
             <div class="grid-2">
               <div class="field"><label>Название</label><input type="text" name="name" value="{{.Name}}" required></div>
-              <div class="field"><label>Base URL</label><input type="text" name="base_url" value="{{.BaseURL}}" required></div>
-              <div class="field"><label>Model ID</label><input type="text" name="model_id" value="{{.ModelID}}"></div>
-              <div class="field"><label>Auth Mode</label><select name="auth_mode"><option value="vault_secret" {{if eq .AuthMode "vault_secret"}}selected{{end}}>vault_secret</option><option value="env_ref" {{if eq .AuthMode "env_ref"}}selected{{end}}>env_ref</option><option value="none" {{if eq .AuthMode "none"}}selected{{end}}>none (local)</option></select></div>
+              <div class="field"><label>Адрес API</label><input type="text" name="base_url" value="{{.BaseURL}}" required></div>
+              <div class="field"><label>Модель</label><input type="text" name="model_id" value="{{.ModelID}}"></div>
+              <div class="field"><label>Авторизация</label><select name="auth_mode"><option value="vault_secret" {{if eq .AuthMode "vault_secret"}}selected{{end}}>Хранилище ключей</option><option value="env_ref" {{if eq .AuthMode "env_ref"}}selected{{end}}>Переменная среды</option><option value="none" {{if eq .AuthMode "none"}}selected{{end}}>Без ключа (локально)</option></select></div>
             </div>
             <button type="submit" class="btn btn-sm">Сохранить</button>
           </form>
@@ -640,17 +715,17 @@
       <form method="post" action="/settings/roles" style="margin-top:0.85rem">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <div class="grid-2">
-          <div class="field"><label>Роль</label>
+          <div class="field"><label>Назначение (роль)</label>
             <select class="select" name="role_name">
-              <option value="conversation">conversation (чат)</option>
-              <option value="supervisor">supervisor</option>
-              <option value="writer">writer (код)</option>
-              <option value="critic">critic (ревью)</option>
-              <option value="memory">memory (память)</option>
-              <option value="vision">vision (картинки)</option>
-              <option value="asr">asr (голос)</option>
-              <option value="text_norm">text_norm</option>
-              <option value="executor">executor</option>
+              <option value="conversation">Чат</option>
+              <option value="supervisor">Супервизор проекта</option>
+              <option value="writer">Написание кода</option>
+              <option value="critic">Ревью кода</option>
+              <option value="memory">Долговременная память</option>
+              <option value="vision">Анализ изображений</option>
+              <option value="asr">Распознавание речи</option>
+              <option value="text_norm">Нормализация текста</option>
+              <option value="executor">Исполнитель задач</option>
             </select>
           </div>
           <div class="field"><label>Подключение</label>
@@ -659,8 +734,8 @@
               {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
             </select>
           </div>
-          <div class="field"><label>Model Override (опционально)</label><input class="input" name="model_id"></div>
-          <div class="field"><label>Executor (для роли executor)</label><input class="input" name="executor_name" placeholder="auto, native, codex, claude..."></div>
+          <div class="field"><label>Конкретная модель (необязательно)</label><input class="input" name="model_id"></div>
+          <div class="field"><label>Внешний агент (для исполнителя задач)</label><input class="input" name="executor_name" placeholder="auto, native, codex, claude..."></div>
         </div>
         <button type="submit" class="btn btn-sm">Сохранить роль</button>
       </form>
@@ -694,6 +769,7 @@
       <form method="post" action="/settings" style="margin-top:0.85rem">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <div class="grid-2">
+          {{if not $d.Connections}}
           <div>
             <h4 style="margin:0 0 0.5rem">Fallback LLM</h4>
             <div class="field"><label>Base URL</label><input class="input" name="llm_base_url" value="{{$d.Config.LLM.Chat.BaseURL}}"></div>
@@ -709,19 +785,21 @@
               <label><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}> Stream</label>
             </div>
           </div>
+          {{end}}
           <div>
-            <h4 style="margin:0 0 0.5rem">ASR, GitHub и Песочница</h4>
-            <div class="field"><label><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}> Голосовой ввод ASR (ключ: {{$d.HasASRKey}})</label></div>
-            <div class="field"><label>ASR Base URL</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}"></div>
-            <div class="field"><label>ASR Model ID</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}"></div>
-            <div class="field"><label>ASR API Key ENV</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}"></div>
-            <div class="field"><label>GitHub Token ENV (есть токен: {{$d.HasGitHubToken}})</label><input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}"></div>
+            <h4 style="margin:0 0 0.5rem">Голосовой ввод, GitHub и изоляция</h4>
+            <div class="field"><label><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}> Включить голосовой ввод (ключ задан: {{$d.HasASRKey}})</label></div>
+            <div class="field"><label>Адрес API распознавания речи</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}"></div>
+            <div class="field"><label>Модель распознавания речи</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}"></div>
+            <div class="field"><label>Переменная среды ключа речи</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}"></div>
+            <div class="field"><label>Переменная токена GitHub (токен задан: {{$d.HasGitHubToken}})</label><input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}"></div>
+            <div class="field"><label>Разрешённые папки хоста для проектов (через запятую)</label><input class="input" name="allowed_project_roots" value="{{$d.AllowedProjectRoots}}" placeholder="/home/alexios/Work, ~/projects"></div>
             <div class="grid-2">
               <div class="field">
-                <label>Исполнитель</label>
+                <label>Исполнитель по умолчанию</label>
                 <select class="select" name="default_executor">
-                  <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>auto</option>
-                  <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>native</option>
+                  <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>Авто</option>
+                  <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>Встроенный</option>
                   <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
                   <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
                   <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
@@ -731,13 +809,13 @@
                 </select>
               </div>
               <div class="field">
-                <label>Sandbox ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}none{{end}})</label>
+                <label>Изоляция ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}нет{{end}})</label>
                 <select class="select" name="sandbox_mode">
-                  <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>auto</option>
+                  <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>Авто</option>
                   <option value="bwrap" {{if eq $d.Config.Execution.SandboxMode "bwrap"}}selected{{end}}>bwrap</option>
                   <option value="sandbox-exec" {{if eq $d.Config.Execution.SandboxMode "sandbox-exec"}}selected{{end}}>sandbox-exec</option>
                   <option value="docker" {{if eq $d.Config.Execution.SandboxMode "docker"}}selected{{end}}>docker</option>
-                  <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>none</option>
+                  <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>Выключена</option>
                 </select>
               </div>
             </div>

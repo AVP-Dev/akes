@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/providers"
 )
 
 func newTestApp(t *testing.T) *Application {
@@ -112,5 +115,56 @@ func TestHandleUpdateSettingsValidAppliesAndPersists(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(app.Config.Storage.DataDir, "akes.runtime.yaml")); err != nil {
 		t.Fatalf("expected akes.runtime.yaml to be persisted: %v", err)
+	}
+}
+
+func TestSyncModelSelectionKeepsSettingsAndChatAligned(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+
+	conn, err := app.Providers.CreateConnection(ctx, providers.CreateConnectionInput{
+		Name:    "Local Ollama",
+		Kind:    "local",
+		BaseURL: "http://127.0.0.1:11434/v1",
+		ModelID: "llama3.1:8b",
+	})
+	if err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	conv, err := app.Conversation.CreateConversation(ctx, "", "Test", "ru")
+	if err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+
+	// Simulate user picking a model in Chat -> updates conversation, user default, and connection.
+	form := url.Values{
+		"connection_id": {conn.ID},
+		"model_id":      {"deepseek-r1:14b"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/conversations/"+conv.ID+"/model", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.SetPathValue("id", conv.ID)
+	req = req.WithContext(ctx)
+	rr := httptest.NewRecorder()
+	app.handleSwitchConversationModel(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 JSON from handleSwitchConversationModel, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	gotConn, err := app.Providers.GetConnection(ctx, conn.ID)
+	if err != nil || gotConn.ModelID != "deepseek-r1:14b" {
+		t.Fatalf("expected connection model to sync to deepseek-r1:14b, got %q (err=%v)", gotConn.ModelID, err)
+	}
+
+	// Simulate user changing model in Settings -> updates user & conversation roles so Chat sees it immediately.
+	app.syncModelSelection(ctx, conn.ID, "qwen2.5-coder:7b")
+	resolved, ok, err := app.Providers.ResolveEffectiveRole(ctx, "conversation", "", conv.ID, "")
+	if err != nil || !ok || resolved.ModelID != "qwen2.5-coder:7b" {
+		t.Fatalf("expected conversation role to sync to qwen2.5-coder:7b, got %+v ok=%v err=%v", resolved, ok, err)
 	}
 }

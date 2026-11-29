@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
@@ -64,6 +66,7 @@ func (c *OpenAIClient) Profile() config.LLMProfile {
 // Chat executes a non-streaming chat completion request with bounded retries on transient errors.
 func (c *OpenAIClient) Chat(ctx context.Context, req ChatRequest) (ChatResponse, error) {
 	req.Stream = false
+	wireToOrig := buildWireToolMap(req.Tools)
 	bodyBytes, err := c.buildPayload(req)
 	if err != nil {
 		return ChatResponse{}, err
@@ -87,9 +90,23 @@ func (c *OpenAIClient) Chat(ctx context.Context, req ChatRequest) (ChatResponse,
 		return ChatResponse{}, errors.New("llm returned empty choices")
 	}
 	choice := parsed.Choices[0]
+	restoreToolCallNames(choice.Message.ToolCalls, wireToOrig)
+	reasoning := choice.Message.ReasoningContent
+	if reasoning == "" {
+		reasoning = choice.Message.Reasoning
+	}
+	content := choice.Message.Content
+	if inlineThink, cleanContent := splitThinkTags(content); inlineThink != "" {
+		if reasoning != "" {
+			reasoning += "\n"
+		}
+		reasoning += inlineThink
+		content = cleanContent
+	}
 	return ChatResponse{
 		Model:        parsed.Model,
-		Content:      choice.Message.Content,
+		Content:      content,
+		Reasoning:    reasoning,
 		ToolCalls:    choice.Message.ToolCalls,
 		FinishReason: choice.FinishReason,
 		Usage:        parsed.Usage,
@@ -100,12 +117,18 @@ func (c *OpenAIClient) Chat(ctx context.Context, req ChatRequest) (ChatResponse,
 func (c *OpenAIClient) Stream(ctx context.Context, req ChatRequest, onDelta func(StreamDelta)) (ChatResponse, error) {
 	if !c.profile.SupportsStream {
 		res, err := c.Chat(ctx, req)
-		if err == nil && onDelta != nil && res.Content != "" {
-			onDelta(StreamDelta{Content: res.Content, ToolCalls: res.ToolCalls, FinishReason: res.FinishReason})
+		if err == nil && onDelta != nil {
+			if res.Reasoning != "" {
+				onDelta(StreamDelta{Reasoning: res.Reasoning})
+			}
+			if res.Content != "" || len(res.ToolCalls) > 0 {
+				onDelta(StreamDelta{Content: res.Content, ToolCalls: res.ToolCalls, FinishReason: res.FinishReason})
+			}
 		}
 		return res, err
 	}
 	req.Stream = true
+	wireToOrig := buildWireToolMap(req.Tools)
 	bodyBytes, err := c.buildPayload(req)
 	if err != nil {
 		return ChatResponse{}, err
@@ -116,7 +139,32 @@ func (c *OpenAIClient) Stream(ctx context.Context, req ChatRequest, onDelta func
 	}
 	defer resp.Body.Close()
 
-	return parseSSEStream(ctx, resp.Body, c.profile.ModelID, onDelta)
+	var timedOut atomic.Bool
+	idleTimer := time.AfterFunc(60*time.Second, func() {
+		timedOut.Store(true)
+		_ = resp.Body.Close()
+	})
+	defer idleTimer.Stop()
+
+	res, err := parseSSEStream(ctx, &idleResetReader{r: resp.Body, onRead: func() { idleTimer.Reset(60 * time.Second) }}, c.profile.ModelID, onDelta)
+	if timedOut.Load() {
+		return res, errors.New("LLM stream stalled (no data for 60s)")
+	}
+	restoreToolCallNames(res.ToolCalls, wireToOrig)
+	return res, err
+}
+
+type idleResetReader struct {
+	r      io.Reader
+	onRead func()
+}
+
+func (ir *idleResetReader) Read(p []byte) (int, error) {
+	n, err := ir.r.Read(p)
+	if n > 0 && ir.onRead != nil {
+		ir.onRead()
+	}
+	return n, err
 }
 
 func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
@@ -142,13 +190,18 @@ func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
 			wm["content"] = m.Content
 		}
 		if len(m.ToolCalls) > 0 {
-			wm["tool_calls"] = m.ToolCalls
+			wireTCs := make([]ToolCall, len(m.ToolCalls))
+			for i, tc := range m.ToolCalls {
+				wireTCs[i] = tc
+				wireTCs[i].Function.Name = sanitizeToolName(tc.Function.Name)
+			}
+			wm["tool_calls"] = wireTCs
 		}
 		if m.ToolCallID != "" {
 			wm["tool_call_id"] = m.ToolCallID
 		}
 		if m.Name != "" {
-			wm["name"] = m.Name
+			wm["name"] = sanitizeToolName(m.Name)
 		}
 		wireMsgs = append(wireMsgs, wm)
 	}
@@ -169,7 +222,12 @@ func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
 		payload["temperature"] = c.profile.Temperature
 	}
 	if len(req.Tools) > 0 && c.profile.SupportsTools {
-		payload["tools"] = req.Tools
+		wireTools := make([]ToolDefinition, len(req.Tools))
+		for i, td := range req.Tools {
+			wireTools[i] = td
+			wireTools[i].Function.Name = sanitizeToolName(td.Function.Name)
+		}
+		payload["tools"] = wireTools
 		payload["tool_choice"] = "auto"
 	}
 	if req.Stream {
@@ -199,6 +257,11 @@ func (c *OpenAIClient) doWithRetry(ctx context.Context, body []byte) (*http.Resp
 		resp, err := c.client.Do(httpReq)
 		if err != nil {
 			lastErr = c.redactErr(err)
+			var netErr net.Error
+			isTimeout := errors.As(err, &netErr) && netErr.Timeout()
+			if isTimeout {
+				return nil, fmt.Errorf("LLM request timed out: %w", lastErr)
+			}
 			if attempt < maxAttempts-1 && !errors.Is(ctx.Err(), context.Canceled) && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				if sleepErr := sleepBackoff(ctx, attempt, 0); sleepErr != nil {
 					return nil, sleepErr
@@ -283,8 +346,10 @@ type openAIChatResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content   string     `json:"content"`
-			ToolCalls []ToolCall `json:"tool_calls"`
+			Content          string     `json:"content"`
+			ReasoningContent string     `json:"reasoning_content"`
+			Reasoning        string     `json:"reasoning"`
+			ToolCalls        []ToolCall `json:"tool_calls"`
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -295,8 +360,10 @@ type openAIStreamChunk struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Delta struct {
-			Content   string `json:"content"`
-			ToolCalls []struct {
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
+			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
 				Type     string `json:"type"`
@@ -316,8 +383,29 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 
 	var contentBuf strings.Builder
+	var reasoningBuf strings.Builder
+	var thinkSplitter thinkStreamSplitter
 	toolMap := make(map[int]*ToolCall)
 	res := ChatResponse{Model: defaultModel}
+
+	emitThinking := func(t string) {
+		if t == "" {
+			return
+		}
+		reasoningBuf.WriteString(t)
+		if onDelta != nil {
+			onDelta(StreamDelta{Reasoning: t})
+		}
+	}
+	emitContent := func(c string) {
+		if c == "" {
+			return
+		}
+		contentBuf.WriteString(c)
+		if onDelta != nil {
+			onDelta(StreamDelta{Content: c})
+		}
+	}
 
 	for scanner.Scan() {
 		if ctx.Err() != nil {
@@ -348,11 +436,15 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 		if ch.FinishReason != "" {
 			res.FinishReason = ch.FinishReason
 		}
+		if rc := ch.Delta.ReasoningContent; rc != "" {
+			emitThinking(rc)
+		} else if r := ch.Delta.Reasoning; r != "" {
+			emitThinking(r)
+		}
 		if ch.Delta.Content != "" {
-			contentBuf.WriteString(ch.Delta.Content)
-			if onDelta != nil {
-				onDelta(StreamDelta{Content: ch.Delta.Content})
-			}
+			t, c := thinkSplitter.Feed(ch.Delta.Content)
+			emitThinking(t)
+			emitContent(c)
 		}
 		for _, tc := range ch.Delta.ToolCalls {
 			entry, ok := toolMap[tc.Index]
@@ -377,8 +469,12 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 	if err := scanner.Err(); err != nil {
 		return res, fmt.Errorf("read stream: %w", err)
 	}
+	tTail, cTail := thinkSplitter.Flush()
+	emitThinking(tTail)
+	emitContent(cTail)
 
-	res.Content = contentBuf.String()
+	res.Content = strings.TrimLeft(contentBuf.String(), "\n")
+	res.Reasoning = strings.TrimSpace(reasoningBuf.String())
 	if len(toolMap) > 0 {
 		indices := make([]int, 0, len(toolMap))
 		for idx := range toolMap {
@@ -393,4 +489,101 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 		}
 	}
 	return res, nil
+}
+
+// thinkStreamSplitter separates inline <think>...</think> blocks from normal content across chunk boundaries.
+type thinkStreamSplitter struct {
+	inThink bool
+	pending string
+}
+
+func (s *thinkStreamSplitter) Feed(chunk string) (thinking string, content string) {
+	s.pending += chunk
+	var tBuf, cBuf strings.Builder
+	for len(s.pending) > 0 {
+		if !s.inThink {
+			idx := strings.Index(s.pending, "<think>")
+			if idx >= 0 {
+				cBuf.WriteString(s.pending[:idx])
+				s.pending = s.pending[idx+len("<think>"):]
+				s.inThink = true
+				continue
+			}
+			// Keep a trailing prefix if it could be a partial "<think>" tag.
+			keep := partialSuffixLen(s.pending, "<think>")
+			cBuf.WriteString(s.pending[:len(s.pending)-keep])
+			s.pending = s.pending[len(s.pending)-keep:]
+			break
+		}
+		idx := strings.Index(s.pending, "</think>")
+		if idx >= 0 {
+			tBuf.WriteString(s.pending[:idx])
+			s.pending = s.pending[idx+len("</think>"):]
+			s.inThink = false
+			continue
+		}
+		keep := partialSuffixLen(s.pending, "</think>")
+		tBuf.WriteString(s.pending[:len(s.pending)-keep])
+		s.pending = s.pending[len(s.pending)-keep:]
+		break
+	}
+	return tBuf.String(), cBuf.String()
+}
+
+func (s *thinkStreamSplitter) Flush() (thinking string, content string) {
+	rem := s.pending
+	s.pending = ""
+	if s.inThink {
+		return rem, ""
+	}
+	return "", rem
+}
+
+func partialSuffixLen(s, tag string) int {
+	max := len(tag) - 1
+	if len(s) < max {
+		max = len(s)
+	}
+	for n := max; n > 0; n-- {
+		if strings.HasSuffix(s, tag[:n]) {
+			return n
+		}
+	}
+	return 0
+}
+
+func splitThinkTags(raw string) (reasoning string, content string) {
+	var sp thinkStreamSplitter
+	t1, c1 := sp.Feed(raw)
+	t2, c2 := sp.Flush()
+	return strings.TrimSpace(t1 + t2), strings.TrimLeft(c1+c2, "\n")
+}
+
+// sanitizeToolName converts dotted internal names (e.g. "memory.search") into OpenAI-compliant [a-zA-Z0-9_-] names.
+func sanitizeToolName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, name)
+}
+
+func buildWireToolMap(tools []ToolDefinition) map[string]string {
+	m := make(map[string]string, len(tools))
+	for _, t := range tools {
+		wire := sanitizeToolName(t.Function.Name)
+		if wire != t.Function.Name {
+			m[wire] = t.Function.Name
+		}
+	}
+	return m
+}
+
+func restoreToolCallNames(calls []ToolCall, wireToOrig map[string]string) {
+	for i := range calls {
+		if orig, ok := wireToOrig[calls[i].Function.Name]; ok {
+			calls[i].Function.Name = orig
+		}
+	}
 }
