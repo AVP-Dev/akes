@@ -1349,7 +1349,7 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
 {{define "pipeline_preset_offer"}}
 {{$p := .Data.Pipeline}}
 {{if and $p.Eligible (not $p.LocalOnly)}}
-<form method="post" action="/settings/capabilities" class="toolbar-row">
+<form method="post" action="/settings/capabilities" class="toolbar-row" onsubmit="var b=this.querySelector('button[value=preset]');if(b){b.disabled=true;b.textContent='Активация...';}">
   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
   {{if .Data.Step}}<input type="hidden" name="onboarding" value="1">{{end}}
   <label>{{call .T "pipeline.connection"}}
@@ -1367,26 +1367,38 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
 {{define "capabilities_settings"}}
 {{$p := .Data.Pipeline}}
 <section id="capabilities" class="card">
-  <h2>{{call .T "pipeline.title"}}</h2>
-  <p>{{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}Custom{{end}}
-    {{if gt $p.CatalogVersion $p.Version}}{{if $p.Preset}} · {{call .T "pipeline.update"}} v{{$p.CatalogVersion}}{{end}}{{end}}
-  </p>
-  <form method="post" action="/settings/capabilities" class="toolbar-row">
+  <div class="toolbar-row" style="justify-content:space-between; margin-bottom:0.5rem">
+    <div>
+      <h2 style="margin:0; font-size:1.05rem">{{call .T "pipeline.title"}}</h2>
+      <div class="muted" style="font-size:0.84rem; margin-top:0.15rem">
+        Профиль: <strong>{{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}Ручная настройка{{end}}</strong>
+        {{if gt $p.CatalogVersion $p.Version}}{{if $p.Preset}} · {{call .T "pipeline.update"}} v{{$p.CatalogVersion}}{{end}}{{end}}
+      </div>
+    </div>
+    {{if $p.Enabled}}
+      <span class="badge badge-ok">Активна</span>
+    {{else}}
+      <span class="badge">Выключена</span>
+    {{end}}
+  </div>
+  <form method="post" action="/settings/capabilities" class="toolbar-row" style="margin-bottom:0.5rem">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <label><input type="checkbox" name="enabled" {{if $p.Enabled}}checked{{end}}> {{call .T "pipeline.enabled"}}</label>
-    <label><input type="checkbox" name="inherit_default" {{if not $p.DefaultOff}}checked{{end}}> {{call .T "pipeline.default"}}</label>
-    <label><input type="checkbox" name="local_only" {{if $p.LocalOnly}}checked{{end}}> {{call .T "pipeline.local"}}</label>
+    <label class="checkbox-row"><input type="checkbox" name="enabled" {{if $p.Enabled}}checked{{end}}> <span>{{call .T "pipeline.enabled"}}</span></label>
+    <label class="checkbox-row"><input type="checkbox" name="inherit_default" {{if not $p.DefaultOff}}checked{{end}}> <span>{{call .T "pipeline.default"}}</span></label>
+    <label class="checkbox-row"><input type="checkbox" name="local_only" {{if $p.LocalOnly}}checked{{end}}> <span>{{call .T "pipeline.local"}}</span></label>
     <button class="btn btn-sm" name="action" value="controls">{{call .T "pipeline.save"}}</button>
   </form>
-  <p class="muted">{{call .T "pipeline.privacy"}}</p>
+  <p class="muted" style="font-size:0.84rem">{{call .T "pipeline.privacy"}}</p>
   {{template "pipeline_preset_offer" .}}
   {{if $p.Preset}}
-  <form method="post" action="/settings/capabilities">
+  <form method="post" action="/settings/capabilities" style="margin-top:0.5rem">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
     <button class="btn btn-sm" name="action" value="custom">{{call .T "pipeline.custom"}}</button>
   </form>
   {{end}}
-  <div class="list-stack">
+  <details style="margin-top:0.75rem">
+    <summary class="muted" style="cursor:pointer; font-size:0.85rem; font-weight:500">Слоты обработки (изображения, документы, перевод)</summary>
+    <div class="list-stack" style="margin-top:0.65rem">
   {{range $p.Rows}}
     <details>
       <summary>
@@ -1424,6 +1436,7 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
       {{end}}
     </details>
   {{end}}
-  </div>
+    </div>
+  </details>
 </section>
 {{end}}

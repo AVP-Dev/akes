@@ -59,7 +59,7 @@ func presetConnection(c providers.Connection, p capabilities.Preset) bool {
 }
 
 func (a *Application) assignedSlot(ctx context.Context, s capabilities.Settings, op, project, conv string) (capabilities.Slot, bool) {
-	if slot, ok := s.Overrides[op]; ok {
+	if slot, ok := s.Overrides[op]; ok && (!slot.Enabled || slot.ConnectionID != "" || slot.ModelID != "") {
 		return slot, false
 	}
 	if op == capabilities.Vision || op == capabilities.ASR || op == capabilities.TextNorm {
@@ -395,9 +395,7 @@ func (a *Application) handlePipelineSettings(w http.ResponseWriter, r *http.Requ
 		change = func(s *capabilities.Settings) {
 			s.Preset, s.Version, s.ConnectionID, s.Recommended = p.ID, p.Version, conn.ID, recommended
 			s.Enabled, s.DefaultOff = true, false
-			if action == "reset_profile" {
-				clear(s.Overrides)
-			}
+			clear(s.Overrides)
 		}
 	case "custom":
 		change = func(s *capabilities.Settings) {
@@ -458,7 +456,7 @@ func (a *Application) handlePipelineSettings(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, "/onboarding?step=3", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/settings#interface", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings?notice=saved#interface", http.StatusSeeOther)
 }
 
 func (a *Application) handleConversationPipeline(w http.ResponseWriter, r *http.Request) {
