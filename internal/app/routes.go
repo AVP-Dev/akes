@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +36,8 @@ func (a *Application) mountWebRoutes() {
 		// Conversations & Agent Loop
 		mux.HandleFunc("POST /conversations", authWrap(a.handleCreateConversation))
 		mux.HandleFunc("POST /conversations/{id}/delete", authWrap(a.handleDeleteConversation))
+		mux.HandleFunc("POST /conversations/{id}/rename", authWrap(a.handleRenameConversation))
+		mux.HandleFunc("POST /conversations/{id}/pin", authWrap(a.handlePinConversation))
 		mux.HandleFunc("POST /conversations/{id}/project", authWrap(a.handleBindConversationProject))
 		mux.HandleFunc("POST /api/conversations/{id}/messages", authWrap(a.handlePostMessage))
 		mux.HandleFunc("POST /api/conversations/{id}/messages/{msgId}/delete", authWrap(a.handleDeleteMessage))
@@ -51,6 +55,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /api/speech/transcribe", authWrap(a.handleTranscribe))
 
 		// Projects
+		mux.HandleFunc("GET /api/fs/browse", authWrap(a.handleBrowseFS))
 		mux.HandleFunc("POST /projects", authWrap(a.handleCreateProject))
 		mux.HandleFunc("POST /projects/github", authWrap(a.handleRegisterGitHubProject))
 		mux.HandleFunc("POST /projects/{id}/sync", authWrap(a.handleSyncProject))
@@ -97,6 +102,9 @@ func (a *Application) mountWebRoutes() {
 
 func (a *Application) loadPageData(ctx context.Context, section string, r *http.Request) any {
 	switch section {
+	case "sidebar_convs":
+		convs, _ := a.Conversation.ListConversations(ctx, "", 30)
+		return convs
 	case "admin":
 		return a.loadAdminPageData(ctx)
 	case "chat":
@@ -379,6 +387,36 @@ func (a *Application) handleDeleteConversation(w http.ResponseWriter, r *http.Re
 	id := r.PathValue("id")
 	_ = a.Conversation.DeleteConversation(r.Context(), id)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (a *Application) handleRenameConversation(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	title := strings.TrimSpace(r.FormValue("title"))
+	if err := a.Conversation.RenameConversation(r.Context(), id, title); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "title": title})
+		return
+	}
+	http.Redirect(w, r, "/?conv="+id, http.StatusSeeOther)
+}
+
+func (a *Application) handlePinConversation(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	pinned := r.FormValue("pinned") == "1" || strings.EqualFold(r.FormValue("pinned"), "true")
+	if err := a.Conversation.SetConversationPinned(r.Context(), id, pinned); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "pinned": pinned})
+		return
+	}
+	http.Redirect(w, r, "/?conv="+id, http.StatusSeeOther)
 }
 
 func (a *Application) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
@@ -854,18 +892,189 @@ func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(tr)
 }
 
+func (a *Application) handleBrowseFS(w http.ResponseWriter, r *http.Request) {
+	u := domain.UserFromContext(r.Context())
+	isAdmin := u != nil && u.Role == domain.RoleAdmin
+	cfgSnap := a.currentConfig()
+	homeDir, _ := os.UserHomeDir()
+	userReposDir := filepath.Join(cfgSnap.Storage.RepositoriesDir, domain.UserIDFromContext(r.Context()))
+	_ = os.MkdirAll(userReposDir, 0o750)
+
+	type rootShortcut struct {
+		Label string `json:"label"`
+		Path  string `json:"path"`
+	}
+	var roots []rootShortcut
+	seenRoots := map[string]bool{}
+	addRoot := func(label, p string) {
+		if p == "" {
+			return
+		}
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if seenRoots[p] {
+			return
+		}
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			seenRoots[p] = true
+			roots = append(roots, rootShortcut{Label: label, Path: p})
+		}
+	}
+	addRoot("Репозитории", userReposDir)
+	for _, rPath := range cfgSnap.Execution.AllowedProjectRoots {
+		expanded := rPath
+		if strings.HasPrefix(expanded, "~/") && homeDir != "" {
+			expanded = filepath.Join(homeDir, expanded[2:])
+		}
+		addRoot(filepath.Base(expanded), expanded)
+	}
+	if isAdmin && homeDir != "" {
+		addRoot("Домашняя (~)", homeDir)
+	}
+
+	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if reqPath == "" {
+		if len(roots) > 0 {
+			reqPath = roots[0].Path
+		} else {
+			reqPath = userReposDir
+		}
+	}
+	if strings.HasPrefix(reqPath, "~/") && homeDir != "" {
+		reqPath = filepath.Join(homeDir, reqPath[2:])
+	}
+	absPath, err := filepath.Abs(filepath.Clean(reqPath))
+	if err != nil {
+		http.Error(w, "invalid path", http.StatusBadRequest)
+		return
+	}
+
+	// Non-admin users may only browse inside their userReposDir or configured AllowedProjectRoots.
+	if !isAdmin {
+		allowed := false
+		for _, rt := range roots {
+			if absPath == rt.Path || strings.HasPrefix(absPath, rt.Path+string(filepath.Separator)) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			http.Error(w, "path outside allowed roots", http.StatusForbidden)
+			return
+		}
+	}
+
+	// Block sensitive kernel/system virtual filesystems.
+	for _, blocked := range []string{"/proc", "/sys", "/dev"} {
+		if absPath == blocked || strings.HasPrefix(absPath, blocked+"/") {
+			http.Error(w, "restricted directory", http.StatusForbidden)
+			return
+		}
+	}
+
+	entries, err := os.ReadDir(absPath)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	showHidden := r.URL.Query().Get("hidden") == "1"
+	type dirEntry struct {
+		Name  string `json:"name"`
+		Path  string `json:"path"`
+		IsGit bool   `json:"is_git"`
+	}
+	var dirs []dirEntry
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !showHidden && strings.HasPrefix(name, ".") {
+			continue
+		}
+		full := filepath.Join(absPath, name)
+		_, gitErr := os.Stat(filepath.Join(full, ".git"))
+		dirs = append(dirs, dirEntry{
+			Name:  name,
+			Path:  full,
+			IsGit: gitErr == nil,
+		})
+	}
+	sort.Slice(dirs, func(i, j int) bool {
+		if dirs[i].IsGit != dirs[j].IsGit {
+			return dirs[i].IsGit
+		}
+		return strings.ToLower(dirs[i].Name) < strings.ToLower(dirs[j].Name)
+	})
+
+	parent := filepath.Dir(absPath)
+	if parent == absPath {
+		parent = ""
+	}
+	if !isAdmin && parent != "" {
+		parentAllowed := false
+		for _, rt := range roots {
+			if parent == rt.Path || strings.HasPrefix(parent, rt.Path+string(filepath.Separator)) {
+				parentAllowed = true
+				break
+			}
+		}
+		if !parentAllowed {
+			parent = ""
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"current":  absPath,
+		"parent":   parent,
+		"entries":  dirs,
+		"roots":    roots,
+		"is_admin": isAdmin,
+	})
+}
+
 func (a *Application) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	localPath := strings.TrimSpace(r.FormValue("local_path"))
 	desc := strings.TrimSpace(r.FormValue("description"))
 	rules := strings.TrimSpace(r.FormValue("rules_md"))
-	_, err := a.Projects.Register(r.Context(), projects.RegisterInput{
+	input := projects.RegisterInput{
 		Name:         name,
 		LocalPath:    localPath,
 		Description:  desc,
 		RulesMD:      rules,
 		InitLocalDir: localPath == "",
-	})
+	}
+	_, err := a.Projects.Register(r.Context(), input)
+	if err != nil && errors.Is(err, security.ErrPathTraversal) && localPath != "" {
+		if u := domain.UserFromContext(r.Context()); u != nil && u.Role == domain.RoleAdmin {
+			if abs, aErr := filepath.Abs(filepath.Clean(localPath)); aErr == nil {
+				if st, sErr := os.Stat(abs); sErr == nil && st.IsDir() {
+					a.cfgMu.Lock()
+					candidate := *a.Config
+					already := false
+					for _, existing := range candidate.Execution.AllowedProjectRoots {
+						if existing == abs {
+							already = true
+							break
+						}
+					}
+					if !already {
+						candidate.Execution.AllowedProjectRoots = append(append([]string(nil), candidate.Execution.AllowedProjectRoots...), abs)
+						if saveErr := candidate.SaveRuntimeOverrides(); saveErr == nil {
+							a.Config.Execution.AllowedProjectRoots = candidate.Execution.AllowedProjectRoots
+							a.Projects.SetAllowedRoots(candidate.Execution.AllowedProjectRoots)
+						}
+					}
+					a.cfgMu.Unlock()
+					_, err = a.Projects.Register(r.Context(), input)
+				}
+			}
+		}
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

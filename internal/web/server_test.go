@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -189,5 +190,119 @@ func TestLoginRateLimitCSRFAndLogout(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303 with valid CSRF, got %d", rec.Code)
+	}
+}
+
+func TestPersistentSlidingSessionAndRememberMe(t *testing.T) {
+	srv, store := newTestServer(t, true)
+	h := srv.Handler()
+	pass := strings.Join([]string{"demo", "pass", "1234", "long"}, "-")
+
+	// 1. Default login (remember_me=1) creates a >= 30-day (720h) persistent session cookie with MaxAge.
+	form := url.Values{
+		"username":         {"admin"},
+		"password":         {pass},
+		"remember_present": {"1"},
+		"remember_me":      {"1"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "10.0.0.21:1234"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 on login, got %d", rec.Code)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("expected session cookie")
+	}
+	longCookie := cookies[0]
+	if longCookie.MaxAge < 29*86400 {
+		t.Fatalf("expected persistent MaxAge >= 29 days, got %d", longCookie.MaxAge)
+	}
+
+	// 2. Age the session so remaining lifetime is < 75% of 720h, then verify sliding refresh extends it and re-sets cookie.
+	agedExp := time.Now().UTC().Add(200 * time.Hour).Format(time.RFC3339Nano)
+	if _, err := store.DB().Exec(`UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?`, agedExp, security.HashToken(longCookie.Value)); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(longCookie)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /, got %d", rec.Code)
+	}
+	refreshedCookies := rec.Result().Cookies()
+	if len(refreshedCookies) == 0 || refreshedCookies[0].MaxAge < 29*86400 {
+		t.Fatalf("expected refreshed session cookie with MaxAge >= 29 days, got %+v", refreshedCookies)
+	}
+
+	// 3. Unchecked remember_me uses short 24h session.
+	shortForm := url.Values{
+		"username":         {"admin"},
+		"password":         {pass},
+		"remember_present": {"1"},
+	}
+	req = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(shortForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "10.0.0.22:1234"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 on short login, got %d", rec.Code)
+	}
+	shortCookies := rec.Result().Cookies()
+	if len(shortCookies) == 0 {
+		t.Fatal("expected short session cookie")
+	}
+	if shortCookies[0].MaxAge > 86400 || shortCookies[0].MaxAge < 86000 {
+		t.Fatalf("expected ~24h MaxAge for non-remembered session, got %d", shortCookies[0].MaxAge)
+	}
+}
+
+func TestPWAAssetsAndLoginPageMeta(t *testing.T) {
+	srv, _ := newTestServer(t, true)
+	h := srv.Handler()
+
+	// Manifest
+	req := httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"/static/icon-192.png"`) || !strings.Contains(rec.Body.String(), `"standalone"`) {
+		t.Fatalf("unexpected manifest response: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Service worker headers
+	req = httptest.NewRequest(http.MethodGet, "/sw.js", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-cache" || rec.Header().Get("Service-Worker-Allowed") != "/" {
+		t.Fatalf("unexpected /sw.js response: %d headers=%v", rec.Code, rec.Header())
+	}
+
+	// PNG icons
+	for _, iconPath := range []string{"/static/icon-180.png", "/static/icon-192.png", "/static/icon-512.png", "/static/icon-maskable-512.png"} {
+		req = httptest.NewRequest(http.MethodGet, iconPath, nil)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Body.Len() < 100 {
+			t.Fatalf("expected valid PNG for %s, got %d len=%d", iconPath, rec.Code, rec.Body.Len())
+		}
+	}
+
+	// Login page includes PWA meta tags and remember_me checkbox
+	req = httptest.NewRequest(http.MethodGet, "/login", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /login, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`rel="manifest"`, `apple-touch-icon`, `remember_me`, `viewport-fit=cover`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in /login HTML", want)
+		}
 	}
 }

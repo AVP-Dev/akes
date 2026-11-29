@@ -1,8 +1,44 @@
-const CACHE_NAME = "akes-static-v4";
-const STATIC_ASSETS = ["/static/app.css", "/static/app.js", "/static/icon.svg", "/manifest.webmanifest"];
+const CACHE_NAME = "akes-static-v6";
+const STATIC_ASSETS = [
+  "/static/app.css",
+  "/static/app.js",
+  "/static/icon.svg",
+  "/static/icon-mono.svg",
+  "/static/icon-180.png",
+  "/static/icon-192.png",
+  "/static/icon-512.png",
+  "/manifest.webmanifest"
+];
+
+const OFFLINE_HTML = `<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <title>AKES — Offline</title>
+  <style>
+    body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+      background: #09090b; color: #f4f4f5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 1.5rem; }
+    .box { max-width: 380px; width: 100%; background: #111114; border: 1px solid #27272a; border-radius: 12px; padding: 1.5rem; text-align: center; }
+    h1 { font-size: 1.15rem; margin: 0 0 0.5rem; }
+    p { font-size: 0.9rem; color: #a1a1aa; margin: 0 0 1rem; line-height: 1.5; }
+    button { background: #0f766e; color: #fff; border: none; border-radius: 8px; padding: 0.6rem 1.2rem; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Нет подключения к AKES</h1>
+    <p>Сервер недоступен или отсутствует интернет. Проверьте сеть и повторите попытку.</p>
+    <button type="button" onclick="location.reload()">Повторить</button>
+  </div>
+</body>
+</html>`;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)));
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS))
+  );
   self.skipWaiting();
 });
 
@@ -17,11 +53,34 @@ self.addEventListener("activate", (event) => {
 
 // Never cache private conversations, attachments, or API responses.
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || !url.pathname.startsWith("/static/")) {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (req.mode === "navigate") {
+    event.respondWith(
+      fetch(req).catch(() => new Response(OFFLINE_HTML, {
+        status: 503,
+        headers: { "Content-Type": "text/html; charset=utf-8" }
+      }))
+    );
     return;
   }
-  event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
-  );
+
+  if (url.pathname.startsWith("/static/") || url.pathname === "/manifest.webmanifest") {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          const networkFetch = fetch(req).then((resp) => {
+            if (resp && resp.ok) {
+              cache.put(req, resp.clone());
+            }
+            return resp;
+          }).catch(() => cached);
+          return cached || networkFetch;
+        })
+      )
+    );
+  }
 });

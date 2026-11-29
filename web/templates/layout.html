@@ -4,22 +4,35 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f766e">
+  <meta name="theme-color" content="#101114">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="{{.AppName}}">
   <meta name="csrf-token" content="{{.CSRFToken}}">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="/static/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
   <title>{{.PageTitle}} — {{.AppName}}</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
 <div class="app-shell">
+  <div id="akes-sidebar-backdrop" class="sidebar-backdrop" onclick="akesCloseSidebar()" aria-hidden="true"></div>
   <aside id="akes-sidebar" class="sidebar" aria-label="Main navigation">
     <div class="brand">
       <a href="/" class="brand-link">
+        <svg class="brand-logo" viewBox="0 0 120 120" aria-hidden="true">
+          <rect width="120" height="120" rx="24" fill="#101114"/>
+          <g fill="none" stroke="#F1F1F1" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"><path d="M44 26 L18 60 L44 94"/><path d="M76 26 L102 60 L76 94"/></g>
+          <path d="M60 36 L78 60 L60 84 L42 60 Z" fill="#818CF8"/>
+        </svg>
         <span class="brand-title">{{.AppName}}</span>
         <span class="brand-version">v{{.Version}}</span>
       </a>
+      <button type="button" class="icon-btn sidebar-close-btn" onclick="akesCloseSidebar()" aria-label="Close menu">✕</button>
     </div>
     <form method="post" action="/conversations" style="margin:0 0 0.35rem">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -42,23 +55,35 @@
         <span>{{call .T "nav.tasks"}}</span>
       </a>
     </nav>
-    {{if eq .ActiveNav "chat"}}
-      {{$d := .Data}}
-      <div class="sidebar-history" aria-label="Conversations">
-        {{range $d.Conversations}}
-          <div class="history-row {{if eq .ID $d.ActiveConv.ID}}active{{end}}">
-            <a class="history-item" href="/?conv={{.ID}}" title="{{.Title}}">{{.Title}}</a>
-            <form method="post" action="/conversations/{{.ID}}/delete" style="margin:0" onsubmit="return confirm('Удалить этот чат?')">
-              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-              <button type="submit" class="history-del" title="Удалить чат" aria-label="Удалить чат">×</button>
-            </form>
+    {{$activeConvID := ""}}
+    {{if eq .ActiveNav "chat"}}{{$activeConvID = .Data.ActiveConv.ID}}{{end}}
+    <div class="sidebar-history" aria-label="Conversations">
+      {{range .SidebarConvs}}
+        <div class="history-row {{if eq .ID $activeConvID}}active{{end}} {{if .Pinned}}pinned{{end}}" data-conv-row="{{.ID}}">
+          <a class="history-item" href="/?conv={{.ID}}" title="{{.Title}}">{{if .Pinned}}<span class="history-pin-ico" title="Закреплено">📌</span> {{end}}{{.Title}}</a>
+          <div class="history-menu-wrap">
+            <button type="button" class="history-menu-btn" data-conv-menu="{{.ID}}" aria-label="Действия" aria-expanded="false">⋯</button>
+            <div class="history-menu" hidden role="menu">
+              <form method="post" action="/conversations/{{.ID}}/pin" style="margin:0">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <input type="hidden" name="pinned" value="{{if .Pinned}}0{{else}}1{{end}}">
+                <button type="submit" class="history-menu-item" role="menuitem">{{if .Pinned}}📌 Открепить{{else}}📌 Закрепить{{end}}</button>
+              </form>
+              <button type="button" class="history-menu-item" role="menuitem" data-conv-rename="{{.ID}}" data-conv-title="{{.Title}}">✏️ Переименовать</button>
+              <form method="post" action="/conversations/{{.ID}}/delete" style="margin:0" onsubmit="return confirm('Удалить этот чат?')">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="history-menu-item danger" role="menuitem">🗑 Удалить</button>
+              </form>
+            </div>
           </div>
-        {{end}}
-      </div>
-    {{else}}
-      <div style="flex:1"></div>
-    {{end}}
+        </div>
+      {{end}}
+    </div>
     <div class="sidebar-footer">
+      <button type="button" id="akes-install-btn" class="btn btn-sm new-chat-btn" hidden data-ios-hint="{{call .T "pwa.ios_hint"}}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>{{call .T "pwa.install"}}</span>
+      </button>
       <a class="nav-link {{if or (eq .ActiveNav "settings") (eq .ActiveNav "memory") (eq .ActiveNav "agents") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "onboarding")}}active{{end}}" href="/settings">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>{{call .T "nav.settings"}}</span>
@@ -95,8 +120,8 @@
 
   <div class="main-area">
     <header class="mobile-header">
-      <button type="button" class="btn btn-sm" onclick="akesToggleSidebar()" aria-label="Menu">☰</button>
-      <strong>{{.PageTitle}}</strong>
+      <button type="button" class="btn btn-sm mobile-menu-btn" onclick="akesToggleSidebar()" aria-label="Menu">☰</button>
+      <strong class="mobile-header-title">{{.PageTitle}}</strong>
       <span class="badge">v{{.Version}}</span>
     </header>
     <main class="content">

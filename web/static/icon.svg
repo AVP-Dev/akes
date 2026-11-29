@@ -1,4 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="AKES">
-  <rect width="128" height="128" rx="24" fill="#0f766e"/>
-  <path d="M36 92L64 30l28 62M46 72h36" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="AKES — Personal AI Harness">
+  <rect width="120" height="120" rx="24" fill="#101114"/>
+  <g fill="none" stroke="#F1F1F1" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M44 26 L18 60 L44 94"/>
+    <path d="M76 26 L102 60 L76 94"/>
+  </g>
+  <path d="M60 36 L78 60 L60 84 L42 60 Z" fill="#818CF8"/>
 </svg>

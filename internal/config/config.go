@@ -140,7 +140,7 @@ func Default() *Config {
 		Server: ServerConfig{
 			ListenAddr:   "127.0.0.1:8080",
 			CookieSecure: "auto",
-			SessionTTL:   24,
+			SessionTTL:   720,
 		},
 		Auth: AuthConfig{
 			Username:       "admin",
@@ -477,7 +477,7 @@ func (c *Config) Validate() error {
 		return errors.New("server.listen_addr must not be empty")
 	}
 	if c.Server.SessionTTL <= 0 {
-		c.Server.SessionTTL = 24
+		c.Server.SessionTTL = 720
 	}
 	if strings.TrimSpace(c.Auth.Username) == "" {
 		return errors.New("auth.username must not be empty")

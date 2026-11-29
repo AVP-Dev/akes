@@ -106,17 +106,45 @@
       <div class="composer-box">
         <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call $.T "chat.placeholder"}}" rows="1"></textarea>
         <div class="composer-actions">
-          <div class="toolbar-row" style="gap:0.35rem; flex-wrap:wrap">
-            <label class="icon-btn" title="{{call $.T "chat.attach"}}" aria-label="{{call $.T "chat.attach"}}" style="cursor:pointer">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          <div class="composer-left">
+            <label class="icon-btn composer-icon-btn" title="{{call $.T "chat.attach"}}" aria-label="{{call $.T "chat.attach"}}">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               <input id="akes-file-input" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,audio/*,video/mp4,video/webm,.pdf,.docx,.xlsx,.csv,.xml,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
             </label>
-            <button id="akes-voice-btn" type="button" class="icon-btn" title="{{call $.T "chat.voice"}}" aria-label="{{call $.T "chat.voice"}}">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            <div class="popover-wrap" id="akes-tools-wrap">
+              <button type="button" id="akes-tools-btn" class="tool-toggle composer-tools-btn" aria-expanded="false" aria-controls="akes-tools-menu" title="{{call $.T "chat.tools"}}">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                <span class="tools-label">{{call $.T "chat.tools"}}</span>
+                <span id="akes-tools-badge" class="tools-badge" hidden>0</span>
+              </button>
+              <div id="akes-tools-menu" class="composer-popover" hidden role="menu">
+                <button type="button" class="popover-item {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
+                  <span class="popover-item-label">🌐 {{call $.T "pipeline.web"}}</span>
+                  <span class="popover-switch"></span>
+                </button>
+                <button type="button" class="popover-item {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту просмотр разрешённых папок хоста">
+                  <span class="popover-item-label">🖥 {{call $.T "chat.host"}}</span>
+                  <span class="popover-switch"></span>
+                </button>
+                <div class="popover-divider"></div>
+                <label class="popover-select-row">
+                  <span class="popover-item-label">⚙ {{call $.T "pipeline.title_short"}}</span>
+                  <select class="pill-select" data-pipeline-mode="/conversations/{{$d.ActiveConv.ID}}/pipeline" aria-label="{{call $.T "pipeline.title_short"}}">
+                    <option value="inherit" {{if eq $d.ActiveConv.PipelineMode "inherit"}}selected{{end}}>{{call $.T "pipeline.inherit"}}</option>
+                    <option value="on" {{if eq $d.ActiveConv.PipelineMode "on"}}selected{{end}}>{{call $.T "pipeline.on"}}</option>
+                    <option value="off" {{if eq $d.ActiveConv.PipelineMode "off"}}selected{{end}}>{{call $.T "pipeline.off"}}</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <button id="akes-voice-btn" type="button" class="icon-btn composer-icon-btn" title="{{call $.T "chat.voice"}}" aria-label="{{call $.T "chat.voice"}}">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
             </button>
             <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
-            <div class="model-picker" id="akes-model-switch-wrap">
-              <select id="akes-chat-conn" name="connection_id" class="pill-select" aria-label="Provider" data-active-model="{{$d.ActiveModelID}}" data-conv-id="{{$d.ActiveConv.ID}}">
+          </div>
+          <div class="composer-right">
+            <div class="popover-wrap model-picker" id="akes-model-switch-wrap">
+              <select id="akes-chat-conn" name="connection_id" hidden aria-hidden="true" data-active-model="{{$d.ActiveModelID}}" data-conv-id="{{$d.ActiveConv.ID}}">
                 {{if not $d.Connections}}<option value="">Нет подключений</option>{{end}}
                 {{range $d.Connections}}
                   {{if .Enabled}}
@@ -124,7 +152,7 @@
                   {{end}}
                 {{end}}
               </select>
-              <select id="akes-chat-model" name="model_id" class="pill-select" style="max-width:220px" aria-label="Model">
+              <select id="akes-chat-model" name="model_id" hidden aria-hidden="true">
                 {{if $d.ActiveModels}}
                   {{range $d.ActiveModels}}
                     <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
@@ -135,19 +163,19 @@
                   <option value="">Выбрать модель...</option>
                 {{end}}
               </select>
-              <span id="akes-model-status" class="muted" style="font-size:0.75rem" hidden></span>
+              <button type="button" id="akes-chat-model-btn" class="gemini-model-btn" data-gemini-picker="akes-chat-conn|akes-chat-model" aria-expanded="false">
+                <span class="gemini-model-name">{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{else}}Модель{{end}}</span>
+                <span id="akes-model-status" class="muted" style="font-size:0.72rem" hidden></span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div class="composer-popover model-popover" hidden>
+                <div class="model-popover-head">
+                  <select class="pill-select model-popover-conn" aria-label="Provider"></select>
+                  <input type="search" class="input model-search" placeholder="{{call $.T "chat.model_search"}}">
+                </div>
+                <div class="model-list" role="listbox"></div>
+              </div>
             </div>
-            <label class="toolbar-row"><span>{{call $.T "pipeline.title_short"}}</span>
-              <select class="pill-select" data-pipeline-mode="/conversations/{{$d.ActiveConv.ID}}/pipeline" aria-label="{{call $.T "pipeline.title_short"}}">
-                <option value="inherit" {{if eq $d.ActiveConv.PipelineMode "inherit"}}selected{{end}}>{{call $.T "pipeline.inherit"}}</option>
-                <option value="on" {{if eq $d.ActiveConv.PipelineMode "on"}}selected{{end}}>{{call $.T "pipeline.on"}}</option>
-                <option value="off" {{if eq $d.ActiveConv.PipelineMode "off"}}selected{{end}}>{{call $.T "pipeline.off"}}</option>
-              </select>
-            </label>
-            <button type="button" class="tool-toggle {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">{{call $.T "pipeline.web"}}</button>
-            <button type="button" class="tool-toggle {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту просмотр разрешённых папок хоста">🖥 Хост</button>
-          </div>
-          <div class="toolbar-row" style="gap:0.35rem">
             <button id="akes-stop-btn" type="button" class="stop-circle-btn" title="{{call $.T "chat.stop"}}" aria-label="{{call $.T "chat.stop"}}" {{if not $d.IsRunning}}hidden{{end}}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
             </button>
@@ -160,6 +188,12 @@
     </form>
   {{else}}
     <div class="chat-welcome">
+      <svg style="width:44px;height:44px" viewBox="0 0 120 120" aria-hidden="true">
+        <rect width="120" height="120" rx="24" fill="#101114"/>
+        <g fill="none" stroke="#F1F1F1" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"><path d="M44 26 L18 60 L44 94"/><path d="M76 26 L102 60 L76 94"/></g>
+        <path d="M60 36 L78 60 L60 84 L42 60 Z" fill="#818CF8"/>
+      </svg>
+      <div class="welcome-kicker">PERSONAL AI HARNESS</div>
       <h1>{{.AppName}}</h1>
       <p class="muted" style="margin:0; text-align:center">{{call .T "chat.empty"}}</p>
       <form id="akes-chat-form" class="composer" method="post" action="/api/chat" data-conv-id="" style="margin-top:0.25rem">
@@ -169,31 +203,11 @@
         <div class="composer-box">
           <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call .T "chat.placeholder"}}" rows="2" required></textarea>
           <div class="composer-actions">
-            <div class="toolbar-row" style="gap:0.35rem; flex-wrap:wrap">
-              <label class="icon-btn" title="{{call .T "chat.attach"}}" aria-label="{{call .T "chat.attach"}}" style="cursor:pointer">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            <div class="composer-left">
+              <label class="icon-btn composer-icon-btn" title="{{call .T "chat.attach"}}" aria-label="{{call .T "chat.attach"}}">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                 <input id="akes-file-input" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,audio/*,video/mp4,video/webm,.pdf,.docx,.xlsx,.csv,.xml,.txt,.md,.go,.py,.js,.ts,.json,.yaml,.yml,.sql,.sh,.log,.diff,.patch" hidden>
               </label>
-              {{if $d.Connections}}
-              <select id="akes-welcome-conn" name="connection_id" class="pill-select" aria-label="Provider" data-active-model="{{$d.ActiveModelID}}">
-                {{range $d.Connections}}
-                  {{if .Enabled}}
-                  <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
-                  {{end}}
-                {{end}}
-              </select>
-              <select id="akes-welcome-model" name="model_id" class="pill-select" style="max-width:220px" aria-label="Model">
-                {{if $d.ActiveModels}}
-                  {{range $d.ActiveModels}}
-                    <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
-                  {{end}}
-                {{else if $d.ActiveModelID}}
-                  <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
-                {{else}}
-                  <option value="">Загрузка моделей...</option>
-                {{end}}
-              </select>
-              {{end}}
               <select id="akes-welcome-project" name="project_id" class="pill-select" aria-label="Project">
                 <option value="">{{call .T "chat.no_project"}}</option>
                 {{range $d.Projects}}
@@ -201,9 +215,44 @@
                 {{end}}
               </select>
             </div>
-            <button id="akes-send-btn" type="submit" class="send-btn" title="{{call .T "chat.send"}}" aria-label="{{call .T "chat.send"}}">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-            </button>
+            <div class="composer-right">
+              {{if $d.Connections}}
+              <div class="popover-wrap model-picker">
+                <select id="akes-welcome-conn" name="connection_id" hidden aria-hidden="true" data-active-model="{{$d.ActiveModelID}}">
+                  {{range $d.Connections}}
+                    {{if .Enabled}}
+                    <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
+                    {{end}}
+                  {{end}}
+                </select>
+                <select id="akes-welcome-model" name="model_id" hidden aria-hidden="true">
+                  {{if $d.ActiveModels}}
+                    {{range $d.ActiveModels}}
+                      <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
+                    {{end}}
+                  {{else if $d.ActiveModelID}}
+                    <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
+                  {{else}}
+                    <option value="">Загрузка моделей...</option>
+                  {{end}}
+                </select>
+                <button type="button" id="akes-welcome-model-btn" class="gemini-model-btn" data-gemini-picker="akes-welcome-conn|akes-welcome-model" aria-expanded="false">
+                  <span class="gemini-model-name">{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{else}}Модель{{end}}</span>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div class="composer-popover model-popover" hidden>
+                  <div class="model-popover-head">
+                    <select class="pill-select model-popover-conn" aria-label="Provider"></select>
+                    <input type="search" class="input model-search" placeholder="{{call .T "chat.model_search"}}">
+                  </div>
+                  <div class="model-list" role="listbox"></div>
+                </div>
+              </div>
+              {{end}}
+              <button id="akes-send-btn" type="submit" class="send-btn" title="{{call .T "chat.send"}}" aria-label="{{call .T "chat.send"}}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+              </button>
+            </div>
           </div>
         </div>
       </form>
@@ -255,7 +304,7 @@
     </div>
     <div class="toolbar-row">
       <form method="get" action="/projects" class="toolbar-row" style="margin:0">
-        <input class="input" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}}..." style="width:200px; min-height:36px">
+        <input class="input search-input" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}}..." style="width:200px; min-height:36px">
       </form>
       <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-project'); el.hidden=!el.hidden">+ {{call .T "projects.add"}}</button>
     </div>
@@ -275,8 +324,14 @@
         <h3 style="margin:0 0 0.65rem; font-size:0.95rem">Локальная папка / черновик</h3>
         <form method="post" action="/projects">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <div class="field"><label>Название</label><input class="input" name="name" placeholder="my-app" required></div>
-          <div class="field"><label>Путь на сервере (опционально)</label><input class="input" name="local_path" placeholder="/path/to/repo"></div>
+          <div class="field">
+            <label>Путь на сервере</label>
+            <div class="toolbar-row" style="gap:0.4rem; flex-wrap:nowrap">
+              <input id="akes-project-path" class="input" name="local_path" placeholder="/path/to/repo (или выберите папку)">
+              <button type="button" id="akes-browse-dir-btn" class="btn btn-sm" style="flex-shrink:0">📁 Выбрать папку</button>
+            </div>
+          </div>
+          <div class="field"><label>Название</label><input id="akes-project-name" class="input" name="name" placeholder="my-app" required></div>
           <div class="field"><label>Описание</label><input class="input" name="description"></div>
           <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
         </form>
@@ -288,16 +343,24 @@
     {{range $d.Projects}}
       {{$p := .Project}}
       <div class="card" style="margin-bottom:0">
-        <div class="toolbar-row" style="justify-content:space-between">
-          <div>
+        <div class="toolbar-row" style="justify-content:space-between; gap:0.5rem">
+          <div style="min-width:0">
             <strong>{{$p.Name}}</strong> <span class="badge">{{$p.DefaultBranch}}</span> <span class="badge">{{$p.LastSyncStatus}}</span>
             {{if $p.PreferredAgent}}<span class="badge">{{$p.PreferredAgent}}</span>{{end}}
             {{if $p.GitHubFullName}}<span class="badge">{{$p.GitHubFullName}}</span>{{end}}
           </div>
-          <form method="post" action="/projects/{{$p.ID}}/sync" style="margin:0">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <button type="submit" class="btn btn-sm">Sync</button>
-          </form>
+          <div class="toolbar-row" style="gap:0.4rem">
+            <form method="post" action="/conversations" style="margin:0">
+              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+              <input type="hidden" name="project_id" value="{{$p.ID}}">
+              <input type="hidden" name="title" value="{{$p.Name}}">
+              <button type="submit" class="btn btn-primary btn-sm">💬 Открыть в чате</button>
+            </form>
+            <form method="post" action="/projects/{{$p.ID}}/sync" style="margin:0">
+              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+              <button type="submit" class="btn btn-sm">Sync</button>
+            </form>
+          </div>
         </div>
         {{if or $p.LocalPath $p.LastSyncSHA}}
           <div class="muted" style="margin-top:0.35rem; font-size:0.84rem">{{$p.LocalPath}} {{if $p.LastSyncSHA}}· <code>{{$p.LastSyncSHA}}</code>{{end}}</div>
@@ -325,6 +388,29 @@
         <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-project').hidden=false">+ {{call .T "projects.add"}}</button>
       </div>
     {{end}}
+  </div>
+</div>
+
+<div id="akes-dir-modal" class="img-modal" hidden aria-hidden="true">
+  <div class="img-modal-backdrop" data-dir-close="1"></div>
+  <div class="dir-modal-dialog" role="dialog" aria-modal="true" aria-label="Выбор папки проекта">
+    <div class="dir-modal-head">
+      <strong>📁 Выберите папку проекта</strong>
+      <button type="button" class="icon-btn" data-dir-close="1" aria-label="Закрыть">×</button>
+    </div>
+    <div id="akes-dir-roots" class="dir-roots"></div>
+    <div class="dir-pathbar">
+      <button type="button" id="akes-dir-up" class="btn btn-sm" title="Вверх">⬆ Вверх</button>
+      <code id="akes-dir-current" class="dir-current-path">/</code>
+    </div>
+    <div id="akes-dir-list" class="dir-list"></div>
+    <div class="dir-modal-foot">
+      <span id="akes-dir-status" class="muted" style="font-size:0.82rem"></span>
+      <div class="toolbar-row" style="gap:0.45rem; margin-left:auto">
+        <button type="button" class="btn btn-sm" data-dir-close="1">{{call .T "common.cancel"}}</button>
+        <button type="button" id="akes-dir-select-current" class="btn btn-primary btn-sm">Выбрать эту папку</button>
+      </div>
+    </div>
   </div>
 </div>
 {{end}}
@@ -467,128 +553,174 @@
     {{end}}
   </div>
 </div>
+
+<div id="akes-dir-modal" class="img-modal" hidden aria-hidden="true">
+  <div class="img-modal-backdrop" data-dir-close="1"></div>
+  <div class="dir-modal-dialog" role="dialog" aria-modal="true" aria-label="Выбор папки проекта">
+    <div class="dir-modal-head">
+      <strong>📁 Выберите папку проекта</strong>
+      <button type="button" class="icon-btn" data-dir-close="1" aria-label="Закрыть">×</button>
+    </div>
+    <div id="akes-dir-roots" class="dir-roots"></div>
+    <div class="dir-pathbar">
+      <button type="button" id="akes-dir-up" class="btn btn-sm" title="Вверх">⬆ Вверх</button>
+      <code id="akes-dir-current" class="dir-current-path">/</code>
+    </div>
+    <div id="akes-dir-list" class="dir-list"></div>
+    <div class="dir-modal-foot">
+      <span id="akes-dir-status" class="muted" style="font-size:0.82rem"></span>
+      <div class="toolbar-row" style="gap:0.45rem; margin-left:auto">
+        <button type="button" class="btn btn-sm" data-dir-close="1">{{call .T "common.cancel"}}</button>
+        <button type="button" id="akes-dir-select-current" class="btn btn-primary btn-sm">Выбрать эту папку</button>
+      </div>
+    </div>
+  </div>
+</div>
 {{end}}
 
 {{define "memory_body"}}
 {{template "settings_subnav" .}}
 {{$d := .Data}}
-<div class="card">
-  <h2 style="margin-top:0; font-size:1.1rem">Add / Update Memory</h2>
-  <form method="post" action="/memory">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <div class="grid-2">
-      <div class="field">
-        <label>Scope</label>
-        <select class="select" name="scope">
-          <option value="project">project</option>
-          <option value="user">user</option>
-          <option value="decision">decision</option>
-          <option value="episodic">episodic</option>
-          <option value="idea">idea</option>
-          <option value="experience">experience</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>Project</label>
-        <select class="select" name="project_id">
-          <option value="">(global)</option>
-          {{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-        </select>
-      </div>
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{call .T "memory.title"}}</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Факты, правила и архитектурные решения, которые агент запоминает между диалогами.</p>
     </div>
-    <div class="grid-2">
-      <div class="field"><label>Title</label><input class="input" name="title" required></div>
-      <div class="field"><label>Canonical Key (optional)</label><input class="input" name="canonical_key"></div>
-    </div>
-    <div class="field"><label>Content</label><textarea class="textarea" name="content" required></textarea></div>
-    <div class="toolbar-row" style="justify-content:space-between">
-      <label style="font-size:0.85rem"><input type="checkbox" name="supersede" value="1"> Supersede older decision with same key</label>
-      <button type="submit" class="btn btn-primary">{{call .T "common.save"}}</button>
-    </div>
-  </form>
-</div>
+  </div>
 
-<div class="card">
-  <form method="get" action="/memory" class="toolbar-row" style="margin-bottom:0.75rem">
-    <input class="input" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}} (RU/EN)..." style="max-width:300px">
-    <select class="select" name="scope" style="width:auto">
-      <option value="">All scopes</option>
-      <option value="user" {{if eq $d.Scope "user"}}selected{{end}}>user</option>
-      <option value="project" {{if eq $d.Scope "project"}}selected{{end}}>project</option>
-      <option value="decision" {{if eq $d.Scope "decision"}}selected{{end}}>decision</option>
-      <option value="idea" {{if eq $d.Scope "idea"}}selected{{end}}>idea</option>
-      <option value="experience" {{if eq $d.Scope "experience"}}selected{{end}}>experience</option>
-    </select>
-    <button type="submit" class="btn btn-sm">{{call .T "common.search"}}</button>
-  </form>
-  {{range $d.Entries}}
-    <div class="card" style="margin-bottom:0.75rem">
-      <div class="toolbar-row" style="justify-content:space-between">
-        <div>
-          <strong>{{.Title}}</strong>
-          <span class="badge">{{.Scope}}</span>
-          <span class="badge">{{.Status}}</span>
-          <span class="badge">{{.CanonicalKey}}</span>
+  <div class="card">
+    <h2 style="margin-top:0; font-size:1.05rem">Добавить или обновить запись</h2>
+    <form method="post" action="/memory">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field">
+          <label>Область (Scope)</label>
+          <select class="select" name="scope">
+            <option value="project">project (проект)</option>
+            <option value="user">user (пользователь)</option>
+            <option value="decision">decision (решение)</option>
+            <option value="episodic">episodic (эпизод)</option>
+            <option value="idea">idea (идея)</option>
+            <option value="experience">experience (опыт)</option>
+          </select>
         </div>
-        <div class="toolbar-row">
-          {{if eq (printf "%s" .Status) "candidate"}}
-            <form method="post" action="/memory/{{.ID}}/activate"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-primary btn-sm" type="submit">Confirm</button></form>
-          {{end}}
-          <form method="post" action="/memory/{{.ID}}/archive"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-sm" type="submit">Archive</button></form>
-          <form method="post" action="/memory/{{.ID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger btn-sm" type="submit">{{call $.T "common.delete"}}</button></form>
+        <div class="field">
+          <label>Проект</label>
+          <select class="select" name="project_id">
+            <option value="">(глобально)</option>
+            {{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+          </select>
         </div>
       </div>
-      <p style="margin:0.4rem 0; white-space:pre-wrap">{{.Content}}</p>
-      <div class="muted" style="font-size:0.8rem">Source: {{.Source}} {{if .SourceReference}}({{.SourceReference}}){{end}} {{if .SupersedesID}}· Supersedes: {{.SupersedesID}}{{end}}</div>
+      <div class="grid-2">
+        <div class="field"><label>Заголовок</label><input class="input" name="title" required></div>
+        <div class="field"><label>Ключ (опционально)</label><input class="input" name="canonical_key" placeholder="например: auth.strategy"></div>
+      </div>
+      <div class="field"><label>Содержимое</label><textarea class="textarea" name="content" required></textarea></div>
+      <div class="toolbar-row" style="justify-content:space-between">
+        <label class="checkbox-row"><input type="checkbox" name="supersede" value="1"> <span>Заменить прежнее решение с тем же ключом</span></label>
+        <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <form method="get" action="/memory" class="toolbar-row" style="margin-bottom:0.85rem">
+      <input class="input search-input" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}} (RU/EN)..." style="max-width:300px">
+      <select class="select" name="scope" style="width:auto">
+        <option value="">Все области</option>
+        <option value="user" {{if eq $d.Scope "user"}}selected{{end}}>user</option>
+        <option value="project" {{if eq $d.Scope "project"}}selected{{end}}>project</option>
+        <option value="decision" {{if eq $d.Scope "decision"}}selected{{end}}>decision</option>
+        <option value="idea" {{if eq $d.Scope "idea"}}selected{{end}}>idea</option>
+        <option value="experience" {{if eq $d.Scope "experience"}}selected{{end}}>experience</option>
+      </select>
+      <button type="submit" class="btn btn-sm">{{call .T "common.search"}}</button>
+    </form>
+    <div class="list-stack">
+      {{range $d.Entries}}
+        <div class="card" style="margin-bottom:0">
+          <div class="toolbar-row" style="justify-content:space-between">
+            <div>
+              <strong>{{.Title}}</strong>
+              <span class="badge">{{.Scope}}</span>
+              <span class="badge">{{.Status}}</span>
+              {{if .CanonicalKey}}<span class="badge">{{.CanonicalKey}}</span>{{end}}
+            </div>
+            <div class="toolbar-row">
+              {{if eq (printf "%s" .Status) "candidate"}}
+                <form method="post" action="/memory/{{.ID}}/activate" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-primary btn-sm" type="submit">Подтвердить</button></form>
+              {{end}}
+              <form method="post" action="/memory/{{.ID}}/archive" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-sm" type="submit">В архив</button></form>
+              <form method="post" action="/memory/{{.ID}}/delete" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger btn-sm" type="submit">{{call $.T "common.delete"}}</button></form>
+            </div>
+          </div>
+          <p style="margin:0.45rem 0; white-space:pre-wrap">{{.Content}}</p>
+          <div class="muted" style="font-size:0.8rem">Источник: {{.Source}} {{if .SourceReference}}({{.SourceReference}}){{end}} {{if .SupersedesID}}· Заменяет: {{.SupersedesID}}{{end}}</div>
+        </div>
+      {{else}}
+        <div class="empty-state">
+          <p class="muted" style="margin:0">Записей памяти пока нет.</p>
+        </div>
+      {{end}}
     </div>
-  {{else}}
-    <p class="muted">No memory entries found.</p>
-  {{end}}
+  </div>
 </div>
 {{end}}
 
 {{define "agents_body"}}
 {{template "settings_subnav" .}}
 {{$d := .Data}}
-<div class="card">
-  <h1 style="margin:0 0 0.5rem; font-size:1.2rem">{{call .T "agents.title"}}</h1>
-  <p class="muted">OS/Container Sandbox detected: <strong>{{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}none (unisolated blocked by default){{end}}</strong> · Default Executor: <strong>{{if $d.DefaultExecutor}}{{$d.DefaultExecutor}}{{else}}auto{{end}}</strong></p>
-  <div class="card" style="margin-bottom:0.75rem">
-    <div class="toolbar-row" style="justify-content:space-between">
-      <div>
-        <strong>Native Coding Executor</strong>
-        <span class="badge {{if and $d.HasLLMKey $d.NativeToolsOK}}badge-ok{{else}}badge-err{{end}}">{{if and $d.HasLLMKey $d.NativeToolsOK}}available{{else}}needs LLM key/tools{{end}}</span>
-        {{if $d.NativeModel}}<span class="badge">{{$d.NativeModel}}</span>{{end}}
-      </div>
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{call .T "agents.title"}}</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">
+        Песочница ОС/контейнера: <strong>{{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}не обнаружена (неизолированный запуск заблокирован){{end}}</strong>
+        · Исполнитель по умолчанию: <strong>{{if $d.DefaultExecutor}}{{$d.DefaultExecutor}}{{else}}auto{{end}}</strong>
+      </p>
     </div>
-    <div class="muted" style="margin-top:0.3rem">Built-in LLM tool loop (WorkspaceToolbox + os.OpenRoot + sandboxed exec.run); requires zero external CLI binaries.</div>
   </div>
-  {{range $d.Agents}}
-    <div class="card" style="margin-bottom:0.75rem">
+
+  <div class="list-stack">
+    <div class="card" style="margin-bottom:0">
       <div class="toolbar-row" style="justify-content:space-between">
         <div>
-          <strong>{{.DisplayName}}</strong>
-          <span class="badge {{if .Available}}badge-ok{{else}}badge-err{{end}}">{{if .Available}}available{{else}}missing{{end}}</span>
-          {{if .Version}}<span class="badge">{{.Version}}</span>{{end}}
+          <strong>Встроенный исполнитель (Native)</strong>
+          <span class="badge {{if and $d.HasLLMKey $d.NativeToolsOK}}badge-ok{{else}}badge-err{{end}}">{{if and $d.HasLLMKey $d.NativeToolsOK}}доступен{{else}}нужен ключ LLM/инструменты{{end}}</span>
+          {{if $d.NativeModel}}<span class="badge">{{$d.NativeModel}}</span>{{end}}
         </div>
-        <form method="post" action="/agents/{{.Name}}/check">
-          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-          <button type="submit" class="btn btn-sm">Health Check</button>
-        </form>
       </div>
-      <div class="muted" style="margin-top:0.3rem">{{.CommandPath}} · {{.Capabilities.Notes}}</div>
-      <div class="muted" style="font-size:0.8rem; margin-top:0.2rem">
-        Matrix: Detected={{.Matrix.Detected}} · Version={{.Matrix.VersionVerified}} · Caps={{.Matrix.CapabilitiesVerified}} · Mock={{.Matrix.MockTested}} · Live={{.Matrix.LiveTested}}{{if .Matrix.PlatformVerified}} ({{.Matrix.PlatformVerified}}){{end}}
-      </div>
+      <div class="muted" style="margin-top:0.35rem; font-size:0.86rem">Встроенный цикл LLM с инструментами рабочей области и изолированным запуском команд; не требует внешних CLI-утилит.</div>
     </div>
-  {{end}}
+    {{range $d.Agents}}
+      <div class="card" style="margin-bottom:0">
+        <div class="toolbar-row" style="justify-content:space-between">
+          <div>
+            <strong>{{.DisplayName}}</strong>
+            <span class="badge {{if .Available}}badge-ok{{else}}badge-err{{end}}">{{if .Available}}доступен{{else}}не найден{{end}}</span>
+            {{if .Version}}<span class="badge">{{.Version}}</span>{{end}}
+          </div>
+          <form method="post" action="/agents/{{.Name}}/check" style="margin:0">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button type="submit" class="btn btn-sm">Проверить</button>
+          </form>
+        </div>
+        <div class="muted" style="margin-top:0.35rem; font-size:0.86rem">{{if .CommandPath}}<code>{{.CommandPath}}</code> · {{end}}{{.Capabilities.Notes}}</div>
+        <div class="muted" style="font-size:0.78rem; margin-top:0.25rem">
+          Обнаружен: {{.Matrix.Detected}} · Версия: {{.Matrix.VersionVerified}} · Возможности: {{.Matrix.CapabilitiesVerified}} · Mock: {{.Matrix.MockTested}} · Live: {{.Matrix.LiveTested}}{{if .Matrix.PlatformVerified}} ({{.Matrix.PlatformVerified}}){{end}}
+        </div>
+      </div>
+    {{end}}
+  </div>
 </div>
 {{end}}
 
 {{define "settings_subnav"}}
 <div class="page-wrap">
 <div class="subnav">
-  <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">Модели и система</a>
+  <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">Настройки</a>
   <a href="/memory" class="{{if eq .ActiveNav "memory"}}active{{end}}">{{call .T "nav.memory"}}</a>
   <a href="/agents" class="{{if eq .ActiveNav "agents"}}active{{end}}">{{call .T "nav.agents"}}</a>
   <a href="/account" class="{{if eq .ActiveNav "account"}}active{{end}}">{{call .T "nav.account"}} ({{.Username}})</a>
@@ -604,12 +736,17 @@
   {{if $d.Error}}<div class="alert alert-error">{{$d.Error}}</div>{{end}}
   {{if $d.Notice}}<div class="alert alert-success">{{$d.Notice}}</div>{{end}}
 
-  {{template "capabilities_settings" .}}
+  <div class="settings-tabs" role="tablist" aria-label="Разделы настроек">
+    <button type="button" class="settings-tab active" data-settings-tab="models" role="tab" aria-selected="true">Модели</button>
+    <button type="button" class="settings-tab" data-settings-tab="interface" role="tab" aria-selected="false">Интерфейс и функции AI</button>
+    <button type="button" class="settings-tab" data-settings-tab="system" role="tab" aria-selected="false">Система и лимиты</button>
+  </div>
 
+  <section class="settings-panel" data-settings-panel="models">
   <div class="page-header" id="providers">
     <div>
-      <h1 class="page-title">Модели и провайдеры</h1>
-      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Подключите облачный API (OpenAI, NVIDIA, DeepSeek, OpenRouter) или локальную Ollama — список моделей загрузится автоматически.</p>
+      <h1 class="page-title">Подключения к моделям</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Добавьте облачный API (OpenAI, NVIDIA, DeepSeek, OpenRouter) или локальную Ollama.</p>
     </div>
     <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">+ Добавить</button>
   </div>
@@ -693,156 +830,165 @@
     {{end}}
   </div>
 
-  <div class="card" style="margin-bottom:1rem">
-    <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap; gap:0.75rem">
-      <div>
-        <strong>Внешний вид</strong>
-        <div class="muted" style="font-size:0.84rem">Тема оформления и язык интерфейса.</div>
+  <details class="card">
+    <summary style="cursor:pointer; font-weight:600">Дополнительно: назначить модели по ролям</summary>
+    <p class="muted" style="margin:0.5rem 0 0.75rem; font-size:0.84rem">По умолчанию для всех задач используется основная модель из чата. Здесь можно задать отдельную модель для кода, ревью, памяти или голоса.</p>
+    <form method="post" action="/settings/roles">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Назначение (роль)</label>
+          <select class="select" name="role_name">
+            <option value="conversation">Чат</option>
+            <option value="supervisor">Супервизор проекта</option>
+            <option value="writer">Написание кода</option>
+            <option value="critic">Ревью кода</option>
+            <option value="memory">Долговременная память</option>
+            <option value="vision">Анализ изображений</option>
+            <option value="asr">Распознавание речи</option>
+            <option value="text_norm">Нормализация текста</option>
+            <option value="executor">Исполнитель задач</option>
+          </select>
+        </div>
+        <div class="field"><label>Подключение</label>
+          <select class="select" name="connection_id">
+            <option value="">(по умолчанию)</option>
+            {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
+          </select>
+        </div>
+        <div class="field"><label>Конкретная модель (необязательно)</label><input class="input" name="model_id"></div>
+        <div class="field"><label>Внешний агент (для исполнителя задач)</label><input class="input" name="executor_name" placeholder="auto, native, codex, claude..."></div>
       </div>
-      <div class="toolbar-row" style="gap:0.5rem">
-        <form method="post" action="/ui/theme" style="margin:0">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="next" value="/settings">
-          <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else}}dark{{end}}">
-          <button type="submit" class="btn btn-sm">Тема: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else}}{{call .T "theme.light"}}{{end}}</button>
-        </form>
-        <form method="post" action="/ui/lang" style="margin:0">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="next" value="/settings">
-          <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
-          <button type="submit" class="btn btn-sm">Язык: {{if eq .Lang "ru"}}Русский{{else}}English{{end}}</button>
-        </form>
+      <button type="submit" class="btn btn-sm">Сохранить роль</button>
+    </form>
+    {{if $d.RoleProfiles}}
+      <div style="margin-top:0.6rem">
+        {{range $d.RoleProfiles}}<span class="badge">{{.ScopeType}}:{{.RoleName}} → {{.ModelID}} {{.ExecutorName}}</span> {{end}}
       </div>
+    {{end}}
+  </details>
+  </section>
+
+  <section class="settings-panel" data-settings-panel="interface" hidden>
+  <div class="card">
+    <h2 style="margin:0 0 0.25rem; font-size:1.05rem">Внешний вид</h2>
+    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">Тема оформления и язык интерфейса.</p>
+    <div class="toolbar-row" style="gap:0.65rem">
+      <form method="post" action="/ui/theme" style="margin:0">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="next" value="/settings#interface">
+        <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else}}dark{{end}}">
+        <button type="submit" class="btn btn-sm">Тема: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else}}{{call .T "theme.light"}}{{end}}</button>
+      </form>
+      <form method="post" action="/ui/lang" style="margin:0">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="next" value="/settings#interface">
+        <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
+        <button type="submit" class="btn btn-sm">Язык: {{if eq .Lang "ru"}}Русский{{else}}English{{end}}</button>
+      </form>
     </div>
   </div>
+  {{template "capabilities_settings" .}}
+  </section>
 
-  <details class="card">
-    <summary style="cursor:pointer; font-weight:600">Расширенные параметры (для продвинутых)</summary>
-    <div class="list-stack" style="margin-top:0.85rem">
-    <details class="card" style="margin-bottom:0">
-      <summary style="cursor:pointer; font-weight:600">Роли моделей (чат, код, ревью, память, голос)</summary>
-      <form method="post" action="/settings/roles" style="margin-top:0.85rem">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <div class="grid-2">
-          <div class="field"><label>Назначение (роль)</label>
-            <select class="select" name="role_name">
-              <option value="conversation">Чат</option>
-              <option value="supervisor">Супервизор проекта</option>
-              <option value="writer">Написание кода</option>
-              <option value="critic">Ревью кода</option>
-              <option value="memory">Долговременная память</option>
-              <option value="vision">Анализ изображений</option>
-              <option value="asr">Распознавание речи</option>
-              <option value="text_norm">Нормализация текста</option>
-              <option value="executor">Исполнитель задач</option>
-            </select>
+  <section class="settings-panel" data-settings-panel="system" hidden>
+  <div class="card">
+    <h2 style="margin:0 0 0.25rem; font-size:1.05rem">Голос, папки проектов и GitHub</h2>
+    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">Основные системные интеграции и разрешённые директории на сервере.</p>
+    <form method="post" action="/settings">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        {{if not $d.Connections}}
+        <div>
+          <h4 style="margin:0 0 0.5rem">Резервный LLM</h4>
+          <div class="field"><label>Base URL</label><input class="input" name="llm_base_url" value="{{$d.Config.LLM.Chat.BaseURL}}"></div>
+          <div class="field"><label>Model ID</label><input class="input" name="llm_model_id" value="{{$d.Config.LLM.Chat.ModelID}}"></div>
+          <div class="field"><label>API Key ENV (ключ: {{$d.HasLLMKey}})</label><input class="input" name="llm_api_key_env" value="{{$d.Config.LLM.Chat.APIKeyEnv}}"></div>
+          <div class="grid-2">
+            <div class="field"><label>Лимит контекста</label><input class="input" type="number" name="llm_context_limit" value="{{$d.Config.LLM.Chat.ContextLimit}}"></div>
+            <div class="field"><label>Макс. ответ</label><input class="input" type="number" name="llm_max_output" value="{{$d.Config.LLM.Chat.MaxOutputTokens}}"></div>
           </div>
-          <div class="field"><label>Подключение</label>
-            <select class="select" name="connection_id">
-              <option value="">(по умолчанию)</option>
-              {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
-            </select>
+          <div class="toolbar-row" style="margin-bottom:0.5rem">
+            <label><input type="checkbox" name="llm_supports_tools" {{if $d.Config.LLM.Chat.SupportsTools}}checked{{end}}> Tools</label>
+            <label><input type="checkbox" name="llm_supports_vision" {{if $d.Config.LLM.Chat.SupportsVision}}checked{{end}}> Vision</label>
+            <label><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}> Stream</label>
           </div>
-          <div class="field"><label>Конкретная модель (необязательно)</label><input class="input" name="model_id"></div>
-          <div class="field"><label>Внешний агент (для исполнителя задач)</label><input class="input" name="executor_name" placeholder="auto, native, codex, claude..."></div>
         </div>
-        <button type="submit" class="btn btn-sm">Сохранить роль</button>
-      </form>
-      {{if $d.RoleProfiles}}
+        {{end}}
+        <div>
+          <h4 style="margin:0 0 0.5rem">Голосовой ввод (ASR)</h4>
+          <div class="field"><label class="checkbox-row"><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}> <span>Включить голосовой ввод (ключ: {{$d.HasASRKey}})</span></label></div>
+          <div class="field"><label>Адрес API речи</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}"></div>
+          <div class="field"><label>Модель речи</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}"></div>
+          <div class="field"><label>Переменная среды с ключом</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}"></div>
+        </div>
+        <div>
+          <h4 style="margin:0 0 0.5rem">Проекты и GitHub</h4>
+          <div class="field"><label>Разрешённые папки хоста (через запятую)</label><input class="input" name="allowed_project_roots" value="{{$d.AllowedProjectRoots}}" placeholder="/home/alexios/Work, ~/projects"></div>
+          <div class="field"><label>Переменная токена GitHub (токен: {{$d.HasGitHubToken}})</label><input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}"></div>
+          <div class="grid-2">
+            <div class="field">
+              <label>Исполнитель по умолчанию</label>
+              <select class="select" name="default_executor">
+                <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>Авто</option>
+                <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>Встроенный</option>
+                <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
+                <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
+                <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
+                <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
+                <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
+                <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Изоляция ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}нет{{end}})</label>
+              <select class="select" name="sandbox_mode">
+                <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>Авто</option>
+                <option value="bwrap" {{if eq $d.Config.Execution.SandboxMode "bwrap"}}selected{{end}}>bwrap</option>
+                <option value="sandbox-exec" {{if eq $d.Config.Execution.SandboxMode "sandbox-exec"}}selected{{end}}>sandbox-exec</option>
+                <option value="docker" {{if eq $d.Config.Execution.SandboxMode "docker"}}selected{{end}}>docker</option>
+                <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>Выключена</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <details style="margin:0.5rem 0 0.75rem">
+        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Расширенные параметры песочницы и задач</summary>
         <div style="margin-top:0.6rem">
-          {{range $d.RoleProfiles}}<span class="badge">{{.ScopeType}}:{{.RoleName}} → {{.ModelID}} {{.ExecutorName}}</span> {{end}}
-        </div>
-      {{end}}
-    </details>
-
-    <details class="card" style="margin-bottom:0">
-      <summary style="cursor:pointer; font-weight:600">Расходы и лимиты</summary>
-      <p class="muted" style="margin-top:0.75rem; font-size:0.86rem">
-        Запросы: <code>{{$d.UsageSummary.Requests}}</code> · Токены: <code>{{$d.UsageSummary.TotalTokens}}</code> · Оценка: <code>${{printf "%.4f" $d.UsageSummary.EstimatedCostUSD}}</code>
-      </p>
-      <form method="post" action="/settings/budget">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <div class="grid-2">
-          <div class="field"><label>Макс. запросов (0 = без лимита)</label><input class="input" type="number" name="max_requests" value="{{$d.UserBudget.MaxRequests}}"></div>
-          <div class="field"><label>Макс. токенов (0 = без лимита)</label><input class="input" type="number" name="max_tokens" value="{{$d.UserBudget.MaxTokens}}"></div>
-          <div class="field"><label>Макс. бюджет USD (0 = без лимита)</label><input class="input" type="number" step="0.01" name="max_cost_usd" value="{{$d.UserBudget.MaxCostUSD}}"></div>
-          <div class="field"><label>Предупреждение %</label><input class="input" type="number" name="soft_warn_pct" value="{{if $d.UserBudget.SoftWarnPct}}{{$d.UserBudget.SoftWarnPct}}{{else}}80{{end}}"></div>
-        </div>
-        <div class="field"><label><input type="checkbox" name="block_unknown_cost" value="1" {{if $d.UserBudget.BlockUnknownCost}}checked{{end}}> Блокировать вызовы с неизвестным тарифом</label></div>
-        <button type="submit" class="btn btn-sm">Сохранить лимиты</button>
-      </form>
-    </details>
-
-    <details class="card" style="margin-bottom:0">
-      <summary style="cursor:pointer; font-weight:600">Системный конфиг (LLM по умолчанию, Голос/ASR, GitHub, Sandbox)</summary>
-      <form method="post" action="/settings" style="margin-top:0.85rem">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <div class="grid-2">
-          {{if not $d.Connections}}
-          <div>
-            <h4 style="margin:0 0 0.5rem">Fallback LLM</h4>
-            <div class="field"><label>Base URL</label><input class="input" name="llm_base_url" value="{{$d.Config.LLM.Chat.BaseURL}}"></div>
-            <div class="field"><label>Model ID</label><input class="input" name="llm_model_id" value="{{$d.Config.LLM.Chat.ModelID}}"></div>
-            <div class="field"><label>API Key ENV (есть ключ: {{$d.HasLLMKey}})</label><input class="input" name="llm_api_key_env" value="{{$d.Config.LLM.Chat.APIKeyEnv}}"></div>
-            <div class="grid-2">
-              <div class="field"><label>Context Limit</label><input class="input" type="number" name="llm_context_limit" value="{{$d.Config.LLM.Chat.ContextLimit}}"></div>
-              <div class="field"><label>Max Output</label><input class="input" type="number" name="llm_max_output" value="{{$d.Config.LLM.Chat.MaxOutputTokens}}"></div>
-            </div>
-            <div class="toolbar-row" style="margin-bottom:0.5rem">
-              <label><input type="checkbox" name="llm_supports_tools" {{if $d.Config.LLM.Chat.SupportsTools}}checked{{end}}> Tools</label>
-              <label><input type="checkbox" name="llm_supports_vision" {{if $d.Config.LLM.Chat.SupportsVision}}checked{{end}}> Vision</label>
-              <label><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}> Stream</label>
-            </div>
+          <div class="toolbar-row" style="margin-bottom:0.6rem">
+            <label class="checkbox-row"><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}> <span>Разрешить запуск без изоляции</span></label>
+            <label class="checkbox-row"><input type="checkbox" name="allow_network_in_sandbox" {{if $d.Config.Execution.AllowNetworkInSandbox}}checked{{end}}> <span>Сеть внутри песочницы</span></label>
           </div>
-          {{end}}
-          <div>
-            <h4 style="margin:0 0 0.5rem">Голосовой ввод, GitHub и изоляция</h4>
-            <div class="field"><label><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}> Включить голосовой ввод (ключ задан: {{$d.HasASRKey}})</label></div>
-            <div class="field"><label>Адрес API распознавания речи</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}"></div>
-            <div class="field"><label>Модель распознавания речи</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}"></div>
-            <div class="field"><label>Переменная среды ключа речи</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}"></div>
-            <div class="field"><label>Переменная токена GitHub (токен задан: {{$d.HasGitHubToken}})</label><input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}"></div>
-            <div class="field"><label>Разрешённые папки хоста для проектов (через запятую)</label><input class="input" name="allowed_project_roots" value="{{$d.AllowedProjectRoots}}" placeholder="/home/alexios/Work, ~/projects"></div>
-            <div class="grid-2">
-              <div class="field">
-                <label>Исполнитель по умолчанию</label>
-                <select class="select" name="default_executor">
-                  <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>Авто</option>
-                  <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>Встроенный</option>
-                  <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
-                  <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
-                  <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
-                  <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
-                  <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
-                  <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Изоляция ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}нет{{end}})</label>
-                <select class="select" name="sandbox_mode">
-                  <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>Авто</option>
-                  <option value="bwrap" {{if eq $d.Config.Execution.SandboxMode "bwrap"}}selected{{end}}>bwrap</option>
-                  <option value="sandbox-exec" {{if eq $d.Config.Execution.SandboxMode "sandbox-exec"}}selected{{end}}>sandbox-exec</option>
-                  <option value="docker" {{if eq $d.Config.Execution.SandboxMode "docker"}}selected{{end}}>docker</option>
-                  <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>Выключена</option>
-                </select>
-              </div>
-            </div>
-            <div class="toolbar-row" style="margin-bottom:0.5rem">
-              <label><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}> Allow Unisolated</label>
-              <label><input type="checkbox" name="allow_network_in_sandbox" {{if $d.Config.Execution.AllowNetworkInSandbox}}checked{{end}}> Network in Sandbox</label>
-            </div>
-            <div class="grid-2">
-              <div class="field"><label>Max LLM Calls / Task</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
-              <div class="field"><label>Max Tokens / Task</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
-            </div>
+          <div class="grid-2">
+            <div class="field"><label>Макс. вызовов LLM на задачу</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
+            <div class="field"><label>Макс. токенов на задачу</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
           </div>
         </div>
-        <button type="submit" class="btn btn-primary btn-sm" style="margin-top:0.5rem">{{call .T "common.save"}}</button>
-      </form>
-    </details>
-    </div>
-  </details>
+      </details>
+
+      <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 0.35rem; font-size:1.05rem">Расходы и лимиты</h2>
+    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">
+      Запросы: <code>{{$d.UsageSummary.Requests}}</code> · Токены: <code>{{$d.UsageSummary.TotalTokens}}</code> · Оценка: <code>${{printf "%.4f" $d.UsageSummary.EstimatedCostUSD}}</code>
+    </p>
+    <form method="post" action="/settings/budget">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Макс. запросов (0 = без лимита)</label><input class="input" type="number" name="max_requests" value="{{$d.UserBudget.MaxRequests}}"></div>
+        <div class="field"><label>Макс. токенов (0 = без лимита)</label><input class="input" type="number" name="max_tokens" value="{{$d.UserBudget.MaxTokens}}"></div>
+        <div class="field"><label>Макс. бюджет USD (0 = без лимита)</label><input class="input" type="number" step="0.01" name="max_cost_usd" value="{{$d.UserBudget.MaxCostUSD}}"></div>
+        <div class="field"><label>Предупреждение при %</label><input class="input" type="number" name="soft_warn_pct" value="{{if $d.UserBudget.SoftWarnPct}}{{$d.UserBudget.SoftWarnPct}}{{else}}80{{end}}"></div>
+      </div>
+      <div class="field"><label class="checkbox-row"><input type="checkbox" name="block_unknown_cost" value="1" {{if $d.UserBudget.BlockUnknownCost}}checked{{end}}> <span>Блокировать запросы с неизвестным тарифом</span></label></div>
+      <button type="submit" class="btn btn-primary btn-sm">Сохранить лимиты</button>
+    </form>
+  </div>
+  </section>
 </div>
 <script>
 function akesApplyPreset(sel) {
@@ -913,29 +1059,38 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
 {{define "account_body"}}
 {{template "settings_subnav" .}}
 <div class="page-wrap">
-<div class="card">
-  <h2 style="margin-top:0">{{call .T "account.title"}}</h2>
-  <p class="muted">User: <strong>{{.Username}}</strong> (<code>{{.UserID}}</code>){{if .IsAdmin}} · <span class="badge">Admin</span>{{else}} · <span class="badge">User</span>{{end}}</p>
-  <form method="post" action="/account/password" style="margin-top:1rem">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <div class="grid-2">
-      <div class="field"><label>Current password</label><input type="password" name="current_password" required></div>
-      <div class="field"><label>New password (min 8 chars)</label><input type="password" name="new_password" minlength="8" required></div>
-      <div class="field"><label>Confirm new password</label><input type="password" name="confirm_password" minlength="8" required></div>
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{call .T "account.title"}}</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">
+        Пользователь: <strong>{{.Username}}</strong> (<code>{{.UserID}}</code>)
+        {{if .IsAdmin}} · <span class="badge badge-ok">Администратор</span>{{else}} · <span class="badge">Пользователь</span>{{end}}
+      </p>
     </div>
-    <button type="submit" class="btn btn-primary" style="margin-top:.75rem">Change Password</button>
-  </form>
-</div>
+  </div>
 
-<div class="card">
-  <h3 style="margin-top:0">Sessions</h3>
-  <p class="muted">Revoke all other active sessions on other devices (requires current password).</p>
-  <form method="post" action="/account/revoke-sessions">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <div class="field"><label>Current password</label><input type="password" name="current_password" required></div>
-    <button type="submit" class="btn" style="margin-top:.5rem">Revoke Other Sessions</button>
-  </form>
-</div>
+  <div class="card">
+    <h2 style="margin:0 0 0.75rem; font-size:1.05rem">Смена пароля</h2>
+    <form method="post" action="/account/password">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Текущий пароль</label><input class="input" type="password" name="current_password" required autocomplete="current-password"></div>
+        <div class="field"><label>Новый пароль (минимум 8 символов)</label><input class="input" type="password" name="new_password" minlength="8" required autocomplete="new-password"></div>
+        <div class="field"><label>Подтвердите новый пароль</label><input class="input" type="password" name="confirm_password" minlength="8" required autocomplete="new-password"></div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm" style="margin-top:0.25rem">Обновить пароль</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 0.35rem; font-size:1.05rem">Активные сессии</h2>
+    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">Завершить все остальные сессии на других устройствах (потребуется текущий пароль).</p>
+    <form method="post" action="/account/revoke-sessions">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field" style="max-width:360px"><label>Текущий пароль</label><input class="input" type="password" name="current_password" required autocomplete="current-password"></div>
+      <button type="submit" class="btn btn-sm">Завершить другие сессии</button>
+    </form>
+  </div>
 </div>
 {{end}}
 
@@ -943,102 +1098,132 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
 {{template "settings_subnav" .}}
 {{$d := .Data}}
 <div class="page-wrap">
-<div class="card">
-  <h2 style="margin-top:0">{{call .T "admin.title"}}</h2>
-  <div class="grid-2">
+  <div class="page-header">
     <div>
-      <h3>System</h3>
-      <p class="muted">Version: <code>{{$d.Version}}</code> · Uptime: <code>{{$d.Uptime}}</code></p>
-      <p class="muted">GoHeap: <code>{{$d.MemAllocMB}} MB</code> · Goroutines: <code>{{$d.Goroutines}}</code> · CPU: <code>{{$d.NumCPU}}</code></p>
-      <p class="muted">Storage: <code>{{$d.StorageMB}} MB</code> · SQLite: <code>{{$d.SQLiteStatus}}</code></p>
-    </div>
-    <div>
-      <h3>Aggregate Usage (No Private Content)</h3>
-      <p class="muted">Users: <code>{{$d.TotalUsers}}</code> · Active tasks: <code>{{$d.ActiveTasks}}</code> · Queued: <code>{{$d.QueuedTasks}}</code></p>
-      <p class="muted">Total executions: <code>{{$d.TotalExecutions}}</code> · Audit events: <code>{{$d.TotalAuditEvents}}</code></p>
-      <form method="post" action="/admin/maintenance/integrity" style="margin-top:.5rem">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <button type="submit" class="btn btn-sm">Run SQLite Integrity Check</button>
-      </form>
+      <h1 class="page-title">{{call .T "admin.title"}}</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Состояние сервера, глобальные лимиты и управление учётными записями.</p>
     </div>
   </div>
-</div>
 
-<div class="card">
-  <h3 style="margin-top:0">System Limits &amp; Local Endpoints Policy</h3>
-  <form method="post" action="/admin/system/limits">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <div class="card">
     <div class="grid-2">
-      <div class="field"><label>Global Max Concurrent Tasks</label><input type="number" name="max_concurrent_tasks" min="1" value="{{$d.MaxConcurrentTasks}}"></div>
-      <div class="field"><label>Allowed Local Endpoints (comma-separated URL/host/CIDR)</label><input type="text" name="allowed_local_endpoints" value="{{$d.AllowedLocalEndpoints}}" placeholder="http://127.0.0.1:11434, 192.168.1.0/24"></div>
-      <div class="field"><label>Admin Current Password (re-auth)</label><input type="password" name="admin_password" required></div>
+      <div>
+        <h3 style="margin:0 0 0.5rem; font-size:1rem">Система</h3>
+        <p class="muted" style="margin:0.25rem 0">Версия: <code>{{$d.Version}}</code> · Аптайм: <code>{{$d.Uptime}}</code></p>
+        <p class="muted" style="margin:0.25rem 0">Память Go: <code>{{$d.MemAllocMB}} MB</code> · Горутины: <code>{{$d.Goroutines}}</code> · CPU: <code>{{$d.NumCPU}}</code></p>
+        <p class="muted" style="margin:0.25rem 0">Хранилище: <code>{{$d.StorageMB}} MB</code> · SQLite: <code>{{$d.SQLiteStatus}}</code></p>
+      </div>
+      <div>
+        <h3 style="margin:0 0 0.5rem; font-size:1rem">Сводная статистика</h3>
+        <p class="muted" style="margin:0.25rem 0">Пользователей: <code>{{$d.TotalUsers}}</code> · Активных задач: <code>{{$d.ActiveTasks}}</code> · В очереди: <code>{{$d.QueuedTasks}}</code></p>
+        <p class="muted" style="margin:0.25rem 0">Всего запусков: <code>{{$d.TotalExecutions}}</code> · Событий аудита: <code>{{$d.TotalAuditEvents}}</code></p>
+        <form method="post" action="/admin/maintenance/integrity" style="margin-top:0.65rem">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="btn btn-sm">Проверить целостность SQLite</button>
+        </form>
+      </div>
     </div>
-    <button type="submit" class="btn btn-primary" style="margin-top:.75rem">Save System Limits</button>
-  </form>
-</div>
+  </div>
 
-<div class="card">
-  <h3 style="margin-top:0">Create User</h3>
-  <form method="post" action="/admin/users">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <div class="grid-2">
-      <div class="field"><label>Username</label><input type="text" name="username" required pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}"></div>
-      <div class="field"><label>Role</label><select name="role"><option value="user" selected>user</option><option value="admin">admin</option></select></div>
-      <div class="field"><label>Temporary Password (min 8 chars)</label><input type="password" name="temp_password" minlength="8" required></div>
-      <div class="field"><label>Admin Current Password (re-auth)</label><input type="password" name="admin_password" required></div>
+  <div class="card">
+    <h3 style="margin:0 0 0.75rem; font-size:1rem">Глобальные лимиты и локальные endpoints</h3>
+    <form method="post" action="/admin/system/limits">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Макс. одновременных задач (глобально)</label><input class="input" type="number" name="max_concurrent_tasks" min="1" value="{{$d.MaxConcurrentTasks}}"></div>
+        <div class="field"><label>Разрешённые локальные адреса (URL / host / CIDR через запятую)</label><input class="input" type="text" name="allowed_local_endpoints" value="{{$d.AllowedLocalEndpoints}}" placeholder="http://127.0.0.1:11434, 192.168.1.0/24"></div>
+        <div class="field"><label>Текущий пароль администратора</label><input class="input" type="password" name="admin_password" required autocomplete="current-password"></div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">Сохранить лимиты</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 0.75rem; font-size:1rem">Создать пользователя</h3>
+    <form method="post" action="/admin/users">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Имя пользователя</label><input class="input" type="text" name="username" required pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}"></div>
+        <div class="field"><label>Роль</label><select class="select" name="role"><option value="user" selected>Пользователь (user)</option><option value="admin">Администратор (admin)</option></select></div>
+        <div class="field"><label>Временный пароль (от 8 символов)</label><input class="input" type="password" name="temp_password" minlength="8" required></div>
+        <div class="field"><label>Текущий пароль администратора</label><input class="input" type="password" name="admin_password" required autocomplete="current-password"></div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">Создать пользователя</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 0.75rem; font-size:1rem">Пользователи</h3>
+    <div class="list-stack">
+      {{range $d.Users}}
+        <div class="card" style="margin-bottom:0">
+          <div class="toolbar-row" style="justify-content:space-between; gap:0.5rem">
+            <div>
+              <strong>{{.Username}}</strong>
+              <span class="badge">{{.Role}}</span>
+              <span class="badge {{if eq .Status "active"}}badge-ok{{else}}badge-err{{end}}">{{.Status}}</span>
+            </div>
+            <div class="muted" style="font-size:0.8rem">
+              Создан: {{.CreatedAt}} · Вход: {{if .LastLoginAt}}{{.LastLoginAt}}{{else}}—{{end}}
+            </div>
+          </div>
+
+          <details style="margin-top:0.65rem">
+            <summary class="muted" style="cursor:pointer; font-size:0.84rem; font-weight:500">Управление пользователем</summary>
+            <div class="grid-2" style="margin-top:0.75rem">
+              <div class="card" style="margin-bottom:0">
+                <strong style="font-size:0.88rem">Доступ и сессии</strong>
+                <div class="list-stack" style="margin-top:0.6rem">
+                  {{if eq .Status "active"}}
+                  <form method="post" action="/admin/users/{{.ID}}/block" class="toolbar-row">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <input class="input" type="password" name="admin_password" placeholder="Пароль админа" required style="flex:1; min-width:120px">
+                    <button type="submit" class="btn btn-danger btn-sm">Заблокировать</button>
+                  </form>
+                  {{else}}
+                  <form method="post" action="/admin/users/{{.ID}}/unblock">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <button type="submit" class="btn btn-sm">Разблокировать</button>
+                  </form>
+                  {{end}}
+                  <form method="post" action="/admin/users/{{.ID}}/revoke-sessions" class="toolbar-row">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <input class="input" type="password" name="admin_password" placeholder="Пароль админа" required style="flex:1; min-width:120px">
+                    <button type="submit" class="btn btn-sm">Сбросить сессии</button>
+                  </form>
+                </div>
+              </div>
+
+              <div class="card" style="margin-bottom:0">
+                <strong style="font-size:0.88rem">Лимиты и сброс пароля</strong>
+                <div class="list-stack" style="margin-top:0.6rem">
+                  <form method="post" action="/admin/users/{{.ID}}/limits">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <div class="grid-2">
+                      <div class="field"><label>Макс. задач</label><input class="input" type="number" name="max_concurrent_tasks" min="0" value="{{.MaxConcurrentTasks}}"></div>
+                      <div class="field"><label>Квота диска (MB)</label><input class="input" type="number" name="max_storage_mb" min="0" value="{{bytesToMB .MaxStorageBytes}}"></div>
+                    </div>
+                    <div class="toolbar-row">
+                      <input class="input" type="password" name="admin_password" placeholder="Пароль админа" required style="flex:1; min-width:120px">
+                      <button type="submit" class="btn btn-sm">Сохранить лимиты</button>
+                    </div>
+                  </form>
+                  <form method="post" action="/admin/users/{{.ID}}/reset-password">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <div class="grid-2">
+                      <div class="field"><label>Временный пароль (8+)</label><input class="input" type="password" name="temp_password" minlength="8" required></div>
+                      <div class="field"><label>Пароль админа</label><input class="input" type="password" name="admin_password" required></div>
+                    </div>
+                    <button type="submit" class="btn btn-sm">Сбросить пароль</button>
+                  </form>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+      {{end}}
     </div>
-    <button type="submit" class="btn btn-primary" style="margin-top:.75rem">Create User</button>
-  </form>
-</div>
-
-<div class="card">
-  <h3 style="margin-top:0">Users</h3>
-  <table class="table">
-    <thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Created</th><th>Last Login</th><th>Actions</th></tr></thead>
-    <tbody>
-    {{range $d.Users}}
-      <tr>
-        <td><strong>{{.Username}}</strong></td>
-        <td><span class="badge">{{.Role}}</span></td>
-        <td><span class="badge">{{.Status}}</span></td>
-        <td class="muted">{{.CreatedAt}}</td>
-        <td class="muted">{{if .LastLoginAt}}{{.LastLoginAt}}{{else}}—{{end}}</td>
-        <td>
-          {{if eq .Status "active"}}
-          <form method="post" action="/admin/users/{{.ID}}/block" style="display:inline">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <input type="password" name="admin_password" placeholder="Admin pass" required style="width:100px">
-            <button type="submit" class="btn btn-sm">Block</button>
-          </form>
-          {{else}}
-          <form method="post" action="/admin/users/{{.ID}}/unblock" style="display:inline">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <button type="submit" class="btn btn-sm">Unblock</button>
-          </form>
-          {{end}}
-          <form method="post" action="/admin/users/{{.ID}}/revoke-sessions" style="display:inline">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <input type="password" name="admin_password" placeholder="Admin pass" required style="width:100px">
-            <button type="submit" class="btn btn-sm">Revoke Sessions</button>
-          </form>
-          <form method="post" action="/admin/users/{{.ID}}/limits" style="display:inline;margin-left:.25rem">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <input type="number" name="max_concurrent_tasks" min="0" value="{{.MaxConcurrentTasks}}" title="Max concurrent tasks" style="width:60px">
-            <input type="number" name="max_storage_mb" min="0" value="{{bytesToMB .MaxStorageBytes}}" title="User storage quota in MB (attachments, repositories, workspaces, artifacts)" placeholder="Quota MB" style="width:70px">
-            <input type="password" name="admin_password" placeholder="Admin pass" required style="width:100px">
-            <button type="submit" class="btn btn-sm">Limits</button>
-          </form>
-          <form method="post" action="/admin/users/{{.ID}}/reset-password" style="display:inline;margin-left:.25rem">
-            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <input type="password" name="temp_password" minlength="8" placeholder="New temp pass (8+)" required style="width:140px">
-            <input type="password" name="admin_password" placeholder="Admin pass" required style="width:110px">
-            <button type="submit" class="btn btn-sm">Reset PW</button>
-          </form>
-        </td>
-      </tr>
-    {{end}}
-    </tbody>
-  </table>
+  </div>
 </div>
 {{end}}
 

@@ -11,10 +11,81 @@
     navigator.serviceWorker.register("/sw.js").catch(function () {});
   }
 
+  function setSidebarOpen(open) {
+    var sb = document.getElementById("akes-sidebar");
+    var bd = document.getElementById("akes-sidebar-backdrop");
+    if (!sb) return;
+    sb.classList.toggle("open", open);
+    if (bd) bd.classList.toggle("open", open);
+    document.body.classList.toggle("sidebar-open", open);
+  }
+
+  window.akesCloseSidebar = function () {
+    setSidebarOpen(false);
+  };
+
   window.akesToggleSidebar = function () {
     var sb = document.getElementById("akes-sidebar");
-    if (sb) sb.classList.toggle("open");
+    if (!sb) return;
+    setSidebarOpen(!sb.classList.contains("open"));
   };
+
+  document.addEventListener("keydown", function (evt) {
+    if (evt.key === "Escape") {
+      setSidebarOpen(false);
+    }
+  });
+
+  (function initMobileSidebarAutoClose() {
+    var sb = document.getElementById("akes-sidebar");
+    if (!sb) return;
+    sb.addEventListener("click", function (evt) {
+      if (window.innerWidth <= 820 && evt.target.closest("a.nav-link, a.history-item")) {
+        setSidebarOpen(false);
+      }
+    });
+  })();
+
+  (function initPWAInstall() {
+    var installBtn = document.getElementById("akes-install-btn");
+    if (!installBtn) return;
+    var isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+    if (isStandalone) return;
+
+    var deferredPrompt = null;
+    window.addEventListener("beforeinstallprompt", function (evt) {
+      evt.preventDefault();
+      deferredPrompt = evt;
+      installBtn.hidden = false;
+    });
+    window.addEventListener("appinstalled", function () {
+      deferredPrompt = null;
+      installBtn.hidden = true;
+    });
+
+    var ua = window.navigator.userAgent || "";
+    var isIOS = /iPhone|iPad|iPod/i.test(ua) && !window.MSStream;
+    if (isIOS) {
+      installBtn.hidden = false;
+    }
+
+    installBtn.addEventListener("click", function () {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.then(function (choice) {
+          if (choice && choice.outcome === "accepted") {
+            installBtn.hidden = true;
+          }
+          deferredPrompt = null;
+        }).catch(function () {});
+        return;
+      }
+      if (isIOS) {
+        var hint = installBtn.getAttribute("data-ios-hint") || "Tap Share -> Add to Home Screen.";
+        showToast(hint, 4500);
+      }
+    });
+  })();
 
   // Safe lightweight markdown + fenced code block renderer
   function escapeHTML(str) {
@@ -141,7 +212,7 @@
     flushRun();
   })();
 
-  function showToast(msg) {
+  function showToast(msg, durationMs) {
     var old = document.querySelector(".akes-toast");
     if (old) old.remove();
     var t = document.createElement("div");
@@ -152,7 +223,7 @@
     setTimeout(function () {
       t.classList.remove("show");
       setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 200);
-    }, 1400);
+    }, durationMs || 1400);
   }
 
   function copyText(text, btn) {
@@ -197,6 +268,209 @@
     if (!target) return;
     copyText(target.textContent || "", btn);
   });
+
+  // Sidebar 3-dot conversation menu (pin, rename, delete)
+  (function initSidebarHistoryMenus() {
+    function closeHistoryMenus(except) {
+      document.querySelectorAll(".history-menu").forEach(function (m) {
+        if (m === except) return;
+        m.hidden = true;
+        var wrap = m.closest(".history-menu-wrap");
+        var btn = wrap ? wrap.querySelector("[data-conv-menu]") : null;
+        if (btn) btn.setAttribute("aria-expanded", "false");
+      });
+    }
+    document.addEventListener("click", function (evt) {
+      var menuBtn = evt.target.closest("[data-conv-menu]");
+      if (menuBtn) {
+        evt.preventDefault();
+        evt.stopPropagation();
+        var wrap = menuBtn.closest(".history-menu-wrap");
+        var menu = wrap ? wrap.querySelector(".history-menu") : null;
+        if (!menu) return;
+        var willOpen = menu.hidden;
+        closeHistoryMenus(willOpen ? menu : null);
+        if (willOpen) {
+          var histBox = menuBtn.closest(".sidebar-history");
+          var btnRect = menuBtn.getBoundingClientRect();
+          var boxBottom = histBox ? histBox.getBoundingClientRect().bottom : window.innerHeight;
+          menu.classList.toggle("open-up", btnRect.bottom + 135 > boxBottom);
+        }
+        menu.hidden = !willOpen;
+        menuBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+        return;
+      }
+      var renameBtn = evt.target.closest("[data-conv-rename]");
+      if (renameBtn) {
+        evt.preventDefault();
+        closeHistoryMenus(null);
+        var cid = renameBtn.getAttribute("data-conv-rename");
+        var curTitle = renameBtn.getAttribute("data-conv-title") || "";
+        var nextTitle = window.prompt("Новое название чата:", curTitle);
+        if (!nextTitle || !nextTitle.trim() || nextTitle.trim() === curTitle) return;
+        var body = new URLSearchParams();
+        body.set("title", nextTitle.trim());
+        body.set("csrf_token", csrfToken());
+        fetch("/conversations/" + encodeURIComponent(cid) + "/rename", {
+          method: "POST",
+          headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
+          body: body.toString(),
+          credentials: "same-origin",
+        }).then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          window.location.reload();
+        }).catch(function (err) {
+          alert("Не удалось переименовать: " + err.message);
+        });
+        return;
+      }
+      if (!evt.target.closest(".history-menu-wrap")) {
+        closeHistoryMenus(null);
+      }
+    });
+    document.addEventListener("keydown", function (evt) {
+      if (evt.key === "Escape") closeHistoryMenus(null);
+    });
+  })();
+
+  // Settings section tabs with URL hash persistence
+  (function initSettingsTabs() {
+    var tabs = document.querySelectorAll("[data-settings-tab]");
+    var panels = document.querySelectorAll("[data-settings-panel]");
+    if (!tabs.length || !panels.length) return;
+    function activate(name) {
+      var found = false;
+      panels.forEach(function (p) {
+        var match = p.getAttribute("data-settings-panel") === name;
+        p.hidden = !match;
+        if (match) found = true;
+      });
+      if (!found) return;
+      tabs.forEach(function (t) {
+        var active = t.getAttribute("data-settings-tab") === name;
+        t.classList.toggle("active", active);
+        t.setAttribute("aria-selected", active ? "true" : "false");
+      });
+    }
+    var initial = (window.location.hash || "").replace(/^#/, "");
+    if (initial && document.querySelector('[data-settings-panel="' + initial + '"]')) {
+      activate(initial);
+    }
+    tabs.forEach(function (t) {
+      t.addEventListener("click", function () {
+        var name = t.getAttribute("data-settings-tab");
+        activate(name);
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, "", "#" + name);
+        }
+      });
+    });
+  })();
+
+  // Projects server-side Folder Explorer modal
+  (function initProjectDirBrowser() {
+    var openBtn = document.getElementById("akes-browse-dir-btn");
+    var modal = document.getElementById("akes-dir-modal");
+    var pathInput = document.getElementById("akes-project-path");
+    var nameInput = document.getElementById("akes-project-name");
+    if (!openBtn || !modal) return;
+
+    var rootsEl = document.getElementById("akes-dir-roots");
+    var currentEl = document.getElementById("akes-dir-current");
+    var listEl = document.getElementById("akes-dir-list");
+    var statusEl = document.getElementById("akes-dir-status");
+    var upBtn = document.getElementById("akes-dir-up");
+    var selectCurBtn = document.getElementById("akes-dir-select-current");
+    var currentPath = "";
+    var parentPath = "";
+
+    function closeModal() {
+      modal.hidden = true;
+      modal.setAttribute("aria-hidden", "true");
+    }
+
+    function pickFolder(folderPath) {
+      if (pathInput) pathInput.value = folderPath;
+      if (nameInput && !nameInput.value.trim()) {
+        var parts = folderPath.replace(/\/+$/, "").split("/");
+        nameInput.value = parts[parts.length - 1] || "project";
+      }
+      closeModal();
+    }
+
+    function loadDir(targetPath) {
+      if (statusEl) statusEl.textContent = "Загрузка...";
+      var url = "/api/fs/browse" + (targetPath ? ("?path=" + encodeURIComponent(targetPath)) : "");
+      fetch(url, { credentials: "same-origin" })
+        .then(function (r) { if (!r.ok) return r.text().then(function (t) { throw new Error(t); }); return r.json(); })
+        .then(function (data) {
+          currentPath = data.current || "";
+          parentPath = data.parent || "";
+          if (currentEl) currentEl.textContent = currentPath;
+          if (upBtn) upBtn.disabled = !parentPath;
+          if (rootsEl) {
+            rootsEl.innerHTML = "";
+            (data.roots || []).forEach(function (rt) {
+              var b = document.createElement("button");
+              b.type = "button";
+              b.className = "btn btn-sm";
+              b.textContent = rt.label;
+              b.title = rt.path;
+              b.addEventListener("click", function () { loadDir(rt.path); });
+              rootsEl.appendChild(b);
+            });
+          }
+          if (listEl) {
+            listEl.innerHTML = "";
+            var entries = data.entries || [];
+            if (!entries.length) {
+              var empty = document.createElement("div");
+              empty.className = "muted";
+              empty.style.padding = "1rem";
+              empty.style.textAlign = "center";
+              empty.textContent = "Нет подпапок";
+              listEl.appendChild(empty);
+            }
+            entries.forEach(function (ent) {
+              var row = document.createElement("div");
+              row.className = "dir-row";
+              var navBtn = document.createElement("button");
+              navBtn.type = "button";
+              navBtn.className = "dir-row-btn";
+              navBtn.innerHTML = '<span>' + (ent.is_git ? '📦' : '📁') + '</span><span class="dir-row-name"></span>' + (ent.is_git ? '<span class="badge badge-ok">git</span>' : '');
+              navBtn.querySelector(".dir-row-name").textContent = ent.name;
+              navBtn.addEventListener("click", function () { loadDir(ent.path); });
+              var chooseBtn = document.createElement("button");
+              chooseBtn.type = "button";
+              chooseBtn.className = "btn btn-sm";
+              chooseBtn.textContent = "Выбрать";
+              chooseBtn.addEventListener("click", function () { pickFolder(ent.path); });
+              row.appendChild(navBtn);
+              row.appendChild(chooseBtn);
+              listEl.appendChild(row);
+            });
+          }
+          if (statusEl) statusEl.textContent = "";
+        })
+        .catch(function (err) {
+          if (statusEl) statusEl.textContent = "Ошибка: " + err.message;
+        });
+    }
+
+    openBtn.addEventListener("click", function () {
+      modal.hidden = false;
+      modal.setAttribute("aria-hidden", "false");
+      loadDir(pathInput && pathInput.value.trim() ? pathInput.value.trim() : "");
+    });
+    if (upBtn) upBtn.addEventListener("click", function () { if (parentPath) loadDir(parentPath); });
+    if (selectCurBtn) selectCurBtn.addEventListener("click", function () { if (currentPath) pickFolder(currentPath); });
+    modal.querySelectorAll("[data-dir-close]").forEach(function (el) {
+      el.addEventListener("click", closeModal);
+    });
+    document.addEventListener("keydown", function (evt) {
+      if (evt.key === "Escape" && !modal.hidden) closeModal();
+    });
+  })();
 
   // Chat streaming, attachments, and voice recording
   var chatForm = document.getElementById("akes-chat-form");
@@ -849,6 +1123,7 @@
         if (!r.ok) throw new Error("HTTP " + r.status);
         btn.classList.toggle("active", nextOn);
         btn.setAttribute("aria-pressed", nextOn ? "true" : "false");
+        updateToolsBadge();
         showToast((group === "web" ? "Веб-поиск " : "Доступ к хосту ") + (nextOn ? "включён" : "выключен"));
       }).catch(function (err) {
         alert("Ошибка переключения: " + err.message);
@@ -960,11 +1235,164 @@
     });
   }
 
+  function updateToolsBadge() {
+    var badge = document.getElementById("akes-tools-badge");
+    if (!badge) return;
+    var count = 0;
+    document.querySelectorAll("#akes-tools-menu [data-tool-toggle].active").forEach(function () { count++; });
+    var pipeSel = document.querySelector("#akes-tools-menu [data-pipeline-mode]");
+    if (pipeSel && pipeSel.value && pipeSel.value !== "inherit") count++;
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
+    var toolsBtn = document.getElementById("akes-tools-btn");
+    if (toolsBtn) toolsBtn.classList.toggle("active", count > 0);
+  }
+  updateToolsBadge();
+
+  function closeAllPopovers(except) {
+    document.querySelectorAll(".composer-popover").forEach(function (pop) {
+      if (pop === except) return;
+      pop.hidden = true;
+      var wrap = pop.closest(".popover-wrap");
+      var trig = wrap ? wrap.querySelector("[aria-expanded]") : null;
+      if (trig) trig.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  (function initToolsPopover() {
+    var btn = document.getElementById("akes-tools-btn");
+    var menu = document.getElementById("akes-tools-menu");
+    if (!btn || !menu) return;
+    btn.addEventListener("click", function (evt) {
+      evt.stopPropagation();
+      var willOpen = menu.hidden;
+      closeAllPopovers(willOpen ? menu : null);
+      menu.hidden = !willOpen;
+      btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+    });
+    var pipeSel = menu.querySelector("[data-pipeline-mode]");
+    if (pipeSel) {
+      pipeSel.addEventListener("change", function () { setTimeout(updateToolsBadge, 0); });
+    }
+  })();
+
+  document.addEventListener("click", function (evt) {
+    if (!evt.target.closest(".popover-wrap")) {
+      closeAllPopovers(null);
+    }
+  });
+  document.addEventListener("keydown", function (evt) {
+    if (evt.key === "Escape") closeAllPopovers(null);
+  });
+
+  function shortModelLabel(id) {
+    if (!id) return "Модель";
+    var parts = id.split("/");
+    return parts.length > 1 ? parts[parts.length - 1] : id;
+  }
+
+  function syncGeminiPickerUI(btn) {
+    if (!btn) return;
+    var ids = (btn.getAttribute("data-gemini-picker") || "").split("|");
+    var connSel = document.getElementById(ids[0]);
+    var modelSel = document.getElementById(ids[1]);
+    if (!connSel || !modelSel) return;
+    var nameEl = btn.querySelector(".gemini-model-name");
+    var curModel = modelSel.value || "";
+    if (nameEl) nameEl.textContent = shortModelLabel(curModel);
+    btn.title = curModel || "Выбрать модель";
+
+    var wrap = btn.closest(".popover-wrap");
+    if (!wrap) return;
+    var popConn = wrap.querySelector(".model-popover-conn");
+    var listEl = wrap.querySelector(".model-list");
+    var searchEl = wrap.querySelector(".model-search");
+    if (popConn) {
+      popConn.innerHTML = connSel.innerHTML;
+      popConn.value = connSel.value;
+    }
+    if (listEl) {
+      var q = searchEl ? (searchEl.value || "").trim().toLowerCase() : "";
+      listEl.innerHTML = "";
+      Array.from(modelSel.options).forEach(function (opt) {
+        if (!opt.value) return;
+        if (q && opt.value.toLowerCase().indexOf(q) === -1 && opt.textContent.toLowerCase().indexOf(q) === -1) return;
+        var item = document.createElement("button");
+        item.type = "button";
+        item.className = "model-opt" + (opt.value === curModel ? " active" : "");
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", opt.value === curModel ? "true" : "false");
+        item.title = opt.value;
+        var lbl = document.createElement("span");
+        lbl.className = "model-opt-label";
+        lbl.textContent = opt.textContent;
+        item.appendChild(lbl);
+        if (opt.value === curModel) {
+          var chk = document.createElement("span");
+          chk.textContent = "✓";
+          item.appendChild(chk);
+        }
+        item.addEventListener("click", function () {
+          modelSel.value = opt.value;
+          modelSel.dispatchEvent(new Event("change", { bubbles: true }));
+          syncGeminiPickerUI(btn);
+          closeAllPopovers(null);
+        });
+        listEl.appendChild(item);
+      });
+    }
+  }
+
+  document.querySelectorAll("[data-gemini-picker]").forEach(function (btn) {
+    var wrap = btn.closest(".popover-wrap");
+    var pop = wrap ? wrap.querySelector(".model-popover") : null;
+    var popConn = wrap ? wrap.querySelector(".model-popover-conn") : null;
+    var searchEl = wrap ? wrap.querySelector(".model-search") : null;
+    var ids = (btn.getAttribute("data-gemini-picker") || "").split("|");
+    var connSel = document.getElementById(ids[0]);
+    var modelSel = document.getElementById(ids[1]);
+
+    syncGeminiPickerUI(btn);
+
+    btn.addEventListener("click", function (evt) {
+      evt.stopPropagation();
+      if (!pop) return;
+      var willOpen = pop.hidden;
+      closeAllPopovers(willOpen ? pop : null);
+      pop.hidden = !willOpen;
+      btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      if (willOpen) {
+        syncGeminiPickerUI(btn);
+        if (searchEl && modelSel && modelSel.options.length > 6) {
+          searchEl.hidden = false;
+          searchEl.value = "";
+          setTimeout(function () { searchEl.focus(); }, 20);
+        } else if (searchEl) {
+          searchEl.hidden = true;
+        }
+      }
+    });
+    if (popConn && connSel) {
+      popConn.addEventListener("change", function () {
+        connSel.value = popConn.value;
+        connSel.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+    if (searchEl) {
+      searchEl.addEventListener("input", function () { syncGeminiPickerUI(btn); });
+      searchEl.addEventListener("click", function (evt) { evt.stopPropagation(); });
+    }
+    if (modelSel) {
+      modelSel.addEventListener("change", function () { syncGeminiPickerUI(btn); });
+    }
+  });
+
   function bindProviderModelPicker(connSelId, modelSelId, autoSwitch) {
     var connSel = document.getElementById(connSelId);
     var modelSel = document.getElementById(modelSelId);
     if (!connSel || !modelSel) return;
     var statusEl = document.getElementById("akes-model-status");
+    var geminiBtn = document.querySelector('[data-gemini-picker="' + connSelId + '|' + modelSelId + '"]');
 
     function persistModelChoice() {
       if (!autoSwitch) return;
@@ -1028,6 +1456,7 @@
             if (m === target) opt.selected = true;
             modelSel.appendChild(opt);
           });
+          syncGeminiPickerUI(geminiBtn);
           if (thenSave) persistModelChoice();
         })
         .catch(function () {

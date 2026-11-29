@@ -12,7 +12,11 @@ import (
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
-const sessionCookieName = "akes_session"
+const (
+	sessionCookieName      = "akes_session"
+	defaultSessionTTLHours = 720 // 30 days
+	shortSessionTTL        = 24 * time.Hour
+)
 
 // Session represents an authenticated user session.
 type Session struct {
@@ -21,6 +25,7 @@ type Session struct {
 	Token     string
 	CSRFToken string
 	ExpiresAt time.Time
+	Refreshed bool
 }
 
 // SessionStore persists hashed session tokens in SQLite.
@@ -66,7 +71,7 @@ func NewSessionStore(db *sql.DB, sessionSecret string, ttlHours int) (*SessionSt
 		}
 	}
 	if ttlHours <= 0 {
-		ttlHours = 24
+		ttlHours = defaultSessionTTLHours
 	}
 	return &SessionStore{
 		db:            db,
@@ -75,15 +80,23 @@ func NewSessionStore(db *sql.DB, sessionSecret string, ttlHours int) (*SessionSt
 	}, nil
 }
 
-// Create creates and persists a new session for userID, returning the raw cookie token and CSRF token.
+// Create creates and persists a new session for userID using the store's default TTL.
 func (s *SessionStore) Create(ctx context.Context, userID, userAgent, ipAddr string) (*Session, error) {
+	return s.CreateWithTTL(ctx, userID, userAgent, ipAddr, s.ttl)
+}
+
+// CreateWithTTL creates and persists a new session for userID with a specific TTL.
+func (s *SessionStore) CreateWithTTL(ctx context.Context, userID, userAgent, ipAddr string, ttl time.Duration) (*Session, error) {
+	if ttl <= 0 {
+		ttl = s.ttl
+	}
 	rawToken, err := security.GenerateRandomToken(32)
 	if err != nil {
 		return nil, err
 	}
 	id := domain.NewID("ses")
 	now := time.Now().UTC()
-	exp := now.Add(s.ttl)
+	exp := now.Add(ttl)
 	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO auth_sessions(id, user_id, token_hash, user_agent, ip_addr, expires_at, last_seen_at, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -120,19 +133,19 @@ func (s *SessionStore) LookupWithUser(ctx context.Context, rawToken string) (*Se
 		return nil, nil, false
 	}
 	hash := security.HashToken(rawToken)
-	var id, userID, expStr string
+	var id, userID, expStr, createdStr string
 	var u domain.User
 	var roleStr, statusStr string
 	var mustChange int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT s.id, s.user_id, s.expires_at,
+		`SELECT s.id, s.user_id, s.expires_at, s.created_at,
 		        u.id, u.username, u.role, u.status, u.must_change_password, u.language, u.theme, u.max_concurrent_tasks, u.max_storage_bytes, u.last_login_at, u.created_at, u.updated_at
 		 FROM auth_sessions s
 		 JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = ?`,
 		hash,
 	).Scan(
-		&id, &userID, &expStr,
+		&id, &userID, &expStr, &createdStr,
 		&u.ID, &u.Username, &roleStr, &statusStr, &mustChange, &u.Language, &u.Theme, &u.MaxConcurrentTasks, &u.MaxStorageBytes, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if err != nil {
@@ -141,18 +154,39 @@ func (s *SessionStore) LookupWithUser(ctx context.Context, rawToken string) (*Se
 	u.Role = domain.UserRole(roleStr)
 	u.Status = domain.UserStatus(statusStr)
 	u.MustChangePassword = mustChange != 0
+	now := time.Now().UTC()
 	exp, err := time.Parse(time.RFC3339Nano, expStr)
-	if err != nil || time.Now().UTC().After(exp) || u.Status != domain.UserStatusActive {
+	if err != nil || now.After(exp) || u.Status != domain.UserStatusActive {
 		_, _ = s.db.ExecContext(ctx, `DELETE FROM auth_sessions WHERE id = ?`, id)
 		return nil, nil, false
 	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?`, time.Now().UTC().Format(time.RFC3339Nano), id)
+	// Sliding expiration: extend persistent sessions when less than 75% of TTL remains.
+	refreshed := false
+	window := s.ttl
+	if createdAt, cErr := time.Parse(time.RFC3339Nano, createdStr); cErr == nil {
+		if orig := exp.Sub(createdAt); orig > 0 && orig <= shortSessionTTL+time.Hour && s.ttl > shortSessionTTL+time.Hour {
+			window = shortSessionTTL
+		}
+	}
+	if exp.Sub(now) < (window*3)/4 {
+		newExp := now.Add(window)
+		if _, uErr := s.db.ExecContext(ctx,
+			`UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?`,
+			now.Format(time.RFC3339Nano), newExp.Format(time.RFC3339Nano), id,
+		); uErr == nil {
+			exp = newExp
+			refreshed = true
+		}
+	} else {
+		_, _ = s.db.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?`, now.Format(time.RFC3339Nano), id)
+	}
 	return &Session{
 		ID:        id,
 		UserID:    userID,
 		Token:     rawToken,
 		CSRFToken: security.ComputeCSRFToken(rawToken, s.sessionSecret),
 		ExpiresAt: exp,
+		Refreshed: refreshed,
 	}, &u, true
 }
 

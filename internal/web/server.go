@@ -182,6 +182,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path = "/static/sw.js"
 		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Service-Worker-Allowed", "/")
 		s.staticFS.ServeHTTP(w, r)
 	})
 
@@ -334,6 +336,9 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			s.unauthorized(w, r)
 			return
 		}
+		if sess.Refreshed {
+			s.setSessionCookie(w, r, sess)
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 			if !s.sessions.VerifyCSRF(r, sess) {
 				lang := s.currentLang(r)
@@ -407,6 +412,7 @@ type pageData struct {
 	UserID             string
 	IsAdmin            bool
 	Data               any
+	SidebarConvs       any
 	T                  func(string) string
 }
 
@@ -426,8 +432,10 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 		isAdmin = u.Role == domain.RoleAdmin
 	}
 	var data any
+	var sidebarConvs any
 	if s.pageDataLoader != nil && activeNav != "" {
 		data = s.pageDataLoader(r.Context(), activeNav, r)
+		sidebarConvs = s.pageDataLoader(r.Context(), "sidebar_convs", r)
 	}
 	s.bootstrapMu.Lock()
 	bootPath := s.bootstrapPath
@@ -446,6 +454,7 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 		IsAdmin:            isAdmin,
 		BootstrapTokenPath: bootPath,
 		Data:               data,
+		SidebarConvs:       sidebarConvs,
 		T:                  func(k string) string { return T(lang, k) },
 	}
 }
@@ -611,25 +620,42 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	if u.MustChangePassword {
 		target = "/account?force_password=1"
 	}
-	s.issueSessionAndRedirect(w, r, u.ID, target)
+	var ttl time.Duration
+	if r.FormValue("remember_present") == "1" && r.FormValue("remember_me") == "" {
+		ttl = shortSessionTTL
+	}
+	s.issueSessionAndRedirectTTL(w, r, u.ID, target, ttl)
 }
 
 func (s *Server) issueSessionAndRedirect(w http.ResponseWriter, r *http.Request, userID, target string) {
-	sess, err := s.sessions.Create(r.Context(), userID, r.UserAgent(), s.clientIP(r))
+	s.issueSessionAndRedirectTTL(w, r, userID, target, 0)
+}
+
+func (s *Server) issueSessionAndRedirectTTL(w http.ResponseWriter, r *http.Request, userID, target string, ttl time.Duration) {
+	sess, err := s.sessions.CreateWithTTL(r.Context(), userID, r.UserAgent(), s.clientIP(r), ttl)
 	if err != nil {
 		http.Error(w, "failed to create session", http.StatusInternalServerError)
 		return
+	}
+	s.setSessionCookie(w, r, sess)
+	http.Redirect(w, r, safeRedirectPath(target), http.StatusSeeOther)
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, sess *Session) {
+	maxAge := int(time.Until(sess.ExpiresAt).Seconds())
+	if maxAge < 1 {
+		maxAge = 1
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    sess.Token,
 		Path:     "/",
 		Expires:  sess.ExpiresAt,
+		MaxAge:   maxAge,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.isSecureRequest(r),
 	})
-	http.Redirect(w, r, safeRedirectPath(target), http.StatusSeeOther)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

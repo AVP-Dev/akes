@@ -32,6 +32,7 @@ type Conversation struct {
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at"`
 	PipelineMode string `json:"pipeline_mode,omitempty"`
+	Pinned       bool   `json:"pinned,omitempty"`
 }
 
 // StoredMessage represents a persisted message in SQLite.
@@ -268,12 +269,12 @@ func (s *Service) ListConversations(ctx context.Context, projectID string, limit
 	var err error
 	if projectID != "" {
 		rows, err = s.store.DB().QueryContext(ctx,
-			`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at FROM conversations WHERE user_id = ? AND project_id = ? ORDER BY updated_at DESC LIMIT ?`,
+			`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at, COALESCE(pinned, 0) FROM conversations WHERE user_id = ? AND project_id = ? ORDER BY pinned DESC, updated_at DESC LIMIT ?`,
 			userID, projectID, limit,
 		)
 	} else {
 		rows, err = s.store.DB().QueryContext(ctx,
-			`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at FROM conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?`,
+			`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at, COALESCE(pinned, 0) FROM conversations WHERE user_id = ? ORDER BY pinned DESC, updated_at DESC LIMIT ?`,
 			userID, limit,
 		)
 	}
@@ -284,9 +285,11 @@ func (s *Service) ListConversations(ctx context.Context, projectID string, limit
 	var out []Conversation
 	for rows.Next() {
 		var c Conversation
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Language, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		var pinnedInt int
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Language, &c.CreatedAt, &c.UpdatedAt, &pinnedInt); err != nil {
 			return nil, err
 		}
+		c.Pinned = pinnedInt != 0
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -296,11 +299,57 @@ func (s *Service) ListConversations(ctx context.Context, projectID string, limit
 func (s *Service) GetConversation(ctx context.Context, id string) (Conversation, error) {
 	userID := domain.UserIDFromContext(ctx)
 	var c Conversation
+	var pinnedInt int
 	err := s.store.DB().QueryRowContext(ctx,
-		`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at, pipeline_mode FROM conversations WHERE id = ? AND user_id = ?`,
+		`SELECT id, COALESCE(project_id, ''), title, language, created_at, updated_at, pipeline_mode, COALESCE(pinned, 0) FROM conversations WHERE id = ? AND user_id = ?`,
 		id, userID,
-	).Scan(&c.ID, &c.ProjectID, &c.Title, &c.Language, &c.CreatedAt, &c.UpdatedAt, &c.PipelineMode)
+	).Scan(&c.ID, &c.ProjectID, &c.Title, &c.Language, &c.CreatedAt, &c.UpdatedAt, &c.PipelineMode, &pinnedInt)
+	c.Pinned = pinnedInt != 0
 	return c, err
+}
+
+// RenameConversation updates the title of a conversation owned by the current user.
+func (s *Service) RenameConversation(ctx context.Context, convID, title string) error {
+	userID := domain.UserIDFromContext(ctx)
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return errors.New("title is required")
+	}
+	runes := []rune(title)
+	if len(runes) > 120 {
+		title = string(runes[:120])
+	}
+	res, err := s.store.DB().ExecContext(ctx,
+		`UPDATE conversations SET title = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		title, time.Now().UTC().Format(time.RFC3339Nano), convID, userID,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// SetConversationPinned pins or unpins a conversation owned by the current user.
+func (s *Service) SetConversationPinned(ctx context.Context, convID string, pinned bool) error {
+	userID := domain.UserIDFromContext(ctx)
+	val := 0
+	if pinned {
+		val = 1
+	}
+	res, err := s.store.DB().ExecContext(ctx,
+		`UPDATE conversations SET pinned = ? WHERE id = ? AND user_id = ?`,
+		val, convID, userID,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // UpdateConversationProject updates the project bound to a conversation.
