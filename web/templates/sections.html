@@ -806,6 +806,7 @@
           <div class="field"><label>Тип подключения</label><select class="select" name="kind"><option value="cloud_api">Облачный API</option><option value="local">Локальный / LAN</option></select></div>
           <div class="field"><label>Адрес API</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
           <div class="field"><label>Переменная среды с ключом (вместо ввода)</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
+          <div class="field"><label class="checkbox-row"><input type="checkbox" name="use_temperature"> <span>{{if $ru}}Передавать temperature (если поддерживается моделью){{else}}Send temperature (if supported by this model){{end}}</span></label><input class="input" type="number" min="0" step="0.01" name="temperature" value="0.2"></div>
         </div>
       </details>
       <div class="toolbar-row" style="justify-content:space-between">
@@ -847,6 +848,7 @@
               <div class="field"><label>Адрес API (Base URL)</label><input class="input" type="text" name="base_url" value="{{.BaseURL}}" required></div>
               <div class="field"><label>Модель</label><input class="input" type="text" name="model_id" value="{{.ModelID}}"></div>
               <div class="field"><label>Откуда брать ключ</label><select class="select" name="auth_mode"><option value="vault_secret" {{if eq .AuthMode "vault_secret"}}selected{{end}}>Сохранён в AKES (зашифрован)</option><option value="env_ref" {{if eq .AuthMode "env_ref"}}selected{{end}}>Из переменной среды сервера (ENV)</option><option value="none" {{if eq .AuthMode "none"}}selected{{end}}>Без ключа (локальная Ollama)</option></select></div>
+              <div class="field"><label class="checkbox-row"><input type="checkbox" name="use_temperature" {{if .UseTemperature}}checked{{end}}> <span>{{if $ru}}Передавать temperature (если поддерживается моделью){{else}}Send temperature (if supported by this model){{end}}</span></label><input class="input" type="number" min="0" step="0.01" name="temperature" value="{{.Temperature}}"></div>
             </div>
             <button type="submit" class="btn btn-sm btn-primary">Сохранить</button>
           </form>

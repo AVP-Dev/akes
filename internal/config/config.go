@@ -188,8 +188,7 @@ func Default() *Config {
 			Chat: LLMProfile{
 				ContextLimit:    32768,
 				MaxOutputTokens: 4096,
-				Temperature:     0.2,
-				UseTemperature:  true,
+				UseTemperature:  false,
 				TimeoutSeconds:  120,
 			},
 		},

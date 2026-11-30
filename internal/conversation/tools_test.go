@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	contextbuilder "github.com/AVP-Dev/akes/internal/context"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/observability"
@@ -77,6 +78,34 @@ func TestConversationSearchTool_UserScoped(t *testing.T) {
 	}
 	if outU2.Count != 0 {
 		t.Fatalf("expected 0 hits for u2, got %d", outU2.Count)
+	}
+}
+
+func TestPromptDiagnosticIsConversationOwnerScoped(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "prompt-diagnostic.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	redactor := security.NewRedactor()
+	logger, _ := observability.NewLogger("", 0, 0, redactor)
+	svc := NewService(store, nil, nil, logger, redactor, 2, 30)
+	u1 := domain.WithUser(context.Background(), &domain.User{ID: "diag-u1", Username: "u1", Role: domain.RoleUser})
+	conv, err := svc.CreateConversation(u1, "", "diagnostic", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	svc.activeOwners[conv.ID] = "diag-u1"
+	svc.mu.Unlock()
+	svc.savePromptDiagnostic(conv.ID, config.Default().LLM.Chat, contextbuilder.BuildResult{Messages: []llm.Message{{Role: "user", Content: "safe context"}}}, nil)
+	if _, err = svc.GetPromptDiagnostic(u1, conv.ID); err != nil {
+		t.Fatalf("owner could not read own prompt diagnostic: %v", err)
+	}
+	u2 := domain.WithUser(context.Background(), &domain.User{ID: "diag-u2", Username: "u2", Role: domain.RoleUser})
+	if _, err = svc.GetPromptDiagnostic(u2, conv.ID); err == nil {
+		t.Fatal("another user could read the conversation prompt diagnostic")
 	}
 }
 

@@ -141,6 +141,8 @@ type CreateConnectionInput struct {
 	TimeoutSeconds      int
 	ContextLimit        int
 	MaxOutputTokens     int
+	Temperature         *float64
+	UseTemperature      bool
 	IsPaid              bool
 	AllowPrivateNetwork bool
 	KnownLimits         string
@@ -234,16 +236,24 @@ func (s *Store) CreateConnection(ctx context.Context, in CreateConnectionInput) 
 		isPaidInt = 1
 	}
 
+	temperature := 0.2
+	if in.Temperature != nil {
+		temperature = *in.Temperature
+	}
+	useTemperature := 0
+	if in.UseTemperature {
+		useTemperature = 1
+	}
 	_, err := s.db.DB().ExecContext(ctx, `
 		INSERT INTO provider_connections(
 			id, user_id, name, kind, provider_preset, protocol, base_url, model_id, model_verified,
 			auth_mode, credential_ref, timeout_seconds, context_limit, max_output_tokens,
 			temperature, use_temperature, is_paid, enabled, allow_private_network,
 			capabilities_json, status, known_limits, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0.2, 1, ?, 1, ?, ?, 'untested', ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'untested', ?, ?, ?)`,
 		id, userID, name, kind, preset, protocol, baseURL, strings.TrimSpace(in.ModelID),
 		authMode, credRef, in.TimeoutSeconds, in.ContextLimit, in.MaxOutputTokens,
-		isPaidInt, allowPrivInt, string(capsJSON), strings.TrimSpace(in.KnownLimits), now, now,
+		temperature, useTemperature, isPaidInt, allowPrivInt, string(capsJSON), strings.TrimSpace(in.KnownLimits), now, now,
 	)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -299,6 +309,8 @@ type UpdateConnectionInput struct {
 	TimeoutSeconds      int
 	ContextLimit        int
 	MaxOutputTokens     int
+	Temperature         *float64
+	UseTemperature      *bool
 	IsPaid              bool
 	AllowPrivateNetwork bool
 	Capabilities        *Capabilities
@@ -338,6 +350,18 @@ func (s *Store) UpdateConnection(ctx context.Context, id string, in UpdateConnec
 	if maxOut <= 0 {
 		maxOut = cur.MaxOutputTokens
 	}
+	temperature := cur.Temperature
+	if in.Temperature != nil {
+		temperature = *in.Temperature
+	}
+	useTemperature := cur.UseTemperature
+	if in.UseTemperature != nil {
+		useTemperature = *in.UseTemperature
+	}
+	useTemperatureInt := 0
+	if useTemperature {
+		useTemperatureInt = 1
+	}
 	caps := cur.Capabilities
 	if in.Capabilities != nil {
 		caps = *in.Capabilities
@@ -363,9 +387,10 @@ func (s *Store) UpdateConnection(ctx context.Context, id string, in UpdateConnec
 	_, err = s.db.DB().ExecContext(ctx, `
 		UPDATE provider_connections
 		SET name = ?, base_url = ?, model_id = ?, auth_mode = ?, timeout_seconds = ?, context_limit = ?, max_output_tokens = ?,
+			temperature = ?, use_temperature = ?,
 			is_paid = ?, allow_private_network = ?, capabilities_json = ?, updated_at = ?
 		WHERE id = ? AND user_id = ?`,
-		name, baseURL, modelID, authMode, timeout, ctxLim, maxOut, isPaid, allowPriv, string(capsJSON), now, id, userID,
+		name, baseURL, modelID, authMode, timeout, ctxLim, maxOut, temperature, useTemperatureInt, isPaid, allowPriv, string(capsJSON), now, id, userID,
 	)
 	if err != nil {
 		return Connection{}, err

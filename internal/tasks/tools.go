@@ -35,7 +35,7 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 	list := []tools.Tool{
 		{
 			Name:        "task.create_draft",
-			Description: "Create a tracked implementation task only when the user explicitly asks to create or track a task. Do not use for ordinary discussion, questions, brainstorming, or an in-chat plan. This creates a draft only; it does not approve or execute it.",
+			Description: "Create a tracked implementation task when the user directly requests a code change or asks to track work. Do not use for ordinary discussion, questions, brainstorming, or an in-chat plan. This creates a draft only; it does not approve or execute it.",
 			AccessLevel: domain.AccessPrepare,
 			Timeout:     10 * time.Second,
 			Parameters: map[string]any{
@@ -119,7 +119,7 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 		},
 		{
 			Name:        "task.request_approval",
-			Description: "Submit an explicitly requested tracked task draft for user review. Never call for a question, discussion, or in-chat plan; submitting does not grant approval or execute the task.",
+			Description: "Submit a tracked task for user review after the user requests an implementation or explicitly asks to submit the task. Never call for a question, discussion, or in-chat plan; submitting does not grant approval or execute the task.",
 			AccessLevel: domain.AccessPrepare,
 			Timeout:     5 * time.Second,
 			Parameters: map[string]any{

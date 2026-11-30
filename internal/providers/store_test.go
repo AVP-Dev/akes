@@ -105,6 +105,46 @@ func TestTwoConnectionsSameProviderAndCrossUserIsolation(t *testing.T) {
 	}
 }
 
+func TestTemperatureSamplingIsOptInPerProviderConnection(t *testing.T) {
+	ps, _, u1, _ := setupProvidersTest(t)
+	ctx := domain.WithUser(context.Background(), u1)
+	base := CreateConnectionInput{Name: "Default temperature", Kind: "cloud_api", BaseURL: "https://api.example.test/v1", ModelID: "model-a"}
+	withoutSampling, err := ps.CreateConnection(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withoutSampling.UseTemperature {
+		t.Fatal("new provider connection should omit temperature unless explicitly enabled")
+	}
+	temperature := 0.7
+	base.Name = "Explicit temperature"
+	base.ModelID = "model-b"
+	base.Temperature = &temperature
+	base.UseTemperature = true
+	withSampling, err := ps.CreateConnection(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !withSampling.UseTemperature || withSampling.Temperature != temperature {
+		t.Fatalf("explicit provider sampling settings were not saved: enabled=%t temperature=%v", withSampling.UseTemperature, withSampling.Temperature)
+	}
+	updated, err := ps.UpdateConnection(ctx, withSampling.ID, UpdateConnectionInput{Name: withSampling.Name, BaseURL: withSampling.BaseURL, ModelID: "model-c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !updated.UseTemperature || updated.Temperature != temperature {
+		t.Fatal("an unrelated provider update unexpectedly changed temperature settings")
+	}
+	disable := false
+	updated, err = ps.UpdateConnection(ctx, updated.ID, UpdateConnectionInput{UseTemperature: &disable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.UseTemperature {
+		t.Fatal("provider temperature sampling could not be disabled")
+	}
+}
+
 func TestLocalEndpointCheckAndRoleHierarchy(t *testing.T) {
 	ps, _, u1, _ := setupProvidersTest(t)
 	ctx := domain.WithUser(context.Background(), u1)

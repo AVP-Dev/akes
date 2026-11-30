@@ -292,6 +292,27 @@ Explicit preset application verifies documented endpoints using generated data. 
 
 NVIDIA request pacing is enforced in the transport layer between the HTTP client and the SSRF-protected dialer. The queue key is held in memory as a digest of the bearer credential shared across NVIDIA cloud APIs. This preserves DNS, network, and redirect checks. Each attempt uses the existing budget and Usage mechanisms. Catalog details, stages, limits, and instructions are documented in the [G8 documentation](capabilities-pipeline.md).
 
+## ADR-017: Model-Specific Sampling Parameters
+
+**Date:** 2026-11-30
+**Status:** Accepted
+
+### Context
+
+The OpenAI-compatible adapter serves providers with different model capabilities. Previous defaults enabled `temperature=0.2` on every new provider connection, while Settings did not let users configure it per model. This could send unsupported or unverified sampling parameters to a model.
+
+### Decision
+
+1. Omit temperature unless the connection explicitly enables it; keep `max_tokens` and tool settings governed by the selected provider profile.
+2. Expose an opt-in temperature value on provider create/update forms and persist it per connection. Do not add universal `top_p`, stop-sequence, or reasoning fields.
+3. Migration 015 disables only the prior hardcoded `temperature=0.2` default; other stored values remain unchanged.
+
+### Consequences
+
+(+) New connections send no sampling parameter unless the user enables one for that model.
+
+(-) Users must consult their model/provider documentation before opting in to sampling settings.
+
 ### Clarification Following the G8 Target Audit
 
 Migration 010 adds separate PDF coverage and video frame source metadata to the existing cache. The conversation path uses a single primary model snapshot and a single attachment pipeline. For regular non-project chat, history truncation is performed locally. Explicitly assigned G7 memory continues to serve project mode. RPM and concurrency limiters are configured at the process level and enforced by the shared transport. In-process policy updates preserve the queue and last-start timestamp. The chat model selector separates automatic suggestions from the explicitly selected model.

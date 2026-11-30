@@ -98,7 +98,7 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 
 	if err := reg.Register(tools.Tool{
 		Name:        "conversation.clarify",
-		Description: "Ask the user a structured clarifying question with optional choices when requirements are ambiguous.",
+		Description: "Ask for clarification only when a missing detail prevents a useful answer or safe action. Do not use for minor ambiguity, answerable questions, or to replace a reasonable assumption.",
 		AccessLevel: domain.AccessRead,
 		Timeout:     5 * time.Second,
 		Parameters: map[string]any{
@@ -131,7 +131,7 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 
 	if err := reg.Register(tools.Tool{
 		Name:        "conversation.todo_update",
-		Description: "Update the working checklist/todo list for the current conversation.",
+		Description: "Update a tracked checklist only when the user asks for a checklist or wants a multi-step plan tracked in the conversation. Do not use for ordinary discussion, a simple answer, or a plan requested only as chat text.",
 		AccessLevel: domain.AccessPrepare,
 		Timeout:     5 * time.Second,
 		Parameters: map[string]any{
@@ -146,7 +146,8 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 							"title":  map[string]any{"type": "string"},
 							"status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done", "skipped"}},
 						},
-						"required": []string{"title", "status"},
+						"required":             []string{"title", "status"},
+						"additionalProperties": false,
 					},
 				},
 			},
@@ -185,7 +186,7 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 
 	return reg.Register(tools.Tool{
 		Name:        "conversation.bind_project",
-		Description: "Bind the current conversation to a registered project_id so subsequent turns, memory, and tasks operate in that project's context.",
+		Description: "Bind the current conversation to a registered project only when the user asks to associate this conversation with that project. Merely discussing or inspecting a project does not request binding.",
 		AccessLevel: domain.AccessPrepare,
 		Timeout:     5 * time.Second,
 		Parameters: map[string]any{

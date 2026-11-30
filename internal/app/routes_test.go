@@ -168,3 +168,25 @@ func TestSyncModelSelectionKeepsSettingsAndChatAligned(t *testing.T) {
 		t.Fatalf("expected conversation role to sync to qwen2.5-coder:7b, got %+v ok=%v err=%v", resolved, ok, err)
 	}
 }
+
+func TestParseTemperatureSettingsDefaultsOffAndParsesExplicitChoice(t *testing.T) {
+	defaultRequest := httptest.NewRequest(http.MethodPost, "/providers", strings.NewReader(""))
+	defaultRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	temp, enabled, provided, err := parseTemperatureSettings(defaultRequest)
+	if err != nil || enabled || provided || temp != nil {
+		t.Fatalf("unexpected default temperature settings: temp=%v enabled=%t provided=%t err=%v", temp, enabled, provided, err)
+	}
+
+	configured := httptest.NewRequest(http.MethodPost, "/providers", strings.NewReader("use_temperature=on&temperature=0.35"))
+	configured.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	temp, enabled, provided, err = parseTemperatureSettings(configured)
+	if err != nil || !enabled || !provided || temp == nil || *temp != 0.35 {
+		t.Fatalf("unexpected explicit temperature settings: temp=%v enabled=%t provided=%t err=%v", temp, enabled, provided, err)
+	}
+
+	invalid := httptest.NewRequest(http.MethodPost, "/providers", strings.NewReader("use_temperature=on"))
+	invalid.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if _, _, _, err = parseTemperatureSettings(invalid); err == nil {
+		t.Fatal("enabling temperature without a value should fail validation")
+	}
+}

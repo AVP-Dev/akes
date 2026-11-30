@@ -2,12 +2,14 @@ package conversation
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	contextbuilder "github.com/AVP-Dev/akes/internal/context"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/observability"
@@ -132,13 +134,29 @@ func TestAgentLoopToolCallAndLoopGuard(t *testing.T) {
 
 func TestSystemPromptKeepsDiscussionSeparateFromTaskApproval(t *testing.T) {
 	prompt := systemPromptForLang("en")
-	for _, phrase := range []string{"Short follow-ups", "Current instructions override retrieved memory", "ordinary discussion", "Do not mention internal approval workflows"} {
+	for _, phrase := range []string{"Short follow-ups", "Current instructions override retrieved memory", "Keep ordinary discussion", "Use the task workflow when the user directly requests an implementation", "Do not mention internal approval workflows"} {
 		if !strings.Contains(prompt, phrase) {
 			t.Errorf("system prompt is missing behavior rule %q", phrase)
 		}
 	}
 	if strings.Contains(prompt, "requires explicit user approval via task.create_draft") {
 		t.Fatal("system prompt still directs ordinary code discussion into task approval")
+	}
+}
+
+func TestHistorySearchUsesOnlyImmediatelyPrecedingTurnForShortFollowups(t *testing.T) {
+	prior := []StoredMessage{
+		{ID: "old-user", Role: "user", Content: "An unrelated older topic about weather"},
+		{ID: "old-assistant", Role: "assistant", Content: "Old answer"},
+		{ID: "last-user", Role: "user", Content: "How many Bobruisk rows are visible?"},
+		{ID: "current", Role: "user", Content: "4?"},
+	}
+	if got, want := historySearchQuery("4?", "current", prior), "4? How many Bobruisk rows are visible?"; got != want {
+		t.Fatalf("short follow-up query = %q, want %q", got, want)
+	}
+	long := "Please inspect the registered architecture carefully"
+	if got := historySearchQuery(long, "current", prior); got != long {
+		t.Fatalf("standalone query was contaminated by previous turns: %q", got)
 	}
 }
 
@@ -149,18 +167,25 @@ func TestPromptDiagnosticRedactsSecretsAndImagePayload(t *testing.T) {
 	profile.ModelID = "test-model"
 	profile.UseTemperature = true
 	secret := "nvapi-0123456789abcdef"
-	svc.savePromptDiagnostic("c1", profile, []llm.Message{
+	svc.savePromptDiagnostic("c1", profile, contextbuilder.BuildResult{EstimatedTokens: 17, Messages: []llm.Message{
 		{Role: "system", Content: "api_key=" + secret},
-		{Role: "user", Parts: []llm.ContentPart{{Type: "image_url", ImageURL: &llm.ImageURL{URL: "data:image/png;base64,private-payload"}}}},
-	}, nil)
+		{Role: "user", Parts: []llm.ContentPart{{Type: "text", Text: "Read this image"}, {Type: "image_url", ImageURL: &llm.ImageURL{URL: "data:image/png;base64,private-payload"}}}},
+	}}, nil)
 	d := svc.lastPromptDiagnostics["c1"]
-	if d.owner != "u1" || d.Model != "test-model" || d.MaxOutputTokens != profile.MaxOutputTokens || d.Temperature == nil {
+	if d.owner != "u1" || d.Model != "test-model" || d.MaxOutputTokens != profile.MaxOutputTokens || d.Temperature == nil || d.EstimatedTokens != 17 {
 		t.Fatalf("unexpected diagnostic metadata: %+v", d)
 	}
 	if strings.Contains(d.Messages[0].Content, secret) || !strings.Contains(d.Messages[0].Content, "[REDACTED]") {
 		t.Fatalf("diagnostic did not redact secret: %q", d.Messages[0].Content)
 	}
-	if got := d.Messages[1].Parts[0].ImageURL.URL; got != "[image omitted]" {
+	if got := d.Messages[1].Parts[1].ImageURL.URL; got != "[image omitted]" {
 		t.Fatalf("image payload was retained in diagnostic: %q", got)
+	}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "Read this image") || !strings.Contains(string(raw), "[image omitted]") || strings.Contains(string(raw), "private-payload") {
+		t.Fatalf("serialized diagnostic lost safe parts or retained image data: %s", raw)
 	}
 }

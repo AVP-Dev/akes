@@ -129,7 +129,22 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 				"type": "object",
 				"properties": map[string]any{
 					"project_id": map[string]any{"type": "string"},
-					"checks":     map[string]any{"type": "array"},
+					"checks": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"name":            map[string]any{"type": "string"},
+								"tool":            map[string]any{"type": "string"},
+								"args":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								"working_dir":     map[string]any{"type": "string"},
+								"timeout_seconds": map[string]any{"type": "integer"},
+								"required":        map[string]any{"type": "boolean"},
+							},
+							"required":             []string{"name", "tool", "required"},
+							"additionalProperties": false,
+						},
+					},
 				},
 				"required": []string{"project_id", "checks"},
 			},

@@ -52,6 +52,24 @@ func TestOpenAIPayloadUsesConfiguredSamplingAndOnlySupportedFields(t *testing.T)
 	}
 }
 
+func TestOpenAIPayloadOmitsTemperatureWhenNotEnabled(t *testing.T) {
+	profile := config.Default().LLM.Chat
+	profile.APIKey = "unit-test-key"
+	profile.UseTemperature = false
+	client := NewOpenAIClient(profile, security.NewRedactor())
+	payload, err := client.buildPayload(ChatRequest{Messages: []Message{{Role: "user", Content: "hello"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := decoded["temperature"]; exists {
+		t.Fatalf("temperature was sent without an explicit model-specific setting: %s", payload)
+	}
+}
+
 func TestOpenAIStreamAndToolCalls(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {

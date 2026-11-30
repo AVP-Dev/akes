@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,6 +63,11 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 	ctxLim, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("context_limit")))
 	maxOut, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_output_tokens")))
 	timeoutSec, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("timeout_seconds")))
+	temperature, useTemperature, _, err := parseTemperatureSettings(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	allowPriv := r.FormValue("allow_private_network") == "on" || r.FormValue("allow_private_network") == "1" || kind == "local"
 	if allowPriv {
 		allowed := a.currentConfig().Execution.AllowedLocalEndpoints
@@ -83,6 +89,8 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 		TimeoutSeconds:      timeoutSec,
 		ContextLimit:        ctxLim,
 		MaxOutputTokens:     maxOut,
+		Temperature:         temperature,
+		UseTemperature:      useTemperature,
 		IsPaid:              isPaid,
 		AllowPrivateNetwork: allowPriv,
 	})
@@ -116,6 +124,25 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
+func parseTemperatureSettings(r *http.Request) (*float64, bool, bool, error) {
+	useTemperature := r.FormValue("use_temperature") == "on" || r.FormValue("use_temperature") == "1"
+	raw := strings.TrimSpace(r.FormValue("temperature"))
+	_, hasToggle := r.Form["use_temperature"]
+	_, hasTemperature := r.Form["temperature"]
+	provided := hasToggle || hasTemperature
+	if raw == "" {
+		if useTemperature {
+			return nil, false, provided, errors.New("temperature is required when temperature sampling is enabled")
+		}
+		return nil, false, provided, nil
+	}
+	temperature, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(temperature) || math.IsInf(temperature, 0) || temperature < 0 {
+		return nil, false, provided, errors.New("temperature must be a finite non-negative number")
+	}
+	return &temperature, useTemperature, provided, nil
+}
+
 func (a *Application) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	cur, err := a.Providers.GetConnection(r.Context(), id)
@@ -138,6 +165,11 @@ func (a *Application) handleUpdateProvider(w http.ResponseWriter, r *http.Reques
 	ctxLim, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("context_limit")))
 	maxOut, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("max_output_tokens")))
 	timeoutSec, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("timeout_seconds")))
+	temperature, useTemperature, temperatureSettingProvided, err := parseTemperatureSettings(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	isPaid := r.FormValue("is_paid") == "on" || r.FormValue("is_paid") == "1"
 	caps := cur.Capabilities
 	if r.FormValue("cap_tools") != "" {
@@ -149,6 +181,10 @@ func (a *Application) handleUpdateProvider(w http.ResponseWriter, r *http.Reques
 	if r.FormValue("cap_streaming") != "" {
 		caps.Streaming = providers.CapState(r.FormValue("cap_streaming"))
 	}
+	var useTemperaturePtr *bool
+	if temperatureSettingProvided {
+		useTemperaturePtr = &useTemperature
+	}
 	updated, err := a.Providers.UpdateConnection(r.Context(), id, providers.UpdateConnectionInput{
 		Name:                r.FormValue("name"),
 		BaseURL:             baseURL,
@@ -157,6 +193,8 @@ func (a *Application) handleUpdateProvider(w http.ResponseWriter, r *http.Reques
 		TimeoutSeconds:      timeoutSec,
 		ContextLimit:        ctxLim,
 		MaxOutputTokens:     maxOut,
+		Temperature:         temperature,
+		UseTemperature:      useTemperaturePtr,
 		IsPaid:              isPaid,
 		AllowPrivateNetwork: allowPriv,
 		Capabilities:        &caps,

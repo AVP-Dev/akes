@@ -163,7 +163,7 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider) e
 
 	return reg.Register(tools.Tool{
 		Name:        "host.cleanup_plan",
-		Description: "Build a safe, non-destructive cleanup or folder-organization plan for items inside allowed_project_roots. Never deletes or moves files automatically; returns exact paths, reclaimable size, and risk level for explicit user approval.",
+		Description: "Build a safe cleanup or folder-organization proposal for items inside allowed_project_roots. This only describes actions; it never deletes or moves files. Use only when the user asks for a cleanup or organization plan.",
 		AccessLevel: domain.AccessPrepare,
 		Timeout:     15 * time.Second,
 		Parameters: map[string]any{
