@@ -38,12 +38,15 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider) e
 			if rootsFn != nil {
 				roots = rootsFn()
 			}
+			now := time.Now()
 			return map[string]any{
 				"hostname":              hn,
 				"os":                    runtime.GOOS,
 				"arch":                  runtime.GOARCH,
 				"cpus":                  runtime.NumCPU(),
 				"home_dir":              home,
+				"now_local":             now.Format(time.RFC3339),
+				"now_utc":               now.UTC().Format(time.RFC3339),
 				"allowed_project_roots": roots,
 			}, nil
 		},
