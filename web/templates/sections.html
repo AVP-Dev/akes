@@ -762,8 +762,8 @@
 
   <div class="settings-tabs" role="tablist" aria-label="Разделы настроек">
     <button type="button" class="settings-tab active" data-settings-tab="models" role="tab" aria-selected="true">Модели</button>
-    <button type="button" class="settings-tab" data-settings-tab="interface" role="tab" aria-selected="false">Интерфейс и вложения</button>
-    <button type="button" class="settings-tab" data-settings-tab="system" role="tab" aria-selected="false">Система, папки и лимиты</button>
+    <button type="button" class="settings-tab" data-settings-tab="interface" role="tab" aria-selected="false">Интерфейс</button>
+    <button type="button" class="settings-tab" data-settings-tab="system" role="tab" aria-selected="false">Папки и лимиты</button>
   </div>
 
   <section class="settings-panel" data-settings-panel="models">
@@ -855,8 +855,8 @@
   </div>
 
   <details class="card">
-    <summary style="cursor:pointer; font-weight:600">Дополнительно: отдельные модели для разных задач</summary>
-    <p class="muted" style="margin:0.5rem 0 0.75rem; font-size:0.84rem">Если не трогать — везде работает основная модель чата. Здесь можно выделить быструю/дешёвую модель для фоновой памяти или отдельную для кода и картинок.</p>
+    <summary style="cursor:pointer; font-weight:600">Для продвинутых: отдельные модели по ролям</summary>
+    <p class="muted" style="margin:0.5rem 0 0.75rem; font-size:0.84rem">Необязательно. По умолчанию везде используется основная модель из чата.</p>
     <form method="post" action="/settings/roles">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
@@ -916,86 +916,82 @@
 
   <section class="settings-panel" data-settings-panel="system" hidden>
   <div class="card">
-    <h2 style="margin:0 0 0.25rem; font-size:1.05rem">Сервер, проекты, голос и безопасность</h2>
-    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">Доступ к папкам на сервере, режим запуска CLI-агентов, GitHub и голосовой ввод.</p>
+    <h2 style="margin:0 0 0.25rem; font-size:1.05rem">Папки на сервере</h2>
+    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">Укажите, какие папки на сервере можно добавлять в «Проекты». Для обычного общения и просмотра файлов это не требуется.</p>
     <form method="post" action="/settings">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <div class="grid-2">
-        {{if not $d.Connections}}
-        <div>
-          <h4 style="margin:0 0 0.5rem">Резервный LLM</h4>
-          <div class="field"><label>Base URL</label><input class="input" name="llm_base_url" value="{{$d.Config.LLM.Chat.BaseURL}}"></div>
-          <div class="field"><label>Model ID</label><input class="input" name="llm_model_id" value="{{$d.Config.LLM.Chat.ModelID}}"></div>
-          <div class="field"><label>Имя ENV-переменной с ключом (настроен: {{$d.HasLLMKey}})</label><input class="input" name="llm_api_key_env" value="{{$d.Config.LLM.Chat.APIKeyEnv}}" placeholder="OPENAI_API_KEY"></div>
-          <div class="grid-2">
-            <div class="field"><label>Лимит контекста</label><input class="input" type="number" name="llm_context_limit" value="{{$d.Config.LLM.Chat.ContextLimit}}"></div>
-            <div class="field"><label>Макс. ответ</label><input class="input" type="number" name="llm_max_output" value="{{$d.Config.LLM.Chat.MaxOutputTokens}}"></div>
-          </div>
-          <div class="toolbar-row" style="margin-bottom:0.5rem">
-            <label><input type="checkbox" name="llm_supports_tools" {{if $d.Config.LLM.Chat.SupportsTools}}checked{{end}}> Tools</label>
-            <label><input type="checkbox" name="llm_supports_vision" {{if $d.Config.LLM.Chat.SupportsVision}}checked{{end}}> Vision</label>
-            <label><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}> Stream</label>
-          </div>
-        </div>
-        {{end}}
-        <div>
-          <h4 style="margin:0 0 0.5rem">Проекты, CLI и GitHub</h4>
-          <div class="field">
-            <label>Разрешённые папки для проектов (через запятую)</label>
-            <input class="input" name="allowed_project_roots" value="{{$d.AllowedProjectRoots}}" placeholder="/mnt/storage/work, /home/alexios/work">
-            <div class="muted" style="font-size:0.76rem; margin-top:0.2rem">Папки, которые можно добавлять в «Проекты» и просматривать через host.browse.</div>
-          </div>
-          <div class="field">
-            <label>Имя ENV-переменной токена GitHub (токен: {{$d.HasGitHubToken}})</label>
-            <input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}" placeholder="GITHUB_TOKEN">
-            <div class="muted" style="font-size:0.76rem; margin-top:0.2rem">Имя переменной среды на сервере (не сам токен).</div>
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label>Исполнитель задач</label>
-              <select class="select" name="default_executor">
-                <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>Авто (рекомендуется)</option>
-                <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>Встроенный (модель чата)</option>
-                <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
-                <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
-                <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
-                <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
-                <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
-                <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>Песочница ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}не найдена{{end}})</label>
-              <select class="select" name="sandbox_mode">
-                <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>Авто (безопасно)</option>
-                <option value="bwrap" {{if eq $d.Config.Execution.SandboxMode "bwrap"}}selected{{end}}>bwrap</option>
-                <option value="sandbox-exec" {{if eq $d.Config.Execution.SandboxMode "sandbox-exec"}}selected{{end}}>sandbox-exec</option>
-                <option value="docker" {{if eq $d.Config.Execution.SandboxMode "docker"}}selected{{end}}>docker</option>
-                <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>Выключена</option>
-              </select>
-            </div>
-          </div>
-        </div>
-        <div>
-          <h4 style="margin:0 0 0.5rem">Голосовой ввод (ASR — Whisper / Speech-to-Text)</h4>
-          <p class="muted" style="font-size:0.78rem; margin:0 0 0.5rem">Нужен только для кнопки микрофона в чате.</p>
-          <div class="field"><label class="checkbox-row"><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}> <span>Включить распознавание речи (ключ: {{$d.HasASRKey}})</span></label></div>
-          <div class="field"><label>Адрес API речи</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}" placeholder="https://api.openai.com/v1"></div>
-          <div class="field"><label>Модель речи</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}" placeholder="whisper-1"></div>
-          <div class="field"><label>Имя ENV-переменной с ключом</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}" placeholder="OPENAI_API_KEY"></div>
-        </div>
+      <div class="field">
+        <label>Разрешённые папки для проектов (через запятую)</label>
+        <input class="input" name="allowed_project_roots" value="{{$d.AllowedProjectRoots}}" placeholder="/mnt/storage/work, /home/alexios/work">
       </div>
 
-      <details style="margin:0.5rem 0 0.75rem">
-        <summary class="muted" style="cursor:pointer; font-size:0.84rem">Расширенные параметры песочницы и задач</summary>
-        <div style="margin-top:0.6rem">
-          <div class="toolbar-row" style="margin-bottom:0.6rem">
-            <label class="checkbox-row"><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}> <span>Разрешить запуск без изоляции</span></label>
-            <label class="checkbox-row"><input type="checkbox" name="allow_network_in_sandbox" {{if $d.Config.Execution.AllowNetworkInSandbox}}checked{{end}}> <span>Сеть внутри песочницы</span></label>
+      <details style="margin:0.65rem 0 0.85rem">
+        <summary class="muted" style="cursor:pointer; font-size:0.85rem; font-weight:500">Для администратора: голос (ASR), GitHub, песочница и CLI-агенты</summary>
+        <div class="grid-2" style="margin-top:0.75rem">
+          {{if not $d.Connections}}
+          <div>
+            <h4 style="margin:0 0 0.5rem">Резервный LLM</h4>
+            <div class="field"><label>Base URL</label><input class="input" name="llm_base_url" value="{{$d.Config.LLM.Chat.BaseURL}}"></div>
+            <div class="field"><label>Model ID</label><input class="input" name="llm_model_id" value="{{$d.Config.LLM.Chat.ModelID}}"></div>
+            <div class="field"><label>Имя ENV-переменной с ключом ({{$d.HasLLMKey}})</label><input class="input" name="llm_api_key_env" value="{{$d.Config.LLM.Chat.APIKeyEnv}}" placeholder="OPENAI_API_KEY"></div>
+            <div class="grid-2">
+              <div class="field"><label>Лимит контекста</label><input class="input" type="number" name="llm_context_limit" value="{{$d.Config.LLM.Chat.ContextLimit}}"></div>
+              <div class="field"><label>Макс. ответ</label><input class="input" type="number" name="llm_max_output" value="{{$d.Config.LLM.Chat.MaxOutputTokens}}"></div>
+            </div>
+            <div class="toolbar-row" style="margin-bottom:0.5rem">
+              <label><input type="checkbox" name="llm_supports_tools" {{if $d.Config.LLM.Chat.SupportsTools}}checked{{end}}> Tools</label>
+              <label><input type="checkbox" name="llm_supports_vision" {{if $d.Config.LLM.Chat.SupportsVision}}checked{{end}}> Vision</label>
+              <label><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}> Stream</label>
+            </div>
           </div>
-          <div class="grid-2">
-            <div class="field"><label>Макс. вызовов LLM на задачу</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
-            <div class="field"><label>Макс. токенов на задачу</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
+          {{end}}
+          <div>
+            <h4 style="margin:0 0 0.5rem">CLI-агенты, песочница и GitHub</h4>
+            <div class="field">
+              <label>Имя ENV-переменной токена GitHub (токен: {{$d.HasGitHubToken}})</label>
+              <input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}" placeholder="GITHUB_TOKEN">
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label>Исполнитель задач</label>
+                <select class="select" name="default_executor">
+                  <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>Авто (рекомендуется)</option>
+                  <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>Встроенный</option>
+                  <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
+                  <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
+                  <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
+                  <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
+                  <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
+                  <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Песочница ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}не найдена{{end}})</label>
+                <select class="select" name="sandbox_mode">
+                  <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>Авто (безопасно)</option>
+                  <option value="bwrap" {{if eq $d.Config.Execution.SandboxMode "bwrap"}}selected{{end}}>bwrap</option>
+                  <option value="sandbox-exec" {{if eq $d.Config.Execution.SandboxMode "sandbox-exec"}}selected{{end}}>sandbox-exec</option>
+                  <option value="docker" {{if eq $d.Config.Execution.SandboxMode "docker"}}selected{{end}}>docker</option>
+                  <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>Выключена</option>
+                </select>
+              </div>
+            </div>
+            <div class="toolbar-row" style="margin:0.4rem 0">
+              <label class="checkbox-row"><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}> <span>Разрешить запуск без изоляции</span></label>
+              <label class="checkbox-row"><input type="checkbox" name="allow_network_in_sandbox" {{if $d.Config.Execution.AllowNetworkInSandbox}}checked{{end}}> <span>Сеть в песочнице</span></label>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>Макс. вызовов LLM на задачу</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
+              <div class="field"><label>Макс. токенов на задачу</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
+            </div>
+          </div>
+          <div>
+            <h4 style="margin:0 0 0.5rem">Голосовой ввод (ASR — Whisper)</h4>
+            <p class="muted" style="font-size:0.78rem; margin:0 0 0.5rem">Нужен только для кнопки микрофона в чате.</p>
+            <div class="field"><label class="checkbox-row"><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}> <span>Включить распознавание речи (ключ: {{$d.HasASRKey}})</span></label></div>
+            <div class="field"><label>Адрес API речи</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}" placeholder="https://api.openai.com/v1"></div>
+            <div class="field"><label>Модель речи</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}" placeholder="whisper-1"></div>
+            <div class="field"><label>Имя ENV-переменной с ключом</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}" placeholder="OPENAI_API_KEY"></div>
           </div>
         </div>
       </details>
