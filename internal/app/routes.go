@@ -27,6 +27,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/speech"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
+	"github.com/AVP-Dev/akes/internal/terminal"
 	"github.com/AVP-Dev/akes/internal/usage"
 )
 
@@ -184,10 +185,15 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		}
 		showOnboarding := len(conns) == 0 && !a.isOnboardingSkipped(ctx, domain.UserIDFromContext(ctx))
 		pipelineSettings, _ := capabilities.Load(ctx, a.Store.DB())
+		var pendingActions []*terminal.PendingAction
+		if a.TerminalActions != nil && activeConv.ID != "" {
+			pendingActions = a.TerminalActions.GetPendingForConversation(domain.UserIDFromContext(ctx), activeConv.ID)
+		}
 		return map[string]any{
 			"Conversations":     convs,
 			"ActiveConv":        activeConv,
 			"Messages":          msgs,
+			"PendingActions":    pendingActions,
 			"TotalTokens":       formatTokenCount(totalTokens),
 			"Projects":          projs,
 			"RelatedTasks":      relatedTasks,
@@ -828,6 +834,20 @@ func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http
 		writeTermActionJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	if act.ConversationID != "" {
+		resMsg := fmt.Sprintf("Action %s approved by user. Executed: %s (exit=%d):\n%s", act.ID, act.Command+" "+strings.Join(act.Args, " "), act.ExitCode, act.Output)
+		_, _ = a.Conversation.AppendMessage(r.Context(), conversation.StoredMessage{
+			Conversation: act.ConversationID,
+			Role:         "tool",
+			ToolName:     "terminal_request",
+			Content:      resMsg,
+		})
+		prompt := "Разрешаю выполнение команды. Продолжай."
+		if c, cErr := a.Conversation.GetConversation(r.Context(), act.ConversationID); cErr == nil && c.Language != "ru" {
+			prompt = "I authorize this command. Continue."
+		}
+		a.Conversation.StartTurnAsync(r.Context(), act.ConversationID, prompt, nil)
+	}
 	writeTermActionJSON(w, http.StatusOK, act)
 }
 
@@ -841,6 +861,20 @@ func (a *Application) handleRejectTerminalAction(w http.ResponseWriter, r *http.
 	if err != nil {
 		writeTermActionJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+	if act.ConversationID != "" {
+		rejMsg := fmt.Sprintf("Action %s was rejected by user.", act.Command+" "+strings.Join(act.Args, " "))
+		_, _ = a.Conversation.AppendMessage(r.Context(), conversation.StoredMessage{
+			Conversation: act.ConversationID,
+			Role:         "tool",
+			ToolName:     "terminal_request",
+			Content:      rejMsg,
+		})
+		prompt := "Отклоняю выполнение команды."
+		if c, cErr := a.Conversation.GetConversation(r.Context(), act.ConversationID); cErr == nil && c.Language != "ru" {
+			prompt = "I decline this command."
+		}
+		a.Conversation.StartTurnAsync(r.Context(), act.ConversationID, prompt, nil)
 	}
 	writeTermActionJSON(w, http.StatusOK, act)
 }

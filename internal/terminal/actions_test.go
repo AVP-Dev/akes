@@ -2,8 +2,12 @@ package terminal
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"testing"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -13,6 +17,21 @@ import (
 func TestClassifyCommandRisk(t *testing.T) {
 	if r := ClassifyCommandRisk("ls", []string{"-la", "/tmp"}); r.Level != "safe" {
 		t.Fatalf("expected ls -la /tmp to be safe, got %+v", r)
+	}
+	if r := ClassifyCommandRisk("docker", []string{"ps", "-a"}); r.Level != "safe" {
+		t.Fatalf("expected docker ps -a to be safe, got %+v", r)
+	}
+	if r := ClassifyCommandRisk("docker", []string{"images"}); r.Level != "safe" {
+		t.Fatalf("expected docker images to be safe, got %+v", r)
+	}
+	if r := ClassifyCommandRisk("docker", []string{"stats", "--no-stream"}); r.Level != "safe" {
+		t.Fatalf("expected docker stats --no-stream to be safe, got %+v", r)
+	}
+	if r := ClassifyCommandRisk("docker", []string{"inspect", "my-container"}); r.Level != "medium" {
+		t.Fatalf("expected docker inspect to be medium, got %+v", r)
+	}
+	if r := ClassifyCommandRisk("docker", []string{"rm", "-f", "my-container"}); r.Level != "high" {
+		t.Fatalf("expected docker rm to be high, got %+v", r)
 	}
 	if r := ClassifyCommandRisk("mv", []string{"a", "b"}); r.Level != "medium" {
 		t.Fatalf("expected mv to be medium, got %+v", r)
@@ -27,7 +46,12 @@ func TestClassifyCommandRisk(t *testing.T) {
 
 func TestTerminalRequest_SafeRunsAndRiskyAwaitsApproval(t *testing.T) {
 	dir := t.TempDir()
-	store := NewActionStore(dir)
+	db, err := sql.Open("sqlite", filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := NewActionStore(db, dir)
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
 	if err := RegisterActionTool(reg, store, "read-only"); err != nil {
 		t.Fatal(err)
@@ -73,7 +97,53 @@ func TestTerminalRequest_SafeRunsAndRiskyAwaitsApproval(t *testing.T) {
 
 	// Owner approval executes cleanly.
 	act, err := store.ApproveAndRun(ctxU1, riskyOut.ActionID)
-	if err != nil || act.Status != "approved" || act.ExitCode != 0 {
+	if err != nil || act.Status != "completed" || act.ExitCode != 0 {
 		t.Fatalf("owner ApproveAndRun failed: act=%+v err=%v", act, err)
+	}
+}
+
+func TestPendingActionPersistenceAndConversationLookup(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "test_actions.db")
+	db1, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store1 := NewActionStore(db1, dir)
+
+	ctxU1 := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleUser})
+	risk := RiskAssessment{Level: "high", Risks: "test risk"}
+	act := store1.Create("u1", "conv_abc", "docker", []string{"run", "alpine"}, "run container", risk)
+	if act.ID == "" || act.Status != "pending" {
+		t.Fatalf("unexpected act: %+v", act)
+	}
+
+	pending := store1.GetPendingForConversation("u1", "conv_abc")
+	if len(pending) != 1 || pending[0].ID != act.ID {
+		t.Fatalf("expected 1 pending action for conv_abc, got %d", len(pending))
+	}
+	_ = db1.Close()
+
+	// Reload from SQLite in a fresh store instance.
+	db2, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	store2 := NewActionStore(db2, dir)
+	pending2 := store2.GetPendingForConversation("u1", "conv_abc")
+	if len(pending2) != 1 || pending2[0].ID != act.ID {
+		t.Fatalf("expected 1 restored pending action after reload, got %d", len(pending2))
+	}
+
+	// Reject it.
+	rej, err := store2.Reject(ctxU1, act.ID)
+	if err != nil || rej.Status != "rejected" {
+		t.Fatalf("reject failed: rej=%+v err=%v", rej, err)
+	}
+
+	// Check it is no longer pending.
+	if p := store2.GetPendingForConversation("u1", "conv_abc"); len(p) != 0 {
+		t.Fatalf("expected 0 pending after reject, got %d", len(p))
 	}
 }

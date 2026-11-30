@@ -12,6 +12,7 @@ type ctxKey string
 const (
 	correlationIDKey ctxKey = "correlation_id"
 	userContextKey   ctxKey = "auth_user"
+	convContextKey   ctxKey = "conversation_id"
 )
 
 // UserRole defines the two human account roles in AKES.
@@ -91,6 +92,22 @@ func WithCorrelationID(ctx context.Context, id string) context.Context {
 		id = NewID("cor")
 	}
 	return context.WithValue(ctx, correlationIDKey, id)
+}
+
+// WithConversationID attaches a conversation ID to a context.
+func WithConversationID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, convContextKey, id)
+}
+
+// ConversationID extracts the conversation ID from context or returns empty string.
+func ConversationID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if v, ok := ctx.Value(convContextKey).(string); ok {
+		return v
+	}
+	return ""
 }
 
 // CorrelationID extracts the correlation ID from context or returns empty string.

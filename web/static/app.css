@@ -1036,3 +1036,468 @@ html.keyboard-open .chat-welcome > p.muted {
 .about-link--telegram:hover { border-color: #229ED9; color: #229ED9; background: rgba(34, 158, 217, 0.12); box-shadow: 0 0 0 2px rgba(34, 158, 217, 0.16); }
 .about-link--instagram:hover { border-color: #E4405F; color: #E4405F; background: rgba(228, 64, 95, 0.12); box-shadow: 0 0 0 2px rgba(228, 64, 95, 0.16); }
 .about-link--linkedin:hover { border-color: #0A66C2; color: #0A66C2; background: rgba(10, 102, 194, 0.12); box-shadow: 0 0 0 2px rgba(10, 102, 194, 0.16); }
+
+/* 3-level Agent Activity Widget */
+.agent-activity {
+  margin: 0.6rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+.agent-activity[open] .activity-summary {
+  border-bottom: 1px solid var(--border);
+}
+.activity-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  user-select: none;
+}
+.activity-summary:hover {
+  color: var(--foreground);
+}
+.activity-list {
+  padding: 0.45rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.activity-op-item {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.82rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px dashed var(--border);
+}
+.activity-op-item:last-child {
+  border-bottom: none;
+}
+.activity-op-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+.activity-op-icon {
+  font-weight: bold;
+  flex-shrink: 0;
+}
+.activity-op-item.status-ok .activity-op-icon {
+  color: var(--success);
+}
+.activity-op-item.status-err .activity-op-icon {
+  color: var(--destructive);
+}
+.activity-op-name {
+  font-weight: 600;
+  color: var(--foreground);
+  font-family: monospace;
+  font-size: 0.8rem;
+}
+.activity-op-dur {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+.activity-op-desc {
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.activity-op-tech {
+  margin-top: 0.3rem;
+  padding-left: 1rem;
+}
+.activity-op-tech summary {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.activity-op-tech pre {
+  margin: 0.25rem 0;
+  padding: 0.4rem 0.5rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.76rem;
+  max-height: 200px;
+  overflow: auto;
+}
+
+/* In-Chat Approval Card */
+.approval-card {
+  margin: 0.75rem 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+.approval-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.35rem;
+}
+.approval-cmd {
+  margin: 0.4rem 0;
+}
+.approval-cmd pre {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.84rem;
+  overflow-x: auto;
+}
+.approval-reason {
+  font-size: 0.85rem;
+  margin-top: 0.3rem;
+}
+.approval-risks {
+  font-size: 0.8rem;
+  margin-top: 0.25rem;
+  line-height: 1.35;
+}
+.approval-actions-row {
+  margin-top: 0.65rem;
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* Adaptive Response Rendering Components */
+.adaptive-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.65rem;
+  margin: 0.75rem 0;
+}
+.adaptive-metric-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+}
+.adaptive-metric-label {
+  font-size: 0.76rem;
+  color: var(--muted-foreground);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.adaptive-metric-value {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--foreground);
+  margin: 0.15rem 0;
+  line-height: 1.2;
+}
+.adaptive-metric-unit {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.adaptive-metric-sub {
+  font-size: 0.76rem;
+  color: var(--muted-foreground);
+  margin-top: 0.2rem;
+}
+
+.adaptive-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.adaptive-status-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.85rem;
+}
+.adaptive-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 0.45rem;
+  flex-shrink: 0;
+}
+.status-ok { background: var(--success); }
+.status-warn { background: var(--warning); }
+.status-err { background: var(--destructive); }
+.adaptive-status-name {
+  font-weight: 500;
+  flex: 1;
+}
+.adaptive-status-badge {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.adaptive-callout {
+  border-left: 4px solid var(--primary);
+  background: var(--muted);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: 0.75rem 1rem;
+  margin: 0.75rem 0;
+}
+.adaptive-callout-warning, .adaptive-callout-warn {
+  border-left-color: var(--warning);
+  background: rgba(245, 158, 11, 0.08);
+}
+.adaptive-callout-error, .adaptive-callout-danger {
+  border-left-color: var(--destructive);
+  background: rgba(239, 68, 68, 0.08);
+}
+.adaptive-callout-success {
+  border-left-color: var(--success);
+  background: rgba(34, 197, 94, 0.08);
+}
+.adaptive-callout-title {
+  font-weight: 600;
+  font-size: 0.9rem;
+  margin-bottom: 0.3rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.adaptive-callout-body {
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.adaptive-progress-wrap {
+  margin: 0.75rem 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
+}
+.adaptive-progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.adaptive-progress-bar {
+  height: 8px;
+  background: var(--secondary);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 0.45rem;
+}
+.adaptive-progress-fill {
+  height: 100%;
+  background: var(--primary);
+  border-radius: 4px;
+  transition: width 0.3s ease;
+}
+
+.adaptive-checklist {
+  margin: 0.75rem 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.adaptive-check-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+}
+.adaptive-check-item.is-done {
+  text-decoration: line-through;
+  color: var(--muted-foreground);
+}
+.adaptive-check-box {
+  font-family: monospace;
+  font-weight: bold;
+}
+
+/* Adaptive Charts (Line & Bar) */
+.adaptive-chart-wrap {
+  margin: 0.85rem 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+}
+.adaptive-chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.adaptive-chart-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.adaptive-chart-legend {
+  display: flex;
+  gap: 0.75rem;
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+.adaptive-chart-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.adaptive-chart-chip {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.adaptive-chart-body {
+  width: 100%;
+  overflow-x: auto;
+}
+.adaptive-chart-svg {
+  width: 100%;
+  min-width: 280px;
+  height: 150px;
+  display: block;
+}
+
+/* Adaptive Architecture & Process Diagrams */
+.adaptive-diagram-wrap {
+  margin: 0.85rem 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+}
+.adaptive-diagram-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+  color: var(--foreground);
+}
+.adaptive-diagram-flow {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  overflow-x: auto;
+  padding: 0.5rem 0.2rem;
+}
+.adaptive-diagram-flow.vertical {
+  flex-direction: column;
+  align-items: stretch;
+}
+.adaptive-diagram-node {
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.85rem;
+  min-width: 110px;
+  flex-shrink: 0;
+  text-align: center;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.adaptive-diagram-node-icon {
+  font-size: 1.2rem;
+  margin-bottom: 0.2rem;
+}
+.adaptive-diagram-node-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.adaptive-diagram-node-sub {
+  font-size: 0.74rem;
+  color: var(--muted-foreground);
+  margin-top: 0.15rem;
+}
+.adaptive-diagram-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.adaptive-diagram-arrow-label {
+  font-size: 0.7rem;
+  margin-bottom: 0.1rem;
+}
+
+/* Adaptive Sequence Steps */
+.adaptive-sequence-wrap {
+  margin: 0.85rem 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.adaptive-sequence-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+.adaptive-sequence-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.adaptive-sequence-content {
+  flex: 1;
+}
+.adaptive-sequence-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.adaptive-sequence-text {
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+  margin-top: 0.15rem;
+}
+
+/* Adaptive Breakdown Distribution Bar */
+.adaptive-breakdown-wrap {
+  margin: 0.85rem 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.85rem 1rem;
+}
+.adaptive-breakdown-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 0.5rem 0;
+  background: var(--secondary);
+}
+.adaptive-breakdown-segment {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+

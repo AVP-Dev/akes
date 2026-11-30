@@ -1,0 +1,307 @@
+/**
+ * Automated Frontend Unit Tests for AKES UI logic.
+ * Run with: node tests/frontend_test.js
+ *
+ * This test suite dynamically extracts core functions directly from web/static/app.js
+ * to ensure that frontend parsing, adaptive rendering, security escaping, and markdown
+ * formatting remain rock-solid and verified in CI without browser overhead.
+ */
+
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+console.log("=== AKES Frontend Automated Test Suite ===");
+
+const appJsPath = path.join(__dirname, "../web/static/app.js");
+const appJsSource = fs.readFileSync(appJsPath, "utf-8");
+
+function buildSandbox() {
+  const sandbox = {
+    console: console,
+    Math: Math,
+    String: String,
+    Number: Number,
+    Array: Array,
+    JSON: JSON,
+    isRU: function () { return true; },
+    escapeHTML: null,
+    tryRenderAdaptiveComponent: null,
+    renderMarkdownSegment: null
+  };
+
+  const escapeMatch = appJsSource.match(/function escapeHTML\(str\)\s*\{[\s\S]*?\n  \}/);
+  assert(escapeMatch, "Must find escapeHTML in app.js");
+
+  const adaptiveMatch = appJsSource.match(/function tryRenderAdaptiveComponent\(lang, raw\)\s*\{[\s\S]*?\n  \}/);
+  assert(adaptiveMatch, "Must find tryRenderAdaptiveComponent in app.js");
+
+  const mdMatch = appJsSource.match(/function renderMarkdownSegment\(text\)\s*\{[\s\S]*?\n  \}/);
+  assert(mdMatch, "Must find renderMarkdownSegment in app.js");
+
+  const code = `
+    var ICON_COPY = '<svg></svg>';
+    var ICON_CHECK = '<svg></svg>';
+    ${escapeMatch[0]}
+    ${adaptiveMatch[0]}
+    ${mdMatch[0]}
+  `;
+
+  vm.createContext(sandbox);
+  vm.runInContext(code, sandbox);
+  return sandbox;
+}
+
+const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildSandbox();
+
+// TEST 1: XSS sanitization in escapeHTML
+(function testEscapeHTML() {
+  const dangerous = '<script>alert("pwn")</script>&foo=\'bar\'';
+  const safe = escapeHTML(dangerous);
+  assert(!safe.includes("<script>"), "Must escape <script>");
+  assert(safe.includes("&lt;script&gt;"), "Must convert < and >");
+  assert(safe.includes("&quot;pwn&quot;"), "Must escape quotes");
+  console.log("✔ Test 1: escapeHTML XSS protection passed");
+})();
+
+// TEST 2: Metrics grid rendering & single metric fallback + data-plain-text
+(function testMetricsRendering() {
+  const jsonPayload = JSON.stringify({
+    items: [
+      { label: "CPU", value: "24 cores", sub: "Load: 0.13" },
+      { label: "RAM", value: "3.2 GiB", unit: "of 45 GiB", sub: "7.1% used" }
+    ]
+  });
+  const html = tryRenderAdaptiveComponent("metrics", jsonPayload);
+  assert(html.includes('class="adaptive-metrics-grid"'), "Must have metrics grid container");
+  assert(html.includes("24 cores"), "Must render metric value");
+  assert(html.includes("7.1% used"), "Must render subtext");
+  assert(html.includes('data-plain-text="[Метрики: CPU: 24 cores, RAM: 3.2 GiB of 45 GiB]"'), "Must have clean data-plain-text");
+
+  const single = JSON.stringify({ label: "Disk", value: "38%" });
+  const singleHtml = tryRenderAdaptiveComponent("metrics", single);
+  assert(singleHtml.includes("Disk") && singleHtml.includes("38%"), "Must handle single metric object");
+  console.log("✔ Test 2: Metrics grid and data-plain-text passed");
+})();
+
+// TEST 3: Status grid rendering with dot indicators + data-plain-text
+(function testStatusRendering() {
+  const jsonPayload = JSON.stringify({
+    items: [
+      { name: "Docker", status: "running", label: "Работает" },
+      { name: "PostgreSQL", status: "running", label: "Работает" },
+      { name: "Backup", status: "warning", label: "Внимание" },
+      { name: "OldDaemon", status: "stopped", label: "Остановлен" }
+    ]
+  });
+  const html = tryRenderAdaptiveComponent("status", jsonPayload);
+  assert(html.includes('class="adaptive-status-grid"'), "Must have status grid container");
+  assert(html.includes("status-ok"), "Must have status-ok dot for running");
+  assert(html.includes("status-warn"), "Must have status-warn dot for warning");
+  assert(html.includes("status-err"), "Must have status-err dot for stopped");
+  assert(html.includes('data-plain-text="[Сервисы: Docker: Работает, PostgreSQL: Работает, Backup: Внимание, OldDaemon: Остановлен]"'), "Must have data-plain-text");
+  console.log("✔ Test 3: Status grid and indicators passed");
+})();
+
+// TEST 4: Callout alert rendering + data-plain-text
+(function testCalloutRendering() {
+  const warnPayload = JSON.stringify({
+    level: "warning",
+    title: "Диск заполнен на 92%",
+    text: "Рекомендуется очистить старые логи."
+  });
+  const html = tryRenderAdaptiveComponent("callout", warnPayload);
+  assert(html.includes("adaptive-callout-warning"), "Must have warning callout class");
+  assert(html.includes("⚠️"), "Must have warning icon");
+  assert(html.includes("Диск заполнен на 92%"), "Must render title");
+  assert(html.includes('data-plain-text="[WARNING: Диск заполнен на 92% - Рекомендуется очистить старые логи.]"'), "Must have callout data-plain-text");
+  console.log("✔ Test 4: Callout alerts passed");
+})();
+
+// TEST 5: Progress bar rendering with percentage clamping + data-plain-text
+(function testProgressRendering() {
+  const over = JSON.stringify({ percent: 150, label: "Квота" });
+  const html = tryRenderAdaptiveComponent("progress", over);
+  assert(html.includes('style="width:100%"'), "Must clamp progress to 100%");
+  assert(html.includes("Квота"), "Must render label");
+  assert(html.includes('data-plain-text="[Квота: 100%]"'), "Must have clamped plain text");
+
+  const normal = JSON.stringify({ percent: 42 });
+  const nHtml = tryRenderAdaptiveComponent("progress", normal);
+  assert(nHtml.includes('style="width:42%"'), "Must set correct width");
+  console.log("✔ Test 5: Progress bar clamping passed");
+})();
+
+// TEST 6: Checklist rendering + data-plain-text
+(function testChecklistRendering() {
+  const jsonPayload = JSON.stringify({
+    items: [
+      { text: "Проверить порты", done: true },
+      { text: "Запустить сервис", done: false }
+    ]
+  });
+  const html = tryRenderAdaptiveComponent("checklist", jsonPayload);
+  assert(html.includes("adaptive-checklist"), "Must have checklist container");
+  assert(html.includes("is-done") && html.includes("✓"), "Done item has checkmark");
+  assert(html.includes("○"), "Pending item has circle");
+  assert(html.includes('data-plain-text="[Задачи:&#010;[x] Проверить порты&#010;[ ] Запустить сервис]"') || html.includes('data-plain-text="[Задачи:\n[x] Проверить порты\n[ ] Запустить сервис]"'), "Must have clean plain text");
+  console.log("✔ Test 6: Checklist items passed");
+})();
+
+// TEST 7: Chart rendering (SVG Line and Bar Charts) + data-plain-text
+(function testChartRendering() {
+  const lineChartPayload = JSON.stringify({
+    title: "CPU Load (Last 5 min)",
+    type: "line_chart",
+    labels: ["1m", "2m", "3m", "4m", "5m"],
+    series: [
+      { name: "Core 1", data: [12, 18, 45, 30, 25], color: "#3b82f6" }
+    ]
+  });
+  const lineHtml = tryRenderAdaptiveComponent("chart", lineChartPayload);
+  assert(lineHtml.includes('class="adaptive-chart-wrap"'), "Must have chart container");
+  assert(lineHtml.includes("<svg"), "Must generate SVG element");
+  assert(lineHtml.includes("<polyline"), "Line chart must contain SVG polyline");
+  assert(lineHtml.includes("CPU Load (Last 5 min)"), "Must display chart title");
+  assert(lineHtml.includes("Core 1"), "Must display series name in legend");
+
+  // Bar chart
+  const barChartPayload = JSON.stringify({
+    title: "Disk I/O",
+    type: "bar_chart",
+    labels: ["Read", "Write"],
+    series: [
+      { name: "MB/s", data: [120, 80] }
+    ]
+  });
+  const barHtml = tryRenderAdaptiveComponent("bar_chart", barChartPayload);
+  assert(barHtml.includes("<rect"), "Bar chart must contain SVG rect elements");
+  console.log("✔ Test 7: SVG Line & Bar Charts passed");
+})();
+
+// TEST 8: Diagram/Architecture/Flowchart rendering + data-plain-text
+(function testDiagramRendering() {
+  const diagramPayload = JSON.stringify({
+    title: "AKES Pipeline",
+    direction: "horizontal",
+    nodes: [
+      { id: "user", label: "User Prompt", sub: "Web UI" },
+      { id: "agent", label: "Agent Loop", sub: "Nemotron" },
+      { id: "tool", label: "Terminal Host", sub: "nyx" }
+    ],
+    edges: [
+      { from: "user", to: "agent", label: "SSE" },
+      { from: "agent", to: "tool", label: "approve" }
+    ]
+  });
+  const html = tryRenderAdaptiveComponent("diagram", diagramPayload);
+  assert(html.includes('class="adaptive-diagram-wrap"'), "Must have diagram wrap");
+  assert(html.includes("User Prompt") && html.includes("Agent Loop") && html.includes("Terminal Host"), "Must render all nodes");
+  assert(html.includes("adaptive-diagram-arrow"), "Must render edge arrows");
+  assert(html.includes("SSE"), "Must render edge label");
+  assert(html.includes("User Prompt -&gt; Agent Loop -&gt; Terminal Host"), "Must have plain text pipeline");
+  console.log("✔ Test 8: Architecture Diagram & Flowchart passed");
+})();
+
+// TEST 9: Sequence rendering + data-plain-text
+(function testSequenceRendering() {
+  const seqPayload = JSON.stringify({
+    title: "Deployment Sequence",
+    steps: [
+      { step: 1, title: "Pre-check", text: "Verify disk and memory" },
+      { step: 2, title: "Pull Image", text: "Download container layers" },
+      { step: 3, title: "Restart", text: "Execute rolling restart" }
+    ]
+  });
+  const html = tryRenderAdaptiveComponent("sequence", seqPayload);
+  assert(html.includes('class="adaptive-sequence-wrap"'), "Must have sequence wrap");
+  assert(html.includes("Pre-check") && html.includes("Verify disk and memory"), "Must render step 1");
+  assert(html.includes("adaptive-sequence-num"), "Must render step numbers");
+  assert(html.includes("Deployment Sequence"), "Must render sequence title");
+  console.log("✔ Test 9: Sequence steps passed");
+})();
+
+// TEST 10: Breakdown distribution bar rendering + data-plain-text
+(function testBreakdownRendering() {
+  const breakdownPayload = JSON.stringify({
+    title: "Storage Allocation",
+    items: [
+      { label: "Docker", percent: 45, color: "#3b82f6" },
+      { label: "Database", percent: 30, color: "#10b981" },
+      { label: "Logs", percent: 15, color: "#f59e0b" },
+      { label: "Free", percent: 10, color: "#94a3b8" }
+    ]
+  });
+  const html = tryRenderAdaptiveComponent("breakdown", breakdownPayload);
+  assert(html.includes('class="adaptive-breakdown-wrap"'), "Must have breakdown wrap");
+  assert(html.includes('class="adaptive-breakdown-bar"'), "Must have breakdown bar");
+  assert(html.includes('style="width:45%; background:#3b82f6"'), "Must set width and color on segment");
+  assert(html.includes("Docker (45%)"), "Must include in legend");
+  console.log("✔ Test 10: Breakdown distribution bar passed");
+})();
+
+// TEST 11: Strict JSON Isolation: Generic JSON code blocks MUST NEVER be auto-converted!
+(function testGenericJsonIsolation() {
+  const standardConfigJson = JSON.stringify({
+    server: "nyx",
+    port: 8080,
+    database: {
+      type: "sqlite",
+      path: "/data/akes.db"
+    },
+    features: ["chat", "terminal", "memory"]
+  }, null, 2);
+
+  const html = tryRenderAdaptiveComponent("json", standardConfigJson);
+  assert.strictEqual(html, "", "Generic JSON MUST return empty string so it remains a code block");
+
+  const arrayJson = JSON.stringify([
+    { id: 1, name: "item1" },
+    { id: 2, name: "item2" }
+  ]);
+  const arrayHtml = tryRenderAdaptiveComponent("json", arrayJson);
+  assert.strictEqual(arrayHtml, "", "Generic JSON array MUST return empty string");
+
+  console.log("✔ Test 11: Strict JSON isolation passed (generic JSON is never auto-converted)");
+})();
+
+// TEST 12: Malformed / Streaming partial JSON fallback
+(function testFallbackOnMalformed() {
+  const partial = '{"items":[{"label":"CPU", "value":';
+  const html = tryRenderAdaptiveComponent("metrics", partial);
+  assert.strictEqual(html, "", "Malformed JSON must return empty string to allow code block fallback");
+  console.log("✔ Test 12: Malformed JSON fallback passed");
+})();
+
+// TEST 13: renderMarkdownSegment Integration (fenced blocks, tables, callouts)
+(function testMarkdownSegmentIntegration() {
+  const mdInput = "Here is server status:\n```status\n" + JSON.stringify({
+    items: [{ name: "Docker", status: "running", label: "Active" }]
+  }) + "\n```\nAnd a normal config:\n```json\n{\"foo\":\"bar\"}\n```";
+
+  const rendered = renderMarkdownSegment(mdInput);
+  assert(rendered.includes('class="adaptive-status-grid"'), "Adaptive component must be rendered directly");
+  assert(rendered.includes('class="code-wrap"'), "Generic json must be wrapped in standard code block");
+  assert(rendered.includes("&quot;foo&quot;"), "Code block must be safely escaped");
+  console.log("✔ Test 13: renderMarkdownSegment integration passed");
+})();
+
+// TEST 14: Source code inspection of web/static/app.js
+(function testAppJsIntegrity() {
+  assert(appJsSource.includes("tryRenderAdaptiveComponent"), "app.js must contain tryRenderAdaptiveComponent");
+  assert(appJsSource.includes("createApprovalCard"), "app.js must contain createApprovalCard");
+  assert(appJsSource.includes("groupHistoryTools"), "app.js must contain groupHistoryTools");
+  assert(appJsSource.includes(".approval-btn-ok"), "app.js must contain approval button handlers");
+  assert(appJsSource.includes("adaptive-metrics-grid"), "app.js must handle metrics");
+  assert(appJsSource.includes("adaptive-chart-wrap"), "app.js must handle charts");
+  assert(appJsSource.includes("adaptive-diagram-wrap"), "app.js must handle diagrams");
+  assert(appJsSource.includes("adaptive-sequence-wrap"), "app.js must handle sequences");
+  assert(appJsSource.includes("adaptive-breakdown-wrap"), "app.js must handle breakdowns");
+  assert(appJsSource.includes("data-plain-text"), "app.js must support data-plain-text for copy/TTS");
+  console.log("✔ Test 14: app.js source integrity passed");
+})();
+
+console.log("\n========================================================");
+console.log("ALL 14 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("========================================================\n");
