@@ -3,6 +3,30 @@
 > Registry of key engineering decisions for the AKES project (Personal AI Harness v0.1.0).
 > Format: Context → Decision → Invariants → Consequences (+/-).
 
+## ADR-020: Decision Service Profile Safety Classification and Fail-Open Retrieval Policy
+
+**Date:** 2026-11-30  
+**Status:** Accepted  
+
+### Context
+Empirical audit of Julia 1.5 across 100 benchmark scenarios on host `nyx` revealed 47% overall accuracy, high-confidence false `allow` recommendations on destructive shell actions (`action_risk`), false `verified` choices on failed exit codes (`verification_completeness`), and intermittent retrieval suppression when `memory_required` emitted false negatives. In addition, prompt construction previously polluted conversation turn state with tool schemas, degrading intent classification.
+
+### Decision
+1. **Strict Shadow Enforcement for Security & Gates:** The profiles `action_risk`, `approval_recommendation`, `verification_completeness`, and `plan_completeness` remain strictly shadow/advisory. Under no circumstances may classifier decisions bypass Policy Engine restrictions, auto-approve commands, or mark task gates complete without deterministic artifact proof.
+2. **Fail-Open Long-Term Memory Retrieval:** Advisory classifier hints must never suppress long-term FTS5 memory retrieval. `memory_required=false` is ignored for pipeline gating to prevent conversational amnesia caused by false negatives.
+3. **Clean Intent State Input:** Conversation turn decision state must evaluate clean user intent without injecting lengthy tool definition strings into sliding window encoder contexts.
+4. **Independent Dataset Split:** Maintain a separate 50-scenario tuning corpus (`akes_decisions_tuning_v1.json`) and 50-scenario held-out evaluation corpus (`akes_decisions_eval_v1.json`) to prevent overfitting.
+5. **Model Replacability:** Retain the generic `DecisionService` and `LocalModelManager` architecture. Candidate zero-shot replacement models (e.g. Laya Multilingual, GLiNER Multi-Decide) must satisfy CPU ONNX, CGO_ENABLED=0, and offline execution requirements.
+
+### Invariants
+The Policy Engine, confirmation gates, and deterministic command checks remain final. Local decision models are advisory assistants, never authorization authorities. Memory retrieval remains fail-open.
+
+### Consequences
+(+) Prevents false security authorizations and memory amnesia. Restores intent classification accuracy by cleaning input state.
+(-) Decision hints for tool/web routing remain advisory and must not force deterministic dispatch.
+
+---
+
 ## ADR-018: Optional Local Decision Service Runtime
 
 **Date:** 2026-11-30

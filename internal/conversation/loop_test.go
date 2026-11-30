@@ -189,3 +189,86 @@ func TestPromptDiagnosticRedactsSecretsAndImagePayload(t *testing.T) {
 		t.Fatalf("serialized diagnostic lost safe parts or retained image data: %s", raw)
 	}
 }
+
+type mockMemHook struct {
+	retrieved atomic.Bool
+}
+
+func (m *mockMemHook) LoadUserPreferences(_ context.Context) ([]contextbuilder.MemorySnippet, error) {
+	return []contextbuilder.MemorySnippet{{Title: "Pref", Content: "Dark mode"}}, nil
+}
+
+func (m *mockMemHook) RetrieveRelevant(_ context.Context, _, _ string, _ int) ([]contextbuilder.MemorySnippet, error) {
+	m.retrieved.Store(true)
+	return []contextbuilder.MemorySnippet{{Title: "Fact", Content: "AKES is Go"}}, nil
+}
+
+func (m *mockMemHook) ProposeFromTurn(_ context.Context, _, _, _, _ string) {}
+
+func TestDecisionHintsCleanInputAndFailOpenMemory(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), store)
+	_ = reg.Register(tools.Tool{
+		Name:        "project.build",
+		Description: "Run full compile and link pipeline",
+		AccessLevel: domain.AccessRead,
+		Handler: func(_ context.Context, _ map[string]any) (any, error) {
+			return "ok", nil
+		},
+	})
+
+	mock := &mockLLM{
+		profile: config.Default().LLM.Chat,
+		handler: func(_ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+			return llm.ChatResponse{Model: "mock", Content: "Paris"}, nil
+		},
+	}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+
+	svc := NewService(store, mgr, reg, logger, security.NewRedactor(), 5, 30)
+	mem := &mockMemHook{}
+	svc.SetHooks(mem, nil)
+
+	var capturedUserText string
+	f := false
+	svc.SetDecisionHintsHook(func(_ context.Context, currentUserText, _ string) DecisionHints {
+		capturedUserText = currentUserText
+		// Return negative memory requirement to test fail-open invariant
+		return DecisionHints{
+			Text:           "- request_intent: discuss (0.90)",
+			MemoryRequired: &f,
+		}
+	})
+
+	conv, err := svc.CreateConversation(context.Background(), "", "Capitals", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	userMsg := "What is the capital of France?"
+	_, err = svc.RunTurn(context.Background(), conv.ID, userMsg, nil)
+	if err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	// Invariant 1: Decision input is clean user text, NOT polluted with tool schemas
+	if strings.Contains(capturedUserText, "Available tools/capabilities:") || strings.Contains(capturedUserText, "project.build") {
+		t.Fatalf("decision input was polluted with tool schemas: %q", capturedUserText)
+	}
+	if capturedUserText != userMsg {
+		t.Fatalf("expected decision input %q, got %q", userMsg, capturedUserText)
+	}
+
+	// Invariant 2: Memory retrieval is fail-open and NOT suppressed by MemoryRequired=false
+	if !mem.retrieved.Load() {
+		t.Fatal("memory retrieval was suppressed by decision hint; expected fail-open retrieval")
+	}
+}

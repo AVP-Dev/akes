@@ -1352,15 +1352,6 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			}
 		}
 		decisionInput := truncatePreview(userText, 1200)
-		if len(toolDefs) > 0 {
-			decisionInput += "\nAvailable tools/capabilities:"
-			for _, tool := range toolDefs {
-				decisionInput += "\n- " + tool.Function.Name + ": " + truncatePreview(tool.Function.Description, 100)
-			}
-			if len(decisionInput) > 2400 {
-				decisionInput = decisionInput[:2400]
-			}
-		}
 		decisionHints = s.decisionHints(runCtx, decisionInput, previousUser)
 	}
 	var userPrefs, relMem []contextbuilder.MemorySnippet
@@ -1368,7 +1359,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		started := time.Now()
 		var retrievalErr error
 		userPrefs, retrievalErr = s.memHook.LoadUserPreferences(runCtx)
-		if retrievalErr == nil && (decisionHints.MemoryRequired == nil || *decisionHints.MemoryRequired) {
+		if retrievalErr == nil {
 			relMem, retrievalErr = s.memHook.RetrieveRelevant(runCtx, conv.ProjectID, userText, 8)
 		}
 		var memoryContext strings.Builder
