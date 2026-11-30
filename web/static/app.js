@@ -1097,7 +1097,7 @@
 
     var thinkEl = document.createElement("details");
     thinkEl.className = "thinking-block";
-    thinkEl.open = true;
+    thinkEl.open = false;
     thinkEl.hidden = true;
     thinkEl.innerHTML = '<summary>Размышляет...</summary><div class="thinking-content"></div>';
     var thinkSummary = thinkEl.querySelector("summary");
@@ -1176,20 +1176,32 @@
       } else if (ev.type === "tool_start") {
         toolAcc.hidden = false;
         toolCount++;
-        toolSummary.textContent = "⚙ " + ev.tool + (toolCount > 1 ? " (шагов: " + toolCount + ")" : "");
+        toolSummary.textContent = "⚙ Шаги агента (" + toolCount + ")";
         typingLabel.textContent = "Выполняет: " + ev.tool + "...";
         var tDiv = document.createElement("div");
         tDiv.className = "tool-step";
         tDiv.dataset.tool = ev.tool || "";
-        tDiv.textContent = "◌ " + ev.tool + " · выполняется" + (ev.args ? " · " + ev.args : "");
+        tDiv.dataset.pending = "1";
+        var argsShort = ev.args ? String(ev.args).replace(/\s+/g, " ").trim() : "";
+        if (argsShort.length > 120) argsShort = argsShort.slice(0, 120) + "…";
+        tDiv.textContent = "◌ " + ev.tool + (argsShort ? " · " + argsShort : "");
         toolListEl.appendChild(tDiv);
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "tool_result") {
         toolAcc.hidden = false;
-        var rDiv = document.createElement("div");
+        var pendingRow = null;
+        var rows = toolListEl.querySelectorAll('.tool-step[data-pending="1"]');
+        for (var ri = rows.length - 1; ri >= 0; ri--) {
+          if (rows[ri].dataset.tool === (ev.tool || "")) { pendingRow = rows[ri]; break; }
+        }
+        var rDiv = pendingRow || document.createElement("div");
         rDiv.className = "tool-step";
-        rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + " · " + (ev.status || (ev.ok ? "completed" : "error")) + (Number.isFinite(ev.duration_ms) ? " · " + ev.duration_ms + " мс" : "") + ": " + (ev.content || ev.error || "");
-        toolListEl.appendChild(rDiv);
+        delete rDiv.dataset.pending;
+        var resText = (ev.content || ev.error || "").replace(/\s+/g, " ").trim();
+        if (resText.length > 160) resText = resText.slice(0, 160) + "…";
+        var durStr = Number.isFinite(ev.duration_ms) ? " · " + ev.duration_ms + " мс" : "";
+        rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
+        if (!pendingRow) toolListEl.appendChild(rDiv);
         toolSummary.textContent = "⚙ Шаги агента (" + toolCount + ")";
         if (ev.tool === "terminal_request" && ev.ok && ev.content) {
           try {
