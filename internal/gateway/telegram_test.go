@@ -70,3 +70,63 @@ func TestTelegramGateway_AuthAndChunking(t *testing.T) {
 		t.Fatalf("expected 2 chunked messages, got %d", len(sent))
 	}
 }
+
+func TestTelegramGateway_Approvals(t *testing.T) {
+	var mu sync.Mutex
+	var sent []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			var body struct {
+				Text string `json:"text"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sent = append(sent, body.Text)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+	}))
+	defer srv.Close()
+
+	gw, err := NewTelegramGateway(TelegramConfig{
+		BotToken:          "test-token",
+		BaseURL:           srv.URL,
+		AllowLocalBaseURL: true,
+		AllowedChatUsers:  map[int64]string{1001: "user-1"},
+	}, func(context.Context, int64, string) (string, error) {
+		return "ok", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw.SetApprovalHandler(func(ctx context.Context, actionID string, approve bool) (string, error) {
+		if domain.UserIDFromContext(ctx) != "user-1" {
+			t.Fatalf("expected user-1, got %q", domain.UserIDFromContext(ctx))
+		}
+		if approve {
+			return "approved:" + actionID, nil
+		}
+		return "rejected:" + actionID, nil
+	})
+
+	if err := gw.HandleUpdate(context.Background(), TelegramUpdate{
+		UpdateID: 1,
+		Message:  &TelegramMessage{MessageID: 1, Chat: TelegramChat{ID: 1001}, Text: "/approve hact_123"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.HandleUpdate(context.Background(), TelegramUpdate{
+		UpdateID:      2,
+		CallbackQuery: &TelegramCallbackQuery{ID: "cb1", Data: "reject:hact_456", Message: &TelegramMessage{Chat: TelegramChat{ID: 1001}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sent) != 2 || sent[0] != "approved:hact_123" || sent[1] != "rejected:hact_456" {
+		t.Fatalf("unexpected approval replies: %+v", sent)
+	}
+}

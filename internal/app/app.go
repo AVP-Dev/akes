@@ -265,6 +265,21 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		if tgErr != nil {
 			logger.Warn(context.Background(), "telegram gateway disabled due to config error", map[string]any{"error": tgErr.Error()})
 			tgGW = nil
+		} else {
+			tgGW.SetApprovalHandler(func(ctx context.Context, actionID string, approve bool) (string, error) {
+				if approve {
+					act, aErr := termActions.ApproveAndRun(ctx, actionID)
+					if aErr != nil {
+						return "", aErr
+					}
+					return fmt.Sprintf("Approved %s (exit=%d):\n%s", act.ID, act.ExitCode, act.Output), nil
+				}
+				act, rErr := termActions.Reject(ctx, actionID)
+				if rErr != nil {
+					return "", rErr
+				}
+				return fmt.Sprintf("Rejected %s.", act.ID), nil
+			})
 		}
 	}
 
