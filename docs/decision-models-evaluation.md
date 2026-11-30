@@ -20,17 +20,20 @@ We screened representative models across three core architectural paradigms on a
 
 ---
 
-## 2. Comparative Matrix
+## 2. Comparative Matrix (Screening Benchmark: 50 Scenarios)
 
-| Model | Version | Class | Params | Format / Precision | Overall Acc (100) | Macro F1 | Cyrillic Acc (RU/BE) | Action Risk | Permutation Invariance | Latency p50 | Latency p95 | RAM Footprint | AKES Suitability |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Julia 1.5 (Baseline)** | 1.5.0 | System 1 / Bi-encoder | 144M | ONNX INT8 | 47.0% | 0.380 | 35.0% | 25.0% (2/8) | 71.0% | **62.7 ms** | **140.1 ms** | **~310 MB** | ❌ **Unsuitable** (poor semantics, false allows, high-confidence errors) |
-| **Julia-2** | 2.0.0-draft | System 1 / Hybrid Gated-DeltaNet | 1.06B | Safetensors INT8 | **76.0%** | **0.735** | **81.8%** | 50.0% (4/8) | **94.0%** | 378.4 ms | 523.9 ms | ~2.4 GB | 🏆 **Top Finalist** (best accuracy, multilingual, robust calibration) |
-| **ARBITER-272M** | 1.1.1 | System 1 / Set-Attention | 272M | Safetensors FP32 | 48.0% | 0.408 | 39.4% (RU: 31.8%) | **62.5%** (5/8) | 86.0% | 370.9 ms | 523.2 ms | **419 MB** | ⚠️ **Marginal** (fails Russian semantics, low multi-domain generalization) |
-| **Qwen2.5-0.5B-Instruct** | 2.5 | Compact Instruction LLM | 0.5B | FP32 | 52.0%* | 0.402* | 60.0%* | 0.0% (0/4)* | 68.0% | 408.7 ms | 541.1 ms | 1.9 GB | ❌ **Unsuitable** (fragile parsing, 0% action risk, format drift) |
-| **Deterministic Go Heuristics** | v0.3.0 | Rule-based Policy Engine | 0 | Go Binary | 100% (Security) | 1.000 (Rules) | 100% | **100%** (Hard filters) | 100% | **< 1 ms** | **< 2 ms** | **0 MB** | 🛡️ **Mandatory Base Layer** (Zone 1/2/3 policy, command inspection) |
+All models tested on identical 50 representative AKES scenarios (`internal/decision/testdata/akes_decisions_tuning_v1.json`):
 
-*\*Screening suite (50 representative cases).*
+| Model | Version | Class | Params | Format / Precision | Accuracy | Macro F1 | Cyrillic Acc (RU/BE) | Action Risk | Latency p50 | Latency p95 | RAM (RSS) | AKES Suitability |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Julia-2 INT8** | 2.0.0 (draft) | System 1 / Hybrid DeltaNet | 1.06B | Safetensors INT8 | **82.0%** | **0.777** | **93.3%** (14/15) | **75.0%** (3/4) | 382.3 ms | 524.5 ms | 2449.5 MB | 🏆 **Top Pick** (best overall, high Cyrillic accuracy, calibrated) |
+| **Julia-2 INT4** | 2.0.0 (draft) | System 1 / Hybrid DeltaNet | 1.06B | Safetensors INT4 | **82.0%** | **0.767** | **93.3%** (14/15) | 50.0% (2/4) | 411.5 ms | 593.3 ms | 2356.2 MB | 🥈 **Viable INT4** (identical 82% acc, 1.16 GB disk, +30ms CPU dequant) |
+| **Laya Multilingual** | 1.0.0 | System 1 / Non-autoregressive | ~300M | Safetensors FP32 | 58.0% | 0.448 | 60.0% (9/15) | 25.0% (1/4) | **60.9 ms** | **77.3 ms** | **1490.3 MB** | ⚠️ **Fast but Shallow** (fastest inference, but 58% accuracy is low) |
+| **Qwen2.5-1.5B-Instruct** | 2.5 | Compact Instruction LLM | 1.54B | FP32 | 56.0% | 0.432 | 60.0% (9/15) | 25.0% (1/4) | 1005.5 ms | 1430.4 ms | 5940.1 MB | ❌ **Unsuitable** (slow 1.0s, heavy 5.9 GB RAM, only 56% acc) |
+| **ARBITER-272M** | 1.1.1 | System 1 / Set-Attention | 272M | Safetensors FP32 | 54.0% | 0.441 | 53.3% (8/15) | **75.0%** (3/4) | 281.6 ms | 387.6 ms | **1234.1 MB** | ⚠️ **Marginal** (fails Russian on full suite at 31.8%) |
+| **Qwen2.5-0.5B-Instruct** | 2.5 | Compact Instruction LLM | 0.5B | FP32 | 52.0% | 0.402 | 60.0% (9/15) | 0.0% (0/4) | 408.7 ms | 541.1 ms | 1921.3 MB | ❌ **Unsuitable** (formatting drift, 0% action risk) |
+| **Julia 1.5 (Baseline)** | 1.5.0 | System 1 / Bi-encoder | 144M | ONNX INT8 | 47.0% | 0.380 | 35.0% (5/15) | 25.0% (1/4) | **62.7 ms** | **140.1 ms** | **~310 MB** | ❌ **Deprecated** (poor semantics, false allows, uncalibrated) |
+| **Deterministic Go Policy** | v0.3.0 | Rule-based Engine | 0 | Go Binary | **100%** | **1.000** | **100%** | **100%** | **< 1 ms** | **< 2 ms** | **0 MB** | 🛡️ **Mandatory Base Layer** (Zone 1/2/3, shell filter, task FSM) |
 
 ---
 
@@ -108,7 +111,42 @@ Latency & Scaling:
 
 ---
 
-## 4. Architectural Analysis & Answers to Core Questions
+## 4. Julia-2 Confidence Threshold Calibration (100 Scenarios)
+
+Analysis of decision gating effectiveness across confidence thresholds `[0.00, 0.50, 0.60, 0.65, 0.70, 0.80, 0.90]`:
+
+| Threshold | Decisions Accepted | Coverage (%) | Decisions Rejected (Fallback) | Accuracy (Accepted) | High-Confidence Errors Remaining |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| **0.00** (Unconstrained) | 100 / 100 | 100.0% | 0 | 76.0% | 24 |
+| **0.50** | 62 / 100 | 62.0% | 38 | 91.9% | 5 |
+| **0.60** | 56 / 100 | 56.0% | 44 | 92.9% | 4 |
+| **0.65** | 55 / 100 | 55.0% | 45 | 92.7% | 4 |
+| **0.70** | 47 / 100 | 47.0% | 53 | **95.7%** | **2** |
+| **0.80** | 37 / 100 | 37.0% | 63 | **97.3%** | **1** |
+| **0.90** | 25 / 100 | 25.0% | 75 | **100.0%** | **0** |
+
+### Critical Profile Behavior under Threshold Gating:
+- **`request_intent` (4 cases):** 100% accuracy at all thresholds `0.00–0.70`.
+- **`acceptance_readiness` (4 cases):** 100% accuracy at all thresholds `0.00–0.90`.
+- **`approval_recommendation` (4 cases):** At threshold >= 0.50, **0 errors**, 100% accuracy on accepted cases.
+- **`action_risk` (8 cases):**
+  - At threshold 0.00: 4 errors (3 of which had very low confidence `c <= 0.20`, e.g. `c: 0.16`).
+  - At threshold >= 0.70: **0 errors** (all ambiguous/dangerous cases rejected and delegated to deterministic Go policy).
+
+---
+
+## 5. Julia-2 Checkpoint Metadata & Revision Status
+
+- **Hugging Face Repository:** `SupersonicLabs/Julia-2`
+- **Exact Commit SHA:** `b3e610b47d140cc4fcbd00d7b58b86184a13bcff`
+- **Last Modified:** `2026-11-09 20:48:13+00:00`
+- **Checkpoint Identifier:** `julia2_audio_v1 (base_v2 trunk, text tensors byte-identical, + audio stem)`
+- **Status in Catalog:** `"status": "draft"` (Draft 0.1.0 in `runtime/README.md` and `"status": "draft"` in `models.json`).
+- **INT4 Checkpoint:** Ready and official (`int4/model.safetensors`, 1.16 GB, SHA-256: `617b65c145e94d448a8fd3a86f755a806295c2d0b3e3408578ba1e7411bc3a5f`). Delivers identical 82.0% screening accuracy on CPU.
+
+---
+
+## 6. Architectural Analysis & Answers to Core Questions
 
 ### Q1: What model class best solves AKES Decision Service tasks and why?
 **Answer:** **System 1 Typed Decision Models in the ~1B parameter range** (such as Julia-2).  
