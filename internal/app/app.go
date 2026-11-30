@@ -31,6 +31,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/speech"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
+	"github.com/AVP-Dev/akes/internal/terminal"
 	"github.com/AVP-Dev/akes/internal/tools"
 	"github.com/AVP-Dev/akes/internal/usage"
 	"github.com/AVP-Dev/akes/internal/users"
@@ -178,6 +179,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			}
 			return cfg.Execution.AllowedProjectRoots
 		}),
+		terminal.RegisterTools(reg, filepath.Join(cfg.Storage.WorkspacesDir, "terminal"), cfg.Execution.TerminalAccessMode),
 	} {
 		if err != nil {
 			_ = store.Close()

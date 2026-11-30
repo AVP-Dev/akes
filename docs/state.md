@@ -1,5 +1,14 @@
 # Текущее состояние проекта (Session Ledger) — AKES
 
+## Terminal, tool events, and source evidence (2026-11-30)
+
+- Added host `terminal_exec`, `terminal_status`, and `terminal_stop` using `os/exec`, a dedicated workspace, scrubbed environment, process group cancellation on macOS/Linux, output/time bounds, and owner-scoped process IDs. `execution.terminal_access_mode` defaults to an exact diagnostic argv allowlist (`read-only`); `disabled` and explicit `full-access` are configurable.
+- SSE now includes redacted tool arguments, running/completed/error status, duration, and bounded streamed process output. The existing chat accordion renders these events.
+- Added `conversation.tool_result` to retrieve the exact saved output of prior tools from the existing SQLite message history. Tightened the system prompt against simulated execution and fabricated web/original text.
+- `web.fetch` now exposes fetch status/time, publication metadata, whether text was actually extracted, and semantic article/main extraction with common page chrome removal. `web.fetch_many` handles up to 8 selected pages with four-way concurrency, duplicate removal, per-document results/errors, preserved order, and a batch text cap.
+- Remaining: no chat tool launches an external CLI agent; existing adapters remain connected to task execution and `agent.status` checks actual installed CLIs. Sitemap still returns URLs, not a verified article catalog; date-based latest-article enumeration and bounded multi-page fetching are not implemented. No live model or CLI acceptance scenario was run.
+- Verification: targeted `conversation`, `webtools`, `terminal`, `config`, and `app` tests passed. Full `go test -p 1 ./...` has one remaining failure: `tests/TestFinalPatchConcurrentMaxTokensViaMockLLM` expects exactly one call with a configured usage budget of 800 tokens, but observed zero; it also fails in isolation and is not fixed here. No real Nemotron/Gemini/DeepSeek or CLI credentials were exercised.
+
 ## Исправление ядра памяти (2026-11-30)
 
 - Реализован автоматический user-scoped retrieval истории FTS5 при каждом запросе; текст текущего обращения и предыдущих реплик пользователя участвует в поиске. Источники в контексте содержат ID диалога и сообщения.

@@ -46,6 +46,20 @@ type PermissionPolicy interface {
 	AuthorizeTool(ctx context.Context, toolName string, level domain.AccessLevel, args map[string]any) error
 }
 
+type progressKey struct{}
+
+// WithProgress lets long-running tools stream factual process output into the current chat run.
+func WithProgress(ctx context.Context, emit func(string)) context.Context {
+	return context.WithValue(ctx, progressKey{}, emit)
+}
+
+// EmitProgress forwards a bounded process output chunk when the caller is streaming a turn.
+func EmitProgress(ctx context.Context, chunk string) {
+	if emit, ok := ctx.Value(progressKey{}).(func(string)); ok && emit != nil {
+		emit(chunk)
+	}
+}
+
 // DefaultPolicy allows READ and PREPARE tools by default and blocks EXECUTE/PUBLISH/DESTRUCTIVE
 // unless explicitly implemented/approved by a higher-level approval checker.
 type DefaultPolicy struct{}

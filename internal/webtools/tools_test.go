@@ -3,8 +3,10 @@ package webtools
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -24,12 +26,15 @@ func TestExtractHTMLAndLinks(t *testing.T) {
   <a href="javascript:void(0)">Ignore</a>
 </body>
 </html>`
-	title, desc, text, links := extractHTML(raw, nil)
+	title, desc, published, text, links := extractHTML(raw, nil)
 	if title != "AVP Dev Blog" {
 		t.Fatalf("unexpected title: %q", title)
 	}
 	if desc != "Engineering notes & architecture" {
 		t.Fatalf("unexpected desc: %q", desc)
+	}
+	if published != "" {
+		t.Fatalf("unexpected published date: %q", published)
 	}
 	if strings.Contains(text, "secret-script") {
 		t.Fatalf("script content leaked into text: %q", text)
@@ -39,6 +44,56 @@ func TestExtractHTMLAndLinks(t *testing.T) {
 	}
 	if len(links) != 1 || links[0].URL != "/ru/blog/post-1" || links[0].Text != "Статья 1" {
 		t.Fatalf("unexpected links: %+v", links)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
+
+func TestFetchManyKeepsDocumentsSeparateAndReportsFailures(t *testing.T) {
+	c := NewClient()
+	c.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		code, body := http.StatusOK, `<html><article><p>Original `+strings.TrimPrefix(req.URL.Path, "/")+` body.</p></article></html>`
+		if req.URL.Path == "/missing" {
+			code, body = http.StatusNotFound, "not found"
+		}
+		u, _ := url.Parse(req.URL.String())
+		return &http.Response{StatusCode: code, Status: http.StatusText(code), Header: http.Header{"Content-Type": []string{"text/html"}}, Body: io.NopCloser(strings.NewReader(body)), Request: &http.Request{URL: u}}, nil
+	})}
+	out, err := c.FetchMany(context.Background(), []string{"https://example.test/one", "https://example.test/missing", "https://example.test/two", "https://example.test/one"}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["requested"] != 4 || out["unique"] != 3 || out["duplicates_removed"] != 1 || out["content_extracted"] != 2 || out["failed"] != 1 {
+		t.Fatalf("unexpected batch summary: %#v", out)
+	}
+	docs := out["documents"].([]FetchResult)
+	if len(docs) != 3 || !strings.Contains(docs[0].Text, "Original one body") || docs[1].Error == "" || !strings.Contains(docs[2].Text, "Original two body") {
+		t.Fatalf("documents were mixed, reordered, or hidden: %#v", docs)
+	}
+}
+
+func TestFetchDoesNotTreatBinaryHTTP200AsExtractedText(t *testing.T) {
+	c := NewClient()
+	c.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		u, _ := url.Parse(req.URL.String())
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{"Content-Type": []string{"application/octet-stream"}}, Body: io.NopCloser(strings.NewReader("binary-ish body")), Request: &http.Request{URL: u}}, nil
+	})}
+	res, err := c.Fetch(context.Background(), "https://example.test/file", 1000)
+	if err == nil || res.ContentExtracted || res.Text != "" {
+		t.Fatalf("HTTP success was treated as extracted content: result=%+v err=%v", res, err)
+	}
+}
+
+func TestExtractHTMLPrefersArticleAndRemovesChrome(t *testing.T) {
+	raw := `<html><head><title>Article</title><meta property="article:published_time" content="2026-02-03"></head><body><nav>Navigation</nav><main><article><h1>Real title</h1><p>Original article text.</p></article></main><footer>Footer links</footer></body></html>`
+	title, _, published, text, _ := extractHTML(raw, nil)
+	if title != "Article" || published != "2026-02-03" || !strings.Contains(text, "Original article text") {
+		t.Fatalf("missing article metadata/content: title=%q published=%q text=%q", title, published, text)
+	}
+	if strings.Contains(text, "Navigation") || strings.Contains(text, "Footer links") {
+		t.Fatalf("page chrome leaked into extracted article: %q", text)
 	}
 }
 

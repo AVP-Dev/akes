@@ -1,0 +1,264 @@
+package terminal
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/tools"
+)
+
+const maxOutput = 64 * 1024
+
+type process struct {
+	mu                          sync.Mutex
+	id, command, status, output string
+	owner                       string
+	truncated                   bool
+	pid, exitCode               int
+	started, ended              time.Time
+	cancel                      context.CancelFunc
+}
+
+var processes = struct {
+	sync.RWMutex
+	m map[string]*process
+}{m: map[string]*process{}}
+
+// RegisterTools adds host diagnostics. Read-only commands are exact argv allowlist entries.
+func RegisterTools(reg *tools.Registry, workDir, mode string) error {
+	if mode == "" {
+		mode = "read-only"
+	}
+	if mode != "disabled" && mode != "read-only" && mode != "full-access" {
+		return fmt.Errorf("invalid terminal access mode %q", mode)
+	}
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return err
+	}
+	if err := reg.Register(tools.Tool{
+		Name: "terminal_exec", Description: "Run a host command without project_id. Read-only exact allowlist: df -h|-k; uptime; uname -a; macOS: diskutil list, vm_stat, top -l 1 -n 10, ps -axo pid,comm,%cpu,%mem; Linux: lsblk, free -h|-m, ps -eo pid,comm,%cpu,%mem. Pass command and argv separately; no shell composition.", AccessLevel: domain.AccessRead, Timeout: 5 * time.Minute,
+		Parameters: map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}, "args": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "timeout_seconds": map[string]any{"type": "integer"}}, "required": []string{"command"}, "additionalProperties": false},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			cmdName, _ := args["command"].(string)
+			cmdName = strings.TrimSpace(cmdName)
+			argv := stringArgs(args["args"])
+			if mode == "disabled" {
+				return nil, errors.New("terminal execution is disabled")
+			}
+			if mode == "read-only" && !allowed(cmdName, argv) {
+				return nil, fmt.Errorf("command and arguments are not permitted in read-only mode: %s", cmdName)
+			}
+			bin, err := exec.LookPath(cmdName)
+			if err != nil {
+				return nil, fmt.Errorf("command unavailable: %w", err)
+			}
+			seconds := 120
+			if n, ok := args["timeout_seconds"].(float64); ok && n >= 1 && n <= 300 {
+				seconds = int(n)
+			}
+			pctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+			id := domain.NewID("proc")
+			p := &process{id: id, owner: domain.UserIDFromContext(ctx), command: filepath.Base(bin) + " " + strings.Join(argv, " "), status: "running", started: time.Now().UTC(), exitCode: -1, cancel: cancel}
+			cmd := exec.CommandContext(pctx, bin, argv...)
+			cmd.Dir = workDir
+			configureProcess(cmd)
+			cmd.Env = terminalEnv()
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				cancel()
+				return nil, err
+			}
+			stderr, err := cmd.StderrPipe()
+			if err != nil {
+				cancel()
+				return nil, err
+			}
+			if err = cmd.Start(); err != nil {
+				cancel()
+				return nil, err
+			}
+			p.pid = cmd.Process.Pid
+			processes.Lock()
+			processes.m[id] = p
+			processes.Unlock()
+			tools.EmitProgress(ctx, fmt.Sprintf("started pid=%d at=%s command=%s\n", p.pid, p.started.Format(time.RFC3339Nano), p.command))
+			var wg sync.WaitGroup
+			wg.Add(2)
+			copyOutput := func(r io.Reader, stream string) {
+				defer wg.Done()
+				buf := make([]byte, 2048)
+				for {
+					n, e := r.Read(buf)
+					if n > 0 {
+						chunk := stream + string(buf[:n])
+						p.mu.Lock()
+						remain := maxOutput - len(p.output)
+						if remain > 0 {
+							if len(chunk) > remain {
+								chunk = chunk[:remain]
+								p.truncated = true
+							}
+							p.output += chunk
+						} else {
+							p.truncated = true
+							chunk = ""
+						}
+						p.mu.Unlock()
+						if chunk != "" {
+							tools.EmitProgress(ctx, chunk)
+						}
+					}
+					if e != nil {
+						return
+					}
+				}
+			}
+			go copyOutput(stdout, "stdout: ")
+			go copyOutput(stderr, "stderr: ")
+			err = cmd.Wait()
+			wg.Wait()
+			timedOut := errors.Is(pctx.Err(), context.DeadlineExceeded)
+			wasCanceled := errors.Is(pctx.Err(), context.Canceled)
+			cancel()
+			p.mu.Lock()
+			p.ended = time.Now().UTC()
+			p.status = "completed"
+			if timedOut {
+				p.status = "timed_out"
+			} else if wasCanceled {
+				p.status = "stopped"
+			}
+			if err != nil {
+				var ee *exec.ExitError
+				if errors.As(err, &ee) {
+					p.exitCode = ee.ExitCode()
+				} else if p.status == "completed" {
+					p.status = "error"
+				}
+			} else {
+				p.exitCode = 0
+			}
+			out := p.output
+			status := p.status
+			pid := p.pid
+			exit := p.exitCode
+			started := p.started
+			duration := p.ended.Sub(started).Milliseconds()
+			p.mu.Unlock()
+			p.mu.Lock()
+			truncated := p.truncated
+			p.mu.Unlock()
+			return map[string]any{"process_id": id, "command": p.command, "status": status, "pid": pid, "exit_code": exit, "started_at": started.Format(time.RFC3339Nano), "duration_ms": duration, "output": out, "truncated": truncated, "os": runtime.GOOS}, nil
+		},
+	}); err != nil {
+		return err
+	}
+	if err := reg.Register(tools.Tool{Name: "terminal_status", Description: "Get status and bounded original output of a host process started by terminal_exec.", AccessLevel: domain.AccessRead, Timeout: 3 * time.Second, Parameters: map[string]any{"type": "object", "properties": map[string]any{"process_id": map[string]any{"type": "string"}}, "required": []string{"process_id"}}, Handler: func(ctx context.Context, a map[string]any) (any, error) {
+		return getStatus(ctx, fmt.Sprint(a["process_id"]))
+	}}); err != nil {
+		return err
+	}
+	return reg.Register(tools.Tool{Name: "terminal_stop", Description: "Stop a running host process started by terminal_exec.", AccessLevel: domain.AccessRead, Timeout: 3 * time.Second, Parameters: map[string]any{"type": "object", "properties": map[string]any{"process_id": map[string]any{"type": "string"}}, "required": []string{"process_id"}}, Handler: func(ctx context.Context, a map[string]any) (any, error) {
+		processes.RLock()
+		p := processes.m[fmt.Sprint(a["process_id"])]
+		processes.RUnlock()
+		if p == nil {
+			return nil, errors.New("unknown process_id")
+		}
+		if p.owner != domain.UserIDFromContext(ctx) {
+			return nil, errors.New("unknown process_id")
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.status != "running" {
+			return nil, fmt.Errorf("process is %s", p.status)
+		}
+		p.status = "stopping"
+		p.cancel()
+		return map[string]any{"process_id": p.id, "status": "stopping", "pid": p.pid}, nil
+	}})
+}
+
+func terminalEnv() []string {
+	path := os.Getenv("PATH")
+	out := []string{}
+	if path != "" {
+		out = append(out, "PATH="+path)
+	}
+	out = append(out, "LANG=C", "LC_ALL=C")
+	return out
+}
+func stringArgs(v any) []string {
+	raw, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, x := range raw {
+		s, ok := x.(string)
+		if !ok {
+			return []string{"\x00invalid"}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+func allowed(cmd string, args []string) bool {
+	if strings.ContainsAny(cmd, "/\\") {
+		return false
+	}
+	for _, a := range args {
+		if strings.ContainsAny(a, "|&;<>$`()\n\r") {
+			return false
+		}
+	}
+	joined := strings.Join(args, " ")
+	switch cmd {
+	case "df":
+		return joined == "-h" || joined == "-k"
+	case "uptime", "uname":
+		return len(args) == 0 || (cmd == "uname" && joined == "-a")
+	case "ps":
+		return (runtime.GOOS == "darwin" && joined == "-axo pid,comm,%cpu,%mem") || (runtime.GOOS != "darwin" && joined == "-eo pid,comm,%cpu,%mem")
+	case "diskutil":
+		return runtime.GOOS == "darwin" && joined == "list"
+	case "vm_stat":
+		return runtime.GOOS == "darwin" && len(args) == 0
+	case "top":
+		return runtime.GOOS == "darwin" && joined == "-l 1 -n 10"
+	case "lsblk":
+		return runtime.GOOS != "darwin" && len(args) == 0
+	case "free":
+		return runtime.GOOS != "darwin" && (joined == "-h" || joined == "-m")
+	default:
+		return false
+	}
+}
+func getStatus(ctx context.Context, id string) (any, error) {
+	processes.RLock()
+	p := processes.m[id]
+	processes.RUnlock()
+	if p == nil {
+		return nil, errors.New("unknown process_id")
+	}
+	if p.owner != domain.UserIDFromContext(ctx) {
+		return nil, errors.New("unknown process_id")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	duration := time.Since(p.started)
+	if !p.ended.IsZero() {
+		duration = p.ended.Sub(p.started)
+	}
+	return map[string]any{"process_id": p.id, "command": p.command, "status": p.status, "pid": p.pid, "exit_code": p.exitCode, "started_at": p.started.Format(time.RFC3339Nano), "duration_ms": duration.Milliseconds(), "output": p.output, "truncated": p.truncated}, nil
+}

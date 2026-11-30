@@ -10,7 +10,9 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -128,6 +130,44 @@ func (c *Client) Register(reg *tools.Registry) error {
 		return err
 	}
 
+	if err := reg.Register(tools.Tool{
+		Name:        "web.fetch_many",
+		Description: "Fetch up to 8 selected public URLs independently. Returns one document and success/error status per URL, preserving input order. Use after web.sitemap to read article pages, not just the index.",
+		AccessLevel: domain.AccessRead,
+		Timeout:     90 * time.Second,
+		Parameters: map[string]any{"type": "object", "properties": map[string]any{
+			"urls":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Selected URLs, maximum 8"},
+			"max_chars_per_page": map[string]any{"type": "integer", "description": "Extracted character limit per page (default 5000, max 10000)"},
+		}, "required": []string{"urls"}, "additionalProperties": false},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			raw, _ := args["urls"].([]any)
+			if len(raw) == 0 {
+				return nil, errors.New("urls must contain at least one URL")
+			}
+			if len(raw) > 8 {
+				return nil, errors.New("at most 8 URLs can be fetched at once")
+			}
+			urls := make([]string, len(raw))
+			for i, v := range raw {
+				s, ok := v.(string)
+				if !ok || strings.TrimSpace(s) == "" {
+					return nil, fmt.Errorf("urls[%d] must be a non-empty string", i)
+				}
+				urls[i] = strings.TrimSpace(s)
+			}
+			maxChars := intArg(args, "max_chars_per_page", 5000)
+			if maxChars <= 0 {
+				maxChars = 5000
+			}
+			if maxChars > 10000 {
+				maxChars = 10000
+			}
+			return c.FetchMany(ctx, urls, maxChars)
+		},
+	}); err != nil {
+		return err
+	}
+
 	return reg.Register(tools.Tool{
 		Name:        "web.search",
 		Description: "Search the public web for up-to-date information, documentation, websites, or articles.",
@@ -164,14 +204,19 @@ func (c *Client) Register(reg *tools.Registry) error {
 
 // FetchResult holds extracted content from a web page.
 type FetchResult struct {
-	URL         string     `json:"url"`
-	StatusCode  int        `json:"status_code"`
-	ContentType string     `json:"content_type"`
-	Title       string     `json:"title,omitempty"`
-	Description string     `json:"description,omitempty"`
-	Text        string     `json:"text"`
-	Links       []PageLink `json:"links,omitempty"`
-	Truncated   bool       `json:"truncated,omitempty"`
+	URL              string     `json:"url"`
+	StatusCode       int        `json:"status_code"`
+	FetchStatus      string     `json:"fetch_status"`
+	FetchedAt        string     `json:"fetched_at"`
+	ContentType      string     `json:"content_type"`
+	Title            string     `json:"title,omitempty"`
+	Description      string     `json:"description,omitempty"`
+	PublishedAt      string     `json:"published_at,omitempty"`
+	Text             string     `json:"text"`
+	Links            []PageLink `json:"links,omitempty"`
+	Truncated        bool       `json:"truncated,omitempty"`
+	ContentExtracted bool       `json:"content_extracted"`
+	Error            string     `json:"error,omitempty"`
 }
 
 // PageLink represents a link extracted from an HTML page.
@@ -214,6 +259,8 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (FetchR
 	res := FetchResult{
 		URL:         resp.Request.URL.String(),
 		StatusCode:  resp.StatusCode,
+		FetchStatus: resp.Status,
+		FetchedAt:   time.Now().UTC().Format(time.RFC3339Nano),
 		ContentType: ct,
 	}
 	if resp.StatusCode >= 400 {
@@ -223,10 +270,12 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (FetchR
 
 	raw := string(body)
 	if strings.Contains(strings.ToLower(ct), "html") || looksLikeHTML(raw) {
-		title, desc, text, links := extractHTML(raw, resp.Request.URL)
+		title, desc, published, text, links := extractHTML(raw, resp.Request.URL)
 		res.Title = title
 		res.Description = desc
+		res.PublishedAt = published
 		res.Links = links
+		res.ContentExtracted = strings.TrimSpace(text) != ""
 		if len([]rune(text)) > maxChars {
 			res.Text = truncateRunes(text, maxChars)
 			res.Truncated = true
@@ -235,6 +284,9 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (FetchR
 		}
 		return res, nil
 	}
+	if ct != "" && !isTextContentType(ct) {
+		return res, fmt.Errorf("HTTP %d returned unsupported non-text content type %q; page text was not extracted", resp.StatusCode, ct)
+	}
 
 	if len([]rune(raw)) > maxChars {
 		res.Text = truncateRunes(raw, maxChars)
@@ -242,7 +294,105 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (FetchR
 	} else {
 		res.Text = raw
 	}
+	res.ContentExtracted = strings.TrimSpace(res.Text) != ""
 	return res, nil
+}
+
+func isTextContentType(contentType string) bool {
+	ct := strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
+	return strings.HasPrefix(ct, "text/") || ct == "application/json" || ct == "application/xml" || strings.HasSuffix(ct, "+json") || strings.HasSuffix(ct, "+xml")
+}
+
+// FetchMany fetches an ordered list with at most four concurrent requests.
+// Results remain one-document-per-URL; failures do not hide successful pages.
+func (c *Client) FetchMany(ctx context.Context, urls []string, maxChars int) (map[string]any, error) {
+	if len(urls) == 0 {
+		return nil, errors.New("at least one URL is required")
+	}
+	if len(urls) > 8 {
+		return nil, errors.New("at most 8 URLs can be fetched at once")
+	}
+	if maxChars <= 0 {
+		maxChars = 5000
+	}
+	if maxChars > 10000 {
+		maxChars = 10000
+	}
+	seen := make(map[string]bool, len(urls))
+	unique := make([]string, 0, len(urls))
+	duplicates := 0
+	for _, rawURL := range urls {
+		rawURL = strings.TrimSpace(rawURL)
+		if seen[rawURL] {
+			duplicates++
+			continue
+		}
+		seen[rawURL] = true
+		unique = append(unique, rawURL)
+	}
+	results := make([]FetchResult, len(unique))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, rawURL := range unique {
+		wg.Add(1)
+		go func(i int, rawURL string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				results[i] = FetchResult{URL: rawURL, FetchStatus: "not_fetched", FetchedAt: time.Now().UTC().Format(time.RFC3339Nano), Error: ctx.Err().Error()}
+				return
+			}
+			defer func() { <-sem }()
+			result, err := c.Fetch(ctx, rawURL, maxChars)
+			if err != nil {
+				result.URL = rawURL
+				result.Error = err.Error()
+				if result.FetchStatus == "" {
+					result.FetchStatus = "error"
+				}
+				if result.FetchedAt == "" {
+					result.FetchedAt = time.Now().UTC().Format(time.RFC3339Nano)
+				}
+			}
+			results[i] = result
+		}(i, rawURL)
+	}
+	wg.Wait()
+	// Keep the batch below the registry's default output ceiling so the result
+	// stays attributable per document instead of being truncated JSON.
+	const maxBatchTextBytes = 24 * 1024
+	usedTextBytes := 0
+	loaded, failed := 0, 0
+	for i := range results {
+		result := &results[i]
+		remaining := maxBatchTextBytes - usedTextBytes
+		if len(result.Text) > remaining {
+			result.Text = truncateUTF8(result.Text, remaining)
+			result.Truncated = true
+		}
+		usedTextBytes += len(result.Text)
+		if result.Error != "" {
+			failed++
+		}
+		if result.ContentExtracted {
+			loaded++
+		}
+	}
+	return map[string]any{"requested": len(urls), "unique": len(unique), "duplicates_removed": duplicates, "content_extracted": loaded, "failed": failed, "documents": results}, nil
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.ValidString(s[:maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
 }
 
 // Search queries DuckDuckGo HTML search and returns structured results.
@@ -285,6 +435,10 @@ var (
 	reTitle       = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 	reMetaDesc    = regexp.MustCompile(`(?is)<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["'][^>]*>`)
 	reMetaDescRev = regexp.MustCompile(`(?is)<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["'][^>]*>`)
+	rePublished   = regexp.MustCompile(`(?is)<meta[^>]+(?:property|name)=["'](?:article:published_time|date|pubdate|publish_date)["'][^>]+content=["']([^"']+)["'][^>]*>|<time[^>]+datetime=["']([^"']+)["']`)
+	reArticle     = regexp.MustCompile(`(?is)<article[^>]*>(.*?)</article>`)
+	reMain        = regexp.MustCompile(`(?is)<main[^>]*>(.*?)</main>`)
+	reNoiseBlocks = regexp.MustCompile(`(?is)<(?:nav|footer|aside|header|form)[^>]*>.*?</(?:nav|footer|aside|header|form)>`)
 	reLink        = regexp.MustCompile(`(?is)<a[^>]+href=["']([^"'#][^"']*)["'][^>]*>(.*?)</a>`)
 	reBlockTags   = regexp.MustCompile(`(?i)</?(p|div|section|article|header|footer|main|aside|li|tr|h[1-6]|br|hr)[^>]*>`)
 	reAllTags     = regexp.MustCompile(`(?is)<[^>]+>`)
@@ -296,7 +450,7 @@ var (
 	reXMLLoc     = regexp.MustCompile(`(?is)<loc>\s*([^<\s]+)\s*</loc>`)
 )
 
-func extractHTML(raw string, base *url.URL) (title, desc, text string, links []PageLink) {
+func extractHTML(raw string, base *url.URL) (title, desc, published, text string, links []PageLink) {
 	if m := reTitle.FindStringSubmatch(raw); len(m) > 1 {
 		title = cleanInlineText(m[1])
 	}
@@ -304,6 +458,12 @@ func extractHTML(raw string, base *url.URL) (title, desc, text string, links []P
 		desc = cleanInlineText(m[1])
 	} else if m := reMetaDescRev.FindStringSubmatch(raw); len(m) > 1 {
 		desc = cleanInlineText(m[1])
+	}
+	if m := rePublished.FindStringSubmatch(raw); len(m) > 2 {
+		published = strings.TrimSpace(m[1])
+		if published == "" {
+			published = strings.TrimSpace(m[2])
+		}
 	}
 
 	cleaned := reStripBlocks.ReplaceAllString(raw, " ")
@@ -330,6 +490,14 @@ func extractHTML(raw string, base *url.URL) (title, desc, text string, links []P
 		links = append(links, PageLink{Text: truncateRunes(label, 120), URL: href})
 	}
 
+	// Prefer semantic article/main content when available, then remove common
+	// navigation chrome before converting markup to text.
+	if m := reArticle.FindStringSubmatch(raw); len(m) > 1 {
+		cleaned = reStripBlocks.ReplaceAllString(m[1], " ")
+	} else if m := reMain.FindStringSubmatch(raw); len(m) > 1 {
+		cleaned = reStripBlocks.ReplaceAllString(m[1], " ")
+	}
+	cleaned = reNoiseBlocks.ReplaceAllString(cleaned, " ")
 	withNL := reBlockTags.ReplaceAllString(cleaned, "\n")
 	plain := html.UnescapeString(reAllTags.ReplaceAllString(withNL, " "))
 	lines := strings.Split(plain, "\n")
@@ -341,7 +509,7 @@ func extractHTML(raw string, base *url.URL) (title, desc, text string, links []P
 		}
 	}
 	text = reMultiNL.ReplaceAllString(strings.Join(outLines, "\n"), "\n\n")
-	return title, desc, text, links
+	return title, desc, published, text, links
 }
 
 func parseDDGResults(raw string, limit int) []SearchResult {

@@ -49,6 +49,7 @@ execution:
   max_agent_loop_iterations: 15
   loop_timeout_seconds: 180
   sandbox_mode: "auto"
+  terminal_access_mode: "read-only"
   allow_unisolated: false
   allow_network_in_sandbox: false
   docker_sandbox_image: "alpine:3.20"

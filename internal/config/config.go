@@ -13,14 +13,37 @@ import (
 
 // Config holds the full AKES runtime configuration loaded from YAML and env vars.
 type Config struct {
-	Server    ServerConfig    `yaml:"server"`
-	Auth      AuthConfig      `yaml:"auth"`
-	Storage   StorageConfig   `yaml:"storage"`
-	LLM       LLMConfig       `yaml:"llm"`
-	ASR       ASRConfig       `yaml:"asr"`
-	GitHub    GitHubConfig    `yaml:"github"`
-	Execution ExecutionConfig `yaml:"execution"`
-	UI        UIConfig        `yaml:"ui"`
+	Server    ServerConfig          `yaml:"server"`
+	Auth      AuthConfig            `yaml:"auth"`
+	Storage   StorageConfig         `yaml:"storage"`
+	LLM       LLMConfig             `yaml:"llm"`
+	ASR       ASRConfig             `yaml:"asr"`
+	GitHub    GitHubConfig          `yaml:"github"`
+	Execution ExecutionConfig       `yaml:"execution"`
+	UI        UIConfig              `yaml:"ui"`
+	MCP       MCPConfig             `yaml:"mcp"`
+	Telegram  TelegramGatewayConfig `yaml:"telegram"`
+}
+
+type MCPConfig struct {
+	Servers []MCPServerConfig `yaml:"servers"`
+}
+
+type MCPServerConfig struct {
+	Name              string            `yaml:"name"`
+	URL               string            `yaml:"url"`
+	Headers           map[string]string `yaml:"headers,omitempty"`
+	ReadOnlyTools     []string          `yaml:"read_only_tools,omitempty"`
+	AllowLocalNetwork bool              `yaml:"allow_local_network,omitempty"`
+	TimeoutSeconds    int               `yaml:"timeout_seconds,omitempty"`
+}
+
+type TelegramGatewayConfig struct {
+	Enabled          bool             `yaml:"enabled"`
+	BotToken         string           `yaml:"bot_token,omitempty"`
+	BotTokenEnv      string           `yaml:"bot_token_env,omitempty"`
+	BaseURL          string           `yaml:"base_url,omitempty"`
+	AllowedChatUsers map[int64]string `yaml:"allowed_chat_users,omitempty"`
 }
 
 type ServerConfig struct {
@@ -117,7 +140,8 @@ type ExecutionConfig struct {
 	DefaultMaxCorrections  int               `yaml:"default_max_corrections"`
 	MaxLLMCallsPerTask     int               `yaml:"max_llm_calls_per_task"`
 	MaxTokensPerTask       int               `yaml:"max_tokens_per_task"`
-	SandboxMode            string            `yaml:"sandbox_mode"` // "auto", "bwrap", "sandbox-exec", "docker", "none"
+	SandboxMode            string            `yaml:"sandbox_mode"`         // "auto", "bwrap", "sandbox-exec", "docker", "none"
+	TerminalAccessMode     string            `yaml:"terminal_access_mode"` // "disabled", "read-only" (default), "full-access"
 	AllowUnisolated        bool              `yaml:"allow_unisolated"`
 	AllowNetworkInSandbox  bool              `yaml:"allow_network_in_sandbox"`
 	DockerSandboxImage     string            `yaml:"docker_sandbox_image"`
@@ -189,6 +213,7 @@ func Default() *Config {
 			MaxNativeIterations:    20,
 			DefaultMaxCorrections:  3,
 			SandboxMode:            "auto",
+			TerminalAccessMode:     "read-only",
 			AllowUnisolated:        false,
 			AllowNetworkInSandbox:  false,
 			DockerSandboxImage:     "alpine:3.20",
@@ -544,6 +569,7 @@ func (c *Config) KnownSecrets() []string {
 		}
 	}
 	add(c.Auth.SessionSecret)
+	add(ResolveSecret(c.Telegram.BotToken, c.Telegram.BotTokenEnv))
 	add(ResolveSecret(c.LLM.Chat.APIKey, c.LLM.Chat.APIKeyEnv))
 	if c.LLM.Vision != nil {
 		add(ResolveSecret(c.LLM.Vision.APIKey, c.LLM.Vision.APIKeyEnv))

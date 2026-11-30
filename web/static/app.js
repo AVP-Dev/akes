@@ -1011,16 +1011,24 @@
         typingLabel.textContent = "Выполняет: " + ev.tool + "...";
         var tDiv = document.createElement("div");
         tDiv.className = "tool-step";
-        tDiv.textContent = "⚙ " + ev.tool + " " + (ev.args || "");
+        tDiv.dataset.tool = ev.tool || "";
+        tDiv.textContent = "◌ " + ev.tool + " · выполняется" + (ev.args ? " · " + ev.args : "");
         toolListEl.appendChild(tDiv);
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "tool_result") {
         toolAcc.hidden = false;
         var rDiv = document.createElement("div");
         rDiv.className = "tool-step";
-        rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + ": " + (ev.content || "");
+        rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + " · " + (ev.status || (ev.ok ? "completed" : "error")) + (Number.isFinite(ev.duration_ms) ? " · " + ev.duration_ms + " мс" : "") + ": " + (ev.content || ev.error || "");
         toolListEl.appendChild(rDiv);
         toolSummary.textContent = "⚙ Шаги агента (" + toolCount + ")";
+        msgList.scrollTop = msgList.scrollHeight;
+      } else if (ev.type === "tool_output") {
+        toolAcc.hidden = false;
+        var oDiv = document.createElement("div");
+        oDiv.className = "tool-step tool-output";
+        oDiv.textContent = ev.tool + " · вывод: " + (ev.content || "");
+        toolListEl.appendChild(oDiv);
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "done") {
         finished = true;

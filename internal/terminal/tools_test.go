@@ -1,0 +1,60 @@
+package terminal
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+
+	"github.com/AVP-Dev/akes/internal/security"
+	"github.com/AVP-Dev/akes/internal/tools"
+)
+
+func testRegistry(t *testing.T, mode string) *tools.Registry {
+	t.Helper()
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	if err := RegisterTools(reg, filepath.Join(t.TempDir(), "terminal"), mode); err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+func TestReadOnlyRejectsShellAndUnsafeArguments(t *testing.T) {
+	reg := testRegistry(t, "read-only")
+	for _, args := range []string{
+		`{"command":"sh","args":["-c","id"]}`,
+		`{"command":"df","args":["-h; id"]}`,
+		`{"command":"df","args":["-h","/etc"]}`,
+	} {
+		if res := reg.Execute(context.Background(), "terminal_exec", args); res.OK {
+			t.Fatalf("unsafe command accepted: %s", args)
+		}
+	}
+}
+
+func TestDisabledRejectsEveryCommand(t *testing.T) {
+	reg := testRegistry(t, "disabled")
+	if res := reg.Execute(context.Background(), "terminal_exec", `{"command":"uname","args":["-a"]}`); res.OK {
+		t.Fatal("disabled terminal executed command")
+	}
+}
+
+func TestReadOnlyExecReturnsOriginalOutputAndProcessMetadata(t *testing.T) {
+	reg := testRegistry(t, "read-only")
+	res := reg.Execute(context.Background(), "terminal_exec", `{"command":"uname","args":["-a"]}`)
+	if !res.OK {
+		t.Fatalf("terminal_exec failed: %s", res.Error)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(res.Output), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["status"] != "completed" || got["exit_code"].(float64) != 0 || got["pid"].(float64) <= 0 || got["output"] == "" {
+		t.Fatalf("missing command evidence: %#v", got)
+	}
+	statusArgs, _ := json.Marshal(map[string]string{"process_id": got["process_id"].(string)})
+	status := reg.Execute(context.Background(), "terminal_status", string(statusArgs))
+	if !status.OK {
+		t.Fatalf("terminal_status failed: %s", status.Error)
+	}
+}

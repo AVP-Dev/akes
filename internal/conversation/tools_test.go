@@ -80,6 +80,43 @@ func TestConversationSearchTool_UserScoped(t *testing.T) {
 	}
 }
 
+func TestConversationToolResultReturnsSavedOriginalOutput(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "tool-output.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reg := tools.NewRegistry(16*1024, nil, security.NewRedactor(), store)
+	svc := NewService(store, nil, reg, nil, security.NewRedactor(), 3, 30)
+	if err := RegisterTools(reg, svc); err != nil {
+		t.Fatal(err)
+	}
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "tool-output-user", Username: "u", Role: domain.RoleUser})
+	conv, err := svc.CreateConversation(ctx, "", "Tool output", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := `{"url":"https://example.test/post-7","text":"This is the exact original body."}`
+	if _, err := svc.AppendMessage(ctx, StoredMessage{Conversation: conv.ID, Role: "tool", ToolName: "web.fetch", ToolCallID: "call_7", Content: original}); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := json.Marshal(map[string]string{"query": "post-7", "conversation_id": conv.ID})
+	res := reg.Execute(ctx, "conversation.tool_result", string(args))
+	if !res.OK {
+		t.Fatalf("tool_result retrieval failed: %s", res.Error)
+	}
+	var out struct {
+		Original string `json:"original_output"`
+	}
+	if err := json.Unmarshal([]byte(res.Output), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Original != original {
+		t.Fatalf("original output changed: %q", out.Original)
+	}
+}
+
 func TestConversationOverviewIncludesUnsummaryAndIsUserScoped(t *testing.T) {
 	dir := t.TempDir()
 	store, err := storage.Open(filepath.Join(dir, "overview.db"))
