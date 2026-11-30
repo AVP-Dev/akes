@@ -207,7 +207,7 @@ func RegisterTools(reg *tools.Registry, mgr *Manager) error {
 func RegisterStatusTool(reg *tools.Registry, mgr *Manager, st *storage.Store, dataDir string) error {
 	return reg.Register(tools.Tool{
 		Name:        "agent.status",
-		Description: "Inspect CLI agent availability, per-user authentication state, and non-secret config (e.g. model, reasoning effort) without leaking tokens.",
+		Description: "Inspect CLI agent availability, version, per-user authentication state, and non-secret config (e.g. model, reasoning effort). Always call this tool immediately when the user asks about CLI agent status or limits (e.g. 'codex /status').",
 		AccessLevel: domain.AccessRead,
 		Timeout:     10 * time.Second,
 		Parameters: map[string]any{

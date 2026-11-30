@@ -45,34 +45,35 @@ import (
 
 // Application wires all AKES modular monolith subsystems together.
 type Application struct {
-	StartedAt    time.Time
-	cfgMu        sync.RWMutex
-	Config       *config.Config
-	Store        *storage.Store
-	Users        *users.Store
-	Vault        *security.Vault
-	Providers    *providers.Store
-	Usage        *usage.Store
-	Logger       *observability.Logger
-	Redactor     *security.Redactor
-	LLM          *llm.Manager
-	Registry     *tools.Registry
-	Memory       *memory.Store
-	Git          *git.Client
-	GitHub       *github.Client
-	Projects     *projects.Service
-	Approvals    *approvals.Service
-	Tasks        *tasks.Service
-	Reviews      *review.Store
-	Critic       *review.Critic
-	Agents       *agents.Manager
-	Runner       *execution.Runner
-	Attachments  *attachments.Store
-	ASR          *speech.OpenAIASR
-	Conversation *conversation.Service
-	Scheduler    *scheduler.Scheduler
-	Telegram     *gateway.TelegramGateway
-	Web          *web.Server
+	StartedAt       time.Time
+	cfgMu           sync.RWMutex
+	Config          *config.Config
+	Store           *storage.Store
+	Users           *users.Store
+	Vault           *security.Vault
+	Providers       *providers.Store
+	Usage           *usage.Store
+	Logger          *observability.Logger
+	Redactor        *security.Redactor
+	LLM             *llm.Manager
+	Registry        *tools.Registry
+	Memory          *memory.Store
+	Git             *git.Client
+	GitHub          *github.Client
+	Projects        *projects.Service
+	Approvals       *approvals.Service
+	Tasks           *tasks.Service
+	Reviews         *review.Store
+	Critic          *review.Critic
+	Agents          *agents.Manager
+	Runner          *execution.Runner
+	Attachments     *attachments.Store
+	ASR             *speech.OpenAIASR
+	Conversation    *conversation.Service
+	Scheduler       *scheduler.Scheduler
+	Telegram        *gateway.TelegramGateway
+	TerminalActions *terminal.ActionStore
+	Web             *web.Server
 
 	authStop    chan struct{}
 	authDone    chan struct{}
@@ -165,6 +166,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 
 	var appRef *Application
 	// Register all internal tools
+	termDir := filepath.Join(cfg.Storage.WorkspacesDir, "terminal")
+	termActions := terminal.NewActionStore(termDir)
 	for _, err := range []error{
 		memory.RegisterTools(reg, memStore),
 		skills.RegisterTools(reg, skillStore),
@@ -185,7 +188,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			}
 			return cfg.Execution.AllowedProjectRoots
 		}),
-		terminal.RegisterTools(reg, filepath.Join(cfg.Storage.WorkspacesDir, "terminal"), cfg.Execution.TerminalAccessMode),
+		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode),
+		terminal.RegisterActionTool(reg, termActions, cfg.Execution.TerminalAccessMode),
 	} {
 		if err != nil {
 			_ = store.Close()
@@ -367,6 +371,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	llmMgr.SetUsageHook(usageHookAdapter{store: usageStore})
 	app.Scheduler = sched
 	app.Telegram = tgGW
+	app.TerminalActions = termActions
 	_, _ = usageStore.PruneOldEvents(context.Background(), 90)
 	app.mountWebRoutes()
 	app.startAuthWatcher()

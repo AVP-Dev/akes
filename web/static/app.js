@@ -1148,6 +1148,80 @@
         rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + " · " + (ev.status || (ev.ok ? "completed" : "error")) + (Number.isFinite(ev.duration_ms) ? " · " + ev.duration_ms + " мс" : "") + ": " + (ev.content || ev.error || "");
         toolListEl.appendChild(rDiv);
         toolSummary.textContent = "⚙ Шаги агента (" + toolCount + ")";
+        if (ev.tool === "terminal_request" && ev.ok && ev.content) {
+          try {
+            var act = JSON.parse(ev.content);
+            if (act && act.status === "awaiting_user_approval" && act.action_id) {
+              var card = document.createElement("div");
+              card.className = "card";
+              card.style.marginTop = "0.65rem";
+              card.style.padding = "0.75rem 0.9rem";
+              var h = document.createElement("div");
+              h.style.fontWeight = "600";
+              h.style.fontSize = "0.88rem";
+              h.textContent = (isRU() ? "Требуется подтверждение команды · риск: " : "Command approval required · risk: ") + (act.risk || "medium");
+              var cmdEl = document.createElement("pre");
+              cmdEl.style.margin = "0.4rem 0";
+              cmdEl.style.fontSize = "0.82rem";
+              cmdEl.textContent = act.command || "";
+              var risksEl = document.createElement("div");
+              risksEl.className = "muted";
+              risksEl.style.fontSize = "0.82rem";
+              risksEl.textContent = (act.risks || "") + (act.reason ? " (" + act.reason + ")" : "");
+              var btnRow = document.createElement("div");
+              btnRow.className = "toolbar-row";
+              btnRow.style.marginTop = "0.55rem";
+              var okBtn = document.createElement("button");
+              okBtn.type = "button";
+              okBtn.className = "btn btn-primary btn-sm";
+              okBtn.textContent = isRU() ? "Разрешить и выполнить" : "Approve & Run";
+              var noBtn = document.createElement("button");
+              noBtn.type = "button";
+              noBtn.className = "btn btn-sm";
+              noBtn.textContent = isRU() ? "Отклонить" : "Reject";
+              var outPre = document.createElement("pre");
+              outPre.hidden = true;
+              outPre.style.marginTop = "0.55rem";
+              outPre.style.fontSize = "0.8rem";
+              okBtn.addEventListener("click", function () {
+                okBtn.disabled = true; noBtn.disabled = true;
+                fetch("/api/terminal/actions/" + encodeURIComponent(act.action_id) + "/approve", {
+                  method: "POST", headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() }, credentials: "same-origin"
+                }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ("HTTP " + r.status)); return d; }); })
+                  .then(function (d) {
+                    btnRow.remove();
+                    outPre.hidden = false;
+                    outPre.textContent = "exit=" + d.exit_code + "\n" + (d.output || "(no output)");
+                    uiToast(isRU() ? "Команда выполнена" : "Command executed", "success");
+                  }).catch(function (err) {
+                    okBtn.disabled = false; noBtn.disabled = false;
+                    uiToast(err.message, "error");
+                  });
+              });
+              noBtn.addEventListener("click", function () {
+                okBtn.disabled = true; noBtn.disabled = true;
+                fetch("/api/terminal/actions/" + encodeURIComponent(act.action_id) + "/reject", {
+                  method: "POST", headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() }, credentials: "same-origin"
+                }).then(function () {
+                  btnRow.remove();
+                  outPre.hidden = false;
+                  outPre.textContent = isRU() ? "Отклонено пользователем." : "Rejected by user.";
+                }).catch(function (err) {
+                  okBtn.disabled = false; noBtn.disabled = false;
+                  uiToast(err.message, "error");
+                });
+              });
+              btnRow.appendChild(okBtn);
+              btnRow.appendChild(noBtn);
+              card.appendChild(h);
+              card.appendChild(cmdEl);
+              card.appendChild(risksEl);
+              card.appendChild(btnRow);
+              card.appendChild(outPre);
+              aBody.parentNode.appendChild(card);
+            }
+          } catch (_) {}
+        }
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "tool_output") {
         toolAcc.hidden = false;

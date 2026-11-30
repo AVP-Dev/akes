@@ -48,6 +48,8 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /api/conversations/{id}/stop", authWrap(a.handleStopConversation))
 		mux.HandleFunc("GET /api/conversations/{id}/export", authWrap(a.handleExportConversation))
 		mux.HandleFunc("POST /api/tools/toggle", authWrap(a.handleToggleToolGroup))
+		mux.HandleFunc("POST /api/terminal/actions/{id}/approve", authWrap(a.handleApproveTerminalAction))
+		mux.HandleFunc("POST /api/terminal/actions/{id}/reject", authWrap(a.handleRejectTerminalAction))
 
 		// Attachments & Speech ASR
 		mux.HandleFunc("POST /api/attachments", authWrap(a.handleUploadAttachment))
@@ -725,6 +727,40 @@ func (a *Application) isToolGroupEnabled(ctx context.Context, group string) bool
 		return true
 	}
 	return raw != "false"
+}
+
+func writeTermActionJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http.Request) {
+	if a.TerminalActions == nil {
+		writeTermActionJSON(w, http.StatusNotFound, map[string]string{"error": "terminal actions unavailable"})
+		return
+	}
+	id := r.PathValue("id")
+	act, err := a.TerminalActions.ApproveAndRun(r.Context(), id)
+	if err != nil {
+		writeTermActionJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeTermActionJSON(w, http.StatusOK, act)
+}
+
+func (a *Application) handleRejectTerminalAction(w http.ResponseWriter, r *http.Request) {
+	if a.TerminalActions == nil {
+		writeTermActionJSON(w, http.StatusNotFound, map[string]string{"error": "terminal actions unavailable"})
+		return
+	}
+	id := r.PathValue("id")
+	act, err := a.TerminalActions.Reject(r.Context(), id)
+	if err != nil {
+		writeTermActionJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeTermActionJSON(w, http.StatusOK, act)
 }
 
 func (a *Application) handleToggleToolGroup(w http.ResponseWriter, r *http.Request) {

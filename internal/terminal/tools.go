@@ -248,11 +248,43 @@ func allowed(cmd string, args []string) bool {
 		return runtime.GOOS != "darwin" && (joined == "-h" || joined == "-m")
 	case "du":
 		return isAllowedDU(args)
+	case "ls":
+		return isAllowedLS(args)
+	case "stat", "file":
+		return len(args) == 1 && isCleanDiagPath(args[0])
+	case "find":
+		return isAllowedFind(args)
 	case "systemctl":
 		return runtime.GOOS != "darwin" && isAllowedSystemctl(args)
 	default:
 		return false
 	}
+}
+
+func isAllowedLS(args []string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	if len(args) == 1 {
+		return isCleanDiagPath(args[0])
+	}
+	if len(args) == 2 && (args[0] == "-la" || args[0] == "-lh" || args[0] == "-l") {
+		return isCleanDiagPath(args[1])
+	}
+	return false
+}
+
+func isAllowedFind(args []string) bool {
+	if len(args) < 1 || !isCleanDiagPath(args[0]) {
+		return false
+	}
+	for _, a := range args[1:] {
+		la := strings.ToLower(strings.TrimSpace(a))
+		if la == "-exec" || la == "-execdir" || la == "-ok" || la == "-okdir" || la == "-delete" {
+			return false
+		}
+	}
+	return true
 }
 
 func isAllowedDU(args []string) bool {
