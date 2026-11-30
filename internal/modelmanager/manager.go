@@ -249,6 +249,7 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 	if err := validateSpec(spec); err != nil {
 		return Model{}, err
 	}
+	pyPath := "python3"
 	if strings.EqualFold(spec.Adapter, "julia2") {
 		precision := "int8"
 		if strings.Contains(strings.ToLower(spec.Format), "int4") || strings.Contains(strings.ToLower(spec.ID), "int4") {
@@ -257,9 +258,15 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 		if err := decision.CheckSystemResources(m.root, precision); err != nil {
 			return Model{}, fmt.Errorf("system resources: %w", err)
 		}
-		if _, err := decision.FindPythonExecutable(""); err != nil {
-			return Model{}, fmt.Errorf("python environment: %w", err)
+		managedVenv := filepath.Join(m.root, "runtimes", "julia2-venv")
+		detected, err := decision.FindPythonExecutable(filepath.Join(managedVenv, "bin", "python3"))
+		if err != nil {
+			detected, err = decision.EnsurePythonRuntime(ctx, managedVenv)
+			if err != nil {
+				return Model{}, fmt.Errorf("bootstrap python runtime: %w", err)
+			}
 		}
+		pyPath = detected
 	}
 	key := spec.ID + "@" + spec.Version
 	m.cancelMu.Lock()
@@ -403,7 +410,7 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 		}
 	}
 	if strings.EqualFold(spec.Adapter, "julia2") {
-		model.RuntimePath = "python3"
+		model.RuntimePath = pyPath
 	} else if _, err := os.Stat(model.RuntimePath); err != nil {
 		runtimePath, runtimeErr := m.ensureRuntime(ctx)
 		if runtimeErr != nil {
@@ -749,7 +756,11 @@ func (m *Manager) Import(ctx context.Context, spec Spec, dir string) (Model, err
 		}
 	}
 	if strings.EqualFold(spec.Adapter, "julia2") {
-		x.RuntimePath = "python3"
+		pyExe, _ := decision.FindPythonExecutable("")
+		if pyExe == "" {
+			pyExe = "python3"
+		}
+		x.RuntimePath = pyExe
 	} else if _, err := os.Stat(x.RuntimePath); err != nil {
 		runtimePath, runtimeErr := m.ensureRuntime(ctx)
 		if runtimeErr != nil {

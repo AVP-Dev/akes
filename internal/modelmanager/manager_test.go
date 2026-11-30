@@ -71,6 +71,12 @@ func TestImportActivationLeasesAndSafeRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := manager.Activate(context.Background(), "other/model", "v1"); err == nil || !strings.Contains(err.Error(), "cannot switch model while inference is active") {
+		t.Fatalf("expected cannot switch model while inference is active, got: %v", err)
+	}
+	if err := manager.Deactivate(context.Background()); err == nil || !strings.Contains(err.Error(), "cannot deactivate model while inference is active") {
+		t.Fatalf("expected cannot deactivate model while inference is active, got: %v", err)
+	}
 	if err := manager.Remove(context.Background(), model.ID, model.Version); err == nil {
 		t.Fatal("active model removal should be rejected")
 	}

@@ -47,6 +47,15 @@
 - **v0.2.0 (G8):** Capabilities pipeline, NVIDIA Free preset, local-first PDF/video evidence, shared credential rate limiter, single-request plain chat invariant.
 - **G7 (G7.0–G7.7):** Lightweight Multi-User & RBAC, encrypted personal provider vault, SSRF hardening, usage budgets & atomic SQLite reservations, crash-safe backup/restore.
 
+- **Julia 2 Production Integration & Final Verification Gate (2026-12-01):**
+  - **Automated Runtime Bootstrap:** Implemented `EnsurePythonRuntime` in `internal/decision/system_check.go`. If no validated Python environment is detected, Local Model Manager automatically provisions a private virtual environment at `<model_root>/runtimes/julia2-venv` using the host `python3` and installs CPU-only dependencies (`torch`, `safetensors`, `tokenizers`, `numpy`) without requiring manual user setup.
+  - **Latency Benchmark & Discrepancy Resolution:** Measured un-cached Julia 2 INT8 performance on target host `nyx`: cold trunk initialization is 7.18s; warm sequential single-question forward pass on 4 CPU threads is 472 ms; multi-question evaluation with shared state groups 8 profile questions into a single state pass taking 1.79s (224 ms/question, ~2x speedup); batching across separate states takes 346 ms/item. Clarified that the prior ~30–45 ms note originated from bash mock script execution in unit tests, not neural CPU inference.
+  - **Darwin RAM Calculation Fix:** Replaced inaccurate `hw.memsize` (which reported total physical RAM) with `vm_stat` parsing (`free + inactive + purgeable + speculative` multiplied by page size) in `internal/decision/system_check.go`. Added unit tests `TestParseVMStatOutput` and `TestAvailableRAMMB`.
+  - **Batching & Functional Routing:** Added state-based grouping in `julia2_runner.py` with `shared=True` execution. Populated structured `Intent`, `ToolRequired`, `WebSearchRequired` hints in `conversation.DecisionHints` while preserving fail-open execution and strict shadow security policies.
+  - **End-to-End A/B Verification:** Implemented 12-scenario A/B benchmark in `internal/conversation/ab_decision_test.go` covering user intent, web search routing, tool necessity, memory retrieval, task monitoring, and insufficient evidence. All 12 scenarios passed cleanly.
+  - **Lifecycle, Concurrency & Cancellation Safety:** Verified graceful shutdown, context cancellation process recovery (`TestJulia2Adapter_ContextCancellation`), concurrent calls (`TestJulia2Adapter_ConcurrentCalls`), model switching rejection during active leases (`TestImportActivationLeasesAndSafeRemoval`), and complete remote lifecycle on `nyx` (`TestJulia2LifecycleNYX`, 41.83s).
+  - **ADR-021 Recorded:** Formalized in [docs/decisions.md](decisions.md).
+
 ## Decision Models Comparative Evaluation (2026-11-30)
 
 - **Prior Defect Remediation:** Committed in `152b28a` (`fix(decision): clean turn state context and enforce fail-open memory retrieval`). Tool schema context pollution removed; fail-open memory retrieval restored; regression tests passing.

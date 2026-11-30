@@ -148,9 +148,12 @@ type SkillsHook interface {
 
 // DecisionHintsHook returns short, advisory local model hints for a conversation turn.
 type DecisionHints struct {
-	Text           string
-	MemoryRequired *bool
-	Complexity     string
+	Text              string
+	MemoryRequired    *bool
+	Complexity        string
+	Intent            string
+	ToolRequired      *bool
+	WebSearchRequired *bool
 }
 type DecisionHintsHook func(ctx context.Context, currentUserText, previousUserText string) DecisionHints
 type ResponseVerificationHook func(ctx context.Context, currentUserText, response string)

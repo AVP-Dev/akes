@@ -151,6 +151,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				}
 			}
 			adapter, decisionErr = decision.NewJulia2Adapter(decision.Julia2Config{
+				PythonPath:   cfg.Decision.RuntimePath,
 				ModelDir:     modelDir,
 				Precision:    precision,
 				CPUThreads:   cfg.Decision.CPUThreads,
@@ -182,6 +183,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				precision = "int4"
 			}
 			adapter, err := decision.NewJulia2Adapter(decision.Julia2Config{
+				PythonPath:   model.RuntimePath,
 				ModelDir:     model.Path,
 				Precision:    precision,
 				CPUThreads:   cfg.Decision.CPUThreads,
@@ -217,6 +219,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				precision = "int4"
 			}
 			provider, err = decision.NewJulia2Adapter(decision.Julia2Config{
+				PythonPath:   model.RuntimePath,
 				ModelDir:     model.Path,
 				Precision:    precision,
 				CPUThreads:   cfg.Decision.CPUThreads,
@@ -371,7 +374,10 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			}
 			var hints strings.Builder
 			var memoryRequired *bool
+			var toolRequired *bool
+			var webSearchRequired *bool
 			complexity := ""
+			intent := ""
 			for _, result := range decisions {
 				logger.Info(ctx, "decision recommendation", "caller", "conversation", "profile", result.Profile,
 					"profile_version", result.ProfileVersion, "model", result.ModelID, "model_version", result.ModelVersion,
@@ -387,9 +393,27 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				if result.Profile == "request_complexity" {
 					complexity = result.Choice
 				}
+				if result.Profile == "request_intent" {
+					intent = result.Choice
+				}
+				if result.Profile == "tool_required" {
+					val := result.Choice == "true"
+					toolRequired = &val
+				}
+				if result.Profile == "web_search_required" {
+					val := result.Choice == "true"
+					webSearchRequired = &val
+				}
 				fmt.Fprintf(&hints, "- %s: %s (confidence %.2f)\n", result.Profile, result.Choice, result.Confidence)
 			}
-			return conversation.DecisionHints{Text: strings.TrimSpace(hints.String()), MemoryRequired: memoryRequired, Complexity: complexity}
+			return conversation.DecisionHints{
+				Text:              strings.TrimSpace(hints.String()),
+				MemoryRequired:    memoryRequired,
+				Complexity:        complexity,
+				Intent:            intent,
+				ToolRequired:      toolRequired,
+				WebSearchRequired: webSearchRequired,
+			}
 		})
 		convSvc.SetResponseVerificationHook(func(ctx context.Context, current, response string) {
 			state := "User request:\n" + truncateDecisionText(current, 1500) + "\nDraft response:\n" + truncateDecisionText(response, 3000)

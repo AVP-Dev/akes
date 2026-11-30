@@ -28,14 +28,15 @@ const (
 )
 
 type Julia2Config struct {
-	PythonPath   string
-	RunnerPath   string
-	ModelDir     string
-	Precision    string // "int8" or "int4"
-	CPUThreads   int
-	IdleTimeout  time.Duration
-	ModelID      string
-	ModelVersion string
+	PythonPath        string
+	RunnerPath        string
+	ModelDir          string
+	Precision         string // "int8" or "int4"
+	CPUThreads        int
+	IdleTimeout       time.Duration
+	ModelID           string
+	ModelVersion      string
+	SkipResourceCheck bool
 }
 
 // Julia2Adapter manages a child Python inference process for Julia 2 models
@@ -86,9 +87,11 @@ func NewJulia2Adapter(cfg Julia2Config) (*Julia2Adapter, error) {
 		return nil, fmt.Errorf("validate Julia 2 model directory: %w", err)
 	}
 
-	// Check system resources (RAM & disk)
-	if err := CheckSystemResources(cfg.ModelDir, cfg.Precision); err != nil {
-		return nil, fmt.Errorf("system resource check: %w", err)
+	// Check system resources (RAM & disk) unless skipped for tests
+	if !cfg.SkipResourceCheck {
+		if err := CheckSystemResources(cfg.ModelDir, cfg.Precision); err != nil {
+			return nil, fmt.Errorf("system resource check: %w", err)
+		}
 	}
 
 	// Resolve Python environment
@@ -296,6 +299,7 @@ func (a *Julia2Adapter) sendAndReceiveLocked(ctx context.Context, payload []byte
 	var line string
 	select {
 	case <-ctx.Done():
+		a.killProcessLocked()
 		return nil, ctx.Err()
 	case err := <-errCh:
 		return nil, fmt.Errorf("read from runner: %w", err)

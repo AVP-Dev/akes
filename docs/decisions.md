@@ -3,6 +3,32 @@
 > Registry of key engineering decisions for the AKES project (Personal AI Harness v0.1.0).
 > Format: Context → Decision → Invariants → Consequences (+/-).
 
+## ADR-021: Julia 2 Subprocess Inference Architecture, Managed Runtime Bootstrap, and Shared-State Batching
+
+**Date:** 2026-12-01  
+**Status:** Accepted  
+
+### Context
+Julia 1.5 demonstrated low decision quality (47% accuracy) and integration issues. Screening of alternative model classes identified Julia 2 INT8 as the leading candidate (76% accuracy, 0 high-confidence errors). However, Julia 2 utilizes a modern Gated DeltaNet architecture not readily supported by standard pure-Go ONNX bindings. Furthermore, the main AKES binary must strictly maintain `CGO_ENABLED=0` and single-binary deployment without requiring users to manually configure Python, PyTorch, or environment variables.
+
+### Decision
+1. **Managed Subprocess Architecture:** Run Julia 2 in an isolated child Python process via `internal/decision/julia2_runner.py` communicating over `stdin`/`stdout` using line-delimited JSON (NDJSON). This preserves `CGO_ENABLED=0` for the AKES binary with zero native compilation requirements.
+2. **Automated Runtime Bootstrap:** When no pre-validated Python environment exists on the host, Local Model Manager automatically provisions a private virtualenv at `<model_root>/runtimes/julia2-venv` using the host's `python3` and installs CPU-optimized packages (`torch`, `safetensors`, `tokenizers`, `numpy`) with `--extra-index-url https://download.pytorch.org/whl/cpu`.
+3. **Shared-State Batching:** All decision profile requests for a conversation turn share the same turn state. The runner groups these items under that state and executes them using `predict_batch(..., shared=True)`, reducing inference latency from ~3.2s to ~1.79s for 8 profiles (~224 ms/q).
+4. **Resilience & Resource Checks:**
+   - Pre-flight free RAM checks inspect actual available memory via `vm_stat` on Darwin and `/proc/meminfo` on Linux (requiring >= 2.0 GB for INT8, >= 1.5 GB for INT4).
+   - Process lifecycle manages on-demand start, 10-minute idle unloading, automatic restart upon crashes, clean shutdown, and immediate process recycling upon context cancellation to prevent stdio desynchronization.
+   - Model switching while inference leases are active is rejected fail-closed.
+5. **Advisory Role & Invariants:** Julia 2 decision hints remain advisory. The Go application, Tool Registry, and Policy Engine remain authoritative. Security operations (`action_risk`, verification gates) remain strictly shadow/advisory. Memory retrieval remains fail-open. Julia 2 remains an optional component.
+
+### Consequences
+(+) State-of-the-art decision quality (76% accuracy, 0 high-confidence errors) with zero manual environment configuration.
+(+) Binary remains pure Go `CGO_ENABLED=0`.
+(+) Turn latency halved via shared-state batching.
+(-) Host must have a basic `python3` binary available to bootstrap the managed environment if not already present.
+
+---
+
 ## ADR-020: Decision Service Profile Safety Classification and Fail-Open Retrieval Policy
 
 **Date:** 2026-11-30  

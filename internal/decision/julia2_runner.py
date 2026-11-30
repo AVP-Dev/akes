@@ -79,7 +79,8 @@ def main():
                     print(json.dumps({"status": "ok", "req_id": req_id, "results": []}), flush=True)
                     continue
 
-                batch = []
+                # Group items by state to leverage shared state encoding across multiple questions
+                state_groups = {}
                 for item in items:
                     item_id = item["id"]
                     candidates = item.get("candidates", [])
@@ -93,27 +94,39 @@ def main():
                         "instructions": item.get("question", ""),
                         "criteria": crit
                     }
+                    st = item.get("state", "")
+                    if st not in state_groups:
+                        state_groups[st] = []
+                    state_groups[st].append((item_id, q))
+
+                batch = []
+                for st, q_list in state_groups.items():
+                    q_dict = {qid: q for qid, q in q_list}
                     batch.append({
-                        "state": item.get("state", ""),
-                        "questions": {item_id: q}
+                        "state": st,
+                        "questions": q_dict
                     })
 
-                raw_res = rt.predict_batch(batch)
-                results = []
-                for i, item in enumerate(items):
-                    item_id = item["id"]
-                    ans = raw_res[i]["answers"].get(item_id, {})
-                    choice = ans.get("choice", "")
-                    confidence = float(ans.get("confidence", 0.0))
-                    raw_probs = ans.get("probabilities", {})
-                    scores = {k: float(v) for k, v in raw_probs.items()}
-                    results.append({
-                        "id": item_id,
-                        "choice": choice,
-                        "confidence": confidence,
-                        "scores": scores
-                    })
+                use_shared = True if any(len(q_list) > 1 for q_list in state_groups.values()) else "auto"
+                raw_res = rt.predict_batch(batch, shared=use_shared)
 
+                results_map = {}
+                for ri, (st, q_list) in enumerate(state_groups.items()):
+                    ans_dict = raw_res[ri].get("answers", {})
+                    for qid, _ in q_list:
+                        ans = ans_dict.get(qid, {})
+                        choice = ans.get("choice", "")
+                        confidence = float(ans.get("confidence", 0.0))
+                        raw_probs = ans.get("probabilities", {})
+                        scores = {k: float(v) for k, v in raw_probs.items()}
+                        results_map[qid] = {
+                            "id": qid,
+                            "choice": choice,
+                            "confidence": confidence,
+                            "scores": scores
+                        }
+
+                results = [results_map[item["id"]] for item in items if item["id"] in results_map]
                 print(json.dumps({"status": "ok", "req_id": req_id, "results": results}), flush=True)
             else:
                 print(json.dumps({"status": "error", "req_id": req_id, "error": f"unknown command: {cmd}"}), flush=True)

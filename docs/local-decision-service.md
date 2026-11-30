@@ -6,14 +6,16 @@ The Decision Service is an optional shared semantic service. The Go application,
 
 The primary recommended local decision model is **Julia 2 INT8** (`supersoniclabs/julia-2-int8`), with **Julia 2 INT4** (`supersoniclabs/julia-2-int4`) available as a lightweight alternative (1.16 GB). Julia 1.5 (`supersoniclabs/julia-1.5`) is retained for legacy compatibility.
 
-Julia 2 executes via a managed child inference process communicating over `stdin`/`stdout` using line-delimited JSON (NDJSON). This architecture guarantees that the main AKES binary preserves `CGO_ENABLED=0` and requires no CGo or native library compilation. Python with `torch`, `safetensors`, `tokenizers`, and `numpy` is an optional, managed dependency.
+Julia 2 executes via a managed child inference process communicating over `stdin`/`stdout` using line-delimited JSON (NDJSON). This architecture guarantees that the main AKES binary preserves `CGO_ENABLED=0` and requires no CGo or native library compilation. Python with `torch`, `safetensors`, `tokenizers`, and `numpy` is an optional, managed dependency. If not present on the host, Local Model Manager automatically provisions a private virtualenv at `models/runtimes/julia2-venv` and installs CPU-optimized packages via `pip`.
 
 The Local Model Manager and Julia 2 adapter handle the complete process lifecycle:
 - **On-demand execution:** The child process is started lazily upon the first decision request or explicit model activation.
-- **Process reuse:** The process stays active across turn decisions to avoid repeated model loading latencies (~1.6s cold start vs ~30ms warm inference).
+- **Process reuse:** The process stays active across turn decisions to avoid repeated model loading latencies (~7.2s cold start vs ~220–470ms warm inference).
+- **Batching & shared state optimization:** Requests evaluated against the same turn state are grouped in `julia2_runner.py` into a single state forward pass (`shared=True`), reducing turn hint evaluation latency by ~45% (~1.79s for 8 profiles vs 3.22s unbatched). Distinct requests across different states are batched by sequence length (~346ms/item).
 - **Idle unloading:** After 10 minutes of inactivity, the adapter gracefully shuts down the child process, returning system memory back to 0 MB.
 - **Crash recovery:** If the child process terminates unexpectedly or a pipe breaks, the adapter automatically detects the failure, restarts the process, and retries the in-flight request.
-- **Pre-flight resource checks:** Before downloading or activating, AKES checks actual free RAM (>= 2.0 GB for INT8, >= 1.5 GB for INT4) and free disk space without arbitrary hardcoded limits.
+- **Pre-flight resource checks:** Before downloading or activating, AKES checks actual free RAM (>= 2.0 GB for INT8, >= 1.5 GB for INT4; parsed via `vm_stat` on Darwin and `/proc/meminfo` on Linux) and free disk space without arbitrary hardcoded limits.
+- **Concurrency & cancellation safety:** Request calls are serialized and thread-safe. Context cancellations gracefully terminate in-flight child execution and reinitialize the stdio stream cleanly without desynchronization. Model switches while inference is active are rejected fail-closed until active leases are released.
 - **Clean shutdown:** When AKES shuts down, all active runner processes receive clean termination commands followed by SIGKILL if unresponsive, preventing zombie processes.
 
 Use **Settings → Local Decision Models** to download the catalog model, inspect compatibility, activate/deactivate it, switch between INT8 and INT4, import custom models, check for catalog updates, and remove unused model files. Advanced settings control CPU threads and request timeouts. The service is disabled by default unless explicitly enabled. Cloud fallback is not provided.
