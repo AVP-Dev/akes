@@ -76,7 +76,7 @@ func TestFinalPatchConcurrentMaxTokensViaMockLLM(t *testing.T) {
 	if err := application.Providers.SetRoleProfile(aliceCtx, "user", "", "conversation", conn.ID, "m", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := application.Usage.SetBudget(aliceCtx, usage.Budget{MaxTokens: 800}); err != nil {
+	if err := application.Usage.SetBudget(aliceCtx, usage.Budget{MaxTokens: 1200}); err != nil {
 		t.Fatal(err)
 	}
 

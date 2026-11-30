@@ -530,6 +530,38 @@ func (a *Application) ResolveRoleSnapshot(ctx context.Context, target llm.RoleTa
 	return a.connectionLLM(ctx, conn, modelID, 0, false)
 }
 
+// ResolveRoleFallbacks returns up to 2 secondary enabled connections for the user as fallback providers.
+func (a *Application) ResolveRoleFallbacks(ctx context.Context, target llm.RoleTarget, primary llm.ResolvedProvider) []llm.ResolvedProvider {
+	if a.Providers == nil || domain.UserIDFromContext(ctx) == "" {
+		return nil
+	}
+	conns, err := a.Providers.ListConnections(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []llm.ResolvedProvider
+	for _, conn := range conns {
+		if conn.ID == primary.ConnectionID || !conn.Enabled || conn.Status == "auth_required" {
+			continue
+		}
+		if target.Role == "vision" && conn.Capabilities.Vision == providers.CapUnsupported {
+			continue
+		}
+		if target.Role == "asr" {
+			continue
+		}
+		rp, err := a.connectionLLM(ctx, conn, conn.ModelID, 0, false)
+		if err != nil {
+			continue
+		}
+		out = append(out, rp)
+		if len(out) >= 2 {
+			break
+		}
+	}
+	return out
+}
+
 func (a *Application) connectionKey(ctx context.Context, conn providers.Connection) (string, error) {
 	if !conn.Enabled || conn.BaseURL == "" {
 		return "", errors.New("provider connection is unavailable")

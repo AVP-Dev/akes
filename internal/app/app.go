@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,10 +17,12 @@ import (
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/execution"
+	"github.com/AVP-Dev/akes/internal/gateway"
 	"github.com/AVP-Dev/akes/internal/git"
 	"github.com/AVP-Dev/akes/internal/github"
 	"github.com/AVP-Dev/akes/internal/hosttools"
 	"github.com/AVP-Dev/akes/internal/llm"
+	"github.com/AVP-Dev/akes/internal/mcp"
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/projects"
@@ -66,6 +70,8 @@ type Application struct {
 	Attachments  *attachments.Store
 	ASR          *speech.OpenAIASR
 	Conversation *conversation.Service
+	Scheduler    *scheduler.Scheduler
+	Telegram     *gateway.TelegramGateway
 	Web          *web.Server
 
 	authStop    chan struct{}
@@ -188,6 +194,58 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		}
 	}
 
+	for _, ms := range cfg.MCP.Servers {
+		ro := make(map[string]bool, len(ms.ReadOnlyTools))
+		for _, tn := range ms.ReadOnlyTools {
+			ro[strings.TrimSpace(tn)] = true
+		}
+		client, mErr := mcp.NewClient(mcp.ServerConfig{
+			Name:              ms.Name,
+			URL:               ms.URL,
+			Headers:           ms.Headers,
+			ReadOnlyTools:     ro,
+			AllowLocalNetwork: ms.AllowLocalNetwork,
+			Timeout:           time.Duration(ms.TimeoutSeconds) * time.Second,
+		})
+		if mErr != nil {
+			logger.Warn(context.Background(), "mcp client config error", map[string]any{"server": ms.Name, "error": mErr.Error()})
+			continue
+		}
+		initCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if n, regErr := mcp.RegisterTools(initCtx, reg, client); regErr != nil {
+			logger.Warn(context.Background(), "mcp tool discovery failed", map[string]any{"server": ms.Name, "error": regErr.Error()})
+		} else {
+			logger.Info(context.Background(), "mcp tools registered", map[string]any{"server": ms.Name, "count": n})
+		}
+		cancel()
+	}
+
+	var tgGW *gateway.TelegramGateway
+	if cfg.Telegram.Enabled {
+		token := config.ResolveSecret(cfg.Telegram.BotToken, cfg.Telegram.BotTokenEnv)
+		var tgErr error
+		tgGW, tgErr = gateway.NewTelegramGateway(gateway.TelegramConfig{
+			BotToken:         token,
+			BaseURL:          cfg.Telegram.BaseURL,
+			AllowedChatUsers: cfg.Telegram.AllowedChatUsers,
+		}, func(ctx context.Context, chatID int64, text string) (string, error) {
+			title := fmt.Sprintf("Telegram (%d)", chatID)
+			conv, cErr := convSvc.CreateConversation(ctx, "", title, "ru")
+			if cErr != nil {
+				return "", cErr
+			}
+			msg, rErr := convSvc.RunTurn(ctx, conv.ID, text, nil)
+			if rErr != nil {
+				return "", rErr
+			}
+			return msg.Content, nil
+		})
+		if tgErr != nil {
+			logger.Warn(context.Background(), "telegram gateway disabled due to config error", map[string]any{"error": tgErr.Error()})
+			tgGW = nil
+		}
+	}
+
 	webSrv, err := web.NewServer(cfg, cfgPath, store, logger)
 	if err != nil {
 		_ = store.Close()
@@ -293,7 +351,10 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	projSvc.SetStorageQuotaCheck(quotaFn)
 	runner.SetStorageQuotaCheck(quotaFn)
 	llmMgr.SetRoleResolver(app.ResolveRoleSnapshot)
+	llmMgr.SetFallbackResolver(app.ResolveRoleFallbacks)
 	llmMgr.SetUsageHook(usageHookAdapter{store: usageStore})
+	app.Scheduler = sched
+	app.Telegram = tgGW
 	_, _ = usageStore.PruneOldEvents(context.Background(), 90)
 	app.mountWebRoutes()
 	app.startAuthWatcher()
@@ -301,6 +362,12 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 }
 
 func (a *Application) Start(ctx context.Context) error {
+	if a.Scheduler != nil {
+		a.Scheduler.Start(ctx, 30*time.Second)
+	}
+	if a.Telegram != nil {
+		a.Telegram.Start(ctx)
+	}
 	return a.Runner.Start(ctx)
 }
 
@@ -386,6 +453,12 @@ func (a *Application) startAuthWatcher() {
 }
 
 func (a *Application) Close() {
+	if a.Telegram != nil {
+		a.Telegram.Stop()
+	}
+	if a.Scheduler != nil {
+		a.Scheduler.Stop()
+	}
 	if a.authStop != nil {
 		select {
 		case <-a.authStop:

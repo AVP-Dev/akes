@@ -1314,7 +1314,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 					Content:      errText,
 				}); appendErr != nil {
 					safeErr := s.redactor.Redact(appendErr.Error())
-					s.emit(convID, StreamEvent{Type:"error", Error:safeErr})
+					s.emit(convID, StreamEvent{Type: "error", Error: safeErr})
 					return finalMsg, fmt.Errorf("persist tool error result: %s", safeErr)
 				}
 				continue
@@ -1345,7 +1345,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 				Content:      outContent,
 			}); appendErr != nil {
 				safeErr := s.redactor.Redact(appendErr.Error())
-				s.emit(convID, StreamEvent{Type:"error", Tool:tc.Function.Name, Error:safeErr})
+				s.emit(convID, StreamEvent{Type: "error", Tool: tc.Function.Name, Error: safeErr})
 				return finalMsg, fmt.Errorf("persist tool result: %s", safeErr)
 			}
 		}
