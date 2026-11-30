@@ -1049,17 +1049,18 @@
     msgEl.setAttribute("data-role", role);
     var bar = document.createElement("div");
     bar.className = "msg-actions";
+    var ru = isRU();
     if (role === "user") {
       bar.innerHTML =
-        '<button type="button" class="msg-act-btn" data-msg-edit="' + escapeHTML(msgId) + '" title="Редактировать" aria-label="Редактировать">' + ICON_EDIT + '</button>' +
-        '<button type="button" class="msg-act-btn" data-msg-retry="' + escapeHTML(msgId) + '" title="Повторить запрос" aria-label="Повторить запрос">' + ICON_RETRY + '</button>' +
-        '<button type="button" class="msg-act-btn" data-msg-copy="' + escapeHTML(msgId) + '" title="Копировать" aria-label="Копировать">' + ICON_COPY + '</button>' +
-        '<button type="button" class="msg-act-btn msg-act-del" data-msg-delete="' + escapeHTML(msgId) + '" title="Откатить (удалить отсюда)" aria-label="Откатить">' + ICON_DEL + '</button>';
+        '<button type="button" class="msg-act-btn" data-msg-edit="' + escapeHTML(msgId) + '" title="' + (ru ? "Редактировать" : "Edit") + '" aria-label="' + (ru ? "Редактировать" : "Edit") + '">' + ICON_EDIT + '</button>' +
+        '<button type="button" class="msg-act-btn" data-msg-retry="' + escapeHTML(msgId) + '" title="' + (ru ? "Повторить запрос" : "Retry") + '" aria-label="' + (ru ? "Повторить запрос" : "Retry") + '">' + ICON_RETRY + '</button>' +
+        '<button type="button" class="msg-act-btn" data-msg-copy="' + escapeHTML(msgId) + '" title="' + (ru ? "Копировать" : "Copy") + '" aria-label="' + (ru ? "Копировать" : "Copy") + '">' + ICON_COPY + '</button>' +
+        '<button type="button" class="msg-act-btn msg-act-del" data-msg-delete="' + escapeHTML(msgId) + '" title="' + (ru ? "Откатить (удалить отсюда)" : "Rollback (delete from here)") + '" aria-label="' + (ru ? "Откатить" : "Rollback") + '">' + ICON_DEL + '</button>';
     } else {
       bar.innerHTML =
-        '<button type="button" class="msg-act-btn" data-msg-retry="' + escapeHTML(msgId) + '" title="Перегенерировать ответ" aria-label="Перегенерировать ответ">' + ICON_RETRY + '</button>' +
-        '<button type="button" class="msg-act-btn" data-msg-copy="' + escapeHTML(msgId) + '" title="Копировать" aria-label="Копировать">' + ICON_COPY + '</button>' +
-        '<button type="button" class="msg-act-btn msg-act-del" data-msg-delete="' + escapeHTML(msgId) + '" title="Откатить (удалить отсюда)" aria-label="Откатить">' + ICON_DEL + '</button>';
+        '<button type="button" class="msg-act-btn" data-msg-retry="' + escapeHTML(msgId) + '" title="' + (ru ? "Перегенерировать ответ" : "Regenerate response") + '" aria-label="' + (ru ? "Перегенерировать ответ" : "Regenerate response") + '">' + ICON_RETRY + '</button>' +
+        '<button type="button" class="msg-act-btn" data-msg-copy="' + escapeHTML(msgId) + '" title="' + (ru ? "Копировать" : "Copy") + '" aria-label="' + (ru ? "Копировать" : "Copy") + '">' + ICON_COPY + '</button>' +
+        '<button type="button" class="msg-act-btn msg-act-del" data-msg-delete="' + escapeHTML(msgId) + '" title="' + (ru ? "Откатить (удалить отсюда)" : "Rollback (delete from here)") + '" aria-label="' + (ru ? "Откатить" : "Rollback") + '">' + ICON_DEL + '</button>';
       if (durationMs > 0) {
         var dur = document.createElement("span");
         dur.className = "msg-duration";
@@ -1081,17 +1082,23 @@
     var thinkCollapsed = false;
     var finished = false;
 
-    var typingEl = createTypingIndicator("Ожидание ответа...");
+    var ru = isRU();
+    var secUnit = ru ? "с" : "s";
+    var msUnit = ru ? "мс" : "ms";
+    var stepsLabel = ru ? "⚙ Шаги агента" : "⚙ Agent steps";
+    var typingEl = createTypingIndicator(ru ? "Ожидание ответа..." : "Waiting for response...");
     var typingLabel = typingEl.querySelector(".typing-label");
     var waitTimer = setInterval(function () {
       if (finished || accumulated) return;
       var secs = Math.max(1, Math.round((Date.now() - waitStartedAt) / 1000));
       if (thinkingText) {
-        typingLabel.textContent = "Размышляет... (" + secs + "с)";
+        typingLabel.textContent = (ru ? "Размышляет... (" : "Thinking... (") + secs + secUnit + ")";
       } else if (secs >= 15) {
-        typingLabel.textContent = "Модель долго отвечает (" + secs + "с) — можно остановить";
+        typingLabel.textContent = ru
+          ? ("Модель долго отвечает (" + secs + "с) — можно остановить")
+          : ("Model is taking a while (" + secs + "s) — you can stop");
       } else {
-        typingLabel.textContent = "Ожидание ответа... (" + secs + "с)";
+        typingLabel.textContent = (ru ? "Ожидание ответа... (" : "Waiting for response... (") + secs + secUnit + ")";
       }
     }, 1000);
 
@@ -1099,14 +1106,14 @@
     thinkEl.className = "thinking-block";
     thinkEl.open = false;
     thinkEl.hidden = true;
-    thinkEl.innerHTML = '<summary>Размышляет...</summary><div class="thinking-content"></div>';
+    thinkEl.innerHTML = '<summary>' + (ru ? "Размышляет..." : "Thinking...") + '</summary><div class="thinking-content"></div>';
     var thinkSummary = thinkEl.querySelector("summary");
     var thinkContent = thinkEl.querySelector(".thinking-content");
 
     var toolAcc = document.createElement("details");
     toolAcc.className = "tool-accordion";
     toolAcc.hidden = true;
-    toolAcc.innerHTML = '<summary>⚙ Шаги агента</summary><div class="tool-accordion-list"></div>';
+    toolAcc.innerHTML = '<summary>' + stepsLabel + '</summary><div class="tool-accordion-list"></div>';
     var toolSummary = toolAcc.querySelector("summary");
     var toolListEl = toolAcc.querySelector(".tool-accordion-list");
     var toolCount = 0;
@@ -1129,7 +1136,7 @@
       finished = true;
       cleanupUI();
       if (!accumulated && !thinkingText) {
-        aBody.textContent = "Остановлено пользователем.";
+        aBody.textContent = ru ? "Остановлено пользователем." : "Stopped by user.";
       }
     };
 
@@ -1141,12 +1148,12 @@
       } else if (ev.type === "thinking") {
         if (!thinkStartedAt) thinkStartedAt = Date.now();
         thinkEl.hidden = false;
-        typingEl.querySelector(".typing-label").textContent = "Размышляет...";
+        typingEl.querySelector(".typing-label").textContent = ru ? "Размышляет..." : "Thinking...";
         thinkingText += ev.content || "";
         thinkContent.textContent = thinkingText;
         thinkContent.scrollTop = thinkContent.scrollHeight;
         var secs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
-        thinkSummary.textContent = "Размышляет... (" + secs + "с)";
+        thinkSummary.textContent = (ru ? "Размышляет... (" : "Thinking... (") + secs + secUnit + ")";
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "delta") {
         if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
@@ -1154,7 +1161,7 @@
           thinkCollapsed = true;
           thinkEl.open = false;
           var totalSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
-          thinkSummary.textContent = "Мысли (" + totalSecs + "с)";
+          thinkSummary.textContent = (ru ? "Мысли (" : "Thoughts (") + totalSecs + secUnit + ")";
         }
         aBody.classList.add("streaming-cursor");
         accumulated += ev.content || "";
@@ -1176,8 +1183,8 @@
       } else if (ev.type === "tool_start") {
         toolAcc.hidden = false;
         toolCount++;
-        toolSummary.textContent = "⚙ Шаги агента (" + toolCount + ")";
-        typingLabel.textContent = "Выполняет: " + ev.tool + "...";
+        toolSummary.textContent = stepsLabel + " (" + toolCount + ")";
+        typingLabel.textContent = (ru ? "Выполняет: " : "Running: ") + ev.tool + "...";
         var tDiv = document.createElement("div");
         tDiv.className = "tool-step";
         tDiv.dataset.tool = ev.tool || "";
@@ -1199,10 +1206,10 @@
         delete rDiv.dataset.pending;
         var resText = (ev.content || ev.error || "").replace(/\s+/g, " ").trim();
         if (resText.length > 160) resText = resText.slice(0, 160) + "…";
-        var durStr = Number.isFinite(ev.duration_ms) ? " · " + ev.duration_ms + " мс" : "";
+        var durStr = Number.isFinite(ev.duration_ms) ? " · " + ev.duration_ms + " " + msUnit : "";
         rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
         if (!pendingRow) toolListEl.appendChild(rDiv);
-        toolSummary.textContent = "⚙ Шаги агента (" + toolCount + ")";
+        toolSummary.textContent = stepsLabel + " (" + toolCount + ")";
         if (ev.tool === "terminal_request" && ev.ok && ev.content) {
           try {
             var act = JSON.parse(ev.content);
@@ -1282,7 +1289,7 @@
         toolAcc.hidden = false;
         var oDiv = document.createElement("div");
         oDiv.className = "tool-step tool-output";
-        oDiv.textContent = ev.tool + " · вывод: " + (ev.content || "");
+        oDiv.textContent = ev.tool + (ru ? " · вывод: " : " · output: ") + (ev.content || "");
         toolListEl.appendChild(oDiv);
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "done") {
@@ -1291,7 +1298,7 @@
         if (thinkingText && !thinkCollapsed) {
           thinkEl.open = false;
           var doneSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
-          thinkSummary.textContent = "Мысли (" + doneSecs + "с)";
+          thinkSummary.textContent = (ru ? "Мысли (" : "Thoughts (") + doneSecs + secUnit + ")";
         }
         appendMsgActions(aDiv, "assistant", ev.msg_id || "live", Date.now() - waitStartedAt);
         streamSource.close();
@@ -1304,7 +1311,7 @@
         }
       } else if (ev.type === "error") {
         finished = true;
-        aBody.textContent = "Ошибка: " + (ev.error || "unknown");
+        aBody.textContent = (ru ? "Ошибка: " : "Error: ") + (ev.error || "unknown");
         streamSource.close();
         cleanupUI();
       }
