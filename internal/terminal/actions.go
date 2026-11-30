@@ -2,8 +2,10 @@ package terminal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -23,17 +25,18 @@ type RiskAssessment struct {
 
 // PendingAction stores an unexecuted risky host command awaiting explicit user approval.
 type PendingAction struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"user_id"`
-	Command   string    `json:"command"`
-	Args      []string  `json:"args"`
-	Reason    string    `json:"reason"`
-	Risk      string    `json:"risk"`
-	Risks     string    `json:"risks"`
-	Status    string    `json:"status"` // "pending", "approved", "rejected"
-	Output    string    `json:"output,omitempty"`
-	ExitCode  int       `json:"exit_code,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	ID             string    `json:"id"`
+	UserID         string    `json:"user_id"`
+	ConversationID string    `json:"conversation_id,omitempty"`
+	Command        string    `json:"command"`
+	Args           []string  `json:"args"`
+	Reason         string    `json:"reason"`
+	Risk           string    `json:"risk"`
+	Risks          string    `json:"risks"`
+	Status         string    `json:"status"` // "pending", "approved", "rejected"
+	Output         string    `json:"output,omitempty"`
+	ExitCode       int       `json:"exit_code,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // ActionStore manages pending approval-gated host actions scoped by user_id.
@@ -45,9 +48,42 @@ type ActionStore struct {
 
 // NewActionStore creates an ActionStore rooted at workDir.
 func NewActionStore(workDir string) *ActionStore {
-	return &ActionStore{
+	store := &ActionStore{
 		workDir: workDir,
 		items:   make(map[string]*PendingAction),
+	}
+	store.load()
+	return store
+}
+
+func (s *ActionStore) load() {
+	if s.workDir == "" {
+		return
+	}
+	fPath := filepath.Join(s.workDir, "pending_actions.json")
+	data, err := os.ReadFile(fPath)
+	if err != nil {
+		return
+	}
+	var loaded map[string]*PendingAction
+	if err := json.Unmarshal(data, &loaded); err == nil && loaded != nil {
+		s.items = loaded
+	}
+}
+
+func (s *ActionStore) saveLocked() {
+	if s.workDir == "" {
+		return
+	}
+	_ = os.MkdirAll(s.workDir, 0o700)
+	fPath := filepath.Join(s.workDir, "pending_actions.json")
+	data, err := json.MarshalIndent(s.items, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := fPath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err == nil {
+		_ = os.Rename(tmp, fPath)
 	}
 }
 
@@ -75,36 +111,61 @@ func ClassifyCommandRisk(cmd string, args []string) RiskAssessment {
 		return RiskAssessment{Level: "high", Risks: "Modifies running system services or processes."}
 	case "mv", "cp", "mkdir", "touch", "chmod", "chown", "tar", "zip", "unzip", "gzip":
 		return RiskAssessment{Level: "medium", Risks: "Modifies, moves, archives, or changes permissions on host files."}
-	case "apt", "apt-get", "dpkg", "brew", "pip", "npm", "docker":
-		return RiskAssessment{Level: "high", Risks: "Installs, removes, or alters system packages or containers."}
+	case "apt", "apt-get", "dpkg", "brew", "pip", "npm":
+		return RiskAssessment{Level: "high", Risks: "Installs, removes, or alters system packages."}
+	case "docker":
+		if isAllowedDocker(args) {
+			return RiskAssessment{Level: "safe", Risks: "Read-only container inspection."}
+		}
+		return RiskAssessment{Level: "high", Risks: "Modifies, creates, runs, or removes containers or images."}
 	default:
 		return RiskAssessment{Level: "medium", Risks: "Arbitrary host command outside the read-only diagnostics allowlist."}
 	}
 }
 
-func (s *ActionStore) Create(userID, cmd string, args []string, reason string, risk RiskAssessment) *PendingAction {
+func (s *ActionStore) Create(userID, convID, cmd string, args []string, reason string, risk RiskAssessment) *PendingAction {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Prune stale items older than 1 hour.
-	cutoff := time.Now().UTC().Add(-1 * time.Hour)
+	// Prune stale items older than 24 hours.
+	cutoff := time.Now().UTC().Add(-24 * time.Hour)
 	for k, v := range s.items {
 		if v.CreatedAt.Before(cutoff) {
 			delete(s.items, k)
 		}
 	}
 	act := &PendingAction{
-		ID:        domain.NewID("hact"),
-		UserID:    userID,
-		Command:   cmd,
-		Args:      append([]string(nil), args...),
-		Reason:    strings.TrimSpace(reason),
-		Risk:      risk.Level,
-		Risks:     risk.Risks,
-		Status:    "pending",
-		CreatedAt: time.Now().UTC(),
+		ID:             domain.NewID("hact"),
+		UserID:         userID,
+		ConversationID: convID,
+		Command:        cmd,
+		Args:           append([]string(nil), args...),
+		Reason:         strings.TrimSpace(reason),
+		Risk:           risk.Level,
+		Risks:          risk.Risks,
+		Status:         "pending",
+		CreatedAt:      time.Now().UTC(),
 	}
 	s.items[act.ID] = act
+	s.saveLocked()
 	return act
+}
+
+func (s *ActionStore) Get(id string) *PendingAction {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.items[id]
+}
+
+func (s *ActionStore) GetPendingForConversation(userID, convID string) []*PendingAction {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*PendingAction
+	for _, act := range s.items {
+		if act.UserID == userID && act.ConversationID == convID && act.Status == "pending" {
+			out = append(out, act)
+		}
+	}
+	return out
 }
 
 func (s *ActionStore) Reject(ctx context.Context, id string) (*PendingAction, error) {
@@ -119,6 +180,7 @@ func (s *ActionStore) Reject(ctx context.Context, id string) (*PendingAction, er
 		return nil, fmt.Errorf("action is already %s", act.Status)
 	}
 	act.Status = "rejected"
+	s.saveLocked()
 	return act, nil
 }
 
@@ -135,6 +197,7 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 		return nil, fmt.Errorf("action is already %s", act.Status)
 	}
 	act.Status = "approved"
+	s.saveLocked()
 	cmdName := act.Command
 	argv := append([]string(nil), act.Args...)
 	s.mu.Unlock()
@@ -169,6 +232,7 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 	s.mu.Lock()
 	act.Output = out
 	act.ExitCode = exitCode
+	s.saveLocked()
 	s.mu.Unlock()
 	return act, nil
 }
@@ -244,7 +308,8 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string) er
 			if userID == "" {
 				return nil, errors.New("authenticated user_id required for approval-gated host actions")
 			}
-			act := store.Create(userID, cmdName, argv, reason, risk)
+			convID := domain.ConversationID(ctx)
+			act := store.Create(userID, convID, cmdName, argv, reason, risk)
 			return map[string]any{
 				"status":    "awaiting_user_approval",
 				"action_id": act.ID,

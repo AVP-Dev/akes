@@ -231,9 +231,9 @@ func allowed(cmd string, args []string) bool {
 	case "df":
 		return isAllowedDF(args)
 	case "uptime", "uname":
-		return len(args) == 0 || (cmd == "uname" && joined == "-a")
+		return len(args) == 0 || (cmd == "uname" && joined == "-a") || (cmd == "uptime" && (joined == "-p" || joined == "-s"))
 	case "ps":
-		return (runtime.GOOS == "darwin" && joined == "-axo pid,comm,%cpu,%mem") || (runtime.GOOS != "darwin" && joined == "-eo pid,comm,%cpu,%mem")
+		return (runtime.GOOS == "darwin" && (joined == "-axo pid,comm,%cpu,%mem" || joined == "aux")) || (runtime.GOOS != "darwin" && (joined == "-eo pid,comm,%cpu,%mem" || joined == "aux" || joined == "-ef"))
 	case "diskutil":
 		return runtime.GOOS == "darwin" && joined == "list"
 	case "vm_stat":
@@ -245,7 +245,9 @@ func allowed(cmd string, args []string) bool {
 	case "findmnt":
 		return runtime.GOOS != "darwin" && (len(args) == 0 || joined == "-rn")
 	case "free":
-		return runtime.GOOS != "darwin" && (joined == "-h" || joined == "-m")
+		return runtime.GOOS != "darwin" && (len(args) == 0 || joined == "-h" || joined == "-m" || joined == "-k" || joined == "-b")
+	case "docker":
+		return isAllowedDocker(args)
 	case "du":
 		return isAllowedDU(args)
 	case "ls":
@@ -361,6 +363,100 @@ func isAllowedSystemctl(args []string) bool {
 	}
 	return false
 }
+
+func isAllowedDocker(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, a := range args {
+		if strings.ContainsAny(a, "|&;<>$`()\n\r") {
+			return false
+		}
+	}
+	sub := args[0]
+	switch sub {
+	case "ps":
+		for _, a := range args[1:] {
+			if !isSafeDockerFlag(a, []string{"-a", "--all", "-q", "--quiet", "-s", "--size", "-l", "--latest", "--no-trunc"}) {
+				return false
+			}
+		}
+		return true
+	case "images":
+		for _, a := range args[1:] {
+			if !isSafeDockerFlag(a, []string{"-a", "--all", "-q", "--quiet", "--digests", "--no-trunc"}) {
+				return false
+			}
+		}
+		return true
+	case "container":
+		if len(args) < 2 {
+			return false
+		}
+		op := args[1]
+		if op == "ls" || op == "list" || op == "ps" {
+			for _, a := range args[2:] {
+				if !isSafeDockerFlag(a, []string{"-a", "--all", "-q", "--quiet", "-s", "--size", "-l", "--latest", "--no-trunc"}) {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	case "image":
+		if len(args) < 2 {
+			return false
+		}
+		op := args[1]
+		if op == "ls" || op == "list" {
+			for _, a := range args[2:] {
+				if !isSafeDockerFlag(a, []string{"-a", "--all", "-q", "--quiet", "--digests", "--no-trunc"}) {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	case "stats":
+		hasNoStream := false
+		for _, a := range args[1:] {
+			if a == "--no-stream" {
+				hasNoStream = true
+			} else if !isSafeDockerFlag(a, []string{"--no-stream", "-a", "--all"}) {
+				return false
+			}
+		}
+		return hasNoStream
+	case "version", "info":
+		return len(args) == 1
+	case "inspect":
+		if len(args) < 2 || len(args) > 5 {
+			return false
+		}
+		for _, a := range args[1:] {
+			if strings.HasPrefix(a, "-") {
+				if !isSafeDockerFlag(a, []string{"--type", "-s", "--size"}) {
+					return false
+				}
+			} else if strings.ContainsAny(a, "/\\.") {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func isSafeDockerFlag(f string, allowed []string) bool {
+	for _, a := range allowed {
+		if f == a {
+			return true
+		}
+	}
+	return false
+}
+
 func getStatus(ctx context.Context, id string) (any, error) {
 	processes.RLock()
 	p := processes.m[id]

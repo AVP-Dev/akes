@@ -245,6 +245,76 @@
   var ICON_RETRY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
   var ICON_DEL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
 
+  function tryRenderAdaptiveComponent(lang, raw) {
+    if (!raw) return "";
+    var obj = null;
+    var l = (lang || "").toLowerCase();
+    if (l === "metrics" || l === "status" || l === "callout" || l === "progress" || l === "checklist" || l === "json") {
+      try {
+        if (raw.charAt(0) === "{" || raw.charAt(0) === "[") {
+          obj = JSON.parse(raw);
+        }
+      } catch (_) {}
+    }
+    if (!obj && (l === "metrics" || l === "status" || l === "callout" || l === "progress" || l === "checklist")) {
+      return "";
+    }
+    var type = (obj && obj.type) || l;
+    if (type === "metrics" || (obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].label && obj.items[0].value !== undefined)) {
+      var items = Array.isArray(obj) ? obj : (obj.items || []);
+      if (!items.length) return "";
+      var html = '<div class="adaptive-metrics-grid">';
+      items.forEach(function (m) {
+        var label = escapeHTML(String(m.label || ""));
+        var val = escapeHTML(String(m.value !== undefined ? m.value : ""));
+        var unit = m.unit ? '<span class="adaptive-metric-unit">' + escapeHTML(String(m.unit)) + '</span>' : '';
+        var sub = m.sub || m.delta || m.description ? '<div class="adaptive-metric-sub">' + escapeHTML(String(m.sub || m.delta || m.description)) + '</div>' : '';
+        html += '<div class="adaptive-metric-card"><div class="adaptive-metric-label">' + label + '</div><div class="adaptive-metric-value">' + val + ' ' + unit + '</div>' + sub + '</div>';
+      });
+      html += '</div>';
+      return html;
+    }
+    if (type === "status" || type === "status_list" || (obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].name && (obj.items[0].status || obj.items[0].state || obj.items[0].label))) {
+      var sItems = Array.isArray(obj) ? obj : (obj.items || []);
+      if (!sItems.length) return "";
+      var sHtml = '<div class="adaptive-status-grid">';
+      sItems.forEach(function (s) {
+        var name = escapeHTML(String(s.name || ""));
+        var status = String(s.status || s.state || "").toLowerCase();
+        var label = escapeHTML(String(s.label || s.status || s.state || ""));
+        var dotClass = (status === "running" || status === "ok" || status === "active" || status === "работает" || status === "success") ? "status-ok" : ((status === "warning" || status === "degraded") ? "status-warn" : "status-err");
+        sHtml += '<div class="adaptive-status-item"><span class="adaptive-status-dot ' + dotClass + '"></span><span class="adaptive-status-name">' + name + '</span><span class="adaptive-status-badge">' + label + '</span></div>';
+      });
+      sHtml += '</div>';
+      return sHtml;
+    }
+    if (type === "callout" || (obj && (obj.level || obj.title) && (obj.text || obj.content))) {
+      var lvl = (obj.level || "info").toLowerCase();
+      var icon = (lvl === "warning" || lvl === "warn") ? "⚠️" : ((lvl === "error" || lvl === "danger") ? "🛑" : ((lvl === "success") ? "✓" : "ℹ️"));
+      var title = obj.title ? '<div class="adaptive-callout-title">' + icon + ' ' + escapeHTML(String(obj.title)) + '</div>' : '';
+      var body = escapeHTML(String(obj.text || obj.content || obj.description || ""));
+      return '<div class="adaptive-callout adaptive-callout-' + escapeHTML(lvl) + '">' + title + '<div class="adaptive-callout-body">' + body + '</div></div>';
+    }
+    if (type === "progress" || (obj && obj.percent !== undefined)) {
+      var pct = Math.max(0, Math.min(100, Number(obj.percent !== undefined ? obj.percent : (obj.value || 0))));
+      var pLabel = escapeHTML(String(obj.label || "Прогресс"));
+      var pStatus = obj.status ? '<span class="adaptive-progress-val">' + escapeHTML(String(obj.status)) + '</span>' : '<span class="adaptive-progress-val">' + pct + '%</span>';
+      return '<div class="adaptive-progress-wrap"><div class="adaptive-progress-header"><span class="adaptive-progress-title">' + pLabel + '</span>' + pStatus + '</div><div class="adaptive-progress-bar"><div class="adaptive-progress-fill" style="width:' + pct + '%"></div></div></div>';
+    }
+    if (type === "checklist" || (obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].text !== undefined)) {
+      var cItems = Array.isArray(obj) ? obj : (obj.items || []);
+      var cHtml = '<div class="adaptive-checklist">';
+      cItems.forEach(function (c) {
+        var isDone = !!(c.done || c.checked || c.status === "done" || c.status === "completed");
+        var cText = escapeHTML(String(c.text || c.title || ""));
+        cHtml += '<div class="adaptive-check-item ' + (isDone ? "is-done" : "") + '"><span class="adaptive-check-box">' + (isDone ? "✓" : "○") + '</span><span class="adaptive-check-text">' + cText + '</span></div>';
+      });
+      cHtml += '</div>';
+      return cHtml;
+    }
+    return "";
+  }
+
   function renderMarkdownSegment(text) {
     if (!text) return "";
     var parts = text.split(/```/);
@@ -252,8 +322,13 @@
     for (var i = 0; i < parts.length; i++) {
       if (i % 2 === 1) {
         var langMatch = parts[i].match(/^([a-zA-Z0-9_+-]*)\n/);
-        var lang = langMatch ? langMatch[1] : "";
+        var lang = (langMatch ? langMatch[1] : "").toLowerCase();
         var block = langMatch ? parts[i].slice(langMatch[0].length) : parts[i];
+        var adaptiveHtml = tryRenderAdaptiveComponent(lang, block.trim());
+        if (adaptiveHtml) {
+          out += adaptiveHtml;
+          continue;
+        }
         var cid = "code_" + Math.random().toString(36).slice(2, 9);
         var langHtml = lang ? '<span class="code-lang">' + escapeHTML(lang) + "</span>" : "";
         out += '<div class="code-wrap">' + langHtml + '<button type="button" class="btn btn-sm copy-btn" data-copy-target="' + cid + '" title="Копировать код" aria-label="Копировать код">' + ICON_COPY + '</button><pre><code id="' + cid + '">' + escapeHTML(block) + "</code></pre></div>";
@@ -278,6 +353,18 @@
           }
           html += "</tbody></table></div>";
           return "\n" + html;
+        });
+        // Render GitHub-style blockquote callouts (> [!WARNING], > [!NOTE], etc.)
+        seg = seg.replace(/^&gt; \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n&gt;[ \t]*(.*))?/gm, function (_, tag, body) {
+          var lvl = "info";
+          if (tag === "WARNING" || tag === "CAUTION") lvl = "warning";
+          if (tag === "TIP" || tag === "IMPORTANT") lvl = "success";
+          return '<div class="adaptive-callout adaptive-callout-' + lvl + '"><div class="adaptive-callout-title">[' + tag + ']</div><div class="adaptive-callout-body">' + (body || "") + '</div></div>';
+        });
+        // Render markdown task list items
+        seg = seg.replace(/^[ \t]*- \[([ xX])\] (.+)$/gm, function (_, chk, txt) {
+          var isDone = chk === "x" || chk === "X";
+          return '<div class="adaptive-check-item ' + (isDone ? "is-done" : "") + '"><span class="adaptive-check-box">' + (isDone ? "✓" : "○") + '</span><span class="adaptive-check-text">' + txt + '</span></div>';
         });
         seg = seg.replace(/^---$/gm, '<hr class="md-hr">');
         seg = seg.replace(/^### (.+)$/gm, "<h4>$1</h4>");
@@ -326,31 +413,120 @@
     el.innerHTML = renderSafeMarkdown(el.textContent || "");
   });
 
-  // Group consecutive server-rendered .msg-tool items into a single collapsible .tool-accordion
+  // Group consecutive server-rendered agent activity into a single 3-level collapsible widget
   (function groupHistoryTools() {
     var list = document.getElementById("akes-messages");
     if (!list) return;
     var nodes = Array.from(list.children);
     var run = [];
+    var firstTarget = null;
+
     function flushRun() {
       if (run.length === 0) return;
+      var totalOps = 0;
       var det = document.createElement("details");
-      det.className = "tool-accordion";
-      var sum = document.createElement("summary");
-      sum.textContent = "⚙ Шаги агента (" + run.length + ")";
+      det.className = "agent-activity";
+      det.open = false; // Level 1 is collapsed by default
+
       var inner = document.createElement("div");
-      inner.className = "tool-accordion-list";
-      list.insertBefore(det, run[0]);
+      inner.className = "activity-list";
+
+      run.forEach(function (el) {
+        if (el.classList.contains("msg-tool")) {
+          totalOps++;
+          var toolName = el.dataset.tool || (el.querySelector("strong") && el.querySelector("strong").textContent) || "tool";
+          var fullText = (el.textContent || "").trim();
+          var colonIdx = fullText.indexOf(":");
+          var preview = colonIdx >= 0 ? fullText.slice(colonIdx + 1).trim() : fullText;
+          var isErr = preview.indexOf("ERROR") === 0 || el.classList.contains("tool-error");
+
+          var opItem = document.createElement("div");
+          opItem.className = "activity-op-item " + (isErr ? "status-err" : "status-ok");
+
+          var row = document.createElement("div");
+          row.className = "activity-op-row";
+
+          var icon = document.createElement("span");
+          icon.className = "activity-op-icon";
+          icon.textContent = isErr ? "✕" : "✓";
+
+          var name = document.createElement("span");
+          name.className = "activity-op-name";
+          name.textContent = toolName;
+
+          var desc = document.createElement("span");
+          desc.className = "activity-op-desc";
+          desc.textContent = preview.length > 90 ? preview.slice(0, 90) + "…" : preview;
+
+          row.appendChild(icon);
+          row.appendChild(name);
+          row.appendChild(desc);
+          opItem.appendChild(row);
+
+          // Level 3: technical details (if preview is structured or has output)
+          if (preview.length > 20 || preview.indexOf("{") >= 0 || preview.indexOf("\n") >= 0) {
+            var tech = document.createElement("details");
+            tech.className = "activity-op-tech";
+            var techSum = document.createElement("summary");
+            techSum.textContent = isRU() ? "Технические подробности" : "Technical details";
+            var pre = document.createElement("pre");
+            var code = document.createElement("code");
+            code.textContent = preview;
+            pre.appendChild(code);
+            tech.appendChild(techSum);
+            tech.appendChild(pre);
+            opItem.appendChild(tech);
+          }
+          inner.appendChild(opItem);
+        } else if (el.classList.contains("msg-intermediate") || el.dataset.intermediate === "1") {
+          var bEl = el.querySelector(".msg-body");
+          var txt = bEl ? (bEl.textContent || "").trim() : "";
+          if (txt) {
+            var planItem = document.createElement("div");
+            planItem.className = "activity-op-item activity-plan-item";
+            var pRow = document.createElement("div");
+            pRow.className = "activity-op-row";
+            var pIcon = document.createElement("span");
+            pIcon.className = "activity-op-icon";
+            pIcon.textContent = "💡";
+            var pText = document.createElement("span");
+            pText.className = "activity-op-desc";
+            pText.textContent = txt;
+            pRow.appendChild(pIcon);
+            pRow.appendChild(pText);
+            planItem.appendChild(pRow);
+            inner.appendChild(planItem);
+          }
+        }
+        el.remove();
+      });
+
+      var label = totalOps > 0
+        ? (isRU()
+            ? ("⚙ Выполнено " + totalOps + (totalOps === 1 ? " операция" : (totalOps > 1 && totalOps < 5 ? " операции" : " операций")))
+            : ("⚙ Completed " + totalOps + " operation" + (totalOps === 1 ? "" : "s")))
+        : (isRU() ? "⚙ Ход решения" : "⚙ Agent steps");
+      var sum = document.createElement("summary");
+      sum.className = "activity-summary";
+      sum.textContent = label;
+
       det.appendChild(sum);
       det.appendChild(inner);
-      run.forEach(function (el) {
-        el.className = "tool-step";
-        inner.appendChild(el);
-      });
+
+      if (firstTarget && firstTarget.parentNode) {
+        firstTarget.parentNode.insertBefore(det, firstTarget);
+      } else if (list.firstChild) {
+        list.insertBefore(det, list.firstChild);
+      } else {
+        list.appendChild(det);
+      }
       run = [];
+      firstTarget = null;
     }
+
     nodes.forEach(function (el) {
-      if (el.classList.contains("msg-tool")) {
+      if (el.classList.contains("msg-tool") || el.classList.contains("msg-intermediate") || el.dataset.intermediate === "1") {
+        if (run.length === 0) firstTarget = el;
         run.push(el);
       } else {
         flushRun();
@@ -1078,6 +1254,128 @@
     msgEl.appendChild(bar);
   }
 
+  function createApprovalCard(act) {
+    var aid = act.action_id || act.id;
+    if (!aid) return null;
+    if (document.querySelector('.approval-card[data-action-id="' + aid + '"]')) return null;
+    var card = document.createElement("div");
+    card.className = "card approval-card";
+    card.setAttribute("data-action-id", aid);
+
+    var header = document.createElement("div");
+    header.className = "approval-header";
+    var badge = document.createElement("span");
+    badge.className = "badge";
+    badge.style.fontWeight = "600";
+    badge.style.color = "var(--warning)";
+    badge.textContent = isRU() ? "⚠️ Требуется подтверждение" : "⚠️ Approval Required";
+    var risk = document.createElement("span");
+    risk.className = "muted";
+    risk.style.fontSize = "0.8rem";
+    risk.textContent = (isRU() ? "риск: " : "risk: ") + (act.risk || "medium");
+    header.appendChild(badge);
+    header.appendChild(risk);
+    card.appendChild(header);
+
+    var cmdWrap = document.createElement("div");
+    cmdWrap.className = "approval-cmd";
+    var pre = document.createElement("pre");
+    var code = document.createElement("code");
+    var fullCmd = act.command || "";
+    if (Array.isArray(act.args) && act.args.length) fullCmd += " " + act.args.join(" ");
+    code.textContent = fullCmd;
+    pre.appendChild(code);
+    cmdWrap.appendChild(pre);
+    card.appendChild(cmdWrap);
+
+    if (act.reason) {
+      var rDiv = document.createElement("div");
+      rDiv.className = "approval-reason";
+      rDiv.style.fontSize = "0.85rem";
+      rDiv.style.marginTop = "0.35rem";
+      rDiv.innerHTML = "<strong>" + (isRU() ? "Причина:" : "Reason:") + "</strong> " + escapeHTML(act.reason);
+      card.appendChild(rDiv);
+    }
+    if (act.risks) {
+      var kDiv = document.createElement("div");
+      kDiv.className = "approval-risks muted";
+      kDiv.style.fontSize = "0.8rem";
+      kDiv.style.marginTop = "0.25rem";
+      kDiv.textContent = act.risks;
+      card.appendChild(kDiv);
+    }
+
+    var btnRow = document.createElement("div");
+    btnRow.className = "toolbar-row approval-actions-row";
+    btnRow.style.marginTop = "0.6rem";
+    btnRow.style.gap = "0.5rem";
+
+    var okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "btn btn-primary btn-sm approval-btn-ok";
+    okBtn.setAttribute("data-action-id", aid);
+    okBtn.textContent = isRU() ? "Разрешить и выполнить" : "Approve & Run";
+
+    var noBtn = document.createElement("button");
+    noBtn.type = "button";
+    noBtn.className = "btn btn-sm approval-btn-no";
+    noBtn.setAttribute("data-action-id", aid);
+    noBtn.textContent = isRU() ? "Отклонить" : "Reject";
+
+    btnRow.appendChild(okBtn);
+    btnRow.appendChild(noBtn);
+    card.appendChild(btnRow);
+    return card;
+  }
+
+  document.addEventListener("click", function (evt) {
+    var okBtn = evt.target.closest(".approval-btn-ok");
+    var noBtn = evt.target.closest(".approval-btn-no");
+    if (!okBtn && !noBtn) return;
+    var isOk = !!okBtn;
+    var btn = okBtn || noBtn;
+    var aid = btn.getAttribute("data-action-id");
+    if (!aid) return;
+    var card = btn.closest(".approval-card");
+    var row = card ? card.querySelector(".approval-actions-row") : null;
+    var btns = card ? card.querySelectorAll("button") : [btn];
+    btns.forEach(function (b) { b.disabled = true; });
+    var ep = isOk ? "approve" : "reject";
+    fetch("/api/terminal/actions/" + encodeURIComponent(aid) + "/" + ep, {
+      method: "POST",
+      headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() },
+      credentials: "same-origin"
+    }).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+        return d;
+      });
+    }).then(function (d) {
+      if (row) row.remove();
+      var resBox = document.createElement("pre");
+      resBox.className = "approval-res-box";
+      resBox.style.marginTop = "0.5rem";
+      resBox.style.fontSize = "0.8rem";
+      if (isOk) {
+        resBox.textContent = (isRU() ? "Команда выполнена (код " : "Command executed (exit ") + d.exit_code + "):\n" + (d.output || "(нет вывода)");
+        uiToast(isRU() ? "Команда выполнена" : "Command executed", "success");
+      } else {
+        resBox.textContent = isRU() ? "Отклонено пользователем." : "Rejected by user.";
+        uiToast(isRU() ? "Команда отклонена" : "Command rejected", "info");
+      }
+      if (card) card.appendChild(resBox);
+      setTimeout(function () {
+        var convId = chatForm ? chatForm.getAttribute("data-conv-id") : null;
+        if (convId && window.location.search.indexOf("conv=") >= 0) {
+          window.location.reload();
+        }
+      }, 700);
+    }).catch(function (err) {
+      btns.forEach(function (b) { b.disabled = false; });
+      uiToast(err.message, "error");
+    });
+  });
+
   function attachStream(aDiv, aBody, reloadOnIdle, uDiv, startedAt) {
     if (!convId || !window.EventSource) return;
     if (streamSource) streamSource.close();
@@ -1190,6 +1488,24 @@
           steer: "Applying steering…"
         };
         if (stages[ev.tool]) typingLabel.textContent = stages[ev.tool];
+      } else if (ev.type === "activity_step") {
+        toolAcc.hidden = false;
+        var pDiv = document.createElement("div");
+        pDiv.className = "tool-step tool-plan-step";
+        pDiv.textContent = "💡 " + (ev.content || "");
+        toolListEl.appendChild(pDiv);
+        msgList.scrollTop = msgList.scrollHeight;
+      } else if (ev.type === "approval_required") {
+        toolAcc.hidden = false;
+        var appr = ev.approval;
+        if (!appr && ev.raw_payload) {
+          try { appr = JSON.parse(ev.raw_payload); } catch (_) {}
+        }
+        if (appr) {
+          var card = createApprovalCard(appr);
+          if (card) aBody.parentNode.appendChild(card);
+          msgList.scrollTop = msgList.scrollHeight;
+        }
       } else if (ev.type === "tool_start") {
         toolAcc.hidden = false;
         toolCount++;
@@ -1220,80 +1536,18 @@
         rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
         if (!pendingRow) toolListEl.appendChild(rDiv);
         toolSummary.textContent = stepsLabel + " (" + toolCount + ")";
-        if (ev.tool === "terminal_request" && ev.ok && ev.content) {
+        var appr = ev.approval;
+        if (!appr && ev.tool === "terminal_request" && ev.ok && ev.content) {
           try {
             var act = JSON.parse(ev.content);
-            if (act && act.status === "awaiting_user_approval" && act.action_id) {
-              var card = document.createElement("div");
-              card.className = "card";
-              card.style.marginTop = "0.65rem";
-              card.style.padding = "0.75rem 0.9rem";
-              var h = document.createElement("div");
-              h.style.fontWeight = "600";
-              h.style.fontSize = "0.88rem";
-              h.textContent = (isRU() ? "Требуется подтверждение команды · риск: " : "Command approval required · risk: ") + (act.risk || "medium");
-              var cmdEl = document.createElement("pre");
-              cmdEl.style.margin = "0.4rem 0";
-              cmdEl.style.fontSize = "0.82rem";
-              cmdEl.textContent = act.command || "";
-              var risksEl = document.createElement("div");
-              risksEl.className = "muted";
-              risksEl.style.fontSize = "0.82rem";
-              risksEl.textContent = (act.risks || "") + (act.reason ? " (" + act.reason + ")" : "");
-              var btnRow = document.createElement("div");
-              btnRow.className = "toolbar-row";
-              btnRow.style.marginTop = "0.55rem";
-              var okBtn = document.createElement("button");
-              okBtn.type = "button";
-              okBtn.className = "btn btn-primary btn-sm";
-              okBtn.textContent = isRU() ? "Разрешить и выполнить" : "Approve & Run";
-              var noBtn = document.createElement("button");
-              noBtn.type = "button";
-              noBtn.className = "btn btn-sm";
-              noBtn.textContent = isRU() ? "Отклонить" : "Reject";
-              var outPre = document.createElement("pre");
-              outPre.hidden = true;
-              outPre.style.marginTop = "0.55rem";
-              outPre.style.fontSize = "0.8rem";
-              okBtn.addEventListener("click", function () {
-                okBtn.disabled = true; noBtn.disabled = true;
-                fetch("/api/terminal/actions/" + encodeURIComponent(act.action_id) + "/approve", {
-                  method: "POST", headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() }, credentials: "same-origin"
-                }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ("HTTP " + r.status)); return d; }); })
-                  .then(function (d) {
-                    btnRow.remove();
-                    outPre.hidden = false;
-                    outPre.textContent = "exit=" + d.exit_code + "\n" + (d.output || "(no output)");
-                    uiToast(isRU() ? "Команда выполнена" : "Command executed", "success");
-                  }).catch(function (err) {
-                    okBtn.disabled = false; noBtn.disabled = false;
-                    uiToast(err.message, "error");
-                  });
-              });
-              noBtn.addEventListener("click", function () {
-                okBtn.disabled = true; noBtn.disabled = true;
-                fetch("/api/terminal/actions/" + encodeURIComponent(act.action_id) + "/reject", {
-                  method: "POST", headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() }, credentials: "same-origin"
-                }).then(function () {
-                  btnRow.remove();
-                  outPre.hidden = false;
-                  outPre.textContent = isRU() ? "Отклонено пользователем." : "Rejected by user.";
-                }).catch(function (err) {
-                  okBtn.disabled = false; noBtn.disabled = false;
-                  uiToast(err.message, "error");
-                });
-              });
-              btnRow.appendChild(okBtn);
-              btnRow.appendChild(noBtn);
-              card.appendChild(h);
-              card.appendChild(cmdEl);
-              card.appendChild(risksEl);
-              card.appendChild(btnRow);
-              card.appendChild(outPre);
-              aBody.parentNode.appendChild(card);
-            }
+            if (act && act.status === "awaiting_user_approval") appr = act;
           } catch (_) {}
         }
+        if (appr) {
+          var card = createApprovalCard(appr);
+          if (card) aBody.parentNode.appendChild(card);
+        }
+        msgList.scrollTop = msgList.scrollHeight;
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "tool_output") {
         toolAcc.hidden = false;
@@ -1428,18 +1682,19 @@
     copyConvBtn.addEventListener("click", function () {
       var parts = [];
       msgList.querySelectorAll(".msg[data-role]").forEach(function (msgEl) {
+        if (msgEl.classList.contains("msg-intermediate") || msgEl.dataset.intermediate === "1" || msgEl.classList.contains("msg-tool")) return;
         var role = msgEl.getAttribute("data-role") || "";
         var bodyEl = msgEl.querySelector(".msg-body");
         if (!bodyEl) return;
         var clone = bodyEl.cloneNode(true);
-        clone.querySelectorAll(".thinking-block, .copy-btn").forEach(function (n) { n.remove(); });
+        clone.querySelectorAll(".thinking-block, .copy-btn, .agent-activity, .approval-card").forEach(function (n) { n.remove(); });
         var txt = (clone.textContent || "").trim();
         if (!txt) return;
         var label = role === "user" ? "User" : ((msgEl.querySelector(".msg-role") && msgEl.querySelector(".msg-role").textContent.trim()) || "Assistant");
         parts.push("### " + label + "\n" + txt);
       });
       if (!parts.length) {
-        showToast("Диалог пуст");
+        showToast(isRU() ? "Диалог пуст" : "Conversation is empty");
         return;
       }
       copyText(parts.join("\n\n"), copyConvBtn);

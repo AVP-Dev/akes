@@ -169,6 +169,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	// Register all internal tools
 	termDir := filepath.Join(cfg.Storage.WorkspacesDir, "terminal")
 	termActions := terminal.NewActionStore(termDir)
+	convSvc.SetTerminalActionStore(termActions)
 	for _, err := range []error{
 		memory.RegisterTools(reg, memStore),
 		skills.RegisterTools(reg, skillStore),
