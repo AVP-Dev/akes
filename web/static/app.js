@@ -2052,6 +2052,17 @@
         }).then(function (r) {
           if (!r.ok) throw new Error("HTTP " + r.status);
           var isAssistant = retryCard && retryCard.classList.contains("msg-assistant");
+          if (!isAssistant && retryCard) {
+            retryCard.removeAttribute("data-msg-id");
+            retryCard.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
+          } else if (isAssistant && retryCard) {
+            var prevUser = retryCard.previousElementSibling;
+            while (prevUser && !prevUser.classList.contains("msg-user")) prevUser = prevUser.previousElementSibling;
+            if (prevUser) {
+              prevUser.removeAttribute("data-msg-id");
+              prevUser.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
+            }
+          }
           removeMessagesFrom(retryCard, isAssistant);
           startLiveAssistantReply();
         }).catch(function (err) {
@@ -2111,6 +2122,8 @@
             box.remove();
             bEl.textContent = nextText;
             bEl.hidden = false;
+            card.removeAttribute("data-msg-id");
+            card.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
             removeMessagesFrom(card, false);
             startLiveAssistantReply();
           }).catch(function (err) {
@@ -2602,7 +2615,7 @@
             // 2. Skip assistant messages with only thinking tags and no actual user response
             if (m.role === "assistant" && !m.content.replace(/<think>[\s\S]*?<\/think>/gi, "").trim()) return;
 
-            // 3. Prevent duplicate user bubble: bind ID to optimistic unassigned user bubble
+            // 3. Prevent duplicate user bubble: bind ID to existing user bubble
             if (m.role === "user") {
               if (msgList.querySelector('.msg-user[data-msg-id="' + CSS.escape(m.id) + '"]')) return;
               var unassigned = msgList.querySelector('.msg-user:not([data-msg-id])');
@@ -2610,6 +2623,18 @@
                 unassigned.setAttribute("data-msg-id", m.id);
                 appendMsgActions(unassigned, "user", m.id);
                 return;
+              }
+              // Fallback for retried/edited user message whose old ID was deleted on the server:
+              var userBubbles = msgList.querySelectorAll('.msg-user');
+              for (var ui = userBubbles.length - 1; ui >= 0; ui--) {
+                var ub = userBubbles[ui];
+                var ubBody = ub.querySelector(".msg-body");
+                var ubText = ubBody ? ubBody.textContent.trim() : "";
+                if (ubText === m.content.trim()) {
+                  ub.setAttribute("data-msg-id", m.id);
+                  appendMsgActions(ub, "user", m.id);
+                  return;
+                }
               }
             }
 
