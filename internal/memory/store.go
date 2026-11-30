@@ -608,6 +608,70 @@ func (s *Store) LoadUserPreferences(ctx context.Context) ([]contextbuilder.Memor
 	return toSnippets(entries), nil
 }
 
+// SetCoreBlock upserts a compact always-in-context core memory block (e.g. "human", "persona", "server", "preferences").
+func (s *Store) SetCoreBlock(ctx context.Context, label, content, mode string) (Entry, error) {
+	label = strings.ToLower(strings.TrimSpace(label))
+	content = strings.TrimSpace(content)
+	if label == "" {
+		return Entry{}, errors.New("core block label is required")
+	}
+	if content == "" {
+		return Entry{}, errors.New("core block content is required")
+	}
+	const maxBlockChars = 1500
+	canonicalKey := "core_block:" + label
+	if mode == "append" {
+		existing, err := s.Search(ctx, SearchFilter{
+			Scope:    domain.MemoryScopeUser,
+			Category: "core_block",
+			Status:   domain.MemoryStatusActive,
+			Limit:    20,
+		})
+		if err == nil {
+			for _, e := range existing {
+				if e.CanonicalKey == canonicalKey && e.Content != "" {
+					content = strings.TrimSpace(e.Content) + "\n" + content
+					break
+				}
+			}
+		}
+	}
+	if len(content) > maxBlockChars {
+		content = content[:maxBlockChars]
+	}
+	return s.Save(ctx, SaveInput{
+		Scope:        domain.MemoryScopeUser,
+		Category:     "core_block",
+		CanonicalKey: canonicalKey,
+		Title:        "Core Block: " + label,
+		Content:      content,
+		Status:       domain.MemoryStatusActive,
+		Source:       "agent_core_block",
+		Supersede:    true,
+	})
+}
+
+// ConsolidateStaleCandidates archives unconfirmed candidate entries older than olderThanDays.
+func (s *Store) ConsolidateStaleCandidates(ctx context.Context, olderThanDays int) (int, error) {
+	if olderThanDays <= 0 {
+		olderThanDays = 14
+	}
+	userID := domain.UserIDFromContext(ctx)
+	cutoff := time.Now().UTC().Add(-time.Duration(olderThanDays) * 24 * time.Hour).Format(time.RFC3339Nano)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.DB().ExecContext(ctx, `
+		UPDATE memory_entries
+		SET status = ?, updated_at = ?
+		WHERE user_id = ? AND status = ? AND deleted_at IS NULL AND updated_at < ?`,
+		string(domain.MemoryStatusArchived), now, userID, string(domain.MemoryStatusCandidate), cutoff,
+	)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
 // RetrieveRelevant satisfies conversation.MemoryHook.
 func (s *Store) RetrieveRelevant(ctx context.Context, projectID, query string, limit int) ([]contextbuilder.MemorySnippet, error) {
 	if limit <= 0 {
@@ -652,6 +716,10 @@ func (s *Store) ProposeFromTurn(ctx context.Context, projectID, convID, userMsg,
 	if strings.TrimSpace(userMsg) == "" || strings.TrimSpace(assistantMsg) == "" {
 		return
 	}
+	// Skip trivial short turns (greetings, connection checks, one-word follow-ups).
+	if len([]rune(strings.TrimSpace(userMsg))) < 25 {
+		return
+	}
 	// Skip network calls if API key is not configured.
 	if configKeyMissing(prov) {
 		return
@@ -665,9 +733,13 @@ func (s *Store) ProposeFromTurn(ctx context.Context, projectID, convID, userMsg,
 		Messages: []llm.Message{
 			{
 				Role: "system",
-				Content: `Extract ONLY durable facts, architectural decisions, user preferences, or lessons learned from this turn.
-Return JSON array of objects: [{"scope":"project|user|decision|idea|experience","category":"...","canonical_key":"...","title":"...","content":"..."}].
-If nothing durable happened, return [].`,
+				Content: `Extract ONLY genuinely durable, long-term user preferences, server/project facts, or architectural decisions from this turn (max 2 items).
+DO NOT extract:
+- ephemeral queries (weather, news, prices, one-off web searches, greetings, connection checks),
+- assistant refusals, tool/permission errors, or "assistant cannot do X" statements,
+- transient clarifications ("user must provide X").
+Return [] in almost all normal chat turns unless a lasting fact/decision was established.
+Format: JSON array [{"scope":"project|user|decision|idea|experience","category":"...","canonical_key":"...","title":"...","content":"..."}].`,
 			},
 			{Role: "user", Content: prompt},
 		},
@@ -691,6 +763,9 @@ If nothing durable happened, return [].`,
 	}
 	if err := json.Unmarshal([]byte(raw), &candidates); err != nil {
 		return
+	}
+	if len(candidates) > 2 {
+		candidates = candidates[:2]
 	}
 	for _, c := range candidates {
 		if strings.TrimSpace(c.Title) == "" || strings.TrimSpace(c.Content) == "" {

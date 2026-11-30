@@ -73,6 +73,7 @@ type Application struct {
 	Scheduler       *scheduler.Scheduler
 	Telegram        *gateway.TelegramGateway
 	TerminalActions *terminal.ActionStore
+	MCPClients      []*mcp.Client
 	Web             *web.Server
 
 	authStop    chan struct{}
@@ -198,6 +199,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		}
 	}
 
+	var mcpClients []*mcp.Client
 	for _, ms := range cfg.MCP.Servers {
 		ro := make(map[string]bool, len(ms.ReadOnlyTools))
 		for _, tn := range ms.ReadOnlyTools {
@@ -206,6 +208,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		client, mErr := mcp.NewClient(mcp.ServerConfig{
 			Name:              ms.Name,
 			URL:               ms.URL,
+			Command:           ms.Command,
+			Args:              ms.Args,
+			Env:               ms.Env,
 			Headers:           ms.Headers,
 			ReadOnlyTools:     ro,
 			AllowLocalNetwork: ms.AllowLocalNetwork,
@@ -215,6 +220,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			logger.Warn(context.Background(), "mcp client config error", map[string]any{"server": ms.Name, "error": mErr.Error()})
 			continue
 		}
+		mcpClients = append(mcpClients, client)
 		initCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if n, regErr := mcp.RegisterTools(initCtx, reg, client); regErr != nil {
 			logger.Warn(context.Background(), "mcp tool discovery failed", map[string]any{"server": ms.Name, "error": regErr.Error()})
@@ -372,6 +378,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	app.Scheduler = sched
 	app.Telegram = tgGW
 	app.TerminalActions = termActions
+	app.MCPClients = mcpClients
 	_, _ = usageStore.PruneOldEvents(context.Background(), 90)
 	app.mountWebRoutes()
 	app.startAuthWatcher()
@@ -475,6 +482,11 @@ func (a *Application) Close() {
 	}
 	if a.Scheduler != nil {
 		a.Scheduler.Stop()
+	}
+	for _, mc := range a.MCPClients {
+		if mc != nil {
+			_ = mc.Close()
+		}
 	}
 	if a.authStop != nil {
 		select {

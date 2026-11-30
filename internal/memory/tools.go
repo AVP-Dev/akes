@@ -126,7 +126,7 @@ func RegisterTools(reg *tools.Registry, store *Store) error {
 		return err
 	}
 
-	return reg.Register(tools.Tool{
+	if err := reg.Register(tools.Tool{
 		Name:        "memory.update",
 		Description: "Update an existing memory entry or supersede an outdated decision.",
 		AccessLevel: domain.AccessPrepare,
@@ -152,6 +152,58 @@ func RegisterTools(reg *tools.Registry, store *Store) error {
 				return nil, fmt.Errorf("at least one field to update is required")
 			}
 			return store.Update(ctx, id, title, content, cat, domain.MemoryStatus(status))
+		},
+	}); err != nil {
+		return err
+	}
+
+	if err := reg.Register(tools.Tool{
+		Name:        "memory.block_set",
+		Description: "Create or update an always-in-context Core Memory Block (e.g. human, persona, server, preferences) so key facts persist across all turns.",
+		AccessLevel: domain.AccessPrepare,
+		Timeout:     10 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"label":   map[string]any{"type": "string", "description": "Block label such as human, persona, server, or preferences."},
+				"content": map[string]any{"type": "string", "description": "Concise block contents (max 1500 chars)."},
+				"mode":    map[string]any{"type": "string", "enum": []string{"replace", "append"}, "description": "Replace existing block or append a new line (default replace)."},
+			},
+			"required":             []string{"label", "content"},
+			"additionalProperties": false,
+		},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			label, _ := args["label"].(string)
+			content, _ := args["content"].(string)
+			mode, _ := args["mode"].(string)
+			return store.SetCoreBlock(ctx, label, content, mode)
+		},
+	}); err != nil {
+		return err
+	}
+
+	return reg.Register(tools.Tool{
+		Name:        "memory.consolidate",
+		Description: "Archive stale unconfirmed candidate memory entries older than N days (default 14) to keep long-term memory clean.",
+		AccessLevel: domain.AccessPrepare,
+		Timeout:     10 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"older_than_days": map[string]any{"type": "integer", "description": "Age threshold in days (default 14)."},
+			},
+			"additionalProperties": false,
+		},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			days := 14
+			if v, ok := args["older_than_days"].(float64); ok && v > 0 {
+				days = int(v)
+			}
+			archived, err := store.ConsolidateStaleCandidates(ctx, days)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"archived_candidates": archived, "older_than_days": days}, nil
 		},
 	})
 }

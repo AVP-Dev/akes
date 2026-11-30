@@ -31,7 +31,10 @@ type MCPConfig struct {
 
 type MCPServerConfig struct {
 	Name              string            `yaml:"name"`
-	URL               string            `yaml:"url"`
+	URL               string            `yaml:"url,omitempty"`
+	Command           string            `yaml:"command,omitempty"`
+	Args              []string          `yaml:"args,omitempty"`
+	Env               map[string]string `yaml:"env,omitempty"`
 	Headers           map[string]string `yaml:"headers,omitempty"`
 	ReadOnlyTools     []string          `yaml:"read_only_tools,omitempty"`
 	AllowLocalNetwork bool              `yaml:"allow_local_network,omitempty"`

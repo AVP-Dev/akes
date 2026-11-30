@@ -2,6 +2,17 @@
 
 ## Current Release: v0.2.2 — Core Hardening, Autonomy & English Docs
 
+- **Recent Runtime & UX Fixes (2026-11-30):**
+  - Host diagnostics & exploration: exposed `ls`, `find`, `stat`, `file` in `terminal_exec` description, generalized `isAllowedLS` and `isAllowedDF` (path args in `df -h|-k|-hT`), and added logical host-inspection chaining in `systemPromptForLang`.
+  - CLI agent discovery & auth hints: `resolveBinaryPath` in [internal/agents/adapter.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/agents/adapter.go) now probes user/local bin paths (`~/.opencode/bin`, `~/.bun/bin`, `~/.local/bin`, `~/.cargo/bin`, `~/go/bin`, `~/.npm-global/bin`) when systemd `PATH` is minimal; `agent.status` includes `login_hint` (`akes cli-login <agent>`) and `adapterAuthMarkerFiles` covers `.omp/agent/auth.json` and `.pi/agent/auth.json`.
+  - Web chat UI: collapsed thinking blocks by default, deduplicated `tool_start`/`tool_result` rows in `Шаги агента`/`Agent steps`, localized stream UI for EN/RU, and added compact response duration in `.msg-actions`.
+
+- **Next Roadmap (v0.3.0 — Full Agent Parity):**
+  1. MCP `stdio` transport (+ `resources`/`prompts` discovery) to unlock local MCP servers (Playwright, GitHub, Postgres, etc.).
+  2. Mid-turn steering queue in the conversation agent loop + web UI.
+  3. Core Memory Blocks (`human`, `persona`, `project`) + scheduled background memory consolidation.
+  4. Interactive Telegram approval/rejection buttons for `terminal_request` / `task.request_approval`.
+
 - **Core Optimization (Stage 1):**
   - Multi-phase context compression: zero-LLM historical `tool` output pruning (`pruneOldToolOutputs`) in [internal/context/builder.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/context/builder.go) + incremental rolling summarization (`GetLatestSummaryState`, `trySummarize`) in [internal/conversation/service.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/conversation/service.go) preserving G8 single-request plain chat.
   - `Stable / Context / Volatile` prompt layering (`CurrentDate` in volatile tail) + provider-aware `prompt_cache_key` in [internal/llm/openai.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/llm/openai.go).

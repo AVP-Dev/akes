@@ -46,6 +46,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /api/chat", authWrap(a.handlePostMessage))
 		mux.HandleFunc("GET /api/conversations/{id}/stream", authWrap(a.handleStreamConversation))
 		mux.HandleFunc("POST /api/conversations/{id}/stop", authWrap(a.handleStopConversation))
+		mux.HandleFunc("POST /api/conversations/{id}/steer", authWrap(a.handleSteerConversation))
 		mux.HandleFunc("GET /api/conversations/{id}/export", authWrap(a.handleExportConversation))
 		mux.HandleFunc("POST /api/tools/toggle", authWrap(a.handleToggleToolGroup))
 		mux.HandleFunc("POST /api/terminal/actions/{id}/approve", authWrap(a.handleApproveTerminalAction))
@@ -654,6 +655,26 @@ func (a *Application) handleStopConversation(w http.ResponseWriter, r *http.Requ
 	stopped := a.Conversation.Stop(convID)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"stopped": stopped})
+}
+
+func (a *Application) handleSteerConversation(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	if _, err := a.Conversation.GetConversation(r.Context(), convID); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	_ = r.ParseForm()
+	note := strings.TrimSpace(r.FormValue("content"))
+	if note == "" {
+		note = strings.TrimSpace(r.FormValue("note"))
+	}
+	if note == "" {
+		http.Error(w, "content required", http.StatusBadRequest)
+		return
+	}
+	steered := a.Conversation.Steer(convID, note)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"steered": steered})
 }
 
 func (a *Application) handleExportConversation(w http.ResponseWriter, r *http.Request) {

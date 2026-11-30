@@ -1174,10 +1174,12 @@
       } else if (ev.type === "progress") {
         var stages = document.documentElement.lang === "ru" ? {
           vision: "Анализ изображения…", video_frame: "Анализ кадра…", document: "Обработка документа…",
-          asr: "Распознавание речи…", rate_limit: "Ожидание лимита API…", answer: "Формирование ответа…"
+          asr: "Распознавание речи…", rate_limit: "Ожидание лимита API…", answer: "Формирование ответа…",
+          steer: "Применяет корректировку…"
         } : {
           vision: "Analyzing image…", video_frame: "Analyzing video frame…", document: "Processing document…",
-          asr: "Transcribing audio…", rate_limit: "Waiting for API quota…", answer: "Generating response…"
+          asr: "Transcribing audio…", rate_limit: "Waiting for API quota…", answer: "Generating response…",
+          steer: "Applying steering…"
         };
         if (stages[ev.tool]) typingLabel.textContent = stages[ev.tool];
       } else if (ev.type === "tool_start") {
@@ -1851,6 +1853,32 @@
     var text = msgInput.value.trim();
     var attIds = attHidden.value;
     if (!text && !attIds) return;
+
+    if (stopBtn && !stopBtn.hidden && text && !attIds) {
+      var steerBody = new URLSearchParams();
+      steerBody.set("content", text);
+      steerBody.set("csrf_token", csrfToken());
+      msgInput.value = "";
+      fetch("/api/conversations/" + convId + "/steer", {
+        method: "POST",
+        headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
+        body: steerBody.toString(),
+        credentials: "same-origin",
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (d && d.steered) {
+          var sDiv = document.createElement("div");
+          sDiv.className = "msg msg-user";
+          var sBody = document.createElement("div");
+          sBody.className = "msg-body";
+          sBody.textContent = text;
+          sDiv.appendChild(sBody);
+          msgList.appendChild(sDiv);
+          msgList.scrollTop = msgList.scrollHeight;
+          uiToast(isRU() ? "Корректировка передана агенту" : "Steering sent to agent", "info");
+        }
+      }).catch(function () {});
+      return;
+    }
 
     // Append user bubble immediately (no "user" header)
     var uDiv = document.createElement("div");

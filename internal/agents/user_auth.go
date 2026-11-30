@@ -31,8 +31,8 @@ var adapterAuthMarkerFiles = map[string][]string{
 	"claude":   {".claude/.credentials.json", ".claude.json"},
 	"opencode": {".config/opencode/auth.json", ".local/share/opencode/auth.json"},
 	"agy":      {".config/agy/auth.json", ".agy/auth.json"},
-	"pi":       {".pi/auth.json"},
-	"omp":      {".omp/auth.json"},
+	"pi":       {".pi/auth.json", ".pi/agent/auth.json"},
+	"omp":      {".omp/auth.json", ".omp/agent/auth.json"},
 }
 
 // CheckUserCLIAuth inspects the user's isolated CLI HOME for known official auth artifacts

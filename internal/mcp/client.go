@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,10 +21,13 @@ import (
 	"github.com/AVP-Dev/akes/internal/tools"
 )
 
-// ServerConfig configures an HTTP/JSON-RPC MCP server.
+// ServerConfig configures an HTTP or stdio JSON-RPC MCP server.
 type ServerConfig struct {
 	Name              string
 	URL               string
+	Command           string
+	Args              []string
+	Env               map[string]string
 	Headers           map[string]string
 	ReadOnlyTools     map[string]bool
 	AllowLocalNetwork bool
@@ -34,24 +41,47 @@ type RemoteTool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-// Client is a pure-Go JSON-RPC 2.0 MCP client over SSRF-safe HTTP.
+// Client is a pure-Go JSON-RPC 2.0 MCP client over SSRF-safe HTTP or local stdio.
 type Client struct {
 	cfg        ServerConfig
 	httpClient *http.Client
 	reqSeq     atomic.Int64
+
+	stdioMu     sync.Mutex
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	lines       chan stdioLine
+	initialized bool
 }
 
-// NewClient constructs an SSRF-safe MCP HTTP client.
+type stdioLine struct {
+	data []byte
+	err  error
+}
+
+// NewClient constructs an SSRF-safe MCP HTTP or local stdio client.
 func NewClient(cfg ServerConfig) (*Client, error) {
 	if strings.TrimSpace(cfg.Name) == "" {
 		return nil, errors.New("mcp server name is required")
 	}
-	if strings.TrimSpace(cfg.URL) == "" {
-		return nil, errors.New("mcp server url is required")
+	hasURL := strings.TrimSpace(cfg.URL) != ""
+	hasCmd := strings.TrimSpace(cfg.Command) != ""
+	if !hasURL && !hasCmd {
+		return nil, errors.New("mcp server url or command is required")
+	}
+	if hasURL && hasCmd {
+		return nil, errors.New("mcp server url and command are mutually exclusive")
 	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = 20 * time.Second
+	}
+	cfg.Timeout = timeout
+	if hasCmd {
+		if err := security.InspectExecCommand(cfg.Command, cfg.Args); err != nil {
+			return nil, fmt.Errorf("mcp %s unsafe command: %w", cfg.Name, err)
+		}
+		return &Client{cfg: cfg}, nil
 	}
 	hc := security.NewSafeHTTPClient(security.OutboundPolicy{
 		AllowPrivateNetwork: cfg.AllowLocalNetwork,
@@ -61,9 +91,33 @@ func NewClient(cfg ServerConfig) (*Client, error) {
 	return &Client{cfg: cfg, httpClient: hc}, nil
 }
 
+// Close terminates any active stdio MCP subprocess.
+func (c *Client) Close() error {
+	c.stdioMu.Lock()
+	defer c.stdioMu.Unlock()
+	return c.closeStdioLocked()
+}
+
+func (c *Client) closeStdioLocked() error {
+	c.initialized = false
+	if c.stdin != nil {
+		_ = c.stdin.Close()
+		c.stdin = nil
+	}
+	if c.cmd != nil {
+		if c.cmd.Process != nil {
+			_ = c.cmd.Process.Kill()
+		}
+		_ = c.cmd.Wait()
+		c.cmd = nil
+	}
+	c.lines = nil
+	return nil
+}
+
 type rpcRequest struct {
 	JSONRPC string `json:"jsonrpc"`
-	ID      int64  `json:"id"`
+	ID      int64  `json:"id,omitempty"`
 	Method  string `json:"method"`
 	Params  any    `json:"params,omitempty"`
 }
@@ -79,6 +133,13 @@ type rpcResponse struct {
 }
 
 func (c *Client) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if strings.TrimSpace(c.cfg.Command) != "" {
+		return c.callStdio(ctx, method, params)
+	}
+	return c.callHTTP(ctx, method, params)
+}
+
+func (c *Client) callHTTP(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	id := c.reqSeq.Add(1)
 	body, err := json.Marshal(rpcRequest{
 		JSONRPC: "2.0",
@@ -118,6 +179,126 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 		return nil, fmt.Errorf("mcp %s error %d: %s", c.cfg.Name, out.Error.Code, out.Error.Message)
 	}
 	return out.Result, nil
+}
+
+func (c *Client) callStdio(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	c.stdioMu.Lock()
+	defer c.stdioMu.Unlock()
+
+	if err := c.ensureStdioLocked(ctx); err != nil {
+		return nil, err
+	}
+	res, err := c.roundTripStdioLocked(ctx, method, params)
+	if err != nil {
+		_ = c.closeStdioLocked()
+		return nil, err
+	}
+	return res, nil
+}
+
+func (c *Client) ensureStdioLocked(ctx context.Context) error {
+	if c.cmd != nil && c.stdin != nil && c.lines != nil && c.initialized {
+		return nil
+	}
+	_ = c.closeStdioLocked()
+
+	cmd := exec.Command(c.cfg.Command, c.cfg.Args...)
+	if len(c.cfg.Env) > 0 {
+		env := os.Environ()
+		for k, v := range c.cfg.Env {
+			env = append(env, k+"="+v)
+		}
+		cmd.Env = env
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("mcp %s stdin pipe: %w", c.cfg.Name, err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("mcp %s stdout pipe: %w", c.cfg.Name, err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("mcp %s start %q: %w", c.cfg.Name, c.cfg.Command, err)
+	}
+	lines := make(chan stdioLine, 32)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			cp := append([]byte(nil), sc.Bytes()...)
+			lines <- stdioLine{data: cp}
+		}
+		if sErr := sc.Err(); sErr != nil {
+			lines <- stdioLine{err: sErr}
+		}
+	}()
+	c.cmd = cmd
+	c.stdin = stdin
+	c.lines = lines
+
+	initCtx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
+	defer cancel()
+	if _, err := c.roundTripStdioLocked(initCtx, "initialize", map[string]any{
+		"protocolVersion": "2024-11-05",
+		"capabilities":    map[string]any{},
+		"clientInfo":      map[string]any{"name": "akes", "version": "0.2.2"},
+	}); err != nil {
+		_ = c.closeStdioLocked()
+		return fmt.Errorf("mcp %s initialize: %w", c.cfg.Name, err)
+	}
+	notif, _ := json.Marshal(rpcRequest{JSONRPC: "2.0", Method: "notifications/initialized"})
+	if _, err := c.stdin.Write(append(notif, '\n')); err != nil {
+		_ = c.closeStdioLocked()
+		return fmt.Errorf("mcp %s initialized notification: %w", c.cfg.Name, err)
+	}
+	c.initialized = true
+	return nil
+}
+
+func (c *Client) roundTripStdioLocked(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	id := c.reqSeq.Add(1)
+	body, err := json.Marshal(rpcRequest{
+		JSONRPC: "2.0",
+		ID:      id,
+		Method:  method,
+		Params:  params,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.stdin.Write(append(body, '\n')); err != nil {
+		return nil, fmt.Errorf("mcp %s write: %w", c.cfg.Name, err)
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case ln, ok := <-c.lines:
+			if !ok {
+				return nil, fmt.Errorf("mcp %s stdio closed", c.cfg.Name)
+			}
+			if ln.err != nil {
+				return nil, fmt.Errorf("mcp %s read: %w", c.cfg.Name, ln.err)
+			}
+			trimmed := bytes.TrimSpace(ln.data)
+			if len(trimmed) == 0 {
+				continue
+			}
+			var out rpcResponse
+			if err := json.Unmarshal(trimmed, &out); err != nil {
+				continue // skip non-JSON diagnostic lines if any
+			}
+			if out.ID != id {
+				continue // skip server notifications or mismatched IDs
+			}
+			if out.Error != nil {
+				return nil, fmt.Errorf("mcp %s error %d: %s", c.cfg.Name, out.Error.Code, out.Error.Message)
+			}
+			return out.Result, nil
+		}
+	}
 }
 
 // ListTools queries tools/list from the MCP server.

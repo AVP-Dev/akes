@@ -1,10 +1,12 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -68,5 +70,61 @@ func TestMCPClient_RespectsAccessLevels(t *testing.T) {
 	res := reg.Execute(context.Background(), "mcp.test.ping", `{}`)
 	if res.Error != "" {
 		t.Fatalf("call ping failed: %s", res.Error)
+	}
+}
+
+func TestMCPStdioHelper(t *testing.T) {
+	if os.Getenv("GO_WANT_MCP_STDIO_HELPER") != "1" {
+		return
+	}
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		var req rpcRequest
+		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+			continue
+		}
+		if req.ID == 0 {
+			continue // notification
+		}
+		var result any
+		switch req.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{}}
+		case "tools/list":
+			result = map[string]any{"tools": []map[string]any{{"name": "echo", "description": "echo"}}}
+		case "tools/call":
+			result = map[string]any{"echoed": true}
+		}
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		_, _ = os.Stdout.Write(append(b, '\n'))
+	}
+	os.Exit(0)
+}
+
+func TestMCPClient_StdioTransport(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(ServerConfig{
+		Name:          "stdio_test",
+		Command:       exe,
+		Args:          []string{"-test.run=TestMCPStdioHelper"},
+		Env:           map[string]string{"GO_WANT_MCP_STDIO_HELPER": "1"},
+		ReadOnlyTools: map[string]bool{"echo": true},
+	})
+	if err != nil {
+		t.Fatalf("NewClient stdio: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	n, err := RegisterTools(context.Background(), reg, client)
+	if err != nil || n != 1 {
+		t.Fatalf("RegisterTools stdio: n=%d err=%v", n, err)
+	}
+	res := reg.Execute(context.Background(), "mcp.stdio_test.echo", `{}`)
+	if !res.OK || res.Error != "" {
+		t.Fatalf("stdio tool call failed: %+v", res)
 	}
 }

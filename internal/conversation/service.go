@@ -108,6 +108,7 @@ type Service struct {
 	activeRuns   map[string]context.CancelFunc
 	activeIDs    map[string]string
 	pendingRuns  map[string]bool
+	steerQueue   map[string][]string
 	activeEvents map[string][]StreamEvent
 	activeOwners map[string]string
 	bgSeq        uint64
@@ -149,6 +150,7 @@ func NewService(
 		activeRuns:   make(map[string]context.CancelFunc),
 		activeIDs:    make(map[string]string),
 		pendingRuns:  make(map[string]bool),
+		steerQueue:   make(map[string][]string),
 		activeEvents: make(map[string][]StreamEvent),
 		activeOwners: make(map[string]string),
 		bgCancels:    make(map[string]map[uint64]context.CancelFunc),
@@ -953,6 +955,36 @@ func (s *Service) IsRunning(convID string) bool {
 	return ok || s.pendingRuns[convID]
 }
 
+// Steer queues a mid-turn correction for an active Agent Loop run.
+func (s *Service) Steer(convID, note string) bool {
+	note = strings.TrimSpace(note)
+	if convID == "" || note == "" {
+		return false
+	}
+	s.mu.Lock()
+	_, active := s.activeRuns[convID]
+	running := active || s.pendingRuns[convID]
+	if running {
+		s.steerQueue[convID] = append(s.steerQueue[convID], note)
+	}
+	s.mu.Unlock()
+	if running {
+		s.emit(convID, StreamEvent{Type: "progress", Tool: "steer", Content: note})
+	}
+	return running
+}
+
+func (s *Service) drainSteer(convID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	notes := s.steerQueue[convID]
+	if len(notes) == 0 {
+		return nil
+	}
+	delete(s.steerQueue, convID)
+	return notes
+}
+
 // RunTurn executes a full user turn through the Core Agent Loop.
 func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachmentIDs []string) (StoredMessage, error) {
 	conv, err := s.GetConversation(ctx, convID)
@@ -1008,6 +1040,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			delete(s.pendingRuns, convID)
 			delete(s.activeEvents, convID)
 			delete(s.activeOwners, convID)
+			delete(s.steerQueue, convID)
 		}
 		s.mu.Unlock()
 	}()
@@ -1180,6 +1213,13 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			s.emit(convID, StreamEvent{Type: "error", Error: runCtx.Err().Error()})
 			return finalMsg, runCtx.Err()
 		}
+		if notes := s.drainSteer(convID); len(notes) > 0 {
+			_, _ = s.AppendMessage(runCtx, StoredMessage{
+				Conversation: convID,
+				Role:         "user",
+				Content:      "[STEERING]: " + strings.Join(notes, "\n"),
+			})
+		}
 
 		storedMsgs, err := s.ListMessages(runCtx, convID, 200)
 		if err != nil {
@@ -1262,6 +1302,14 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		finalMsg = assistantMsg
 
 		if len(resp.ToolCalls) == 0 {
+			if notes := s.drainSteer(convID); len(notes) > 0 {
+				_, _ = s.AppendMessage(runCtx, StoredMessage{
+					Conversation: convID,
+					Role:         "user",
+					Content:      "[STEERING]: " + strings.Join(notes, "\n"),
+				})
+				continue
+			}
 			s.emit(convID, StreamEvent{Type: "done", Content: resp.Content, MsgID: assistantMsg.ID})
 			dedicatedMemory := s.hasDedicatedMemoryRole(runCtx, conv, resolved)
 			if dedicatedMemory {

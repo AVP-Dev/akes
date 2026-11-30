@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -92,8 +93,36 @@ type Adapter interface {
 	BuildCommand(req LaunchRequest) (LaunchSpec, error)
 }
 
+func resolveBinaryPath(binary string) (string, error) {
+	if p, err := exec.LookPath(binary); err == nil {
+		return p, nil
+	}
+	if binary == "" || strings.ContainsAny(binary, "/\\") {
+		return "", exec.ErrNotFound
+	}
+	var dirs []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs,
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".opencode", "bin"),
+			filepath.Join(home, ".bun", "bin"),
+			filepath.Join(home, ".cargo", "bin"),
+			filepath.Join(home, "go", "bin"),
+			filepath.Join(home, ".npm-global", "bin"),
+		)
+	}
+	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+	for _, dir := range dirs {
+		cand := filepath.Join(dir, binary)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return cand, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
 func probeBinary(ctx context.Context, binary string, versionArgs ...string) (path string, version string, err error) {
-	p, err := exec.LookPath(binary)
+	p, err := resolveBinaryPath(binary)
 	if err != nil {
 		return "", "", err
 	}
@@ -160,7 +189,7 @@ func (a CodexAdapter) binary() string {
 	return "codex"
 }
 func (a CodexAdapter) ValidateConfiguration() error {
-	_, err := exec.LookPath(a.binary())
+	_, err := resolveBinaryPath(a.binary())
 	return err
 }
 func (a CodexAdapter) Detect(ctx context.Context) HealthStatus {
@@ -187,7 +216,7 @@ func (a CodexAdapter) BuildCommand(req LaunchRequest) (LaunchSpec, error) {
 	if req.WorkspaceDir == "" {
 		return LaunchSpec{}, errors.New("workspace dir is required")
 	}
-	p, err := exec.LookPath(a.binary())
+	p, err := resolveBinaryPath(a.binary())
 	if err != nil {
 		return LaunchSpec{}, err
 	}
@@ -231,7 +260,7 @@ func (a OpenCodeAdapter) binary() string {
 	return "opencode"
 }
 func (a OpenCodeAdapter) ValidateConfiguration() error {
-	_, err := exec.LookPath(a.binary())
+	_, err := resolveBinaryPath(a.binary())
 	return err
 }
 func (a OpenCodeAdapter) Detect(ctx context.Context) HealthStatus {
@@ -249,7 +278,7 @@ func (a OpenCodeAdapter) Detect(ctx context.Context) HealthStatus {
 	return st
 }
 func (a OpenCodeAdapter) BuildCommand(req LaunchRequest) (LaunchSpec, error) {
-	p, err := exec.LookPath(a.binary())
+	p, err := resolveBinaryPath(a.binary())
 	if err != nil {
 		return LaunchSpec{}, err
 	}
@@ -292,7 +321,7 @@ func (a ClaudeAdapter) binary() string {
 	return "claude"
 }
 func (a ClaudeAdapter) ValidateConfiguration() error {
-	_, err := exec.LookPath(a.binary())
+	_, err := resolveBinaryPath(a.binary())
 	return err
 }
 func (a ClaudeAdapter) Detect(ctx context.Context) HealthStatus {
@@ -310,7 +339,7 @@ func (a ClaudeAdapter) Detect(ctx context.Context) HealthStatus {
 	return st
 }
 func (a ClaudeAdapter) BuildCommand(req LaunchRequest) (LaunchSpec, error) {
-	p, err := exec.LookPath(a.binary())
+	p, err := resolveBinaryPath(a.binary())
 	if err != nil {
 		return LaunchSpec{}, err
 	}
@@ -352,7 +381,7 @@ func (a PiAdapter) binary() string {
 	return "pi"
 }
 func (a PiAdapter) ValidateConfiguration() error {
-	_, err := exec.LookPath(a.binary())
+	_, err := resolveBinaryPath(a.binary())
 	return err
 }
 func (a PiAdapter) Detect(ctx context.Context) HealthStatus {
@@ -370,7 +399,7 @@ func (a PiAdapter) Detect(ctx context.Context) HealthStatus {
 	return st
 }
 func (a PiAdapter) BuildCommand(req LaunchRequest) (LaunchSpec, error) {
-	p, err := exec.LookPath(a.binary())
+	p, err := resolveBinaryPath(a.binary())
 	if err != nil {
 		return LaunchSpec{}, err
 	}
@@ -409,7 +438,7 @@ func (a OMPAdapter) binary() string {
 	return "omp"
 }
 func (a OMPAdapter) ValidateConfiguration() error {
-	_, err := exec.LookPath(a.binary())
+	_, err := resolveBinaryPath(a.binary())
 	return err
 }
 func (a OMPAdapter) Detect(ctx context.Context) HealthStatus {
@@ -427,7 +456,7 @@ func (a OMPAdapter) Detect(ctx context.Context) HealthStatus {
 	return st
 }
 func (a OMPAdapter) BuildCommand(req LaunchRequest) (LaunchSpec, error) {
-	p, err := exec.LookPath(a.binary())
+	p, err := resolveBinaryPath(a.binary())
 	if err != nil {
 		return LaunchSpec{}, err
 	}
@@ -466,7 +495,7 @@ func (a AGYAdapter) binary() string {
 	return "agy"
 }
 func (a AGYAdapter) ValidateConfiguration() error {
-	_, err := exec.LookPath(a.binary())
+	_, err := resolveBinaryPath(a.binary())
 	return err
 }
 func (a AGYAdapter) Detect(ctx context.Context) HealthStatus {
@@ -484,7 +513,7 @@ func (a AGYAdapter) Detect(ctx context.Context) HealthStatus {
 	return st
 }
 func (a AGYAdapter) BuildCommand(req LaunchRequest) (LaunchSpec, error) {
-	p, err := exec.LookPath(a.binary())
+	p, err := resolveBinaryPath(a.binary())
 	if err != nil {
 		return LaunchSpec{}, err
 	}
@@ -531,14 +560,14 @@ func (a GenericAdapter) ValidateConfiguration() error {
 	if strings.TrimSpace(a.Binary) == "" {
 		return errors.New("generic agent binary is required")
 	}
-	_, err := exec.LookPath(a.Binary)
+	_, err := resolveBinaryPath(a.Binary)
 	return err
 }
 func (a GenericAdapter) Detect(ctx context.Context) HealthStatus {
 	p, ver, err := probeBinary(ctx, a.Binary, "--version")
 	if err != nil {
 		// Some generic tools exit non-zero on --version; check LookPath at least.
-		if lp, lpErr := exec.LookPath(a.Binary); lpErr == nil {
+		if lp, lpErr := resolveBinaryPath(a.Binary); lpErr == nil {
 			p = lp
 			err = nil
 		}
@@ -555,7 +584,7 @@ func (a GenericAdapter) Detect(ctx context.Context) HealthStatus {
 	return st
 }
 func (a GenericAdapter) BuildCommand(req LaunchRequest) (LaunchSpec, error) {
-	p, err := exec.LookPath(a.Binary)
+	p, err := resolveBinaryPath(a.Binary)
 	if err != nil {
 		return LaunchSpec{}, err
 	}

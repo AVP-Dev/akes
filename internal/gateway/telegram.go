@@ -26,8 +26,16 @@ type TelegramConfig struct {
 
 // TelegramUpdate represents a minimal Telegram Bot API Update payload.
 type TelegramUpdate struct {
-	UpdateID int64            `json:"update_id"`
-	Message  *TelegramMessage `json:"message,omitempty"`
+	UpdateID      int64                  `json:"update_id"`
+	Message       *TelegramMessage       `json:"message,omitempty"`
+	CallbackQuery *TelegramCallbackQuery `json:"callback_query,omitempty"`
+}
+
+// TelegramCallbackQuery represents an inline keyboard callback payload.
+type TelegramCallbackQuery struct {
+	ID      string           `json:"id"`
+	Data    string           `json:"data"`
+	Message *TelegramMessage `json:"message,omitempty"`
 }
 
 // TelegramMessage represents a minimal incoming Telegram message.
@@ -46,16 +54,27 @@ type TelegramChat struct {
 // TurnHandler processes an authorized user message and returns the reply text.
 type TurnHandler func(ctx context.Context, chatID int64, text string) (string, error)
 
+// ApprovalHandler handles interactive approval/rejection decisions from Telegram.
+type ApprovalHandler func(ctx context.Context, actionID string, approve bool) (string, error)
+
 // TelegramGateway bridges authorized Telegram chats to AKES without bypassing user isolation or approvals.
 type TelegramGateway struct {
 	cfg        TelegramConfig
 	httpClient *http.Client
 	handler    TurnHandler
+	approver   ApprovalHandler
 
 	mu     sync.Mutex
 	offset int64
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+}
+
+// SetApprovalHandler registers a callback for inline /approve and /reject decisions.
+func (g *TelegramGateway) SetApprovalHandler(fn ApprovalHandler) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.approver = fn
 }
 
 // NewTelegramGateway creates a fail-closed Telegram gateway.
@@ -85,6 +104,25 @@ func (g *TelegramGateway) endpoint(method string) string {
 
 // HandleUpdate processes a single TelegramUpdate, enforcing AllowedChatUsers mapping.
 func (g *TelegramGateway) HandleUpdate(ctx context.Context, upd TelegramUpdate) error {
+	if upd.CallbackQuery != nil && upd.CallbackQuery.Message != nil {
+		chatID := upd.CallbackQuery.Message.Chat.ID
+		userID, ok := g.cfg.AllowedChatUsers[chatID]
+		if !ok || strings.TrimSpace(userID) == "" {
+			return fmt.Errorf("unauthorized telegram chat_id %d", chatID)
+		}
+		userCtx := domain.WithUser(ctx, &domain.User{ID: userID, Role: domain.RoleUser})
+		data := strings.TrimSpace(upd.CallbackQuery.Data)
+		var reply string
+		if id, ok := strings.CutPrefix(data, "approve:"); ok {
+			reply = g.handleApproval(userCtx, strings.TrimSpace(id), true)
+		} else if id, ok := strings.CutPrefix(data, "reject:"); ok {
+			reply = g.handleApproval(userCtx, strings.TrimSpace(id), false)
+		}
+		if reply != "" {
+			return g.SendMessage(ctx, chatID, reply)
+		}
+		return nil
+	}
 	if upd.Message == nil {
 		return nil
 	}
@@ -104,11 +142,15 @@ func (g *TelegramGateway) HandleUpdate(ctx context.Context, upd TelegramUpdate) 
 	})
 
 	var reply string
-	switch text {
-	case "/start", "/help":
-		reply = "AKES Telegram Gateway ready. Send a message to chat, or /status for connection info."
-	case "/status":
+	switch {
+	case text == "/start" || text == "/help":
+		reply = "AKES Telegram Gateway ready. Send a message to chat, /status for connection info, or /approve <id> / /reject <id>."
+	case text == "/status":
 		reply = fmt.Sprintf("Connected to AKES as user %s.", userID)
+	case strings.HasPrefix(text, "/approve "):
+		reply = g.handleApproval(userCtx, strings.TrimSpace(strings.TrimPrefix(text, "/approve ")), true)
+	case strings.HasPrefix(text, "/reject "):
+		reply = g.handleApproval(userCtx, strings.TrimSpace(strings.TrimPrefix(text, "/reject ")), false)
 	default:
 		if g.handler == nil {
 			return errors.New("telegram turn handler not configured")
@@ -123,6 +165,23 @@ func (g *TelegramGateway) HandleUpdate(ctx context.Context, upd TelegramUpdate) 
 		return nil
 	}
 	return g.SendMessage(ctx, chatID, reply)
+}
+
+func (g *TelegramGateway) handleApproval(ctx context.Context, actionID string, approve bool) string {
+	if actionID == "" {
+		return "Action ID is required."
+	}
+	g.mu.Lock()
+	fn := g.approver
+	g.mu.Unlock()
+	if fn == nil {
+		return "Approval handler is not configured."
+	}
+	res, err := fn(ctx, actionID, approve)
+	if err != nil {
+		return "Approval error: " + err.Error()
+	}
+	return res
 }
 
 // SendMessage sends text to chatID, chunking into <= 4096 rune segments.
