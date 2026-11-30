@@ -382,3 +382,31 @@ The OpenAI-compatible adapter serves providers with different model capabilities
 ### Clarification Following the G8 Target Audit
 
 Migration 010 adds separate PDF coverage and video frame source metadata to the existing cache. The conversation path uses a single primary model snapshot and a single attachment pipeline. For regular non-project chat, history truncation is performed locally. Explicitly assigned G7 memory continues to serve project mode. RPM and concurrency limiters are configured at the process level and enforced by the shared transport. In-process policy updates preserve the queue and last-start timestamp. The chat model selector separates automatic suggestions from the explicitly selected model.
+
+## ADR-018: Layered Decision Architecture and Deprecation of Sub-300M Decision Models
+
+**Date:** 2026-11-30  
+**Status:** Accepted  
+
+### Context
+
+AKES evaluated local decision models to accelerate turn-state decisions (intent classification, tool routing, memory proposals, acceptance readiness). Prior integration of Julia 1.5 (144M mmBERT) revealed unacceptable defect rates (47.0% overall accuracy, 25% on action risk, severe cross-lingual attractor bias suppressing Russian). An empirical evaluation of alternatives on host `nyx` compared Julia 1.5, ARBITER-272M, Qwen2.5-0.5B-Instruct, and Julia-2 (1.06B).
+
+Results confirmed that:
+1. Sub-300M models lack sufficient semantic and multilingual capacity (ARBITER scored 31.8% on Russian; Julia 1.5 scored 35%).
+2. Compact instruction LLMs (0.5B) suffer from formatting drift and completely failed action risk (0.0%).
+3. Julia-2 INT8 achieved 76.0% accuracy across 100 scenarios (81.8% in Russian/Belarusian) and 94% permutation invariance.
+4. No neural decision model can guarantee host security invariants (Julia-2 scored 50% on action risk).
+
+### Decision
+
+1. **Deterministic Layer 0:** `action_risk`, command filtering (`InspectExecCommand`), shell metacharacter blocking, and Confirmation Gate enforcement are permanently assigned to deterministic Go code and cannot be superseded by neural outputs.
+2. **Deprecation of Julia 1.5:** Julia 1.5 is deprecated and removed from recommended runtime presets due to verified defect rates.
+3. **Advisory Decision Layer:** Neural decision models operate strictly in an advisory role for non-destructive operations (`request_intent`, `tool_routing`, `acceptance_readiness`, `memory_candidate`).
+4. **Architectural Isolation for Julia-2:** For users opting into local neural decision acceleration, Julia-2 INT8 is positioned as an optional local sidecar/daemon (via Unix Domain Socket / IPC) rather than an embedded binary dependency, preserving `CGO_ENABLED=0` and pure-Go single-binary distribution.
+
+### Consequences
+
+(+) Security boundaries remain 100% deterministic and immune to neural hallucination.  
+(+) Out-of-the-box AKES remains zero-dependency and lightweight.  
+(+) Advanced deployments gain high-accuracy (76-82%) multilingual routing and intent detection via Julia-2 sidecar without polluting the core Go codebase.

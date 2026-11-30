@@ -47,6 +47,18 @@
 - **v0.2.0 (G8):** Capabilities pipeline, NVIDIA Free preset, local-first PDF/video evidence, shared credential rate limiter, single-request plain chat invariant.
 - **G7 (G7.0–G7.7):** Lightweight Multi-User & RBAC, encrypted personal provider vault, SSRF hardening, usage budgets & atomic SQLite reservations, crash-safe backup/restore.
 
+## Decision Models Comparative Evaluation (2026-11-30)
+
+- **Prior Defect Remediation:** Committed in `152b28a` (`fix(decision): clean turn state context and enforce fail-open memory retrieval`). Tool schema context pollution removed; fail-open memory retrieval restored; regression tests passing.
+- **Comparative Empirical Evaluation on `nyx`:** Evaluated Julia 1.5 (baseline), ARBITER-272M, Qwen2.5-0.5B-Instruct, and Julia-2 INT8 across screening (50 cases) and extended (100 cases, EN/RU/BE/DE) suites.
+- **Winner Identified:** Julia-2 INT8 (1.06B) achieved 76.0% overall accuracy (vs 47.0% Julia 1.5), 81.8% on Russian/Belarusian, 94.0% permutation invariance, and clear error separability (0.34 confidence floor on errors).
+- **Architectural Policy Accepted (ADR-018):**
+  - Layer 0 (deterministic Go) permanently owns `action_risk`, command inspection, and Confirmation Gate policies.
+  - Julia 1.5 is deprecated due to verified semantic defects.
+  - Decision models serve in an advisory capacity only.
+  - Julia-2 is positioned as an optional local sidecar daemon via UDS/IPC to preserve `CGO_ENABLED=0` and single-binary packaging.
+- **Detailed Documentation:** [decision-models-evaluation.md](decision-models-evaluation.md).
+
 ## Open Platform / Live Verification Items
 
 - Live cloud LLM APIs, external ASR APIs, GitHub API (`GITHUB_TOKEN`), real mobile iOS/Android HTTPS testing, and live paid CLI agent sessions remain environment-dependent (`NOT RUN / BLOCKED` without live credentials).
