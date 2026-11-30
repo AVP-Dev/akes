@@ -247,71 +247,269 @@
 
   function tryRenderAdaptiveComponent(lang, raw) {
     if (!raw) return "";
-    var obj = null;
     var l = (lang || "").toLowerCase();
-    if (l === "metrics" || l === "status" || l === "callout" || l === "progress" || l === "checklist" || l === "json") {
-      try {
-        if (raw.charAt(0) === "{" || raw.charAt(0) === "[") {
-          obj = JSON.parse(raw);
-        }
-      } catch (_) {}
-    }
-    if (!obj && (l === "metrics" || l === "status" || l === "callout" || l === "progress" || l === "checklist")) {
+    var supported = {
+      "metrics": 1, "status": 1, "status_list": 1, "callout": 1, "progress": 1,
+      "checklist": 1, "chart": 1, "line_chart": 1, "bar_chart": 1,
+      "diagram": 1, "architecture": 1, "flowchart": 1, "sequence": 1, "breakdown": 1
+    };
+    if (!supported[l]) return "";
+
+    var obj = null;
+    try {
+      if (raw.charAt(0) === "{" || raw.charAt(0) === "[") {
+        obj = JSON.parse(raw);
+      }
+    } catch (_) {
       return "";
     }
+    if (!obj) return "";
+
     var type = (obj && obj.type) || l;
-    if (type === "metrics" || (!type && obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].label && obj.items[0].value !== undefined)) {
+
+    // 1. Metrics Grid
+    if (type === "metrics") {
       var items = Array.isArray(obj) ? obj : (obj.items || (obj.label ? [obj] : []));
       if (!items.length) return "";
-      var html = '<div class="adaptive-metrics-grid">';
+      var plainParts = [];
+      var html = '<div class="adaptive-metrics-grid"';
+      var inner = "";
       items.forEach(function (m) {
         var label = escapeHTML(String(m.label || ""));
         var val = escapeHTML(String(m.value !== undefined ? m.value : ""));
         var unit = m.unit ? '<span class="adaptive-metric-unit">' + escapeHTML(String(m.unit)) + '</span>' : '';
         var sub = m.sub || m.delta || m.description ? '<div class="adaptive-metric-sub">' + escapeHTML(String(m.sub || m.delta || m.description)) + '</div>' : '';
-        html += '<div class="adaptive-metric-card"><div class="adaptive-metric-label">' + label + '</div><div class="adaptive-metric-value">' + val + ' ' + unit + '</div>' + sub + '</div>';
+        inner += '<div class="adaptive-metric-card"><div class="adaptive-metric-label">' + label + '</div><div class="adaptive-metric-value">' + val + ' ' + unit + '</div>' + sub + '</div>';
+        plainParts.push(label + ": " + val + (m.unit ? " " + m.unit : ""));
       });
-      html += '</div>';
+      html += ' data-plain-text="[Метрики: ' + escapeHTML(plainParts.join(", ")) + ']">' + inner + '</div>';
       return html;
     }
-    if (type === "status" || type === "status_list" || (!type && obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].name)) {
+
+    // 2. Status List
+    if (type === "status" || type === "status_list") {
       var sItems = Array.isArray(obj) ? obj : (obj.items || (obj.name ? [obj] : []));
       if (!sItems.length) return "";
-      var sHtml = '<div class="adaptive-status-grid">';
+      var sPlain = [];
+      var sHtml = '<div class="adaptive-status-grid"';
+      var sInner = "";
       sItems.forEach(function (s) {
         var name = escapeHTML(String(s.name || ""));
         var status = String(s.status || s.state || "").toLowerCase();
         var label = escapeHTML(String(s.label || s.status || s.state || ""));
         var dotClass = (status === "running" || status === "ok" || status === "active" || status === "работает" || status === "success") ? "status-ok" : ((status === "warning" || status === "degraded") ? "status-warn" : "status-err");
-        sHtml += '<div class="adaptive-status-item"><span class="adaptive-status-dot ' + dotClass + '"></span><span class="adaptive-status-name">' + name + '</span><span class="adaptive-status-badge">' + label + '</span></div>';
+        sInner += '<div class="adaptive-status-item"><span class="adaptive-status-dot ' + dotClass + '"></span><span class="adaptive-status-name">' + name + '</span><span class="adaptive-status-badge">' + label + '</span></div>';
+        sPlain.push(name + ": " + label);
       });
-      sHtml += '</div>';
+      sHtml += ' data-plain-text="[Сервисы: ' + escapeHTML(sPlain.join(", ")) + ']">' + sInner + '</div>';
       return sHtml;
     }
-    if (type === "callout" || (obj && (obj.level || obj.title) && (obj.text || obj.content))) {
+
+    // 3. Callout Notice
+    if (type === "callout") {
       var lvl = (obj.level || "info").toLowerCase();
       var icon = (lvl === "warning" || lvl === "warn") ? "⚠️" : ((lvl === "error" || lvl === "danger") ? "🛑" : ((lvl === "success") ? "✓" : "ℹ️"));
-      var title = obj.title ? '<div class="adaptive-callout-title">' + icon + ' ' + escapeHTML(String(obj.title)) + '</div>' : '';
-      var body = escapeHTML(String(obj.text || obj.content || obj.description || ""));
-      return '<div class="adaptive-callout adaptive-callout-' + escapeHTML(lvl) + '">' + title + '<div class="adaptive-callout-body">' + body + '</div></div>';
+      var titleText = obj.title ? String(obj.title) : "";
+      var bodyText = obj.text || obj.content || obj.description ? String(obj.text || obj.content || obj.description) : "";
+      var titleHtml = titleText ? '<div class="adaptive-callout-title">' + icon + ' ' + escapeHTML(titleText) + '</div>' : '';
+      var bodyHtml = escapeHTML(bodyText);
+      var cPlain = "[" + lvl.toUpperCase() + (titleText ? ": " + titleText : "") + " - " + bodyText + "]";
+      return '<div class="adaptive-callout adaptive-callout-' + escapeHTML(lvl) + '" data-plain-text="' + escapeHTML(cPlain) + '">' + titleHtml + '<div class="adaptive-callout-body">' + bodyHtml + '</div></div>';
     }
-    if (type === "progress" || (obj && obj.percent !== undefined)) {
+
+    // 4. Progress Bar
+    if (type === "progress") {
       var pct = Math.max(0, Math.min(100, Number(obj.percent !== undefined ? obj.percent : (obj.value || 0))));
-      var pLabel = escapeHTML(String(obj.label || "Прогресс"));
+      var pLabel = escapeHTML(String(obj.label || (isRU() ? "Прогресс" : "Progress")));
       var pStatus = obj.status ? '<span class="adaptive-progress-val">' + escapeHTML(String(obj.status)) + '</span>' : '<span class="adaptive-progress-val">' + pct + '%</span>';
-      return '<div class="adaptive-progress-wrap"><div class="adaptive-progress-header"><span class="adaptive-progress-title">' + pLabel + '</span>' + pStatus + '</div><div class="adaptive-progress-bar"><div class="adaptive-progress-fill" style="width:' + pct + '%"></div></div></div>';
+      var prPlain = "[" + (obj.label || "Прогресс") + ": " + pct + "%" + (obj.status ? " (" + obj.status + ")" : "") + "]";
+      return '<div class="adaptive-progress-wrap" data-plain-text="' + escapeHTML(prPlain) + '"><div class="adaptive-progress-header"><span class="adaptive-progress-title">' + pLabel + '</span>' + pStatus + '</div><div class="adaptive-progress-bar"><div class="adaptive-progress-fill" style="width:' + pct + '%"></div></div></div>';
     }
-    if (type === "checklist" || (obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].text !== undefined)) {
+
+    // 5. Checklist
+    if (type === "checklist") {
       var cItems = Array.isArray(obj) ? obj : (obj.items || []);
-      var cHtml = '<div class="adaptive-checklist">';
+      var chkPlain = [];
+      var cHtml = '<div class="adaptive-checklist"';
+      var cInner = "";
       cItems.forEach(function (c) {
         var isDone = !!(c.done || c.checked || c.status === "done" || c.status === "completed");
         var cText = escapeHTML(String(c.text || c.title || ""));
-        cHtml += '<div class="adaptive-check-item ' + (isDone ? "is-done" : "") + '"><span class="adaptive-check-box">' + (isDone ? "✓" : "○") + '</span><span class="adaptive-check-text">' + cText + '</span></div>';
+        cInner += '<div class="adaptive-check-item ' + (isDone ? "is-done" : "") + '"><span class="adaptive-check-box">' + (isDone ? "✓" : "○") + '</span><span class="adaptive-check-text">' + cText + '</span></div>';
+        chkPlain.push((isDone ? "[x] " : "[ ] ") + (c.text || c.title || ""));
       });
-      cHtml += '</div>';
+      cHtml += ' data-plain-text="[Задачи:\n' + escapeHTML(chkPlain.join("\n")) + ']">' + cInner + '</div>';
       return cHtml;
     }
+
+    // 6. Charts (Line & Bar with SVG)
+    if (type === "chart" || type === "line_chart" || type === "bar_chart") {
+      var title = obj.title ? escapeHTML(String(obj.title)) : "";
+      var labels = Array.isArray(obj.labels) ? obj.labels : [];
+      var series = Array.isArray(obj.series) ? obj.series : [];
+      if (!series.length && Array.isArray(obj.items)) {
+        // Single series format
+        labels = obj.items.map(function (it) { return it.label || it.name || ""; });
+        series = [{ name: obj.name || "Value", data: obj.items.map(function (it) { return Number(it.value || 0); }), color: "var(--primary)" }];
+      }
+      if (!series.length || !labels.length) return "";
+
+      var colors = ["#3b82f6", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899"];
+      var maxVal = 0;
+      series.forEach(function (s) {
+        (s.data || []).forEach(function (v) { if (Number(v) > maxVal) maxVal = Number(v); });
+      });
+      if (maxVal <= 0) maxVal = 100;
+
+      var svgW = 400;
+      var svgH = 140;
+      var padLeft = 35;
+      var padBottom = 25;
+      var padTop = 15;
+      var padRight = 15;
+      var plotW = svgW - padLeft - padRight;
+      var plotH = svgH - padTop - padBottom;
+
+      var svg = '<svg class="adaptive-chart-svg" viewBox="0 0 ' + svgW + ' ' + svgH + '">';
+      // Gridlines
+      for (var gi = 0; gi <= 4; gi++) {
+        var gy = padTop + (plotH * gi) / 4;
+        var gVal = Math.round(maxVal - (maxVal * gi) / 4);
+        svg += '<line x1="' + padLeft + '" y1="' + gy + '" x2="' + (svgW - padRight) + '" y2="' + gy + '" stroke="var(--border)" stroke-dasharray="2,2" />';
+        svg += '<text x="' + (padLeft - 5) + '" y="' + (gy + 3) + '" font-size="9" fill="var(--muted-foreground)" text-anchor="end">' + gVal + '</text>';
+      }
+
+      var numPts = labels.length;
+      var stepX = plotW / Math.max(1, numPts - 1);
+
+      // X-axis labels
+      labels.forEach(function (lbl, li) {
+        var lx = padLeft + li * stepX;
+        svg += '<text x="' + lx + '" y="' + (svgH - 8) + '" font-size="9" fill="var(--muted-foreground)" text-anchor="middle">' + escapeHTML(String(lbl)) + '</text>';
+      });
+
+      var isBar = type === "bar_chart" || obj.kind === "bar";
+      var legendHtml = '<div class="adaptive-chart-legend">';
+      var chPlain = [obj.title || "График"];
+
+      series.forEach(function (s, si) {
+        var color = s.color || colors[si % colors.length];
+        var sName = escapeHTML(String(s.name || "Series " + (si + 1)));
+        legendHtml += '<div class="adaptive-chart-legend-item"><span class="adaptive-chart-chip" style="background:' + color + '"></span><span>' + sName + '</span></div>';
+
+        var pts = [];
+        (s.data || []).forEach(function (val, di) {
+          var vx = padLeft + di * stepX;
+          var vy = padTop + plotH - (Math.max(0, Number(val)) / maxVal) * plotH;
+          pts.push(vx + "," + vy);
+          chPlain.push(sName + " (" + labels[di] + "): " + val + (s.unit || ""));
+        });
+
+        if (isBar) {
+          var barW = Math.max(4, (plotW / numPts) * 0.45);
+          var offset = (si - (series.length - 1) / 2) * (barW + 2);
+          (s.data || []).forEach(function (val, di) {
+            var bx = padLeft + di * (plotW / (numPts - 1 || 1)) - barW / 2 + offset;
+            var bH = (Math.max(0, Number(val)) / maxVal) * plotH;
+            var by = padTop + plotH - bH;
+            svg += '<rect x="' + bx + '" y="' + by + '" width="' + barW + '" height="' + bH + '" fill="' + color + '" rx="2" />';
+          });
+        } else {
+          // Line and points
+          if (pts.length > 1) {
+            svg += '<polyline fill="none" stroke="' + color + '" stroke-width="2" points="' + pts.join(" ") + '" stroke-linecap="round" stroke-linejoin="round" />';
+          }
+          (s.data || []).forEach(function (val, di) {
+            var cx = padLeft + di * stepX;
+            var cy = padTop + plotH - (Math.max(0, Number(val)) / maxVal) * plotH;
+            svg += '<circle cx="' + cx + '" cy="' + cy + '" r="3" fill="' + color + '" /><title>' + sName + ' (' + labels[di] + '): ' + val + '</title>';
+          });
+        }
+      });
+      legendHtml += '</div>';
+      svg += '</svg>';
+
+      var titleHtml = title ? '<div class="adaptive-chart-title">' + title + '</div>' : '';
+      return '<div class="adaptive-chart-wrap" data-plain-text="[' + escapeHTML(chPlain.join(", ")) + ']"><div class="adaptive-chart-header">' + titleHtml + legendHtml + '</div><div class="adaptive-chart-body">' + svg + '</div></div>';
+    }
+
+    // 7. Architecture / Process Diagrams & Flows
+    if (type === "diagram" || type === "architecture" || type === "flowchart") {
+      var dTitle = obj.title ? escapeHTML(String(obj.title)) : "";
+      var nodes = Array.isArray(obj.nodes) ? obj.nodes : [];
+      var edges = Array.isArray(obj.edges) ? obj.edges : [];
+      if (!nodes.length) return "";
+
+      var isVertical = obj.direction === "vertical" || obj.layout === "vertical";
+      var dPlain = [obj.title || "Диаграмма"];
+      var flowHtml = '<div class="adaptive-diagram-flow' + (isVertical ? " vertical" : "") + '">';
+
+      nodes.forEach(function (n, idx) {
+        var nId = n.id || String(idx);
+        var nLabel = escapeHTML(String(n.label || n.name || nId));
+        var nSub = n.sub || n.description ? '<div class="adaptive-diagram-node-sub">' + escapeHTML(String(n.sub || n.description)) + '</div>' : '';
+        var nIcon = n.icon ? '<div class="adaptive-diagram-node-icon">' + escapeHTML(String(n.icon)) + '</div>' : '';
+        flowHtml += '<div class="adaptive-diagram-node" data-node-id="' + escapeHTML(nId) + '">' + nIcon + '<div class="adaptive-diagram-node-label">' + nLabel + '</div>' + nSub + '</div>';
+        dPlain.push(n.label || n.name || nId);
+
+        if (idx < nodes.length - 1) {
+          var edgeLabel = "";
+          edges.forEach(function (e) {
+            if (e.from === nId) edgeLabel = e.label || "";
+          });
+          var arrowSymbol = isVertical ? "↓" : "→";
+          var aLabelHtml = edgeLabel ? '<span class="adaptive-diagram-arrow-label">' + escapeHTML(edgeLabel) + '</span>' : '';
+          flowHtml += '<div class="adaptive-diagram-arrow">' + aLabelHtml + '<span class="adaptive-diagram-arrow-sym">' + arrowSymbol + '</span></div>';
+        }
+      });
+      flowHtml += '</div>';
+
+      var dHeader = dTitle ? '<div class="adaptive-diagram-title">' + dTitle + '</div>' : '';
+      return '<div class="adaptive-diagram-wrap" data-plain-text="[' + escapeHTML(dPlain.join(" -> ")) + ']">' + dHeader + flowHtml + '</div>';
+    }
+
+    // 8. Sequence Steps
+    if (type === "sequence") {
+      var sqTitle = obj.title ? '<div class="adaptive-chart-title">' + escapeHTML(String(obj.title)) + '</div>' : '';
+      var steps = Array.isArray(obj.steps) ? obj.steps : [];
+      if (!steps.length) return "";
+      var sqPlain = [obj.title || "Последовательность"];
+      var sqHtml = '<div class="adaptive-sequence-wrap"';
+      var sqInner = sqTitle;
+      steps.forEach(function (st, idx) {
+        var num = st.step || (idx + 1);
+        var sTitle = escapeHTML(String(st.title || st.name || "Шаг " + num));
+        var sText = st.text || st.description ? '<div class="adaptive-sequence-text">' + escapeHTML(String(st.text || st.description)) + '</div>' : '';
+        sqInner += '<div class="adaptive-sequence-step"><div class="adaptive-sequence-num">' + num + '</div><div class="adaptive-sequence-content"><div class="adaptive-sequence-title">' + sTitle + '</div>' + sText + '</div></div>';
+        sqPlain.push(num + ". " + (st.title || st.name || "") + ": " + (st.text || st.description || ""));
+      });
+      sqHtml += ' data-plain-text="[' + escapeHTML(sqPlain.join("; ")) + ']">' + sqInner + '</div>';
+      return sqHtml;
+    }
+
+    // 9. Breakdown Distribution Bar
+    if (type === "breakdown" || type === "distribution") {
+      var bTitle = obj.title ? '<div class="adaptive-chart-title">' + escapeHTML(String(obj.title)) + '</div>' : '';
+      var bItems = Array.isArray(obj.items) ? obj.items : [];
+      if (!bItems.length) return "";
+      var brColors = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6"];
+      var barInner = "";
+      var legInner = '<div class="adaptive-chart-legend">';
+      var bPlain = [obj.title || "Распределение"];
+
+      bItems.forEach(function (it, idx) {
+        var col = it.color || brColors[idx % brColors.length];
+        var pct = Math.max(0, Math.min(100, Number(it.percent || it.value || 0)));
+        var label = escapeHTML(String(it.label || it.name || ""));
+        barInner += '<div class="adaptive-breakdown-segment" style="width:' + pct + '%; background:' + col + '" title="' + label + ': ' + pct + '%"></div>';
+        legInner += '<div class="adaptive-chart-legend-item"><span class="adaptive-chart-chip" style="background:' + col + '"></span><span>' + label + ' (' + pct + '%)</span></div>';
+        bPlain.push(it.label + ": " + pct + "%");
+      });
+      legInner += '</div>';
+
+      return '<div class="adaptive-breakdown-wrap" data-plain-text="[' + escapeHTML(bPlain.join(", ")) + ']">' + bTitle + '<div class="adaptive-breakdown-bar">' + barInner + '</div>' + legInner + '</div>';
+    }
+
     return "";
   }
 
@@ -1688,6 +1886,13 @@
         if (!bodyEl) return;
         var clone = bodyEl.cloneNode(true);
         clone.querySelectorAll(".thinking-block, .copy-btn, .agent-activity, .approval-card").forEach(function (n) { n.remove(); });
+        clone.querySelectorAll("[data-plain-text]").forEach(function (comp) {
+          var pt = comp.getAttribute("data-plain-text");
+          if (pt && comp.parentNode) {
+            var tn = document.createTextNode("\n" + pt + "\n");
+            comp.parentNode.replaceChild(tn, comp);
+          }
+        });
         var txt = (clone.textContent || "").trim();
         if (!txt) return;
         var label = role === "user" ? "User" : ((msgEl.querySelector(".msg-role") && msgEl.querySelector(".msg-role").textContent.trim()) || "Assistant");

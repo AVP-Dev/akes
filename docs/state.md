@@ -43,3 +43,7 @@
 
 - Live cloud LLM APIs, external ASR APIs, GitHub API (`GITHUB_TOKEN`), real mobile iOS/Android HTTPS testing, and live paid CLI agent sessions remain environment-dependent (`NOT RUN / BLOCKED` without live credentials).
 - Live Linux `bwrap` verification on target `nyxos` host pending VPN/SSH availability.
+- Terminal pending actions migrated to SQLite `terminal_pending_actions` (`migrations/017_terminal_pending_actions.sql`) with atomic execution state transitions (`executing` -> `completed`/`failed`), 15-minute universal TTL, and crash recovery.
+- Docker command classification hardened: `inspect` requires confirmation (`medium`), parameter injection (`=`) rejected, safe read-only subcommands allowed without approval.
+- Adaptive Response Rendering extended with SVG charts (`line_chart`, `bar_chart`), flow diagrams (`diagram`, `architecture`), sequences, breakdowns, and `data-plain-text` attributes for clean copy and TTS. Generic ````json` is strictly protected against auto-conversion.
+- Frontend test suite (`tests/frontend_test.js`) added with 14 automated Node.js tests, integrated into `scripts/verification-profile.tsv`, passing 8 of 8 required layers in `./scripts/verify-project.sh`.

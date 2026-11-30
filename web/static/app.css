@@ -1324,3 +1324,180 @@ html.keyboard-open .chat-welcome > p.muted {
   font-weight: bold;
 }
 
+/* Adaptive Charts (Line & Bar) */
+.adaptive-chart-wrap {
+  margin: 0.85rem 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+}
+.adaptive-chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.adaptive-chart-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.adaptive-chart-legend {
+  display: flex;
+  gap: 0.75rem;
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+.adaptive-chart-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.adaptive-chart-chip {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.adaptive-chart-body {
+  width: 100%;
+  overflow-x: auto;
+}
+.adaptive-chart-svg {
+  width: 100%;
+  min-width: 280px;
+  height: 150px;
+  display: block;
+}
+
+/* Adaptive Architecture & Process Diagrams */
+.adaptive-diagram-wrap {
+  margin: 0.85rem 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+}
+.adaptive-diagram-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+  color: var(--foreground);
+}
+.adaptive-diagram-flow {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  overflow-x: auto;
+  padding: 0.5rem 0.2rem;
+}
+.adaptive-diagram-flow.vertical {
+  flex-direction: column;
+  align-items: stretch;
+}
+.adaptive-diagram-node {
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.85rem;
+  min-width: 110px;
+  flex-shrink: 0;
+  text-align: center;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.adaptive-diagram-node-icon {
+  font-size: 1.2rem;
+  margin-bottom: 0.2rem;
+}
+.adaptive-diagram-node-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.adaptive-diagram-node-sub {
+  font-size: 0.74rem;
+  color: var(--muted-foreground);
+  margin-top: 0.15rem;
+}
+.adaptive-diagram-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.adaptive-diagram-arrow-label {
+  font-size: 0.7rem;
+  margin-bottom: 0.1rem;
+}
+
+/* Adaptive Sequence Steps */
+.adaptive-sequence-wrap {
+  margin: 0.85rem 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.adaptive-sequence-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+.adaptive-sequence-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.adaptive-sequence-content {
+  flex: 1;
+}
+.adaptive-sequence-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.adaptive-sequence-text {
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+  margin-top: 0.15rem;
+}
+
+/* Adaptive Breakdown Distribution Bar */
+.adaptive-breakdown-wrap {
+  margin: 0.85rem 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.85rem 1rem;
+}
+.adaptive-breakdown-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 0.5rem 0;
+  background: var(--secondary);
+}
+.adaptive-breakdown-segment {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+

@@ -97,7 +97,7 @@ func TestTerminalRequest_SafeRunsAndRiskyAwaitsApproval(t *testing.T) {
 
 	// Owner approval executes cleanly.
 	act, err := store.ApproveAndRun(ctxU1, riskyOut.ActionID)
-	if err != nil || act.Status != "approved" || act.ExitCode != 0 {
+	if err != nil || act.Status != "completed" || act.ExitCode != 0 {
 		t.Fatalf("owner ApproveAndRun failed: act=%+v err=%v", act, err)
 	}
 }

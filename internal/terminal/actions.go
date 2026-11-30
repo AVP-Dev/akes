@@ -77,7 +77,10 @@ func (s *ActionStore) ensureSchema() {
 		resolved_at TEXT
 	);
 	CREATE INDEX IF NOT EXISTS idx_terminal_pending_actions_user_conv ON terminal_pending_actions(user_id, conversation_id, status);
-	CREATE INDEX IF NOT EXISTS idx_terminal_pending_actions_status ON terminal_pending_actions(status, created_at);`)
+	CREATE INDEX IF NOT EXISTS idx_terminal_pending_actions_status ON terminal_pending_actions(status, created_at);
+	UPDATE terminal_pending_actions
+	SET status = 'failed', output = 'Process terminated unexpectedly during server restart.'
+	WHERE status = 'executing';`)
 }
 
 // ClassifyCommandRisk classifies a host command into safe, medium, high, or blocked.
@@ -212,7 +215,8 @@ func (s *ActionStore) GetPendingForConversation(userID, convID string) []*Pendin
 
 func (s *ActionStore) Reject(ctx context.Context, id string) (*PendingAction, error) {
 	userID := domain.UserIDFromContext(ctx)
-	nowStr := time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
 
 	if s.db != nil {
 		res, err := s.db.ExecContext(ctx, `UPDATE terminal_pending_actions
@@ -243,12 +247,32 @@ func (s *ActionStore) Reject(ctx context.Context, id string) (*PendingAction, er
 
 func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAction, error) {
 	userID := domain.UserIDFromContext(ctx)
-	nowStr := time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
 
-	var act *PendingAction
+	// Fetch to verify ownership and check universal TTL (15 minutes)
+	act := s.Get(id)
+	if act == nil || act.UserID != userID {
+		return nil, errors.New("action is not pending or unauthorized")
+	}
+	if act.Status != "pending" {
+		return nil, fmt.Errorf("action is already %s", act.Status)
+	}
+	if now.Sub(act.CreatedAt) > 15*time.Minute {
+		if s.db != nil {
+			_, _ = s.db.ExecContext(ctx, `UPDATE terminal_pending_actions SET status = 'expired', resolved_at = ? WHERE id = ?`, nowStr, id)
+		} else {
+			s.mu.Lock()
+			act.Status = "expired"
+			s.mu.Unlock()
+		}
+		return nil, errors.New("action approval request has expired (> 15 minutes)")
+	}
+
 	if s.db != nil {
+		// Atomic transition to 'executing' prevents double execution and races
 		res, err := s.db.ExecContext(ctx, `UPDATE terminal_pending_actions
-			SET status = 'approved', resolved_at = ?
+			SET status = 'executing', resolved_at = ?
 			WHERE id = ? AND user_id = ? AND status = 'pending'`, nowStr, id, userID)
 		if err != nil {
 			return nil, err
@@ -257,20 +281,14 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 		if affected == 0 {
 			return nil, errors.New("action is not pending or unauthorized")
 		}
-		act = s.Get(id)
+		act.Status = "executing"
 	} else {
 		s.mu.Lock()
-		a, ok := s.items[id]
-		if !ok || a.UserID != userID {
+		if act.Status != "pending" {
 			s.mu.Unlock()
-			return nil, errors.New("pending action not found")
+			return nil, fmt.Errorf("action is already %s", act.Status)
 		}
-		if a.Status != "pending" {
-			s.mu.Unlock()
-			return nil, fmt.Errorf("action is already %s", a.Status)
-		}
-		a.Status = "approved"
-		act = a
+		act.Status = "executing"
 		s.mu.Unlock()
 	}
 
@@ -286,12 +304,15 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 	}
 	outBytes, runErr := execCmd.CombinedOutput()
 	exitCode := 0
+	finalStatus := "completed"
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
+			finalStatus = "completed"
 		} else {
 			exitCode = -1
+			finalStatus = "failed"
 		}
 	}
 	out := security.NewRedactor().Redact(string(outBytes))
@@ -301,12 +322,14 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 
 	if s.db != nil {
 		_, _ = s.db.ExecContext(ctx, `UPDATE terminal_pending_actions
-			SET output = ?, exit_code = ?
-			WHERE id = ?`, out, exitCode, act.ID)
+			SET status = ?, output = ?, exit_code = ?
+			WHERE id = ?`, finalStatus, out, exitCode, act.ID)
+		act.Status = finalStatus
 		act.Output = out
 		act.ExitCode = exitCode
 	} else {
 		s.mu.Lock()
+		act.Status = finalStatus
 		act.Output = out
 		act.ExitCode = exitCode
 		s.mu.Unlock()

@@ -1870,10 +1870,23 @@ func (s *Service) trySummarize(ctx context.Context, convID, prevSummary string, 
 		sb.WriteString("\n\n## New Messages to Merge\n")
 	}
 	for _, m := range newMsgs {
-		if m.Content == "" {
+		content := strings.TrimSpace(m.Content)
+		if content == "" {
 			continue
 		}
-		fmt.Fprintf(&sb, "[%s]: %s\n", m.Role, truncatePreview(m.Content, 500))
+		if m.Role == "assistant" {
+			content = strings.TrimSpace(stripThinkBlocks(content))
+		} else if m.Role == "tool" {
+			toolName := m.ToolName
+			if toolName == "" {
+				toolName = "tool"
+			}
+			content = fmt.Sprintf("[Result of %s]: %s", toolName, truncatePreview(content, 150))
+		}
+		if content == "" {
+			continue
+		}
+		fmt.Fprintf(&sb, "[%s]: %s\n", m.Role, truncatePreview(content, 500))
 	}
 	resp, err := prov.Chat(ctx, llm.ChatRequest{
 		Messages: []llm.Message{
