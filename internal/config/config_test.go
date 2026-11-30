@@ -50,3 +50,42 @@ func TestRuntimeOverridesPreserveOmittedBooleansAndRespectExplicitFalse(t *testi
 		t.Fatal("expected explicit asr.enabled=true to apply")
 	}
 }
+
+func TestDecisionModelRuntimeOverridesSurviveRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("AKES_DATA_DIR", dataDir)
+	basePath := filepath.Join(dataDir, "akes.yaml")
+	if err := os.WriteFile(basePath, []byte("decision:\n  enabled: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Decision = DecisionConfig{
+		Enabled: true, ModelID: "supersoniclabs/julia-1.5", ModelVersion: "onnx-int8-f895ef8",
+		RuntimePath: "/data/models/ort/libonnxruntime.so.1.23.2", ModelPath: "/data/models/julia/model.onnx",
+		TokenizerPath: "/data/models/julia/tokenizer.json", RuntimeAPIVersion: 23, CPUThreads: 6,
+	}
+	if err := cfg.SaveRuntimeOverrides(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := Load(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !restarted.Decision.Enabled || restarted.Decision.ModelID != cfg.Decision.ModelID || restarted.Decision.ModelVersion != cfg.Decision.ModelVersion || restarted.Decision.RuntimePath != cfg.Decision.RuntimePath || restarted.Decision.ModelPath != cfg.Decision.ModelPath || restarted.Decision.TokenizerPath != cfg.Decision.TokenizerPath || restarted.Decision.RuntimeAPIVersion != 23 || restarted.Decision.CPUThreads != 6 {
+		t.Fatalf("decision runtime settings were not restored: %+v", restarted.Decision)
+	}
+	restarted.Decision.Enabled = false
+	if err := restarted.SaveRuntimeOverrides(); err != nil {
+		t.Fatal(err)
+	}
+	deactivated, err := Load(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deactivated.Decision.Enabled {
+		t.Fatal("explicit deactivation was not persisted")
+	}
+}

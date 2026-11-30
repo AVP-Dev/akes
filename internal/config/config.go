@@ -17,12 +17,26 @@ type Config struct {
 	Auth      AuthConfig            `yaml:"auth"`
 	Storage   StorageConfig         `yaml:"storage"`
 	LLM       LLMConfig             `yaml:"llm"`
+	Decision  DecisionConfig        `yaml:"decision"`
 	ASR       ASRConfig             `yaml:"asr"`
 	GitHub    GitHubConfig          `yaml:"github"`
 	Execution ExecutionConfig       `yaml:"execution"`
 	UI        UIConfig              `yaml:"ui"`
 	MCP       MCPConfig             `yaml:"mcp"`
 	Telegram  TelegramGatewayConfig `yaml:"telegram"`
+}
+
+// DecisionConfig configures the optional local semantic decision runtime.
+type DecisionConfig struct {
+	Enabled           bool   `yaml:"enabled"`
+	ModelID           string `yaml:"model_id,omitempty"`
+	ModelVersion      string `yaml:"model_version,omitempty"`
+	RuntimePath       string `yaml:"runtime_path,omitempty"`
+	ModelPath         string `yaml:"model_path,omitempty"`
+	TokenizerPath     string `yaml:"tokenizer_path,omitempty"`
+	RuntimeAPIVersion uint32 `yaml:"runtime_api_version,omitempty"`
+	CPUThreads        int    `yaml:"cpu_threads,omitempty"`
+	TimeoutMillis     int    `yaml:"timeout_ms,omitempty"`
 }
 
 type MCPConfig struct {
@@ -286,13 +300,25 @@ type RuntimeASROverrides struct {
 
 // RuntimeOverrides stores UI-updated non-secret settings across restarts without touching auth or env secrets.
 type RuntimeOverrides struct {
-	LLM                   RuntimeLLMOverrides `yaml:"llm"`
-	ASR                   RuntimeASROverrides `yaml:"asr"`
-	GitHubTokenEnv        string              `yaml:"github_token_env,omitempty"`
-	DefaultExecutor       string              `yaml:"default_executor,omitempty"`
-	SandboxMode           string              `yaml:"sandbox_mode,omitempty"`
-	AllowUnisolated       *bool               `yaml:"allow_unisolated,omitempty"`
-	AllowNetworkInSandbox *bool               `yaml:"allow_network_in_sandbox,omitempty"`
+	LLM                   RuntimeLLMOverrides      `yaml:"llm"`
+	ASR                   RuntimeASROverrides      `yaml:"asr"`
+	Decision              RuntimeDecisionOverrides `yaml:"decision"`
+	GitHubTokenEnv        string                   `yaml:"github_token_env,omitempty"`
+	DefaultExecutor       string                   `yaml:"default_executor,omitempty"`
+	SandboxMode           string                   `yaml:"sandbox_mode,omitempty"`
+	AllowUnisolated       *bool                    `yaml:"allow_unisolated,omitempty"`
+	AllowNetworkInSandbox *bool                    `yaml:"allow_network_in_sandbox,omitempty"`
+}
+
+type RuntimeDecisionOverrides struct {
+	Enabled           *bool  `yaml:"enabled,omitempty"`
+	ModelID           string `yaml:"model_id,omitempty"`
+	ModelVersion      string `yaml:"model_version,omitempty"`
+	RuntimePath       string `yaml:"runtime_path,omitempty"`
+	ModelPath         string `yaml:"model_path,omitempty"`
+	TokenizerPath     string `yaml:"tokenizer_path,omitempty"`
+	RuntimeAPIVersion uint32 `yaml:"runtime_api_version,omitempty"`
+	CPUThreads        int    `yaml:"cpu_threads,omitempty"`
 }
 
 func (c *Config) runtimeOverridesPath() string {
@@ -351,6 +377,30 @@ func (c *Config) loadRuntimeOverrides() {
 	if rt.ASR.APIKeyEnv != "" {
 		c.ASR.APIKeyEnv = rt.ASR.APIKeyEnv
 	}
+	if rt.Decision.Enabled != nil {
+		c.Decision.Enabled = *rt.Decision.Enabled
+	}
+	if rt.Decision.ModelID != "" {
+		c.Decision.ModelID = rt.Decision.ModelID
+	}
+	if rt.Decision.ModelVersion != "" {
+		c.Decision.ModelVersion = rt.Decision.ModelVersion
+	}
+	if rt.Decision.RuntimePath != "" {
+		c.Decision.RuntimePath = rt.Decision.RuntimePath
+	}
+	if rt.Decision.ModelPath != "" {
+		c.Decision.ModelPath = rt.Decision.ModelPath
+	}
+	if rt.Decision.TokenizerPath != "" {
+		c.Decision.TokenizerPath = rt.Decision.TokenizerPath
+	}
+	if rt.Decision.RuntimeAPIVersion > 0 {
+		c.Decision.RuntimeAPIVersion = rt.Decision.RuntimeAPIVersion
+	}
+	if rt.Decision.CPUThreads > 0 {
+		c.Decision.CPUThreads = rt.Decision.CPUThreads
+	}
 	if rt.GitHubTokenEnv != "" {
 		c.GitHub.TokenEnv = rt.GitHubTokenEnv
 	}
@@ -396,6 +446,12 @@ func (c *Config) SaveRuntimeOverrides() error {
 			BaseURL:   c.ASR.BaseURL,
 			ModelID:   c.ASR.ModelID,
 			APIKeyEnv: c.ASR.APIKeyEnv,
+		},
+		Decision: RuntimeDecisionOverrides{
+			Enabled: boolPtr(c.Decision.Enabled), ModelID: c.Decision.ModelID,
+			ModelVersion: c.Decision.ModelVersion, RuntimePath: c.Decision.RuntimePath,
+			ModelPath: c.Decision.ModelPath, TokenizerPath: c.Decision.TokenizerPath,
+			RuntimeAPIVersion: c.Decision.RuntimeAPIVersion, CPUThreads: c.Decision.CPUThreads,
 		},
 		GitHubTokenEnv:        c.GitHub.TokenEnv,
 		DefaultExecutor:       c.Execution.DefaultExecutor,

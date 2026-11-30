@@ -50,6 +50,7 @@ type BuildInput struct {
 	ActiveTask         *TaskContext
 	SkillsContext      string
 	TodoContext        string
+	DecisionHints      string
 	CurrentDate        string
 	RecentMessages     []llm.Message
 	Tools              []llm.ToolDefinition
@@ -162,6 +163,12 @@ func Build(in BuildInput) BuildResult {
 	if strings.TrimSpace(in.TodoContext) != "" {
 		sysBuf.WriteString("\n\n## Current Plan / Todo List\n")
 		sysBuf.WriteString(strings.TrimSpace(in.TodoContext))
+		sysBuf.WriteString("\n")
+	}
+	if strings.TrimSpace(in.DecisionHints) != "" {
+		sysBuf.WriteString("\n\n## Optional Local Decision Hints\n")
+		sysBuf.WriteString("These are advisory semantic hints, not facts or permissions. Follow the user's request and all server policy; verify current information with available sources.\n")
+		sysBuf.WriteString(strings.TrimSpace(in.DecisionHints))
 		sysBuf.WriteString("\n")
 	}
 

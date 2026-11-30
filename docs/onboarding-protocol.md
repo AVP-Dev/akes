@@ -14,6 +14,8 @@ The protocol supports three modes:
 
 For a brownfield project, the actual repository state takes precedence. For a greenfield project, the user's confirmed decision takes precedence over the agent's assumptions. Independent checks may be delegated if doing so speeds up the work or improves report quality.
 
+When reconciling a newer standard into an existing project, compare requirements with the repository's current instructions, contracts, ADRs, active work, and checks. Integrate applicable improvements without replacing project-specific constraints or overwriting uncommitted work. Once a safe change is within the user's authorized scope, complete it; do not pause at a report or intermediate checkpoint for redundant confirmation.
+
 ## 2. Safe Preparation with the Script
 
 The `scripts/init-project.sh` script only prepares the structure, identifies a heuristic track candidate, and adds missing standard files. It does not perform deep project analysis or make architectural decisions.
@@ -89,7 +91,7 @@ Before changing files, the agent must:
 5. Determine whether `AGENTS.md`, `CLAUDE.md`, and `docs/` already exist.
 6. Record the list of files that will be created or preserved.
 
-If the project already contains changes, the agent must not silently overwrite them. It reports them and proposes a safe scanning mode that does not modify files.
+If the project already contains changes, the agent must not silently overwrite them. Inspect affected diffs and avoid editing files with overlapping or unclear in-progress changes; continue independent authorized documentation work where safe. Report preserved work and any genuinely blocked overlap.
 
 ## 5. Phase 1. Track Identification
 
@@ -188,7 +190,7 @@ Complete after onboarding: the discovered stack, commands, preserved documents, 
 
 ## 8. Phase 4. Report and Confirmation
 
-Before applying changes that affect existing documents, the agent shows:
+For a change that still needs human approval, show the affected scope and evidence before acting. When the user has already authorized the change, report the synthesis and preserved files as part of the work and proceed without pausing for redundant confirmation. Include:
 
 1. Brownfield or Greenfield.
 2. The discovered stack and commands.
@@ -198,7 +200,7 @@ Before applying changes that affect existing documents, the agent shows:
 6. Remaining unknowns and risks.
 7. The exact next step.
 
-Confirmation is mandatory for:
+Within an explicitly authorized documentation update, reconcile applicable rules directly while preserving project-specific constraints. Confirmation remains mandatory for:
 
 - Deleting or overwriting project documents;
 - Changing data schemas or migrations;

@@ -2111,4 +2111,59 @@
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") syncCrossDevice();
   });
+
+  var localModelList = document.querySelector("[data-local-model-list]");
+  if (localModelList) {
+    var localStatus = document.querySelector("[data-local-model-status]");
+    var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    var csrfToken = csrfMeta ? csrfMeta.content : "";
+    var localImport = document.querySelector("[data-local-model-import]");
+    function localPost(url, body, isForm) {
+      return fetch(url, { method: "POST", credentials: "same-origin", headers: Object.assign({ "X-CSRF-Token": csrfToken }, isForm ? {} : { "Content-Type": "application/json" }), body: body });
+    }
+    function refreshLocalModels() {
+      fetch("/api/local-models", { credentials: "same-origin" }).then(function (r) { if (!r.ok) throw new Error("Request failed"); return r.json(); }).then(function (data) {
+        var resourceForm=document.querySelector("[data-local-decision-settings]");if(resourceForm){resourceForm.elements.cpu_threads.value=data.cpu_threads||2;resourceForm.elements.timeout_ms.value=data.timeout_ms||750;}
+        localModelList.replaceChildren();
+        (data.models || []).forEach(function (model) {
+          var row = document.createElement("div"); row.className = "toolbar-row"; row.style.cssText = "justify-content:space-between;border-top:1px solid var(--border);padding:.55rem 0;gap:.5rem;flex-wrap:wrap";
+          var label = document.createElement("span"); label.textContent = model.name + " · " + model.version + " · " + model.compatibility_status + (model.active ? " · active" : ""); row.appendChild(label);
+          var actions = document.createElement("span"); actions.className = "toolbar-row";
+          if (!model.active && model.compatibility_status === "compatible") { var activate=document.createElement("button");activate.type="button";activate.className="btn btn-sm";activate.textContent="Activate";activate.onclick=function(){localPost("/api/local-models/activate",JSON.stringify({id:model.id,version:model.version})).then(refreshLocalModels).catch(function(){localStatus.textContent="Activation failed";});};actions.appendChild(activate); }
+          if (!model.active) { var del=document.createElement("button");del.type="button";del.className="btn btn-sm";del.textContent="Delete";del.onclick=function(){localPost("/api/local-models/delete",JSON.stringify({id:model.id,version:model.version})).then(refreshLocalModels).catch(function(){localStatus.textContent="Delete failed";});};actions.appendChild(del); }
+          row.appendChild(actions);localModelList.appendChild(row);
+        });
+        if (!data.models || !data.models.length) localModelList.textContent="No local models installed.";
+        var runtimeList=document.querySelector("[data-local-runtime-list]");runtimeList.replaceChildren();(data.runtimes||[]).forEach(function(runtime){var row=document.createElement("div");row.className="toolbar-row";row.style.cssText="justify-content:space-between;gap:.4rem";var label=document.createElement("span");label.textContent="ONNX Runtime "+runtime.version+" · "+runtime.platform+" · "+runtime.size_bytes+" bytes";row.appendChild(label);var remove=document.createElement("button");remove.type="button";remove.className="btn btn-sm";remove.textContent="Remove";remove.onclick=function(){localPost("/api/local-models/runtimes/delete",JSON.stringify({version:runtime.version,platform:runtime.platform})).then(function(r){if(!r.ok)throw new Error();refreshLocalModels();}).catch(function(){localStatus.textContent="Runtime is still in use or could not be removed.";});};row.appendChild(remove);runtimeList.appendChild(row);});
+        var runtimes=(data.runtimes||[]).map(function(runtime){return runtime.version+" "+runtime.platform;}).join(", ");localStatus.textContent="Decision Service: " + (data.decision_enabled ? "ready" : "disabled") + (runtimes ? " · ONNX Runtime: "+runtimes : "");
+      }).catch(function(){localStatus.textContent="Local model manager is unavailable.";});
+    }
+    document.querySelector("[data-local-model-refresh]").addEventListener("click",refreshLocalModels);
+    document.querySelector("[data-local-model-updates]").addEventListener("click",function(){localStatus.textContent="Checking the built-in model catalog…";fetch("/api/local-models/updates",{credentials:"same-origin"}).then(function(r){if(!r.ok)throw new Error();return r.json();}).then(function(data){var updates=data.updates||[];localStatus.textContent=updates.length?updates.map(function(model){return "Update available: "+model.name+" "+model.version;}).join(" · "):"All catalog models are up to date.";}).catch(function(){localStatus.textContent="Could not check model updates.";});});
+    document.querySelector("[data-local-model-import-toggle]").addEventListener("click",function(){localImport.hidden=!localImport.hidden;});
+    document.querySelector("[data-local-model-disable]").addEventListener("click",function(){localPost("/api/local-models/deactivate","{}").then(function(r){if(!r.ok)throw new Error();refreshLocalModels();}).catch(function(){localStatus.textContent="Could not deactivate while requests are running.";});});
+    var cancelDownload=document.querySelector("[data-local-model-cancel]"),pendingModel=null,progressTimer=null;
+    cancelDownload.addEventListener("click",function(){if(!pendingModel)return;localPost("/api/local-models/cancel",JSON.stringify(pendingModel)).then(function(){localStatus.textContent="Cancelling model download…";}).catch(function(){localStatus.textContent="Could not cancel download.";});});
+    document.querySelector("[data-local-model-catalog]").addEventListener("click",function(){
+      localStatus.textContent="Downloading Julia INT8 artifacts…";
+      fetch("/api/local-models/catalog",{credentials:"same-origin"}).then(function(r){if(!r.ok)throw new Error();return r.json();}).then(function(specs){if(!specs.length)throw new Error();var spec=specs[0];pendingModel={id:spec.ID,version:spec.Version};cancelDownload.hidden=false;if(progressTimer)clearInterval(progressTimer);progressTimer=setInterval(function(){fetch("/api/local-models/progress?id="+encodeURIComponent(pendingModel.id)+"&version="+encodeURIComponent(pendingModel.version),{credentials:"same-origin"}).then(function(r){return r.json();}).then(function(p){if(p.status)localStatus.textContent="Download: "+p.status+" · "+p.artifact+" · "+p.bytes+" / "+p.total+" bytes";if(p.status==="complete"||p.status==="failed"||p.status==="cancelled"){clearInterval(progressTimer);cancelDownload.hidden=true;pendingModel=null;}});},700);return localPost("/api/local-models/install",JSON.stringify(spec)).then(function(r){if(!r.ok)throw new Error("Install failed");return r.json();});}).then(function(){localStatus.textContent="Julia model and verified runtime installed.";refreshLocalModels();}).catch(function(){localStatus.textContent="Download or compatibility validation failed.";}).finally(function(){if(progressTimer)clearInterval(progressTimer);cancelDownload.hidden=true;pendingModel=null;});
+    });
+    localImport.addEventListener("submit",function(ev){
+      ev.preventDefault();var files=localImport.querySelector('[name="files"]').files;if(!files.length)return;
+      var form=new FormData();var artifacts=[];Array.prototype.forEach.call(files,function(file){artifacts.push({Name:file.name,URL:"",SHA256:"",Size:file.size});form.append("files",file,file.name);});
+      var spec={ID:localImport.querySelector('[name="model_id"]').value,Name:"Imported decision model",Version:localImport.querySelector('[name="version"]').value,Revision:"local",Source:"local",Purpose:"decision",Runtime:"onnxruntime",Adapter:"julia15",Format:"onnx",License:"",ContextWindow:1024,Capabilities:["choice","score","noul"],Artifacts:artifacts};form.append("spec",JSON.stringify(spec));localStatus.textContent="Validating model and obtaining the pinned runtime if needed…";
+      localPost("/api/local-models/import",form,true).then(function(r){return r.text().then(function(t){if(!r.ok)throw new Error(t);return t;});}).then(function(){localStatus.textContent="Model imported and compatibility checked.";localImport.reset();refreshLocalModels();}).catch(function(e){localStatus.textContent=e.message||"Import failed.";});
+    });
+    document.querySelector("[data-local-decision-settings]").addEventListener("submit",function(ev){ev.preventDefault();var form=ev.currentTarget;localPost("/api/local-models/settings",JSON.stringify({cpu_threads:Number(form.elements.cpu_threads.value),timeout_ms:Number(form.elements.timeout_ms.value)})).then(function(r){if(!r.ok)throw new Error("Deactivate the service before changing runtime settings.");localStatus.textContent="Decision Service resource settings saved.";}).catch(function(error){localStatus.textContent=error.message;});});
+    refreshLocalModels();
+  }
+
+  document.querySelectorAll("[data-task-evidence]").forEach(function (form) {
+    form.addEventListener("submit", function (event) {
+      event.preventDefault(); var csrf=document.querySelector('meta[name="csrf-token"]');
+      fetch("/tasks/"+encodeURIComponent(form.dataset.taskId)+"/evidence",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf?csrf.content:""},body:JSON.stringify({criterion_id:form.dataset.criterionId,artifact:form.elements.artifact.value,status:form.elements.status.value})})
+        .then(function(response){if(!response.ok)return response.text().then(function(message){throw new Error(message);});location.reload();})
+        .catch(function(error){var note=document.createElement("span");note.className="muted";note.textContent=error.message||"Evidence could not be recorded";form.appendChild(note);});
+    });
+  });
 })();

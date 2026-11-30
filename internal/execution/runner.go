@@ -33,22 +33,23 @@ import (
 // Runner executes approved, queued tasks via isolated Git worktrees, OS/container sandboxes,
 // External CLI adapters, or the built-in Native Coding Executor.
 type Runner struct {
-	cfg            *config.Config
-	cfgPath        string
-	store          *storage.Store
-	tasks          *tasks.Service
-	approvals      *approvals.Service
-	projects       *projects.Service
-	agents         *agents.Manager
-	git            *git.Client
-	github         *github.Client
-	critic         *review.Critic
-	llmMgr         *llm.Manager
-	nativeLLM      llm.Provider
-	logger         *observability.Logger
-	redactor       *security.Redactor
-	usage          *usage.Store
-	storageQuotaFn func(ctx context.Context, userID string) error
+	cfg                    *config.Config
+	cfgPath                string
+	store                  *storage.Store
+	tasks                  *tasks.Service
+	approvals              *approvals.Service
+	projects               *projects.Service
+	agents                 *agents.Manager
+	git                    *git.Client
+	github                 *github.Client
+	critic                 *review.Critic
+	decisionReviewObserver func(context.Context, tasks.Task, []tasks.Check, review.StoredReview)
+	llmMgr                 *llm.Manager
+	nativeLLM              llm.Provider
+	logger                 *observability.Logger
+	redactor               *security.Redactor
+	usage                  *usage.Store
+	storageQuotaFn         func(ctx context.Context, userID string) error
 
 	notifyCh      chan struct{}
 	mu            sync.Mutex
@@ -93,6 +94,10 @@ func NewRunner(
 // SetCritic attaches an independent AKES Critic evaluator to verify completed runs.
 func (r *Runner) SetCritic(c *review.Critic) {
 	r.critic = c
+}
+
+func (r *Runner) SetDecisionReviewObserver(observer func(context.Context, tasks.Task, []tasks.Check, review.StoredReview)) {
+	r.decisionReviewObserver = observer
 }
 
 // SetNativeExecutorDeps wires SQLite storage and LLM Manager needed by Native Executor.
@@ -479,6 +484,9 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 			DeterministicPassed: detPassed,
 			ProjectRules:        projRules,
 		})
+		if critErr == nil && r.decisionReviewObserver != nil {
+			r.decisionReviewObserver(context.WithoutCancel(taskCtx), t, checks, critRes.Review)
+		}
 		budget.RecordLLM(critRes.LLMCalls, critRes.Tokens)
 		r.persistBudget(t.ID, budget)
 
@@ -561,6 +569,13 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		ex.Status = "completed"
 		_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), ex)
 		r.tasks.SetRevisionInfo(context.WithoutCancel(taskCtx), t.ID, snap.RevisionID, approvedRev)
+		if err := r.recordAcceptanceEvidence(context.WithoutCancel(taskCtx), t, ex.ID, snap.RevisionID, critRes.Review, changedFiles, ex.Checks); err != nil {
+			ex.Status = "acceptance_incomplete"
+			ex.ErrorMessage = err.Error()
+			_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), ex)
+			r.tasks.RecordEvent(context.WithoutCancel(taskCtx), t.ID, ex.ID, "acceptance_gate_incomplete", err.Error())
+			return
+		}
 		summary := fmt.Sprintf("Agent %s exited 0; %d file(s) changed in %s (revision %s)", executorName, len(changedFiles), wsDir, snap.RevisionID)
 		r.tasks.UpdateWorkspaceInfo(context.WithoutCancel(taskCtx), t.ID, wsDir, branchName, summary, "")
 		r.tasks.RecordEvent(context.WithoutCancel(taskCtx), t.ID, ex.ID, "completed", summary)
@@ -1211,6 +1226,9 @@ func (r *Runner) RetryReview(ctx context.Context, taskID string) (tasks.Task, er
 		DeterministicPassed: detPassed,
 		ProjectRules:        projRules,
 	})
+	if critErr == nil && r.decisionReviewObserver != nil {
+		r.decisionReviewObserver(ctx, t, checks, critRes.Review)
+	}
 	budget.RecordLLM(critRes.LLMCalls, critRes.Tokens)
 	r.persistBudget(t.ID, budget)
 
@@ -1256,10 +1274,57 @@ func (r *Runner) RetryReview(ctx context.Context, taskID string) (tasks.Task, er
 	ex.Status = "completed"
 	_ = r.tasks.SaveExecution(ctx, ex)
 	r.tasks.SetRevisionInfo(ctx, t.ID, snap.RevisionID, snap.RevisionID)
+	if err := r.recordAcceptanceEvidence(ctx, t, ex.ID, snap.RevisionID, critRes.Review, changedFiles, ex.Checks); err != nil {
+		ex.Status = "acceptance_incomplete"
+		ex.ErrorMessage = err.Error()
+		_ = r.tasks.SaveExecution(ctx, ex)
+		r.tasks.RecordEvent(ctx, t.ID, ex.ID, "acceptance_gate_incomplete", err.Error())
+		return tasks.Task{}, err
+	}
 	summary := fmt.Sprintf("Re-review approved %d changed file(s) in %s (revision %s)", len(changedFiles), t.WorktreePath, snap.RevisionID)
 	r.tasks.UpdateWorkspaceInfo(ctx, t.ID, t.WorktreePath, t.BranchName, summary, "")
 	r.tasks.RecordEvent(ctx, t.ID, ex.ID, "completed", summary)
 	return r.tasks.Transition(ctx, t.ID, domain.TaskCompleted, summary)
+}
+
+// recordAcceptanceEvidence combines the independent Critic's per-criterion review
+// with concrete changed workspace artifacts and saved check results. The agent's
+// completion message is never used as evidence.
+func (r *Runner) recordAcceptanceEvidence(ctx context.Context, task tasks.Task, executionID, revision string, critic review.StoredReview, changedFiles []string, checks []tasks.Check) error {
+	if len(task.AcceptanceCriteria) == 0 {
+		return nil
+	}
+	checkRefs := make([]string, 0, len(checks))
+	for _, check := range checks {
+		if !check.Ran || !check.Passed {
+			return fmt.Errorf("acceptance evidence requires every recorded check to pass (%s)", check.Name)
+		}
+		checkRefs = append(checkRefs, check.Name)
+	}
+	if len(changedFiles) == 0 && len(checkRefs) == 0 {
+		return errors.New("acceptance evidence requires a changed artifact or a saved check result")
+	}
+	for i, criterion := range task.AcceptanceCriteria {
+		criterionID := tasks.ExtractSpecItemID(criterion)
+		if criterionID == "" {
+			criterionID = fmt.Sprintf("AC-%02d", i+1)
+		}
+		var evaluation *review.CriterionEvaluation
+		for j := range critic.Criteria {
+			if critic.Criteria[j].ID == criterionID {
+				evaluation = &critic.Criteria[j]
+				break
+			}
+		}
+		if evaluation == nil || evaluation.Status != review.CriterionPassed || strings.TrimSpace(evaluation.Evidence) == "" {
+			return fmt.Errorf("acceptance evidence is missing a passing Critic evaluation for %s", criterionID)
+		}
+		artifactRef := fmt.Sprintf("task_execution:%s; revision:%s; changed_files:%s; checks:%s; critic_review:%s", executionID, revision, strings.Join(changedFiles, ","), strings.Join(checkRefs, ","), critic.ID)
+		if _, err := r.tasks.RecordGateEvidence(ctx, tasks.GateEvidence{TaskID: task.ID, CriterionID: criterionID, Gate: "acceptance", Status: "passed", Source: "critic_review_with_execution_artifacts", ArtifactRef: artifactRef, Detail: evaluation.Evidence, RevisionID: revision}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func adapterAuthSubpaths(adapterType string) []string {

@@ -16,6 +16,8 @@ Use the existing responsibility matrix in `AGENTS.md`:
 
 This axis answers the question: **who is responsible for the outcome and where confirmation is required**.
 
+The task authorization and Confirmation Gate rules in the project [AGENTS.md](../AGENTS.md) determine the actual boundary. A user-authorized implementation proceeds across its agreed scope without per-file or per-stage approval; the separate approvals required by that file remain in force.
+
 ### Topology
 
 Topology answers a separate question: **how to organize task execution**.
@@ -41,7 +43,7 @@ When delegating, the primary agent defines the contract, change scope, and verif
 
 ### `single`
 
-Choose this for a cohesive task with shared context when handing off work would add more coordination than value. Independent review can be added separately.
+Choose this for a cohesive task with shared context when handing off work would add more coordination than value. Add independent review only when risk or accumulated changes justify its value; do not delegate or repeat verification by default.
 
 ### `fixed-pipeline`
 
@@ -84,7 +86,7 @@ A hypothesis must not be presented as a proven fact. Before declaring a task imp
 
 - read relevant files and configuration;
 - check actual types, dependencies, and commands;
-- consult current library documentation through Context7 if an integration is affected;
+- when a concrete technical uncertainty about a library, framework, SDK, API, CLI, or cloud service cannot be resolved from the repository or installed sources, consult Context7 or the official documentation for the relevant version. Do not consult Context7 by default when no such uncertainty needs resolution.
 - perform a minimal safe probe if it does not modify the system.
 
 The number of actions is not fixed. The report must retain verified facts, the command, the result, and the reason for the blocker.
@@ -128,9 +130,9 @@ Exclude raw logs, secrets, and irrelevant conversation history from the package.
 
 ## 9. Fallback
 
-The default agent work budget is a maximum of 3 implementation/fix cycles per task and a maximum of 2 reruns after a failure with the same cause. The project or human may define other finite time, token, cost, and attempt limits in advance. Do not reset counters during handoff or topology changes.
+The default fallback trigger is 3 unsuccessful implementation/fix cycles on the same blocker or 2 reruns after a failure with the same cause, whichever applies first. These are ceilings on unsuccessful repetition, not limits on productive implementation steps or milestones. A retry requires new evidence, a justified transient failure, or a materially changed approach. The project or human may define explicit finite time, token, cost, and attempt limits in advance. Do not reset blocker counters during handoff or topology changes.
 
-If work stalls, shows no measurable progress, or reaches a limit, stop the affected work, save a checkpoint with evidence, and propose a specific next step. Extending the budget requires confirmation; a retry without new facts or a changed approach is not justified.
+If progress stalls or a fallback trigger is reached, stop the failed approach, record the blocker and evidence, and select a materially different safe approach if available within the authorized scope. Continue independent authorized work. If no viable authorized fallback remains, mark the affected work blocked and identify the required decision or next action. Extending an explicit hard budget requires confirmation.
 
 A fallback is acceptable if it preserves:
 
@@ -139,7 +141,7 @@ A fallback is acceptable if it preserves:
 - the same acceptance invariants;
 - compatibility with the original contract.
 
-When the selected work budget is exhausted, change the execution approach or report the completed result and the specific limitation. A retry is justified by new data, a temporary failure, or a changed approach. When an agreed hard limit is reached, stop the affected operation. Changing permissions, risk class, data access, or the meaning of the result requires a separate decision.
+Do not restart the same unsuccessful loop. Continue productive work toward the entire agreed scope; if completion is impossible, report the confirmed result and remaining requirements. When an agreed hard limit is reached, stop the affected operation. Changing permissions, risk class, data access, or the meaning of the result requires a separate decision.
 
 ## 10. Test Protection
 
@@ -157,13 +159,15 @@ For each scenario, compare only relevant strategies. Record the accepted result,
 
 ## 12. Long Sessions and Recovery
 
-- At the start of a new or resumed session, read `AGENTS.md`, `docs/state.md`, the active DESIGN manifest, the latest checkpoint, and `git status` rather than relying on the entire chat history.
+- At the start of a new or resumed session, read `AGENTS.md`, current `docs/state.md`, relevant active DESIGN and decisions, the latest checkpoint, and `git status` rather than relying on the entire chat history. After a long gap, reconcile the recorded revision, active requirements, architecture, and actual code on the affected surface before proposing next work. When asked to recover the whole project, reconstruct its purpose, implemented capabilities, unfinished work, decisions, and next priorities from canonical documents, history, and representative implementation paths; expand inspection where discrepancies or risks justify it. Treat stale records as hypotheses; do not restart onboarding or audit the entire repository by default.
 - Save a short checkpoint after a significant stage, before transferring work, or before a long pause. Status, decisions, verification, and the next step are sufficient. Include the Run ID if the project uses one.
-- Keep only the task ledger and artifact references in the primary context; leave long logs, raw transcripts, and intermediate reasoning in scratch or separate artifacts.
+- Keep only the relevant task ledger and artifact references in the primary context; leave long logs, raw transcripts, and intermediate reasoning in scratch or separate artifacts. Search for symbols and read relevant ranges first; reread unchanged material only to resolve uncertainty or validate a changed assumption. Preserve enough surrounding context to understand contracts.
 - Do not launch background workstreams without an owner, scope, completion criterion, and integration point.
 - Do not allow multiple worker agents to edit the same files concurrently; only one integrator or the primary agent may write canonical documents.
-- When recovering, first check unfinished workstreams, then resume from the last checkpoint without repeating already verified work.
+- When recovering, first check unfinished workstreams and evidence validity, then resume from the last checkpoint without repeating already verified work. Consult the cumulative functional audit in [verification.md](verification.md) at meaningful milestones when justified; the audit and checkpoint do not interrupt authorized implementation or require renewed approval. Keep audit findings separate from implementation status.
 - If the context has become noisy or the task ledger contradicts the facts, stop execution, rebuild the checkpoint, and request a decision if necessary.
+
+A checkpoint is not a completion signal. Continue remaining authorized work unless a genuine blocker, Confirmation Gate, user interruption, or explicit hard limit requires a pause. Stop when the agreed scope and applicable acceptance criteria are complete.
 
 ## 13. Checkpoint and Commit
 
@@ -172,7 +176,7 @@ Checkpoints and Git commits are intentionally separate:
 1. A checkpoint records status, evidence, Run ID, and the next step in the task ledger.
 2. When creating a commit, follow the adopted project process, verify the result, and include one task or vertical slice.
 3. Check the working tree and index. Stage only an explicit list of files within your task.
-4. Fix new failures of required checks before committing. Report baseline failures and environment limitations based on comparison with the baseline.
+4. Fix known new failures of required checks before committing. Run applicable pre-commit checks under the adopted policy. A review-branch commit awaiting CI is not accepted; where local execution is unavailable, report the limitation and pending evidence rather than claiming success. Release and integration requirements remain unchanged. Report baseline failures and environment limitations based on comparison with the baseline.
 5. Push and pull request are separate actions after review of the accepted commit.
 
 Detailed commands and safe Git constraints are in `AGENTS.md`.

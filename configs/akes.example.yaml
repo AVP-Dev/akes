@@ -29,6 +29,14 @@ llm:
   nvidia_concurrency: 1
   allow_paid_auto_fallback: false
 
+# Optional local Julia Decision Model. Runtime, model, and tokenizer paths are
+# supplied by the operator; automatic installation and Settings UI are not yet available.
+decision:
+  enabled: false
+  runtime_api_version: 23
+  cpu_threads: 2
+  timeout_ms: 750
+
 asr:
   enabled: false
   provider: "openai-compatible"

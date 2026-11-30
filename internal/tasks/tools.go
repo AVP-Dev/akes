@@ -34,6 +34,22 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 
 	list := []tools.Tool{
 		{
+			Name: "task.acceptance_gate", Description: "Inspect per-criterion acceptance status and current evidence. A task is not complete until every mandatory criterion has current, criterion-specific artifact evidence.",
+			AccessLevel: domain.AccessRead, Timeout: 5 * time.Second,
+			Parameters: map[string]any{"type": "object", "properties": map[string]any{"task_id": map[string]any{"type": "string"}}, "required": []string{"task_id"}, "additionalProperties": false},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				return svc.AcceptanceReadiness(ctx, args["task_id"].(string))
+			},
+		},
+		{
+			Name: "task.verification_gate", Description: "Inspect the latest execution's saved deterministic check evidence. Missing or failed checks cannot be treated as verified.",
+			AccessLevel: domain.AccessRead, Timeout: 5 * time.Second,
+			Parameters: map[string]any{"type": "object", "properties": map[string]any{"task_id": map[string]any{"type": "string"}}, "required": []string{"task_id"}, "additionalProperties": false},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				return svc.VerificationGate(ctx, args["task_id"].(string))
+			},
+		},
+		{
 			Name:        "task.create_draft",
 			Description: "Create a tracked implementation task when the user directly requests a code change or asks to track work. Do not use for ordinary discussion, questions, brainstorming, or an in-chat plan. This creates a draft only; it does not approve or execute it.",
 			AccessLevel: domain.AccessPrepare,
@@ -153,11 +169,15 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 				if readReviews != nil {
 					revs, _ = readReviews(ctx, t.ID)
 				}
+				acceptance, _ := svc.AcceptanceReadiness(ctx, t.ID)
+				verification, _ := svc.VerificationGate(ctx, t.ID)
 				return map[string]any{
-					"task":       t,
-					"executions": execs,
-					"events":     evts,
-					"reviews":    revs,
+					"task":              t,
+					"executions":        execs,
+					"events":            evts,
+					"reviews":           revs,
+					"acceptance_gate":   acceptance,
+					"verification_gate": verification,
 				}, nil
 			},
 		},

@@ -15,6 +15,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/capabilities"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/conversation"
+	"github.com/AVP-Dev/akes/internal/decision"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/execution"
 	"github.com/AVP-Dev/akes/internal/gateway"
@@ -24,6 +25,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/mcp"
 	"github.com/AVP-Dev/akes/internal/memory"
+	"github.com/AVP-Dev/akes/internal/modelmanager"
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providerhttp"
@@ -56,6 +58,9 @@ type Application struct {
 	Logger          *observability.Logger
 	Redactor        *security.Redactor
 	LLM             *llm.Manager
+	Decision        *decision.Service
+	DecisionModel   *decision.JuliaAdapter
+	LocalModels     *modelmanager.Manager
 	Registry        *tools.Registry
 	Memory          *memory.Store
 	Git             *git.Client
@@ -124,8 +129,106 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 
 	providerhttp.ConfigureNVIDIA(cfg.LLM.NVIDIARPM, cfg.LLM.NVIDIAConcurrency)
 	llmMgr := llm.NewManager(cfg.LLM, redactor)
+	var appRef *Application
+	var decisionModel *decision.JuliaAdapter
+	decisionService := decision.NewService(nil, false)
+	if cfg.Decision.Enabled {
+		adapter, decisionErr := decision.NewJuliaAdapter(decision.JuliaConfig{
+			RuntimePath: cfg.Decision.RuntimePath, ModelPath: cfg.Decision.ModelPath,
+			TokenizerPath: cfg.Decision.TokenizerPath, RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion,
+			CPUThreads: cfg.Decision.CPUThreads, ModelID: cfg.Decision.ModelID, ModelVersion: cfg.Decision.ModelVersion,
+		})
+		if decisionErr != nil {
+			logger.Warn(context.Background(), "local decision service unavailable; continuing without decision hints", "error", decisionErr.Error())
+		} else {
+			decisionModel = adapter
+			decisionService.ReplaceProvider(adapter, true)
+		}
+	}
+	localModels, modelManagerErr := modelmanager.New(store.DB(), filepath.Join(cfg.Storage.DataDir, "models"), func(ctx context.Context, model modelmanager.Model) error {
+		runtimePath := model.RuntimePath
+		if runtimePath == "" {
+			runtimePath = cfg.Decision.RuntimePath
+		}
+		adapter, err := decision.NewJuliaAdapter(decision.JuliaConfig{RuntimePath: runtimePath, ModelPath: model.ModelPath, TokenizerPath: model.TokenizerPath, RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion, CPUThreads: cfg.Decision.CPUThreads, ModelID: model.ID, ModelVersion: model.Version})
+		if err != nil {
+			return err
+		}
+		return adapter.Close()
+	})
+	if modelManagerErr != nil {
+		_ = store.Close()
+		_ = logger.Close()
+		return nil, fmt.Errorf("initialize local model manager: %w", modelManagerErr)
+	}
+	localModels.SetActivationHooks(func(ctx context.Context, model modelmanager.Model) error {
+		runtimePath := model.RuntimePath
+		if runtimePath == "" {
+			runtimePath = cfg.Decision.RuntimePath
+		}
+		adapter, err := decision.NewJuliaAdapter(decision.JuliaConfig{RuntimePath: runtimePath, ModelPath: model.ModelPath, TokenizerPath: model.TokenizerPath, RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion, CPUThreads: cfg.Decision.CPUThreads, ModelID: model.ID, ModelVersion: model.Version})
+		if err != nil {
+			return err
+		}
+		if appRef != nil {
+			appRef.cfgMu.Lock()
+		}
+		previousConfig := cfg.Decision
+		cfg.Decision.Enabled = true
+		cfg.Decision.ModelID = model.ID
+		cfg.Decision.ModelVersion = model.Version
+		cfg.Decision.RuntimePath = runtimePath
+		cfg.Decision.ModelPath = model.ModelPath
+		cfg.Decision.TokenizerPath = model.TokenizerPath
+		if err := cfg.SaveRuntimeOverrides(); err != nil {
+			cfg.Decision = previousConfig
+			if appRef != nil {
+				appRef.cfgMu.Unlock()
+			}
+			_ = adapter.Close()
+			return err
+		}
+		if appRef != nil {
+			appRef.cfgMu.Unlock()
+		}
+		old := decisionService.ReplaceProvider(adapter, true)
+		if previous, ok := old.(*decision.JuliaAdapter); ok {
+			_ = previous.Close()
+		}
+		decisionModel = adapter
+		if appRef != nil {
+			appRef.DecisionModel = adapter
+		}
+		return nil
+	}, func(ctx context.Context) error {
+		if appRef != nil {
+			appRef.cfgMu.Lock()
+		}
+		previousConfig := cfg.Decision
+		cfg.Decision.Enabled = false
+		if err := cfg.SaveRuntimeOverrides(); err != nil {
+			cfg.Decision = previousConfig
+			if appRef != nil {
+				appRef.cfgMu.Unlock()
+			}
+			return err
+		}
+		if appRef != nil {
+			appRef.cfgMu.Unlock()
+		}
+		old := decisionService.ReplaceProvider(nil, false)
+		if previous, ok := old.(*decision.JuliaAdapter); ok {
+			_ = previous.Close()
+		}
+		decisionModel = nil
+		if appRef != nil {
+			appRef.DecisionModel = nil
+		}
+		return nil
+	})
 	reg := tools.NewRegistry(cfg.Storage.MaxToolOutputBytes, nil, redactor, store)
 	memStore := memory.NewStore(store, llmMgr)
+	memStore.SetDecisionService(decisionService)
 	gitCli := git.NewClient()
 	ghCli := github.NewClient(cfg.GitHub, redactor)
 	projSvc := projects.NewService(store, gitCli, ghCli, cfg.Storage.RepositoriesDir)
@@ -139,12 +242,96 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	runner := execution.NewRunner(cfg, taskSvc, aprSvc, projSvc, agentMgr, gitCli, ghCli, logger, redactor)
 	runner.SetConfigPath(cfgPath)
 	runner.SetCritic(critic)
+	runner.SetDecisionReviewObserver(func(ctx context.Context, t tasks.Task, checks []tasks.Check, reviewResult review.StoredReview) {
+		if !decisionService.Enabled() {
+			return
+		}
+		var state strings.Builder
+		fmt.Fprintf(&state, "Task requirements and acceptance criteria:\n%s\nIndependent checks:\n", strings.Join(append(t.Requirements, t.AcceptanceCriteria...), "\n"))
+		for _, check := range checks {
+			fmt.Fprintf(&state, "- %s ran=%t passed=%t details=%s\n", check.Name, check.Ran, check.Passed, check.Details)
+		}
+		fmt.Fprintf(&state, "Critic decision=%s evaluated criteria=%d/%d summary=%s\n", reviewResult.Decision, len(reviewResult.Criteria), len(t.AcceptanceCriteria), reviewResult.Summary)
+		for _, criterion := range reviewResult.Criteria {
+			fmt.Fprintf(&state, "- %s: %s %s\n", criterion.ID, criterion.Status, criterion.Evidence)
+		}
+		text := truncateDecisionText(state.String(), 4800)
+		if appRef == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+		defer cancel()
+		result, err := appRef.Decide(ctx, "verification_completeness", text, "critic_audit")
+		if err != nil {
+			logger.Warn(ctx, "critic coverage audit unavailable", "caller", "critic_audit", "error", err.Error())
+			return
+		}
+		logger.Info(ctx, "critic coverage recommendation", "caller", "critic_audit", "model_recommendation", result.Choice, "confidence", result.Confidence, "uncertain", result.Uncertain, "critic_decision", reviewResult.Decision, "checks", len(checks), "reviewed_criteria", len(reviewResult.Criteria), "required_criteria", len(t.AcceptanceCriteria))
+	})
 	runner.SetNativeExecutorDeps(store, llmMgr)
 	attStore := attachments.NewStore(store, cfg.Storage.AttachmentsDir, cfg.Storage.MaxAttachmentBytes)
 	attStore.SetStorageQuota(cfg.Storage.DataDir, cfg.Storage.MaxStorageBytes)
 	attStore.SetUserStorageRoots(cfg.Storage.RepositoriesDir, cfg.Storage.WorkspacesDir, cfg.Storage.ArtifactsDir)
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
+	{
+		decisionTimeout := time.Duration(cfg.Decision.TimeoutMillis) * time.Millisecond
+		if decisionTimeout <= 0 {
+			decisionTimeout = 750 * time.Millisecond
+		}
+		convSvc.SetDecisionHintsHook(func(ctx context.Context, currentUserText, previousUserText string) conversation.DecisionHints {
+			state := "Current user request:\n" + currentUserText
+			if previousUserText != "" {
+				state += "\nImmediately preceding user turn:\n" + previousUserText
+			}
+			var requests []decision.Request
+			for _, profileName := range []string{"request_intent", "request_complexity", "execution_strategy", "model_routing", "tool_required", "tool_routing", "web_search_required", "memory_required"} {
+				req, reqErr := decision.RequestForProfile(profileName, state, "conversation")
+				if reqErr == nil {
+					requests = append(requests, req)
+				}
+			}
+			inferCtx, cancel := context.WithTimeout(ctx, decisionTimeout)
+			defer cancel()
+			decisions, inferErr := decisionService.Decide(inferCtx, requests)
+			if inferErr != nil {
+				logger.Warn(ctx, "decision hint batch failed", "caller", "conversation", "error", inferErr.Error())
+				return conversation.DecisionHints{}
+			}
+			var hints strings.Builder
+			var memoryRequired *bool
+			complexity := ""
+			for _, result := range decisions {
+				logger.Info(ctx, "decision recommendation", "caller", "conversation", "profile", result.Profile,
+					"profile_version", result.ProfileVersion, "model", result.ModelID, "model_version", result.ModelVersion,
+					"recommendation", result.Choice, "confidence", result.Confidence, "status", result.Status,
+					"uncertain", result.Uncertain, "duration_ms", result.Duration.Milliseconds(), "fallback", result.Fallback)
+				if result.Uncertain || result.Status != "ok" || result.Choice == "" {
+					continue
+				}
+				if result.Profile == "memory_required" {
+					value := result.Choice == "true"
+					memoryRequired = &value
+				}
+				if result.Profile == "request_complexity" {
+					complexity = result.Choice
+				}
+				fmt.Fprintf(&hints, "- %s: %s (confidence %.2f)\n", result.Profile, result.Choice, result.Confidence)
+			}
+			return conversation.DecisionHints{Text: strings.TrimSpace(hints.String()), MemoryRequired: memoryRequired, Complexity: complexity}
+		})
+		convSvc.SetResponseVerificationHook(func(ctx context.Context, current, response string) {
+			state := "User request:\n" + truncateDecisionText(current, 1500) + "\nDraft response:\n" + truncateDecisionText(response, 3000)
+			verifyCtx, cancel := context.WithTimeout(ctx, decisionTimeout)
+			defer cancel()
+			result, err := appRef.Decide(verifyCtx, "response_verification", state, "conversation_quality")
+			if err != nil {
+				logger.Warn(ctx, "response verification unavailable", "caller", "conversation_quality", "error", err.Error())
+				return
+			}
+			logger.Info(ctx, "response quality recommendation", "caller", "conversation_quality", "recommendation", result.Choice, "confidence", result.Confidence, "uncertain", result.Uncertain, "status", result.Status, "model", result.ModelID, "duration_ms", result.Duration.Milliseconds())
+		})
+	}
 	skillStore := skills.NewStore(store)
 	convSvc.SetHooks(memStore, projSvc)
 	convSvc.SetSkillsHook(skillStore)
@@ -165,7 +352,6 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		return err
 	})
 
-	var appRef *Application
 	// Register all internal tools
 	termDir := filepath.Join(cfg.Storage.WorkspacesDir, "terminal")
 	termActions := terminal.NewActionStore(termDir)
@@ -190,7 +376,27 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			return cfg.Execution.AllowedProjectRoots
 		}),
 		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode),
-		terminal.RegisterActionTool(reg, termActions, cfg.Execution.TerminalAccessMode),
+		terminal.RegisterActionTool(reg, termActions, cfg.Execution.TerminalAccessMode, func(ctx context.Context, command string, args []string, reason string, actual terminal.RiskAssessment) {
+			if decisionService == nil || !decisionService.Enabled() {
+				return
+			}
+			state := fmt.Sprintf("Proposed host action: executable=%s arguments=%s reason=%s\nDeterministic policy classification=%s (%s)", filepath.Base(command), redactor.Redact(strings.Join(args, " ")), redactor.Redact(reason), actual.Level, actual.Risks)
+			if len(state) > 3000 {
+				state = state[:3000]
+			}
+			req, err := decision.RequestForProfile("action_risk", state, "terminal_request")
+			if err != nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+			defer cancel()
+			results, err := decisionService.Decide(ctx, []decision.Request{req})
+			if err != nil || len(results) != 1 {
+				return
+			}
+			r := results[0]
+			logger.Info(ctx, "shadow action-risk recommendation", "caller", "terminal_request", "model", r.ModelID, "model_version", r.ModelVersion, "recommendation", r.Choice, "confidence", r.Confidence, "uncertain", r.Uncertain, "actual_policy_risk", actual.Level, "duration_ms", r.Duration.Milliseconds())
+		}),
 	} {
 		if err != nil {
 			_ = store.Close()
@@ -291,37 +497,56 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	}
 
 	app := &Application{
-		StartedAt:    time.Now().UTC(),
-		Config:       cfg,
-		Store:        store,
-		Users:        userStore,
-		Vault:        vault,
-		Providers:    provStore,
-		Usage:        usageStore,
-		Logger:       logger,
-		Redactor:     redactor,
-		LLM:          llmMgr,
-		Registry:     reg,
-		Memory:       memStore,
-		Git:          gitCli,
-		GitHub:       ghCli,
-		Projects:     projSvc,
-		Approvals:    aprSvc,
-		Tasks:        taskSvc,
-		Reviews:      revStore,
-		Critic:       critic,
-		Agents:       agentMgr,
-		Runner:       runner,
-		Attachments:  attStore,
-		ASR:          asrProv,
-		Conversation: convSvc,
-		Web:          webSrv,
-		authStop:     make(chan struct{}),
-		authDone:     make(chan struct{}),
+		StartedAt:     time.Now().UTC(),
+		Config:        cfg,
+		Store:         store,
+		Users:         userStore,
+		Vault:         vault,
+		Providers:     provStore,
+		Usage:         usageStore,
+		Logger:        logger,
+		Redactor:      redactor,
+		LLM:           llmMgr,
+		Decision:      decisionService,
+		DecisionModel: decisionModel,
+		LocalModels:   localModels,
+		Registry:      reg,
+		Memory:        memStore,
+		Git:           gitCli,
+		GitHub:        ghCli,
+		Projects:      projSvc,
+		Approvals:     aprSvc,
+		Tasks:         taskSvc,
+		Reviews:       revStore,
+		Critic:        critic,
+		Agents:        agentMgr,
+		Runner:        runner,
+		Attachments:   attStore,
+		ASR:           asrProv,
+		Conversation:  convSvc,
+		Web:           webSrv,
+		authStop:      make(chan struct{}),
+		authDone:      make(chan struct{}),
 	}
 	appRef = app
 	convSvc.SetCapabilityPipeline(app.prepareCapabilities)
 	convSvc.SetAttachmentResolver(func(ctx context.Context, text string, ids []string) ([]llm.ContentPart, bool, error) {
+		if decisionService.Enabled() && strings.TrimSpace(text) != "" && len(ids) > 0 {
+			var meta strings.Builder
+			for _, id := range ids {
+				if att, e := attStore.Get(ctx, id); e == nil {
+					fmt.Fprintf(&meta, "\n- name=%s mime=%s kind=%s size=%d", filepath.Base(att.SafeName), att.MimeType, att.Kind, att.SizeBytes)
+				}
+			}
+			state := "Extracted file text (truncated):\n" + truncateDecisionText(text, 3000) + "\nAttachment metadata:" + meta.String()
+			if len(state) > 4500 {
+				state = state[:4500]
+			}
+			if result, e := app.Decide(ctx, "file_processing", state, "attachment"); e == nil && !result.Uncertain && result.Status == "ok" {
+				text += "\n\n[AKES file-processing hint: " + result.Choice + "]"
+				logger.Info(ctx, "file processing recommendation", "caller", "attachment", "profile", result.Profile, "recommendation", result.Choice, "confidence", result.Confidence, "model", result.ModelID, "duration_ms", result.Duration.Milliseconds())
+			}
+		}
 		parts := []llm.ContentPart{{Type: "text", Text: text}}
 		hasImages := false
 		for _, id := range ids {
@@ -398,6 +623,32 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	app.mountWebRoutes()
 	app.startAuthWatcher()
 	return app, nil
+}
+
+func truncateDecisionText(text string, limit int) string {
+	if len(text) > limit {
+		return text[:limit]
+	}
+	return text
+}
+
+// Decide exposes the shared decision service to subsystem adapters without leaking provider details.
+func (a *Application) Decide(ctx context.Context, profile, state, caller string) (decision.Decision, error) {
+	if a == nil || a.Decision == nil {
+		return decision.Decision{Status: "unavailable", Uncertain: true, Fallback: "decision service unavailable"}, nil
+	}
+	req, err := decision.RequestForProfile(profile, state, caller)
+	if err != nil {
+		return decision.Decision{}, err
+	}
+	results, err := a.Decision.Decide(ctx, []decision.Request{req})
+	if err != nil {
+		return decision.Decision{}, err
+	}
+	if len(results) != 1 {
+		return decision.Decision{}, fmt.Errorf("decision service returned %d results", len(results))
+	}
+	return results[0], nil
 }
 
 func (a *Application) Start(ctx context.Context) error {
@@ -533,6 +784,11 @@ func (a *Application) Close() {
 
 	<-doneConv
 	<-doneRun
+	if a.DecisionModel != nil {
+		if err := a.DecisionModel.Close(); err != nil && a.Logger != nil {
+			a.Logger.Warn(context.Background(), "failed to close local decision model", "error", err.Error())
+		}
+	}
 
 	if convErr != nil || runErr != nil {
 		if a.Logger != nil {

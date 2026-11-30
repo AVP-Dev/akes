@@ -77,7 +77,7 @@ func RegisterTools(reg *tools.Registry, store *Store) error {
 
 	if err := reg.Register(tools.Tool{
 		Name:        "memory.propose",
-		Description: "Propose a candidate memory entry (or save directly if user_confirmed=true).",
+		Description: "Propose a candidate memory entry for review. The agent cannot mark a memory as user-confirmed.",
 		AccessLevel: domain.AccessPrepare,
 		Timeout:     10 * time.Second,
 		Parameters: map[string]any{
@@ -101,15 +101,25 @@ func RegisterTools(reg *tools.Registry, store *Store) error {
 			cat, _ := args["category"].(string)
 			key, _ := args["canonical_key"].(string)
 			ref, _ := args["source_reference"].(string)
-			confirmed, _ := args["user_confirmed"].(bool)
 			supersede, _ := args["supersede"].(bool)
+			keep, uncertain, checkErr := store.ShouldProposeMemory(ctx, args["title"].(string), args["content"].(string))
+			if checkErr != nil {
+				return nil, checkErr
+			}
+			if !keep && !uncertain {
+				return map[string]any{"status": "filtered", "reason": "decision model classified this as a non-durable memory candidate"}, nil
+			}
+			relation, match, relationUncertain, relationErr := store.RelateCandidate(ctx, scope, pid, args["title"].(string), args["content"].(string))
+			if relationErr != nil {
+				// The local classifier is advisory; memory storage remains available if it fails.
+				relation, match, relationUncertain = "new", nil, true
+			}
+			if relation == "duplicate" && !relationUncertain && match != nil && match.ContentHash == ComputeContentHash(args["title"].(string), args["content"].(string)) {
+				return map[string]any{"status": "duplicate", "relation": relation, "existing": match}, nil
+			}
 			status := domain.MemoryStatusCandidate
 			src := "agent"
-			if confirmed {
-				status = domain.MemoryStatusActive
-				src = "user"
-			}
-			return store.Save(ctx, SaveInput{
+			entry, saveErr := store.Save(ctx, SaveInput{
 				Scope:           scope,
 				ProjectID:       pid,
 				Category:        cat,
@@ -121,6 +131,10 @@ func RegisterTools(reg *tools.Registry, store *Store) error {
 				SourceReference: ref,
 				Supersede:       supersede,
 			})
+			if saveErr != nil {
+				return nil, saveErr
+			}
+			return map[string]any{"status": "candidate", "relation": relation, "relation_uncertain": relationUncertain, "entry": entry}, nil
 		},
 	}); err != nil {
 		return err

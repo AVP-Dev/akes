@@ -16,6 +16,7 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/config"
 	contextbuilder "github.com/AVP-Dev/akes/internal/context"
+	"github.com/AVP-Dev/akes/internal/decision"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/storage"
@@ -40,23 +41,25 @@ type Source struct {
 
 // Entry represents a persistent memory record in SQLite.
 type Entry struct {
-	ID              string              `json:"id"`
-	Scope           domain.MemoryScope  `json:"scope"`
-	ProjectID       string              `json:"project_id,omitempty"`
-	Category        string              `json:"category"`
-	CanonicalKey    string              `json:"canonical_key"`
-	Title           string              `json:"title"`
-	Content         string              `json:"content"`
-	ContentHash     string              `json:"content_hash"`
-	Status          domain.MemoryStatus `json:"status"`
-	Source          string              `json:"source"`
-	SourceReference string              `json:"source_reference"`
-	SupersedesID    string              `json:"supersedes_id,omitempty"`
-	DeletedAt       string              `json:"deleted_at,omitempty"`
-	CreatedAt       string              `json:"created_at"`
-	UpdatedAt       string              `json:"updated_at"`
-	LastAccessedAt  string              `json:"last_accessed_at"`
-	Sources         []Source            `json:"sources,omitempty"`
+	ID                       string              `json:"id"`
+	Scope                    domain.MemoryScope  `json:"scope"`
+	ProjectID                string              `json:"project_id,omitempty"`
+	Category                 string              `json:"category"`
+	CanonicalKey             string              `json:"canonical_key"`
+	Title                    string              `json:"title"`
+	Content                  string              `json:"content"`
+	ContentHash              string              `json:"content_hash"`
+	Status                   domain.MemoryStatus `json:"status"`
+	Source                   string              `json:"source"`
+	SourceReference          string              `json:"source_reference"`
+	SupersedesID             string              `json:"supersedes_id,omitempty"`
+	DeletedAt                string              `json:"deleted_at,omitempty"`
+	CreatedAt                string              `json:"created_at"`
+	UpdatedAt                string              `json:"updated_at"`
+	LastAccessedAt           string              `json:"last_accessed_at"`
+	IndependentConfirmations int                 `json:"independent_confirmations"`
+	LastConfirmedAt          string              `json:"last_confirmed_at,omitempty"`
+	Sources                  []Source            `json:"sources,omitempty"`
 }
 
 // SearchFilter filters memory queries.
@@ -92,11 +95,78 @@ type SaveInput struct {
 type Store struct {
 	db         *storage.Store
 	llmManager *llm.Manager
+	decision   *decision.Service
 }
 
 // NewStore creates a memory store.
 func NewStore(db *storage.Store, llmManager *llm.Manager) *Store {
 	return &Store{db: db, llmManager: llmManager}
+}
+
+func (s *Store) SetDecisionService(service *decision.Service) { s.decision = service }
+
+// ShouldProposeMemory is a first-pass filter only; it never activates or deletes a memory.
+func (s *Store) ShouldProposeMemory(ctx context.Context, title, content string) (bool, bool, error) {
+	if s.decision == nil || !s.decision.Enabled() {
+		return true, true, nil
+	}
+	state := "Proposed title: " + strings.TrimSpace(title) + "\nProposed content: " + strings.TrimSpace(content)
+	if len(state) > 5000 {
+		state = state[:5000]
+	}
+	req, err := decision.RequestForProfile("memory_candidate", state, "memory")
+	if err != nil {
+		return true, true, err
+	}
+	results, err := s.decision.Decide(ctx, []decision.Request{req})
+	if err != nil || len(results) != 1 {
+		return true, true, err
+	}
+	result := results[0]
+	if result.Uncertain || result.Status != "ok" {
+		return true, true, nil
+	}
+	return result.Choice == "true", false, nil
+}
+
+// RelateCandidate uses existing FTS results as context for the Julia relation profile.
+// The recommendation can suppress a duplicate proposal but never updates or deletes a fact.
+func (s *Store) RelateCandidate(ctx context.Context, scope domain.MemoryScope, projectID, title, content string) (string, *Entry, bool, error) {
+	if s.decision == nil || !s.decision.Enabled() {
+		return "new", nil, true, nil
+	}
+	hits, err := s.Search(ctx, SearchFilter{Query: title + " " + content, ProjectID: projectID, Scope: scope, IncludeInactive: true, Limit: 5})
+	if err != nil {
+		return "new", nil, true, err
+	}
+	if len(hits) == 0 {
+		return "new", nil, false, nil
+	}
+	var state strings.Builder
+	fmt.Fprintf(&state, "New candidate: %s — %s\nPossible existing facts:", title, content)
+	for _, hit := range hits {
+		fmt.Fprintf(&state, "\n- %s: %s", hit.Title, hit.Content)
+	}
+	text := state.String()
+	if len(text) > 5000 {
+		text = text[:5000]
+	}
+	req, err := decision.RequestForProfile("memory_relation", text, "memory")
+	if err != nil {
+		return "new", nil, true, err
+	}
+	out, err := s.decision.Decide(ctx, []decision.Request{req})
+	if err != nil || len(out) != 1 {
+		return "new", nil, true, err
+	}
+	if out[0].Uncertain || out[0].Status != "ok" {
+		return "new", nil, true, nil
+	}
+	var matched *Entry
+	if len(hits) > 0 {
+		matched = &hits[0]
+	}
+	return out[0].Choice, matched, false, nil
 }
 
 // NormalizeKey builds a deterministic canonical key preserving project/scope boundaries.
@@ -194,10 +264,8 @@ func (s *Store) Save(ctx context.Context, in SaveInput) (Entry, error) {
 			return Entry{}, err
 		}
 		if in.SourceReference != "" {
-			_, _ = tx.ExecContext(ctx,
-				`INSERT INTO memory_sources(id, memory_id, source_type, source_ref, excerpt, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-				domain.NewID("msrc"), existingID, in.Source, in.SourceReference, truncateExcerpt(in.SourceExcerpt, 400), now,
-			)
+			_, _ = tx.ExecContext(ctx, `INSERT INTO memory_sources(id,memory_id,source_type,source_ref,excerpt,created_at) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM memory_sources WHERE memory_id=? AND source_type=? AND source_ref=?)`,
+				domain.NewID("msrc"), existingID, in.Source, in.SourceReference, truncateExcerpt(in.SourceExcerpt, 400), now, existingID, in.Source, in.SourceReference)
 		}
 		if err := tx.Commit(); err != nil {
 			return Entry{}, err
@@ -312,6 +380,7 @@ func (s *Store) Get(ctx context.Context, id string) (Entry, error) {
 			}
 		}
 	}
+	_ = s.db.DB().QueryRowContext(ctx, `SELECT COUNT(DISTINCT source_ref), COALESCE(MAX(created_at),'') FROM memory_sources WHERE memory_id=? AND source_type='user' AND source_ref<>''`, e.ID).Scan(&e.IndependentConfirmations, &e.LastConfirmedAt)
 	return e, nil
 }
 

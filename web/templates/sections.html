@@ -496,6 +496,7 @@
   <div class="list-stack">
     {{range $d.Tasks}}
       <div class="card" style="margin-bottom:0">
+        {{$task := .Task}}
         <div class="toolbar-row" style="justify-content:space-between">
           <div>
             <strong>{{.Task.Title}}</strong>
@@ -551,6 +552,26 @@
           </div>
         </div>
         <p class="muted" style="margin:0.4rem 0">{{.Task.Description}}</p>
+        {{if .Task.AcceptanceCriteria}}
+          <details style="margin:.5rem 0">
+            <summary style="cursor:pointer">Acceptance Gate: <strong>{{.AcceptanceGate.Status}}</strong> · Verification Gate: <strong>{{.VerificationGate.Status}}</strong></summary>
+            <div style="margin-top:.45rem">
+              {{range .AcceptanceGate.Criteria}}
+                <div class="toolbar-row" style="justify-content:space-between;border-top:1px solid var(--border);padding:.4rem 0;gap:.5rem">
+                  <span><strong>{{.CriterionID}}</strong> {{.Criterion}} — {{.Status}}</span>
+                  {{if ne .Status "passed"}}
+                    <form data-task-evidence data-task-id="{{$task.ID}}" data-criterion-id="{{.CriterionID}}" class="toolbar-row" style="gap:.35rem">
+                      <input class="input" name="artifact" placeholder="workspace relative evidence file" required style="width:190px">
+                      <select class="select" name="status"><option value="passed">Passed</option><option value="failed">Failed</option></select>
+                      <button class="btn btn-sm" type="submit">Record</button>
+                    </form>
+                  {{end}}
+                </div>
+              {{end}}
+              {{if .AcceptanceGate.Missing}}<p class="muted" style="font-size:.8rem">Missing current evidence: {{range .AcceptanceGate.Missing}}{{.}} {{end}}</p>{{end}}
+            </div>
+          </details>
+        {{end}}
         <div class="muted" style="font-size:0.8rem; margin-bottom:0.4rem">
           Итерации: {{.Task.CorrectionCount}}/{{.Task.MaxCorrections}} · LLM: {{.Task.LLMCallsUsed}} · Токены: {{.Task.TokensUsed}}{{if .Task.TokensUnknown}} (+CLI){{end}} · {{.Task.ElapsedSeconds}}s
         </div>
@@ -866,6 +887,37 @@
         <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-provider').hidden=false">+ Подключить модель</button>
       </div>
     {{end}}
+  </div>
+
+  <div class="card" id="local-decision-models" style="margin:1rem 0">
+    <h2 style="margin:0 0 0.25rem;font-size:1.05rem">{{if $ru}}Локальные модели решений{{else}}Local Decision Models{{end}}</h2>
+    <p class="muted" style="margin:0 0 0.75rem;font-size:0.84rem">{{if $ru}}Одна активная модель используется всеми подсистемами. ONNX Runtime скачивается и проверяется самим AKES; загруженный код из репозитория модели не запускается.{{else}}One active model is shared by all subsystems. AKES downloads and verifies ONNX Runtime itself; model repository code is never run.{{end}}</p>
+    <div class="toolbar-row" style="gap:.5rem;flex-wrap:wrap">
+      <button class="btn btn-sm" type="button" data-local-model-refresh>{{if $ru}}Обновить список{{else}}Refresh list{{end}}</button>
+      <button class="btn btn-sm" type="button" data-local-model-updates>{{if $ru}}Проверить обновления{{else}}Check updates{{end}}</button>
+      <button class="btn btn-sm" type="button" data-local-model-catalog>{{if $ru}}Скачать Julia INT8{{else}}Download Julia INT8{{end}}</button>
+      <button class="btn btn-sm" type="button" data-local-model-cancel hidden>{{if $ru}}Отменить загрузку{{else}}Cancel download{{end}}</button>
+      <button class="btn btn-sm" type="button" data-local-model-import-toggle>{{if $ru}}Импорт модели{{else}}Import model{{end}}</button>
+      <button class="btn btn-sm" type="button" data-local-model-disable>{{if $ru}}Отключить сервис{{else}}Disable service{{end}}</button>
+    </div>
+    <form data-local-model-import hidden style="margin-top:.8rem" enctype="multipart/form-data">
+      <div class="grid-2">
+        <div class="field"><label>{{if $ru}}ID модели{{else}}Model ID{{end}}</label><input class="input" name="model_id" value="local/julia-1.5" required></div>
+        <div class="field"><label>{{if $ru}}Версия{{else}}Version{{end}}</label><input class="input" name="version" value="onnx-int8-import-1" required></div>
+      </div>
+      <div class="field"><label>{{if $ru}}Файл ONNX и tokenizer.json{{else}}ONNX model and tokenizer.json{{end}}</label><input class="input" name="files" type="file" multiple required></div>
+      <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Проверить и импортировать{{else}}Validate and import{{end}}</button>
+    </form>
+    <div data-local-model-status class="muted" style="margin:.65rem 0;font-size:.82rem" aria-live="polite"></div>
+    <div data-local-model-list></div>
+    <div data-local-runtime-list class="muted" style="margin-top:.35rem;font-size:.8rem"></div>
+    <details style="margin-top:.7rem"><summary class="muted" style="cursor:pointer">{{if $ru}}Расширенные настройки Decision Service{{else}}Advanced Decision Service settings{{end}}</summary>
+      <form data-local-decision-settings class="toolbar-row" style="gap:.5rem;margin-top:.55rem;flex-wrap:wrap">
+        <label class="muted">CPU threads <input class="input" name="cpu_threads" type="number" min="1" max="64" value="2" style="width:5rem"></label>
+        <label class="muted">Timeout ms <input class="input" name="timeout_ms" type="number" min="100" max="30000" value="750" style="width:7rem"></label>
+        <button class="btn btn-sm" type="submit">Save</button>
+      </form>
+    </details>
   </div>
 
   <details class="card">

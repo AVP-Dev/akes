@@ -175,7 +175,9 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 
 // RegisterActionTool registers terminal_request, which executes safe read-only commands immediately
 // and creates an approval-gated confirmation request with risk assessment for mutating/risky commands.
-func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string) error {
+type RiskAdviser func(context.Context, string, []string, string, RiskAssessment)
+
+func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, advisers ...RiskAdviser) error {
 	if mode == "" {
 		mode = "read-only"
 	}
@@ -205,7 +207,13 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string) er
 
 			risk := ClassifyCommandRisk(cmdName, argv)
 			if risk.Level == "blocked" {
+				if len(advisers) > 0 && advisers[0] != nil {
+					advisers[0](ctx, cmdName, argv, reason, risk)
+				}
 				return nil, fmt.Errorf("blocked by security policy: %s", risk.Risks)
+			}
+			if len(advisers) > 0 && advisers[0] != nil {
+				advisers[0](ctx, cmdName, argv, reason, risk)
 			}
 			if risk.Level == "safe" || mode == "full-access" {
 				bin, err := exec.LookPath(cmdName)

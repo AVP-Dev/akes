@@ -3,6 +3,48 @@
 > Registry of key engineering decisions for the AKES project (Personal AI Harness v0.1.0).
 > Format: Context → Decision → Invariants → Consequences (+/-).
 
+## ADR-018: Optional Local Decision Service Runtime
+
+**Date:** 2026-11-30
+**Status:** Accepted
+
+### Context
+AKES needs reusable typed semantic decisions while keeping the main Go binary buildable with `CGO_ENABLED=0`. Julia 1.5 uses marker-token choice/score/noul inputs and is not a generative model. The model repository also contains runtime code that must not be executed as part of installation.
+
+### Decision
+Define a provider-neutral internal decision API with declared capabilities and versioned profiles. The first adapter uses the Julia-compatible ONNX INT8 artifact, Hugging Face tokenizer JSON loaded by a Go tokenizer, and `onnxruntime-purego` against a separately managed ONNX Runtime shared library. Load one session per process; default to CPU and serialize inference calls. Local Model Manager downloads pinned model artifacts and an officially published, hash-verified runtime package without installing or executing Python. Keep safety-relevant recommendations advisory. Do not use model output to authorize actions or bypass Policy Engine decisions. Add SQLite metadata for local model/runtime lifecycle and criterion-specific task gate evidence; keep all model weights outside SQLite backups.
+
+### Invariants
+The service is optional; unavailability degrades to existing AKES behavior. Julia results are recommendations, never permission or execution evidence. No model-repository code is executed. The primary binary remains `CGO_ENABLED=0`; runtime/model files remain external to the binary and database. Model version defaults to its SHA-256 fingerprint.
+
+### Consequences
+(+) A real Opset 23 Julia ONNX INT8 inference path runs on NYX with the existing Go stack and no Python runtime dependency. Model download, validation, activation, deactivation, update discovery, import, and removal are managed through AKES. Adapter replacement does not change the service/profile interface.
+(-) The PureGo binding and native ONNX Runtime library are version-sensitive and must be managed together. FP32 parity, calibrated quality gates, performance percentiles, and ARM64 inference remain unverified. Automatic conversation hints add a bounded synchronous inference when the feature is enabled. Acceptance evidence recording is an explicit user action tied to a current workspace revision.
+
+## ADR-019: Local Model Lifecycle and Decision Verification Gates
+
+**Date:** 2026-11-30
+**Status:** Accepted
+
+### Context
+
+Local model artifacts need managed lifecycle and integrity checks while remaining separate from AKES' single SQLite database. Task acceptance also needs artifact-backed, per-criterion evidence instead of agent self-report.
+
+### Decision
+
+1. Store model/runtime metadata and task gate evidence in SQLite, but store verified model/runtime files in the configured model data directory. Stage downloads/imports, constrain paths and sizes, verify checksums, validate adapters before activation, and retain old model versions until the new version is installed and validated.
+2. Obtain the Linux ONNX Runtime shared library from pinned official platform wheels and verify the whole wheel before extracting libraries. Do not install Python, run model repository code, or change `CGO_ENABLED=0` for AKES.
+3. Treat classifier outputs as recommendations. Existing policy and deterministic execution checks remain authoritative. Task completion with acceptance criteria requires current-revision artifact evidence and a pass for each criterion; missing/failed verification evidence blocks completion.
+4. Use existing task state, execution results, tool registry, memory FTS, SQLite, and settings UI. Do not introduce a second orchestration or policy engine.
+
+### Consequences
+
+(+) Model updates can be installed side-by-side and activated without changing business logic; incomplete tasks cannot be marked complete based on an agent claim.
+
+(-) Model activation currently supports the Julia ONNX/tokenizer adapter only. FP32 parity, measured multilingual quality, and ARM64 execution still require target-specific validation.
+
+---
+
 ## ADR-017: Automatic Local History Retrieval and Asynchronous Rolling Summaries
 
 **Date:** 2026-11-30

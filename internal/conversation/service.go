@@ -126,6 +126,15 @@ type SkillsHook interface {
 	FormatIndexForPrompt(ctx context.Context, projectID string, limit int) (string, error)
 }
 
+// DecisionHintsHook returns short, advisory local model hints for a conversation turn.
+type DecisionHints struct {
+	Text           string
+	MemoryRequired *bool
+	Complexity     string
+}
+type DecisionHintsHook func(ctx context.Context, currentUserText, previousUserText string) DecisionHints
+type ResponseVerificationHook func(ctx context.Context, currentUserText, response string)
+
 // TodoItem represents a single checklist item in a conversation's working plan.
 type TodoItem struct {
 	Title  string `json:"title"`
@@ -134,19 +143,21 @@ type TodoItem struct {
 
 // Service manages conversations, persistence, SSE broadcasting, and the Core Agent Loop.
 type Service struct {
-	store           *storage.Store
-	llmManager      *llm.Manager
-	registry        *tools.Registry
-	logger          *observability.Logger
-	redactor        *security.Redactor
-	maxIter         int
-	loopTimeout     time.Duration
-	memHook         MemoryHook
-	projHook        ProjectHook
-	skillsHook      SkillsHook
-	preparePipeline func(context.Context, Conversation, func(string)) (context.Context, *capabilities.Turn, error)
-	attResolver     func(ctx context.Context, text string, attachmentIDs []string) ([]llm.ContentPart, bool, error)
-	toolFilter      func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition
+	store            *storage.Store
+	llmManager       *llm.Manager
+	registry         *tools.Registry
+	logger           *observability.Logger
+	redactor         *security.Redactor
+	maxIter          int
+	loopTimeout      time.Duration
+	memHook          MemoryHook
+	projHook         ProjectHook
+	skillsHook       SkillsHook
+	preparePipeline  func(context.Context, Conversation, func(string)) (context.Context, *capabilities.Turn, error)
+	attResolver      func(ctx context.Context, text string, attachmentIDs []string) ([]llm.ContentPart, bool, error)
+	toolFilter       func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition
+	decisionHints    DecisionHintsHook
+	responseVerifier ResponseVerificationHook
 
 	mu                    sync.Mutex
 	activeRuns            map[string]context.CancelFunc
@@ -284,6 +295,16 @@ func (s *Service) SetHooks(mem MemoryHook, proj ProjectHook) {
 // SetSkillsHook injects the procedural skills hook.
 func (s *Service) SetSkillsHook(sk SkillsHook) {
 	s.skillsHook = sk
+}
+
+func (s *Service) SetDecisionHintsHook(hook DecisionHintsHook) {
+	s.decisionHints = hook
+}
+
+func (s *Service) SetResponseVerificationHook(hook ResponseVerificationHook) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.responseVerifier = hook
 }
 
 // SaveTodos persists the conversation's working checklist in SQLite (user-scoped).
@@ -1186,12 +1207,37 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	}
 	toolDefs = available
 
+	prior, retrievalErr := s.ListMessages(runCtx, convID, 10)
+	if retrievalErr != nil {
+		return StoredMessage{}, fmt.Errorf("load retrieval context: %w", retrievalErr)
+	}
+	decisionHints := DecisionHints{}
+	if s.decisionHints != nil {
+		previousUser := ""
+		for i := len(prior) - 1; i >= 0; i-- {
+			if prior[i].ID != userMsg.ID && prior[i].Role == "user" {
+				previousUser = truncatePreview(prior[i].Content, 700)
+				break
+			}
+		}
+		decisionInput := truncatePreview(userText, 1200)
+		if len(toolDefs) > 0 {
+			decisionInput += "\nAvailable tools/capabilities:"
+			for _, tool := range toolDefs {
+				decisionInput += "\n- " + tool.Function.Name + ": " + truncatePreview(tool.Function.Description, 100)
+			}
+			if len(decisionInput) > 2400 {
+				decisionInput = decisionInput[:2400]
+			}
+		}
+		decisionHints = s.decisionHints(runCtx, decisionInput, previousUser)
+	}
 	var userPrefs, relMem []contextbuilder.MemorySnippet
 	if s.memHook != nil {
 		started := time.Now()
 		var retrievalErr error
 		userPrefs, retrievalErr = s.memHook.LoadUserPreferences(runCtx)
-		if retrievalErr == nil {
+		if retrievalErr == nil && (decisionHints.MemoryRequired == nil || *decisionHints.MemoryRequired) {
 			relMem, retrievalErr = s.memHook.RetrieveRelevant(runCtx, conv.ProjectID, userText, 8)
 		}
 		var memoryContext strings.Builder
@@ -1212,10 +1258,6 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 
 	// Search cross-conversation history with the current request. For a short follow-up,
 	// include only the immediately preceding user turn to avoid dragging older topics in.
-	prior, retrievalErr := s.ListMessages(runCtx, convID, 10)
-	if retrievalErr != nil {
-		return StoredMessage{}, fmt.Errorf("load retrieval context: %w", retrievalErr)
-	}
 	searchQuery := historySearchQuery(userText, userMsg.ID, prior)
 	started := time.Now()
 	hits, retrievalErr := s.SearchMessagesFTS(runCtx, searchQuery, "", 8)
@@ -1304,6 +1346,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			Summary:            summary,
 			SkillsContext:      skillsIdx,
 			TodoContext:        todoText,
+			DecisionHints:      decisionHints.Text,
 			CurrentDate:        time.Now().Format("2006-01-02 15:04 MST (-07:00)") + " | UTC: " + time.Now().UTC().Format("15:04"),
 			RecentMessages:     llmMsgs,
 			Tools:              toolDefs,
@@ -1354,6 +1397,16 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		storedContent := resp.Content
 		if strings.TrimSpace(resp.Reasoning) != "" {
 			storedContent = "<think>\n" + strings.TrimSpace(resp.Reasoning) + "\n</think>\n" + resp.Content
+		}
+		if len(resp.ToolCalls) == 0 && decisionHints.Complexity == "complex" {
+			s.mu.Lock()
+			verifier := s.responseVerifier
+			s.mu.Unlock()
+			if verifier != nil {
+				verifyCtx, cancel := context.WithTimeout(runCtx, 750*time.Millisecond)
+				verifier(verifyCtx, userText, resp.Content)
+				cancel()
+			}
 		}
 		var durMS int64
 		if len(resp.ToolCalls) == 0 {

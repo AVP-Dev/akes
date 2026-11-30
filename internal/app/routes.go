@@ -77,6 +77,8 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("GET /tasks/{id}/diff", authWrap(a.handleTaskDiff))
 		mux.HandleFunc("GET /tasks/{id}/log", authWrap(a.handleTaskLog))
 		mux.HandleFunc("GET /tasks/{id}/review", authWrap(a.handleTaskReview))
+		mux.HandleFunc("GET /tasks/{id}/gates", authWrap(a.handleTaskGates))
+		mux.HandleFunc("POST /tasks/{id}/evidence", authWrap(a.handleTaskEvidence))
 
 		// Memory
 		mux.HandleFunc("POST /memory", authWrap(a.handleSaveMemory))
@@ -90,6 +92,19 @@ func (a *Application) mountWebRoutes() {
 
 		// Settings & Backup (system-wide settings & backup restricted to Admin)
 		mux.HandleFunc("POST /settings", a.Web.RequireAdmin(a.handleUpdateSettings))
+		mux.HandleFunc("GET /api/local-models/catalog", a.Web.RequireAdmin(a.handleLocalModelCatalog))
+		mux.HandleFunc("GET /api/local-models/updates", a.Web.RequireAdmin(a.handleLocalModelUpdates))
+		mux.HandleFunc("GET /api/local-models", a.Web.RequireAdmin(a.handleLocalModelList))
+		mux.HandleFunc("GET /api/local-models/runtimes", a.Web.RequireAdmin(a.handleLocalRuntimeList))
+		mux.HandleFunc("POST /api/local-models/install", a.Web.RequireAdmin(a.handleLocalModelInstall))
+		mux.HandleFunc("POST /api/local-models/import", a.Web.RequireAdmin(a.handleLocalModelImport))
+		mux.HandleFunc("GET /api/local-models/progress", a.Web.RequireAdmin(a.handleLocalModelProgress))
+		mux.HandleFunc("POST /api/local-models/cancel", a.Web.RequireAdmin(a.handleLocalModelCancel))
+		mux.HandleFunc("POST /api/local-models/activate", a.Web.RequireAdmin(a.handleLocalModelActivate))
+		mux.HandleFunc("POST /api/local-models/deactivate", a.Web.RequireAdmin(a.handleLocalModelDeactivate))
+		mux.HandleFunc("POST /api/local-models/delete", a.Web.RequireAdmin(a.handleLocalModelDelete))
+		mux.HandleFunc("POST /api/local-models/settings", a.Web.RequireAdmin(a.handleLocalDecisionSettings))
+		mux.HandleFunc("POST /api/local-models/runtimes/delete", a.Web.RequireAdmin(a.handleLocalRuntimeDelete))
 
 		// Admin Panel (admin role only)
 		mux.HandleFunc("POST /admin/users", a.Web.RequireAdmin(a.handleAdminCreateUser))
@@ -223,10 +238,12 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		cfgSnap := a.currentConfig()
 		sbKind := security.DetectSandbox(cfgSnap.Execution.SandboxMode)
 		type taskView struct {
-			Task         tasks.Task
-			Executions   []tasks.Execution
-			Events       []tasks.Event
-			LatestReview *review.StoredReview
+			Task             tasks.Task
+			Executions       []tasks.Execution
+			Events           []tasks.Event
+			LatestReview     *review.StoredReview
+			AcceptanceGate   tasks.AcceptanceGate
+			VerificationGate tasks.GateResult
 		}
 		views := make([]taskView, 0, len(list))
 		for _, t := range list {
@@ -238,7 +255,9 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 					latestRev = &rev
 				}
 			}
-			views = append(views, taskView{Task: t, Executions: ex, Events: ev, LatestReview: latestRev})
+			acceptance, _ := a.Tasks.AcceptanceReadiness(ctx, t.ID)
+			verification, _ := a.Tasks.VerificationGate(ctx, t.ID)
+			views = append(views, taskView{Task: t, Executions: ex, Events: ev, LatestReview: latestRev, AcceptanceGate: acceptance, VerificationGate: verification})
 		}
 		return map[string]any{
 			"Tasks":           views,

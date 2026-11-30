@@ -403,6 +403,9 @@ func (s *Service) UpdateDraft(ctx context.Context, id string, in DraftInput) (Ta
 		cur.ApprovalReference = ""
 		cur.ApprovedRevisionID = ""
 	}
+	if newHash != cur.SpecHash {
+		_, _ = s.store.DB().ExecContext(ctx, `DELETE FROM task_gate_evidence WHERE task_id = ?`, id)
+	}
 	cur.SpecHash = newHash
 	cur.Status = domain.TaskDraft
 	cur.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -471,6 +474,11 @@ func (s *Service) Transition(ctx context.Context, id string, targetStatus domain
 	cur := domain.TaskStatus(curStr)
 	if !CanTransition(cur, targetStatus) {
 		return Task{}, fmt.Errorf("%w: %s -> %s", ErrInvalidTransition, cur, targetStatus)
+	}
+	if targetStatus == domain.TaskCompleted {
+		if err := checkAcceptanceTransitionTx(ctx, tx, id); err != nil {
+			return Task{}, err
+		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?`, string(targetStatus), now, id); err != nil {
