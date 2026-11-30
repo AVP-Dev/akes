@@ -823,7 +823,11 @@ func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http
 			ToolName:     "terminal_request",
 			Content:      resMsg,
 		})
-		a.Conversation.StartTurnAsync(r.Context(), act.ConversationID, "[ACTION_APPROVED]: The requested command was approved and executed. Report the results to the user.", nil)
+		prompt := "Разрешаю выполнение команды. Продолжай."
+		if c, cErr := a.Conversation.GetConversation(r.Context(), act.ConversationID); cErr == nil && c.Language != "ru" {
+			prompt = "I authorize this command. Continue."
+		}
+		a.Conversation.StartTurnAsync(r.Context(), act.ConversationID, prompt, nil)
 	}
 	writeTermActionJSON(w, http.StatusOK, act)
 }
@@ -847,7 +851,11 @@ func (a *Application) handleRejectTerminalAction(w http.ResponseWriter, r *http.
 			ToolName:     "terminal_request",
 			Content:      rejMsg,
 		})
-		a.Conversation.StartTurnAsync(r.Context(), act.ConversationID, "[ACTION_REJECTED]: The command execution was declined by user. Acknowledge this politely.", nil)
+		prompt := "Отклоняю выполнение команды."
+		if c, cErr := a.Conversation.GetConversation(r.Context(), act.ConversationID); cErr == nil && c.Language != "ru" {
+			prompt = "I decline this command."
+		}
+		a.Conversation.StartTurnAsync(r.Context(), act.ConversationID, prompt, nil)
 	}
 	writeTermActionJSON(w, http.StatusOK, act)
 }

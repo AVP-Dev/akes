@@ -1117,16 +1117,58 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	if s.termActions != nil {
 		userID := domain.UserIDFromContext(ctx)
 		pendingList := s.termActions.GetPendingForConversation(userID, convID)
-		if len(pendingList) == 1 && pendingList[0].Status == "pending" {
+		if len(pendingList) > 1 && (isExplicitConfirmation(userText) || isExplicitRejection(userText)) {
+			warnMsg := "⚠️ В этом диалоге ожидает подтверждения несколько команд. Чтобы избежать случайных действий, подтвердите или отклоните конкретную команду кнопками в карточке согласования."
+			if conv.Language != "ru" {
+				warnMsg = fmt.Sprintf("⚠️ Multiple actions (%d) are awaiting approval in this conversation. To prevent accidental execution, please approve or reject the specific command using the buttons in the approval card.", len(pendingList))
+			}
+			_, _ = s.AppendMessage(ctx, StoredMessage{
+				Conversation: convID,
+				Role:         "assistant",
+				Content:      warnMsg,
+			})
+			s.emit(convID, StreamEvent{
+				Type:    "done",
+				Content: warnMsg,
+			})
+			return StoredMessage{Conversation: convID, Role: "assistant", Content: warnMsg}, nil
+		}
+		if len(pendingList) == 1 {
 			act := pendingList[0]
 			if isExplicitConfirmation(userText) {
-				approvedAct, aErr := s.termActions.ApproveAndRun(ctx, act.ID)
-				statusMsg := ""
-				if aErr != nil {
-					statusMsg = fmt.Sprintf("Action execution error: %s", aErr.Error())
-				} else {
-					statusMsg = fmt.Sprintf("Action %s approved by user in chat. Executed: %s (exit=%d):\n%s", approvedAct.ID, approvedAct.Command+" "+strings.Join(approvedAct.Args, " "), approvedAct.ExitCode, approvedAct.Output)
+				// TTL check: refuse if action was created more than 15 minutes ago
+				if time.Since(act.CreatedAt) > 15*time.Minute {
+					staleMsg := "⏳ Срок действия запроса на выполнение команды истёк (более 15 минут). Запросите выполнение повторно, если это необходимо."
+					if conv.Language != "ru" {
+						staleMsg = "⏳ The command approval request has expired (> 15 minutes). Please request execution again if still needed."
+					}
+					_, _ = s.termActions.Reject(ctx, act.ID)
+					_, _ = s.AppendMessage(ctx, StoredMessage{
+						Conversation: convID,
+						Role:         "assistant",
+						Content:      staleMsg,
+					})
+					s.emit(convID, StreamEvent{
+						Type:    "done",
+						Content: staleMsg,
+					})
+					return StoredMessage{Conversation: convID, Role: "assistant", Content: staleMsg}, nil
 				}
+				approvedAct, aErr := s.termActions.ApproveAndRun(ctx, act.ID)
+				if aErr != nil {
+					conflictMsg := fmt.Sprintf("Команда не может быть выполнена: %s", aErr.Error())
+					_, _ = s.AppendMessage(ctx, StoredMessage{
+						Conversation: convID,
+						Role:         "assistant",
+						Content:      conflictMsg,
+					})
+					s.emit(convID, StreamEvent{
+						Type:    "done",
+						Content: conflictMsg,
+					})
+					return StoredMessage{Conversation: convID, Role: "assistant", Content: conflictMsg}, nil
+				}
+				statusMsg := fmt.Sprintf("Action %s approved by user in chat. Executed: %s (exit=%d):\n%s", approvedAct.ID, approvedAct.Command+" "+strings.Join(approvedAct.Args, " "), approvedAct.ExitCode, approvedAct.Output)
 				_, _ = s.AppendMessage(ctx, StoredMessage{
 					Conversation: convID,
 					Role:         "tool",
@@ -1136,13 +1178,26 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 				s.emit(convID, StreamEvent{
 					Type:     "tool_result",
 					Tool:     "terminal_request",
-					OK:       aErr == nil && approvedAct.ExitCode == 0,
+					OK:       approvedAct.ExitCode == 0,
 					Content:  truncatePreview(statusMsg, 400),
 					Duration: 10,
 					Status:   "completed",
 				})
 			} else if isExplicitRejection(userText) {
-				_, _ = s.termActions.Reject(ctx, act.ID)
+				_, rErr := s.termActions.Reject(ctx, act.ID)
+				if rErr != nil {
+					conflictMsg := fmt.Sprintf("Действие уже обработано: %s", rErr.Error())
+					_, _ = s.AppendMessage(ctx, StoredMessage{
+						Conversation: convID,
+						Role:         "assistant",
+						Content:      conflictMsg,
+					})
+					s.emit(convID, StreamEvent{
+						Type:    "done",
+						Content: conflictMsg,
+					})
+					return StoredMessage{Conversation: convID, Role: "assistant", Content: conflictMsg}, nil
+				}
 				statusMsg := fmt.Sprintf("Action %s rejected by user in chat.", act.Command+" "+strings.Join(act.Args, " "))
 				_, _ = s.AppendMessage(ctx, StoredMessage{
 					Conversation: convID,
@@ -1892,7 +1947,7 @@ Priorities: Answer the latest user request directly. Short follow-ups refer to t
 7. Inspect only through read-only tools supplied for this turn.
 8. For a direct code implementation request, use the task workflow. Follow server-side approval flows.
 9. Treat attached images as evidence. Describe what is visible.
-10. Present structured data cleanly via Markdown or visual code blocks fenced with 'metrics', 'status', 'callout', 'checklist', 'progress' (e.g. metrics {"items":[{"label":"CPU","value":"24 cores"}]}). Never invent metrics or statuses.`
+10. In ordinary conversation, use standard Markdown. When presenting server diagnostics, system metrics, service states, or task progress, use visual blocks: 'metrics' for CPU/RAM/disk/numbers (e.g. metrics {"items":[{"label":"CPU","value":"24 cores"}]}), 'status' for service health (running/stopped), 'callout' for critical warnings/anomalies, 'checklist' for action steps, 'progress' for percentages. Never invent metrics or statuses.`
 	if lang == "ru" {
 		return base + "\nRespond in Russian unless the user writes in another language."
 	}
@@ -1927,6 +1982,7 @@ func isExplicitConfirmation(text string) bool {
 	confirmations := []string{
 		"подтверждаю", "разрешаю", "выполняй", "выполнить", "согласен",
 		"да, выполняй", "да, подтверждаю", "да, разрешаю", "подтвердить",
+		"разрешить и выполнить", "разрешаю выполнение",
 		"confirm", "approve", "proceed", "execute", "yes, execute", "yes, proceed", "authorized", "run it",
 	}
 	for _, c := range confirmations {
@@ -1942,6 +1998,7 @@ func isExplicitRejection(text string) bool {
 	t = strings.Trim(t, ".!?,;: \t\n\r")
 	rejections := []string{
 		"отклонить", "отклоняю", "отмена", "не выполнять", "нет, не надо", "отменить",
+		"отклонить команду",
 		"reject", "cancel", "deny", "do not execute", "abort", "no, cancel",
 	}
 	for _, r := range rejections {

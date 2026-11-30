@@ -260,8 +260,8 @@
       return "";
     }
     var type = (obj && obj.type) || l;
-    if (type === "metrics" || (obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].label && obj.items[0].value !== undefined)) {
-      var items = Array.isArray(obj) ? obj : (obj.items || []);
+    if (type === "metrics" || (!type && obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].label && obj.items[0].value !== undefined)) {
+      var items = Array.isArray(obj) ? obj : (obj.items || (obj.label ? [obj] : []));
       if (!items.length) return "";
       var html = '<div class="adaptive-metrics-grid">';
       items.forEach(function (m) {
@@ -274,8 +274,8 @@
       html += '</div>';
       return html;
     }
-    if (type === "status" || type === "status_list" || (obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].name && (obj.items[0].status || obj.items[0].state || obj.items[0].label))) {
-      var sItems = Array.isArray(obj) ? obj : (obj.items || []);
+    if (type === "status" || type === "status_list" || (!type && obj && Array.isArray(obj.items) && obj.items.length && obj.items[0].name)) {
+      var sItems = Array.isArray(obj) ? obj : (obj.items || (obj.name ? [obj] : []));
       if (!sItems.length) return "";
       var sHtml = '<div class="adaptive-status-grid">';
       sItems.forEach(function (s) {

@@ -369,7 +369,7 @@ func isAllowedDocker(args []string) bool {
 		return false
 	}
 	for _, a := range args {
-		if strings.ContainsAny(a, "|&;<>$`()\n\r") {
+		if strings.ContainsAny(a, "|&;<>$`()\n\r*?~=") {
 			return false
 		}
 	}
@@ -429,20 +429,6 @@ func isAllowedDocker(args []string) bool {
 		return hasNoStream
 	case "version", "info":
 		return len(args) == 1
-	case "inspect":
-		if len(args) < 2 || len(args) > 5 {
-			return false
-		}
-		for _, a := range args[1:] {
-			if strings.HasPrefix(a, "-") {
-				if !isSafeDockerFlag(a, []string{"--type", "-s", "--size"}) {
-					return false
-				}
-			} else if strings.ContainsAny(a, "/\\.") {
-				return false
-			}
-		}
-		return true
 	default:
 		return false
 	}

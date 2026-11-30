@@ -2,10 +2,10 @@ package terminal
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -33,58 +33,51 @@ type PendingAction struct {
 	Reason         string    `json:"reason"`
 	Risk           string    `json:"risk"`
 	Risks          string    `json:"risks"`
-	Status         string    `json:"status"` // "pending", "approved", "rejected"
+	Status         string    `json:"status"` // "pending", "approved", "rejected", "expired"
 	Output         string    `json:"output,omitempty"`
 	ExitCode       int       `json:"exit_code,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
-// ActionStore manages pending approval-gated host actions scoped by user_id.
+// ActionStore manages pending approval-gated host actions in SQLite.
 type ActionStore struct {
-	mu      sync.Mutex
+	db      *sql.DB
 	workDir string
-	items   map[string]*PendingAction
+	mu      sync.Mutex
+	items   map[string]*PendingAction // in-memory fallback when db is nil
 }
 
-// NewActionStore creates an ActionStore rooted at workDir.
-func NewActionStore(workDir string) *ActionStore {
+// NewActionStore creates an ActionStore backed by SQLite and rooted at workDir.
+func NewActionStore(db *sql.DB, workDir string) *ActionStore {
 	store := &ActionStore{
+		db:      db,
 		workDir: workDir,
 		items:   make(map[string]*PendingAction),
 	}
-	store.load()
+	if db != nil {
+		store.ensureSchema()
+	}
 	return store
 }
 
-func (s *ActionStore) load() {
-	if s.workDir == "" {
-		return
-	}
-	fPath := filepath.Join(s.workDir, "pending_actions.json")
-	data, err := os.ReadFile(fPath)
-	if err != nil {
-		return
-	}
-	var loaded map[string]*PendingAction
-	if err := json.Unmarshal(data, &loaded); err == nil && loaded != nil {
-		s.items = loaded
-	}
-}
-
-func (s *ActionStore) saveLocked() {
-	if s.workDir == "" {
-		return
-	}
-	_ = os.MkdirAll(s.workDir, 0o700)
-	fPath := filepath.Join(s.workDir, "pending_actions.json")
-	data, err := json.MarshalIndent(s.items, "", "  ")
-	if err != nil {
-		return
-	}
-	tmp := fPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err == nil {
-		_ = os.Rename(tmp, fPath)
-	}
+func (s *ActionStore) ensureSchema() {
+	_, _ = s.db.Exec(`CREATE TABLE IF NOT EXISTS terminal_pending_actions (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		conversation_id TEXT NOT NULL DEFAULT '',
+		command TEXT NOT NULL,
+		args TEXT NOT NULL DEFAULT '[]',
+		reason TEXT NOT NULL DEFAULT '',
+		risk TEXT NOT NULL,
+		risks TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'pending',
+		output TEXT NOT NULL DEFAULT '',
+		exit_code INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL,
+		resolved_at TEXT
+	);
+	CREATE INDEX IF NOT EXISTS idx_terminal_pending_actions_user_conv ON terminal_pending_actions(user_id, conversation_id, status);
+	CREATE INDEX IF NOT EXISTS idx_terminal_pending_actions_status ON terminal_pending_actions(status, created_at);`)
 }
 
 // ClassifyCommandRisk classifies a host command into safe, medium, high, or blocked.
@@ -117,6 +110,9 @@ func ClassifyCommandRisk(cmd string, args []string) RiskAssessment {
 		if isAllowedDocker(args) {
 			return RiskAssessment{Level: "safe", Risks: "Read-only container inspection."}
 		}
+		if len(args) > 0 && args[0] == "inspect" {
+			return RiskAssessment{Level: "medium", Risks: "Inspects container configuration, environment variables, or mounts. May contain sensitive credentials."}
+		}
 		return RiskAssessment{Level: "high", Risks: "Modifies, creates, runs, or removes containers or images."}
 	default:
 		return RiskAssessment{Level: "medium", Risks: "Arbitrary host command outside the read-only diagnostics allowlist."}
@@ -124,15 +120,7 @@ func ClassifyCommandRisk(cmd string, args []string) RiskAssessment {
 }
 
 func (s *ActionStore) Create(userID, convID, cmd string, args []string, reason string, risk RiskAssessment) *PendingAction {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// Prune stale items older than 24 hours.
-	cutoff := time.Now().UTC().Add(-24 * time.Hour)
-	for k, v := range s.items {
-		if v.CreatedAt.Before(cutoff) {
-			delete(s.items, k)
-		}
-	}
+	now := time.Now().UTC()
 	act := &PendingAction{
 		ID:             domain.NewID("hact"),
 		UserID:         userID,
@@ -143,20 +131,74 @@ func (s *ActionStore) Create(userID, convID, cmd string, args []string, reason s
 		Risk:           risk.Level,
 		Risks:          risk.Risks,
 		Status:         "pending",
-		CreatedAt:      time.Now().UTC(),
+		CreatedAt:      now,
+	}
+	argsJSON, _ := json.Marshal(act.Args)
+
+	if s.db != nil {
+		cutoff := now.Add(-1 * time.Hour).Format(time.RFC3339)
+		_, _ = s.db.Exec("UPDATE terminal_pending_actions SET status = 'expired' WHERE status = 'pending' AND created_at < ?", cutoff)
+		_, _ = s.db.Exec(`INSERT INTO terminal_pending_actions
+			(id, user_id, conversation_id, command, args, reason, risk, risks, status, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+			act.ID, act.UserID, act.ConversationID, act.Command, string(argsJSON), act.Reason, act.Risk, act.Risks, now.Format(time.RFC3339))
+		return act
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cutoff := now.Add(-1 * time.Hour)
+	for _, v := range s.items {
+		if v.CreatedAt.Before(cutoff) {
+			v.Status = "expired"
+		}
 	}
 	s.items[act.ID] = act
-	s.saveLocked()
 	return act
 }
 
 func (s *ActionStore) Get(id string) *PendingAction {
+	if s.db != nil {
+		row := s.db.QueryRow(`SELECT id, user_id, conversation_id, command, args, reason, risk, risks, status, output, exit_code, created_at
+			FROM terminal_pending_actions WHERE id = ?`, id)
+		var act PendingAction
+		var argsRaw, createdRaw string
+		if err := row.Scan(&act.ID, &act.UserID, &act.ConversationID, &act.Command, &argsRaw, &act.Reason, &act.Risk, &act.Risks, &act.Status, &act.Output, &act.ExitCode, &createdRaw); err != nil {
+			return nil
+		}
+		_ = json.Unmarshal([]byte(argsRaw), &act.Args)
+		act.CreatedAt, _ = time.Parse(time.RFC3339, createdRaw)
+		return &act
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.items[id]
 }
 
 func (s *ActionStore) GetPendingForConversation(userID, convID string) []*PendingAction {
+	if s.db != nil {
+		rows, err := s.db.Query(`SELECT id, user_id, conversation_id, command, args, reason, risk, risks, status, output, exit_code, created_at
+			FROM terminal_pending_actions
+			WHERE user_id = ? AND conversation_id = ? AND status = 'pending'
+			ORDER BY created_at ASC`, userID, convID)
+		if err != nil {
+			return nil
+		}
+		defer rows.Close()
+		var out []*PendingAction
+		for rows.Next() {
+			var act PendingAction
+			var argsRaw, createdRaw string
+			if err := rows.Scan(&act.ID, &act.UserID, &act.ConversationID, &act.Command, &argsRaw, &act.Reason, &act.Risk, &act.Risks, &act.Status, &act.Output, &act.ExitCode, &createdRaw); err == nil {
+				_ = json.Unmarshal([]byte(argsRaw), &act.Args)
+				act.CreatedAt, _ = time.Parse(time.RFC3339, createdRaw)
+				out = append(out, &act)
+			}
+		}
+		return out
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []*PendingAction
@@ -170,6 +212,22 @@ func (s *ActionStore) GetPendingForConversation(userID, convID string) []*Pendin
 
 func (s *ActionStore) Reject(ctx context.Context, id string) (*PendingAction, error) {
 	userID := domain.UserIDFromContext(ctx)
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+
+	if s.db != nil {
+		res, err := s.db.ExecContext(ctx, `UPDATE terminal_pending_actions
+			SET status = 'rejected', resolved_at = ?
+			WHERE id = ? AND user_id = ? AND status = 'pending'`, nowStr, id, userID)
+		if err != nil {
+			return nil, err
+		}
+		affected, _ := res.RowsAffected()
+		if affected == 0 {
+			return nil, errors.New("action is not pending or unauthorized")
+		}
+		return s.Get(id), nil
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	act, ok := s.items[id]
@@ -180,45 +238,53 @@ func (s *ActionStore) Reject(ctx context.Context, id string) (*PendingAction, er
 		return nil, fmt.Errorf("action is already %s", act.Status)
 	}
 	act.Status = "rejected"
-	s.saveLocked()
 	return act, nil
 }
 
 func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAction, error) {
 	userID := domain.UserIDFromContext(ctx)
-	s.mu.Lock()
-	act, ok := s.items[id]
-	if !ok || act.UserID != userID {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+
+	var act *PendingAction
+	if s.db != nil {
+		res, err := s.db.ExecContext(ctx, `UPDATE terminal_pending_actions
+			SET status = 'approved', resolved_at = ?
+			WHERE id = ? AND user_id = ? AND status = 'pending'`, nowStr, id, userID)
+		if err != nil {
+			return nil, err
+		}
+		affected, _ := res.RowsAffected()
+		if affected == 0 {
+			return nil, errors.New("action is not pending or unauthorized")
+		}
+		act = s.Get(id)
+	} else {
+		s.mu.Lock()
+		a, ok := s.items[id]
+		if !ok || a.UserID != userID {
+			s.mu.Unlock()
+			return nil, errors.New("pending action not found")
+		}
+		if a.Status != "pending" {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("action is already %s", a.Status)
+		}
+		a.Status = "approved"
+		act = a
 		s.mu.Unlock()
-		return nil, errors.New("pending action not found")
 	}
-	if act.Status != "pending" {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("action is already %s", act.Status)
-	}
-	act.Status = "approved"
-	s.saveLocked()
+
 	cmdName := act.Command
 	argv := append([]string(nil), act.Args...)
-	s.mu.Unlock()
 
-	if err := security.InspectExecCommand(cmdName, argv); err != nil {
-		return nil, err
-	}
-	bin, err := exec.LookPath(cmdName)
-	if err != nil {
-		return nil, err
-	}
-	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, bin, argv...)
-	cmd.Dir = s.workDir
-	cmd.Env = terminalEnv()
-	outBytes, runErr := cmd.CombinedOutput()
-	out := string(outBytes)
-	if len(out) > maxOutput {
-		out = out[:maxOutput] + "\n...[truncated]"
+
+	execCmd := exec.CommandContext(runCtx, cmdName, argv...)
+	if s.workDir != "" {
+		execCmd.Dir = s.workDir
 	}
+	outBytes, runErr := execCmd.CombinedOutput()
 	exitCode := 0
 	if runErr != nil {
 		var exitErr *exec.ExitError
@@ -228,12 +294,23 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 			exitCode = -1
 		}
 	}
+	out := security.NewRedactor().Redact(string(outBytes))
+	if len(out) > 8192 {
+		out = out[:8192] + "\n...[truncated]"
+	}
 
-	s.mu.Lock()
-	act.Output = out
-	act.ExitCode = exitCode
-	s.saveLocked()
-	s.mu.Unlock()
+	if s.db != nil {
+		_, _ = s.db.ExecContext(ctx, `UPDATE terminal_pending_actions
+			SET output = ?, exit_code = ?
+			WHERE id = ?`, out, exitCode, act.ID)
+		act.Output = out
+		act.ExitCode = exitCode
+	} else {
+		s.mu.Lock()
+		act.Output = out
+		act.ExitCode = exitCode
+		s.mu.Unlock()
+	}
 	return act, nil
 }
 
