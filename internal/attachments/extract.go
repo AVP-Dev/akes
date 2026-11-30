@@ -144,7 +144,7 @@ func extractOffice(data []byte, ext string) (string, error) {
 	}
 	sheets := 0
 	for _, f := range z.File {
-		word := ext == ".docx" && f.Name == "word/document.xml"
+		word := ext == ".docx" && (strings.EqualFold(f.Name, "word/document.xml") || strings.EqualFold(f.Name, "word/document2.xml"))
 		sheet := ext == ".xlsx" && strings.HasPrefix(f.Name, "xl/worksheets/sheet") && strings.HasSuffix(f.Name, ".xml")
 		if !word && !sheet {
 			continue

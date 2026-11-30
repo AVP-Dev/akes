@@ -259,7 +259,7 @@ func detectSafeType(filename string, data []byte) (mime string, kind string, err
 	}
 	if (ext == ".docx" || ext == ".xlsx") && baseMime == "application/zip" {
 		z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-		if err != nil || len(z.File) > 2048 {
+		if err != nil || len(z.File) > 4096 {
 			return "", "", ErrUnsupportedType
 		}
 		target, mime := "word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -267,7 +267,8 @@ func detectSafeType(filename string, data []byte) (mime string, kind string, err
 			target, mime = "xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 		}
 		for _, f := range z.File {
-			if f.Name == target && f.UncompressedSize64 <= 1<<20 {
+			match := strings.EqualFold(f.Name, target) || (ext == ".docx" && strings.EqualFold(f.Name, "word/document2.xml"))
+			if match && f.UncompressedSize64 <= 16<<20 {
 				return mime, "document", nil
 			}
 		}

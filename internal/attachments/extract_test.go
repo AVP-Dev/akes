@@ -51,7 +51,7 @@ func TestLocalOfficeExtractionAndArchiveLimit(t *testing.T) {
 			t.Fatalf("extract %s: %q %v", sample.name, text, err)
 		}
 	}
-	oversized := pack(map[string]string{"word/document.xml": strings.Repeat("x", (1<<20)+1)})
+	oversized := pack(map[string]string{"word/document.xml": strings.Repeat("x", (16<<20)+1)})
 	if _, _, err := detectSafeType("oversized.docx", oversized); !errors.Is(err, ErrUnsupportedType) {
 		t.Fatalf("oversized archive entry was accepted: %v", err)
 	}
