@@ -1,6 +1,6 @@
 # State Ledger — AKES
 
-## Current Release: v0.3.0 — Full Agent Parity, MCP Stdio, Steering & Cross-Device Sync
+## Current Release: v0.3.1 — Production Julia 2 Decision Service, Managed Runtime Bootstrap & Shared-State Batching
 
 - **Recent Runtime & UX Fixes (2026-11-30):**
   - Conversation quality: clarified prompt priority (latest user turn over retrieved memory), kept ordinary discussion/planning out of tracked task workflows, and removed the rule implying read-only source inspection needs approval. Clarification, todo, project binding, and task tools now describe when their stateful action is appropriate; tool array schemas include item types. Cross-conversation search for short follow-ups uses only the immediately preceding user turn. Added an opt-in, authenticated 15-minute sanitized prompt snapshot (`diagnostics=1` on a message POST; read via `/api/conversations/{id}/debug-context`) with secret redaction, visible text parts, image payload omission, actual response model, and token/truncation counts. Temperature is opt-in per model; migration 015 disables only the prior hardcoded 0.2 default. See ADR-017.
