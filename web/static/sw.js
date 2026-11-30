@@ -1,4 +1,4 @@
-const CACHE_NAME = "akes-static-v8";
+const CACHE_NAME = "akes-static-v9";
 const STATIC_ASSETS = [
   "/static/app.css",
   "/static/app.js",
@@ -64,6 +64,20 @@ self.addEventListener("fetch", (event) => {
         status: 503,
         headers: { "Content-Type": "text/html; charset=utf-8" }
       }))
+    );
+    return;
+  }
+
+  if (url.pathname === "/static/app.js" || url.pathname === "/static/app.css") {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        fetch(req).then((resp) => {
+          if (resp && resp.ok) {
+            cache.put(req, resp.clone());
+          }
+          return resp;
+        }).catch(() => cache.match(req))
+      )
     );
     return;
   }
