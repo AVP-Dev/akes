@@ -98,4 +98,17 @@ func TestAllowedLS(t *testing.T) {
 			t.Fatalf("expected ls %v to be blocked", args)
 		}
 	}
+	for _, args := range [][]string{
+		nil,
+		{"-h"},
+		{"-h", "/mnt/storage"},
+		{"-hT", "/mnt/storage/work"},
+	} {
+		if !allowed("df", args) {
+			t.Fatalf("expected df %v to be allowed", args)
+		}
+	}
+	if allowed("df", []string{"-h", "/app/.env"}) {
+		t.Fatal("expected df on .env to be blocked")
+	}
 }

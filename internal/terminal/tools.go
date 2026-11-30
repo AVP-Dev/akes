@@ -229,7 +229,7 @@ func allowed(cmd string, args []string) bool {
 	joined := strings.Join(args, " ")
 	switch cmd {
 	case "df":
-		return joined == "-h" || joined == "-k"
+		return isAllowedDF(args)
 	case "uptime", "uname":
 		return len(args) == 0 || (cmd == "uname" && joined == "-a")
 	case "ps":
@@ -259,6 +259,23 @@ func allowed(cmd string, args []string) bool {
 	default:
 		return false
 	}
+}
+
+func isAllowedDF(args []string) bool {
+	isDFPath := func(p string) bool {
+		clean := filepath.Clean(strings.TrimSpace(p))
+		return isCleanDiagPath(p) && clean != "/etc" && !strings.HasPrefix(clean, "/etc/")
+	}
+	if len(args) == 0 {
+		return true
+	}
+	if len(args) == 1 {
+		return args[0] == "-h" || args[0] == "-k" || args[0] == "-hT" || isDFPath(args[0])
+	}
+	if len(args) == 2 && (args[0] == "-h" || args[0] == "-k" || args[0] == "-hT") {
+		return isDFPath(args[1])
+	}
+	return false
 }
 
 func isAllowedLS(args []string) bool {
