@@ -2568,7 +2568,31 @@
           data.messages.forEach(function (m) {
             if (!m || !m.id || (m.role !== "user" && m.role !== "assistant")) return;
             if (!m.content || !m.content.trim()) return;
+
+            // 1. Skip intermediate tool-step assistant messages
+            if (m.role === "assistant" && m.tool_calls && m.tool_calls.length > 0) return;
+
+            // 2. Skip assistant messages with only thinking tags and no actual user response
+            if (m.role === "assistant" && !m.content.replace(/<think>[\s\S]*?<\/think>/gi, "").trim()) return;
+
+            // 3. Prevent duplicate user bubble: bind ID to optimistic unassigned user bubble with matching content
+            if (m.role === "user") {
+              var unassigned = msgList.querySelector('.msg-user:not([data-msg-id])');
+              if (unassigned) {
+                var uBodyEl = unassigned.querySelector(".msg-body");
+                if (uBodyEl && uBodyEl.textContent.trim() === m.content.trim()) {
+                  appendMsgActions(unassigned, "user", m.id);
+                  return;
+                }
+              }
+            }
+
+            // 4. If message already exists in DOM, skip
             if (msgList.querySelector('[data-msg-id="' + CSS.escape(m.id) + '"]')) return;
+
+            // 5. If this is an assistant message and there is an active live turn, don't create a second bubble
+            if (m.role === "assistant" && msgList.querySelector('[data-live-turn="1"]')) return;
+
             var div = document.createElement("div");
             div.className = "msg " + (m.role === "user" ? "msg-user" : "msg-assistant");
             if (m.role === "assistant") {
