@@ -1,262 +1,261 @@
 # AKES — G7: Providers, Authentication & Usage Management
 
-**Статус:** задание на реализацию G7 после предыдущей стабилизации. Lightweight Multi-User + Providers, Authentication & Usage Management.
+**Status:** G7 implementation specification following prior stabilization. Lightweight Multi-User + Providers, Authentication & Usage Management.
 
-**Baseline:** `4e733bc97c6dc79d6291341127d024dcd3488c2e`; CI 46195044628 success. DEF-011 остаётся открытой платформенной и интеграционной приёмкой. Перед изменениями проверить актуальный SHA; не считать предыдущие отчёты независимой проверкой кода.
+**Baseline:** `4e733bc97c6dc79d6291341127d024dcd3488c2e`; CI 46195044628 success. DEF-011 remains an open platform and integration acceptance item. Check the current SHA before making changes; do not treat previous reports as independent code verification.
 
-**Репозиторий:** https://github.com/AVP-Dev/akes
+**Repository:** https://github.com/AVP-Dev/akes
 
-**Предлагаемый путь:** `docs/provider-management.md`.
+**Proposed path:** `docs/provider-management.md`.
 
-## 1. Порядок работ
+## 1. Work Order
 
-1. Проверить актуальный код, инструкции Agent Starter Kit, состояние Git/CI, предыдущие аудиты и исправления. Точечно проверить DEF-008/009/010, включая crash recovery восстановления (не только возврат ошибки), отсутствие ложного success и сохранение инвариантов. Подтверждённые блокирующие дефекты исправить до расширения затронутой подсистемы.
-2. Выполнить G7 последовательно по разделу 12. Сначала пользовательская изоляция и миграция, затем подключения. Не дублировать уже реализованное. Фиксировать ADR, тесты и документацию на каждом этапе.
-3. Разрешён последовательный цикл реализации G7 в пределах описанного объёма, атомарные коммиты и push в master с проверкой CI. Остановиться при существенном расширении scope, недоступном обязательном механизме безопасности или необходимости внешних необратимых действий. Не выпускать теги/релизы, не реализовывать G4b/G6. Не использовать платные ресурсы без разрешения. DEF-011 не считать закрытым по mock/кросс-сборкам.
+1. Inspect the current codebase, Agent Starter Kit instructions, Git/CI state, previous audits, and fixes. Spot-check DEF-008/009/010, including restore crash recovery (not merely returning an error), absence of false success, and preservation of invariants. Fix confirmed blocking defects before extending the affected subsystem.
+2. Execute G7 sequentially according to Section 12. Implement user isolation and migration first, followed by connections. Do not duplicate already implemented functionality. Record ADRs, tests, and documentation at each stage.
+3. A sequential G7 implementation cycle is permitted within the described scope, with atomic commits and pushes to master with CI verification. Stop if scope expands substantially, a mandatory security mechanism is unavailable, or external irreversible actions are required. Do not cut tags/releases, and do not implement G4b/G6. Do not use paid resources without permission. Do not consider DEF-011 closed based on mocks or cross-builds.
 
-## 2. Цель и инварианты
+## 2. Goal and Invariants
 
-Единый интерфейс управления облачными API, пользовательскими подписками, внешними CLI и локальными моделями, с независимой настройкой моделей для разных ролей, учётом доступности, расходов и лимитов.
+A unified interface for managing cloud APIs, user subscriptions, external CLIs, and local models, with independent model configuration per role and tracking of availability, costs, and limits.
 
-AKES становится lightweight multi-user self-hosted приложением с двумя человеческими ролями Admin и User, оставаясь самостоятельным Go-монолитом с SQLite, встроенным интерфейсом и Native Executor. Внешние CLI и локальные серверы моделей опциональны. Не вводить отдельный прокси-сервис, брокер, Redis или новую БД без доказанной необходимости. Не создавать обязательную зависимость от одного поставщика. Поддерживать Linux AMD64/ARM64 и минимальное потребление ресурсов.
+AKES becomes a lightweight multi-user self-hosted application with two human roles, Admin and User, while remaining a standalone Go monolith with SQLite, an embedded UI, and Native Executor. External CLIs and local model servers are optional. Do not introduce a separate proxy service, message broker, Redis, or a new database without proven necessity. Do not create a mandatory dependency on a single vendor. Support Linux AMD64/ARM64 and keep resource consumption minimal.
 
-Разделять сущности: провайдер (протокол/endpoint), подключение (конкретный аккаунт и способ авторизации), модель (идентификатор и возможности), исполнитель (native или CLI), профиль роли (выбор подключения и модели), политика бюджета. Один провайдер может иметь несколько подключений; один профиль может использовать одно из них. Подписка не равна API-кредитам, CLI не равен универсальному LLM API.
+Separate entities cleanly: provider (protocol/endpoint), connection (specific account and authentication method), model (identifier and capabilities), executor (native or CLI), role profile (selection of connection and model), and budget policy. A single provider may have multiple connections; a single profile may use one of them. A subscription is not equivalent to API credits, and a CLI is not equivalent to a general-purpose LLM API.
 
-## 3. Настройки интерфейса
+## 3. UI Settings
 
-Использовать существующий раздел Settings и дизайн AKES (RU/EN, mobile-first). Предусмотреть отдельные подразделы:
+Use the existing Settings section and AKES design (RU/EN, mobile-first). Provide dedicated subsections:
 
-| Раздел | Содержание |
+| Section | Contents |
 |---|---|
-| API Providers | Облачные API, endpoints, модели, отдельные credentials, проверка подключения |
-| Subscriptions | Официально поддерживаемые аккаунты/подписки и доступные способы авторизации |
-| CLI Agents | Обнаружение, версия, авторизация, возможности и статус CLI |
-| Local Models | Ollama, LM Studio, llama.cpp и совместимые локальные/сетевые endpoints |
-| Speech & Vision | Независимые ASR, Vision и опциональный форматтер текста |
-| Model Routing | Назначение моделей и исполнителей по ролям, проектам и задачам |
-| Usage & Limits | Измеренный расход, доступные квоты, лимиты, время сброса, бюджеты |
+| API Providers | Cloud APIs, endpoints, models, separate credentials, connection check |
+| Subscriptions | Officially supported accounts/subscriptions and available authentication methods |
+| CLI Agents | Detection, version, authentication, capabilities, and CLI status |
+| Local Models | Ollama, LM Studio, llama.cpp, and compatible local/network endpoints |
+| Speech & Vision | Independent ASR, Vision, and optional text formatter |
+| Model Routing | Assignment of models and executors by role, project, and task |
+| Usage & Limits | Measured usage, available quotas, limits, reset times, and budgets |
 
-Для подключения: создать, переименовать, включить/отключить, проверить, обновить credentials, удалить с предупреждением о зависимых профилях. Указывать тип подключения, endpoint, модель, авторизацию, доступность, последнее время проверки, известные ограничения. Маскировать секреты. Не отображать успешный статус без фактического основания. Проверка не должна запускать платный запрос без понятной политики/предупреждения; отделять проверку конфигурации от живой проверки.
+For a connection: create, rename, enable/disable, test, update credentials, and delete with a warning about dependent profiles. Display connection type, endpoint, model, authentication, availability, last check time, and known limitations. Mask secrets. Do not display a success status without factual evidence. Connection testing must not trigger a paid request without a clear policy/warning; separate configuration validation from a live probe.
 
-### 3.1. Первый запуск (Setup Wizard)
+### 3.1. First Launch (Setup Wizard)
 
-Для новой установки не активировать никакого провайдера, включая NVIDIA, и не выбирать заранее конкретную модель. NVIDIA остаётся обычным пресетом. Существующие установки мигрировать с сохранением явно настроенных подключений и профилей.
+For a fresh installation, do not activate any provider, including NVIDIA, and do not preselect a specific model. NVIDIA remains a regular preset. Migrate existing installations while preserving explicitly configured connections and profiles.
 
-Переиспользовать существующий setup/auth flow и те же формы/API управления подключениями, что в Settings. Шаги: создание первого аккаунта администратора (имя пользователя и пароль) → подключение Cloud API, Subscription, Local Model или обнаруженного CLI → выбор модели диалога и исполнителя по умолчанию → необязательные профили Critic, Vision, ASR и другие. Разрешить пропуск AI-настройки, возврат к предыдущему шагу, повторную проверку и продолжение настройки после рестарта. При отсутствии подходящей модели интерфейс, настройки и доступная работа с локальными данными остаются доступны; AI-действия показывают понятный статус «Не настроено». CLI сам по себе не гарантирует доступность разговорной модели.
+Reuse the existing setup/auth flow and the same connection management forms/APIs as in Settings. Steps: create the first administrator account (username and password) → connect a Cloud API, Subscription, Local Model, or detected CLI → choose default conversation model and executor → optional profiles for Critic, Vision, ASR, and others. Allow skipping AI configuration, returning to a previous step, re-testing, and resuming setup after a restart. When no suitable model is configured, the UI, settings, and available work with local data remain accessible; AI actions display a clear "Not configured" status. A CLI alone does not guarantee conversational model availability.
 
-Показывать только реальные возможности подключений. Не требовать живого платного запроса для завершения wizard. Не активировать платный fallback автоматически. Не хранить введённые секреты в браузерном постоянном хранилище. После завершения все параметры доступны в Settings без повторного запуска wizard.
+Display only real connection capabilities. Do not require a live paid request to complete the wizard. Do not enable a paid fallback automatically. Do not store entered secrets in browser persistent storage. After completion, all parameters remain accessible in Settings without re-running the wizard.
 
-### 3.2. Быстрый выбор непосредственно в диалоге
+### 3.2. Quick Selection Directly in Conversation
 
-В шапке чата (либо компактной панели над полем ввода на телефоне) показать два независимых селектора: «Модель диалога» (подключение/провайдер + модель) и «Исполнитель» (Native или конкретный внешний CLI). Для Native в настройках задачи/исполнителя доступен выбор модели Writer, для CLI — модель только если адаптер официально поддерживает её выбор. Отдельный профиль Critic остаётся доступен через настройки задачи/ролей; отсутствие критика не отменяет обязательное ревью.
+In the chat header (or a compact bar above the input field on mobile), display two independent selectors: "Conversation Model" (connection/provider + model) and "Executor" (Native or a specific external CLI). For Native, task/executor settings allow selecting the Writer model; for CLI, model selection is shown only if the adapter officially supports it. A separate Critic profile remains configurable via task/role settings; the absence of a Critic does not bypass mandatory review.
 
-Селекторы используют один и тот же каталог подключений и моделей, что Settings; не создают собственное хранилище ключей или независимую маршрутизацию. Показывать подключённый аккаунт по безопасному имени, модель, доступность, ограничения возможностей; различать недоступные варианты, неизвестные возможности и отсутствующую настройку. Ссылка «Управление подключениями» ведёт в Settings, где можно добавить подключение и вернуться в текущий диалог.
+The selectors use the same catalog of connections and models as Settings; they do not create a separate key store or independent routing. Show the connected account by a safe display name, model, availability, and capability limitations; distinguish unavailable options, unknown capabilities, and missing configuration. A "Manage Connections" link navigates to Settings, where a connection can be added and the user can return to the current conversation.
 
-По умолчанию изменение в чате действует на текущий диалог (или черновик задачи для исполнителя), а не меняет персональные настройки. Предусмотреть явное действие «Сделать по умолчанию» и «Использовать настройки по умолчанию». В Settings сохраняются персональные defaults, профили ролей и доступные настройки проекта. Порядок выбора: явный override задачи > применимый override диалога > профиль проекта > персональный профиль роли; для активной попытки всегда используется зафиксированная конфигурация. Если override отсутствует, профиль наследует персональные настройки согласно правилам роли. Не навязывать единую модель всем ролям.
+By default, changing a selector in chat applies to the current conversation (or task draft for the executor) rather than modifying personal settings. Provide explicit "Set as Default" and "Use Default Settings" actions. Personal defaults, role profiles, and available project settings are stored in Settings. Selection precedence: explicit task override > applicable conversation override > project profile > personal role profile; an active attempt always uses its pinned configuration. If no override is set, a profile inherits personal settings according to the role rules. Do not force a single model across all roles.
 
-Смена модели не создаёт новый диалог и не удаляет историю/память. Следующий запрос формируется из существующего контекста с учётом возможностей и контекстного окна новой модели. Не передавать историю, вложения или код новому провайдеру вопреки политике передачи данных; при переходе между границами доверия показать предупреждение и получить необходимое согласие. При недоступности модели не подменять её молча.
+Switching the model does not create a new conversation or delete history/memory. The next request is constructed from existing context, respecting the new model's capabilities and context window. Do not send history, attachments, or code to a new provider in violation of the data transfer policy; when crossing trust boundaries, display a warning and obtain required consent. If a model is unavailable, do not silently substitute another one.
 
-Во время генерации смена модели применяется к следующему запросу, не меняя текущий поток. Пользователь может явно остановить генерацию и повторить запрос на новой модели; не повторять автоматически уже выполненные действия инструментов. Изменение исполнителя в чате действует на новые задачи/черновики, а для уже запущенной задачи — только через существующий контролируемый SwitchExecutor с сохранением бюджета, постановки и рабочей области. Не менять незаметно согласованные спецификации и активные попытки. Фиксировать фактически использованную модель в сообщениях/попытках без раскрытия credentials.
+During generation, switching the model applies to the next request without altering the active stream. The user may explicitly stop generation and retry the request on the new model; do not automatically replay already executed tool actions. Changing the executor in chat affects new tasks/drafts, and for an already started task applies only through the existing controlled `SwitchExecutor` preserving budget, specification, and workspace. Do not silently alter approved specifications or active attempts. Record the actually used model in messages/attempts without exposing credentials.
 
-### 3.3. Настройки и единый источник состояния
+### 3.3. Settings and Single Source of State
 
-Settings — постоянное управление подключениями, ключами, defaults, профилями ролей, лимитами и политиками. Chat — быстрый выбор из уже доступных подключений, без повторного ввода ключей. Wizard — первоначальная настройка через те же механизмы. Все три поверхности используют общий серверный сервис и SQLite/существующий согласованный механизм конфигурации; не вводить три независимые системы настроек.
+Settings provides persistent management of connections, keys, defaults, role profiles, limits, and policies. Chat provides quick selection from already available connections without re-entering keys. The Wizard performs initial configuration using the same mechanisms. All three surfaces use a shared server-side service and SQLite / the existing consistent configuration mechanism; do not introduce three independent configuration systems.
 
-Сохранение настроек должно быть валидируемым и согласованным: при ошибке не показывать успех, не применять невалидные данные к работающему приложению и сохранять предыдущую рабочую конфигурацию. Проверить поведение при отключении выбранного подключения, изменении defaults в другом окне и перезапуске сервера. Состояние селекторов и переопределения диалога восстанавливать после обновления страницы. UI остаётся минималистичным, RU/EN, mobile-first; расширенные настройки не перегружают чат.
+Saving settings must be validated and consistent: on error, do not show success, do not apply invalid data to the running application, and preserve the previous working configuration. Verify behavior when disabling a selected connection, changing defaults in another window, and restarting the server. Restore selector state and conversation overrides after page refresh. Keep the UI minimalist, RU/EN, and mobile-first; advanced settings must not clutter the chat.
 
-## 4. Облачные API
+## 4. Cloud APIs
 
-Сохранить текущий OpenAI-compatible адаптер и расширять его только по подтверждённым различиям протоколов. Начальный перечень для исследования: NVIDIA NIM, OpenAI, Google Gemini, DeepSeek, Qwen, GLM, MiniMax, Kimi/Moonshot, Custom API; остальные добавлять при потребности. Это перечень кандидатов, а не обещание готовых интеграций. Если провайдер не совместим с имеющимся протоколом, оценить минимальный отдельный адаптер.
+Retain the current OpenAI-compatible adapter and extend it only for verified protocol differences. Initial candidate list for research: NVIDIA NIM, OpenAI, Google Gemini, DeepSeek, Qwen, GLM, MiniMax, Kimi/Moonshot, Custom API; add others as needed. This is a candidate list, not a promise of ready-made integrations. If a provider is incompatible with the existing protocol, evaluate a minimal separate adapter.
 
-Для каждого подключения: уникальный ID, понятное имя, тип адаптера, base URL, ссылка на credential, выбранная модель, таймауты, параметры генерации и лимиты при поддержке. Разрешить несколько подключений одного и разных провайдеров одновременно. Не требовать один глобальный API-ключ. Позволить ручной ввод model ID при отсутствии каталога моделей; не выдавать такой ID за проверенный.
+For each connection: unique ID, human-readable name, adapter type, base URL, credential reference, selected model, timeouts, generation parameters, and limits where supported. Allow multiple connections to the same or different providers simultaneously. Do not require a single global API key. Allow manual entry of a model ID when no model catalog is available; do not mark such an ID as verified.
 
-Проверять возможности конкретной модели: chat, streaming, tool calling, structured output, vision, контекстное окно, usage metadata. Раздельно обозначать неизвестные и неподдерживаемые возможности. Не считать совместимость с OpenAI API гарантией поддержки всех функций.
+Check capabilities of a specific model: chat, streaming, tool calling, structured output, vision, context window, and usage metadata. Clearly distinguish unknown vs. unsupported capabilities. Do not treat OpenAI API compatibility as a guarantee of support for all features.
 
-## 5. Подписки и аккаунты
+## 5. Subscriptions and Accounts
 
-Целевые сценарии для исследования: ChatGPT/Codex, Google AI Pro/Gemini (в том числе доступные официальные CLI), Kimi, GLM и другие подписки, включая Anthropic только в пределах официально разрешённого доступа. Список открытый.
+Target scenarios for investigation: ChatGPT/Codex, Google AI Pro/Gemini (including available official CLIs), Kimi, GLM, and other subscriptions, including Anthropic only within officially permitted access. The list is open-ended.
 
-Для каждой подписки отдельно проверить текущую документацию, лицензионные условия, допустимость headless/server использования, официальный способ входа, региональные и аккаунтные ограничения, доступные модели, возможности и источники данных о лимитах. Зафиксировать результаты и дату проверки.
+For each subscription, separately verify current documentation, license terms, permissibility of headless/server usage, official sign-in method, regional and account restrictions, available models, capabilities, and limit data sources. Record verification results and verification date.
 
-Поддерживать только официальные OAuth/device login, авторизацию штатным CLI, SDK или иные документированные способы, если они допускают нужный сценарий. Не извлекать внутренние токены браузера, cookie или credentials подписки для имитации стороннего API, не обходить ограничения тарифа, не обещать совместимость произвольных подписок. Не использовать неподтверждённые внутренние endpoints как обязательную зависимость.
+Support only official OAuth/device login, authorization via the native CLI, SDK, or other documented methods if they permit the intended scenario. Do not extract internal browser tokens, cookies, or subscription credentials to impersonate a third-party API, do not bypass plan limits, and do not promise compatibility for arbitrary subscriptions. Do not rely on unverified internal endpoints as a hard dependency.
 
-Отдельно определить возможность использования подписки:
+Separately determine whether a subscription can be used:
 
-- Как внешнего Writer через авторизованный CLI.
-- Как управляющей модели (Conversation, Supervisor, Critic, Native Writer) — только если доступен разрешённый интерфейс с необходимыми возможностями; запуск CLI сам по себе этого не гарантирует.
-- Как источника достоверных квот/usage — только если есть поддерживаемый механизм.
+- As an external Writer via an authorized CLI.
+- As a control-plane model (Conversation, Supervisor, Critic, Native Writer) — only if a permitted interface with the required capabilities is available; running a CLI alone does not guarantee this.
+- As a source of authoritative quotas/usage — only if a supported mechanism exists.
 
-Если аккаунт поддерживает только первый сценарий, показать это в UI. Если не поддерживается ни один — статус Unsupported с объяснением. Не переводить подписку в платный API автоматически. Не смешивать оплату подписки и API-биллинг.
+If an account supports only the first scenario, display this in the UI. If none are supported, show an Unsupported status with an explanation. Do not automatically convert a subscription into a paid API. Do not mix subscription billing with API billing.
 
-Вход, проверка статуса, повторная авторизация и отзыв подключения должны быть доступны безопасным способом. При наличии штатного CLI предпочтительно делегировать ему авторизацию, не копируя его токены в AKES. При официальном OAuth предусмотреть защиту state/PKCE и контроль refresh/revocation согласно протоколу.
+Sign-in, status check, re-authorization, and connection revocation must be available in a secure manner. When an official CLI exists, prefer delegating authorization to it without copying its tokens into AKES. For official OAuth, implement state/PKCE protection and refresh/revocation handling according to the protocol.
 
 ## 6. CLI Agents
 
-Переиспользовать существующие адаптеры и результаты G3. Codex, AGY/Antigravity, OpenCode, Pi, OMP, Claude Code, Kilo, Generic CLI — кандидаты в зависимости от фактической поддержки.
+Reuse existing adapters and G3 results. Codex, AGY/Antigravity, OpenCode, Pi, OMP, Claude Code, Kilo, and Generic CLI are candidates depending on actual support.
 
-Показывать executable, версию, обнаружение, auth status (если надёжно определяется), возможности, выбранный профиль запуска, последнюю живую проверку. Различать installed, authenticated, mock-tested, live-tested, platform-verified, unavailable и unknown. Не считать обнаруженный бинарник авторизованным.
+Display executable, version, detection status, auth status (if reliably determinable), capabilities, selected launch profile, and last live check. Distinguish installed, authenticated, mock-tested, live-tested, platform-verified, unavailable, and unknown. Do not assume a detected binary is authenticated.
 
-Не менять персональные настройки CLI без согласования. Изоляция и официальная авторизация должны быть совместимы; выдавать исполнителю только необходимый доступ, не открывать весь домашний каталог. Если безопасная авторизация невозможна, блокировать запуск и объяснять причину.
+Do not modify personal CLI settings without explicit agreement. Isolation and official authorization must be compatible; grant an executor only the necessary access and do not expose the entire home directory. If secure authorization is not possible, block execution and explain why.
 
 ## 7. Local Models
 
-Подключения к Ollama, LM Studio, llama.cpp и другим совместимым серверам моделей. Модели могут работать на машине AKES, другом ПК в локальной сети или отдельном сервере через доверенную сеть/WireGuard. AKES не обязан сам загружать модели или управлять GPU.
+Connections to Ollama, LM Studio, llama.cpp, and other compatible model servers. Models may run on the AKES host, another PC on the local network, or a separate server over a trusted network/WireGuard. AKES is not required to load models itself or manage GPUs.
 
-Поддерживать отдельный endpoint, model ID, опциональный ключ/авторизацию, таймаут, capabilities, статус доступности. Не требовать облачный API-ключ для сервера, которому он не нужен. Проверять endpoint и модель раздельно. При отключении локальной машины не зависать и не переключаться на облако без разрешённой политики передачи данных.
+Support a separate endpoint, model ID, optional key/auth, timeout, capabilities, and availability status. Do not require a cloud API key for a server that does not need one. Check the endpoint and model separately. If the local machine goes offline, do not hang and do not fall back to the cloud without an allowed data transfer policy.
 
-Явно разграничивать доступ к разрешённым приватным адресам моделей и произвольные исходящие запросы. Настройка собственного endpoint — операция аутентифицированного пользователя в рамках разрешённой администратором сетевой политики; ограничить SSRF, redirects, DNS rebinding, доступ к metadata и внутренним служебным endpoint. Не запрещать весь RFC1918, поскольку локальные модели являются предусмотренным сценарием. TLS для удалённых соединений, отсутствие небезопасного обхода проверки сертификатов по умолчанию.
+Explicitly distinguish access to permitted private model addresses from arbitrary outbound requests. Configuring a custom endpoint is an operation by an authenticated user within an administrator-approved network policy; restrict SSRF, redirects, DNS rebinding, and access to metadata and internal service endpoints. Do not block all of RFC1918, since local models are an intended scenario. Require TLS for remote connections, with no insecure certificate verification bypass by default.
 
-## 8. ASR, Vision и другие возможности
+## 8. ASR, Vision, and Other Capabilities
 
-Развивать результаты G4, не создавать вторую систему обработки речи. Отдельные ASR credentials, endpoint, модель, язык и параметры. Кандидаты из NYX Vox — Groq, Speechmatics, Deepgram, ElevenLabs, Azure Speech, NVIDIA, Gemini, GigaChat; поддержка конкретного API требует проверки. Локальные ASR endpoints допустимы при практической необходимости.
+Build on G4 results; do not create a second speech processing system. Separate ASR credentials, endpoint, model, language, and parameters. Candidates from NYX Vox: Groq, Speechmatics, Deepgram, ElevenLabs, Azure Speech, NVIDIA, Gemini, GigaChat; support for any specific API requires verification. Local ASR endpoints are allowed where practically needed.
 
-Vision может использовать основную multimodal модель либо отдельное подключение и ключ. Не отправлять изображения модели без подтверждённой vision capability. Форматтер транскрипции — необязательный отдельный профиль; при его недоступности сохранять raw transcript. Не отправлять чувствительные вложения резервному провайдеру без соответствующей политики.
+Vision may use the main multimodal model or a separate connection and key. Do not send images to a model without confirmed vision capability. The transcript formatter is an optional separate profile; when unavailable, preserve the raw transcript. Do not send sensitive attachments to a fallback provider without an appropriate policy.
 
-## 9. Model Routing и профили ролей
+## 9. Model Routing and Role Profiles
 
-Предусмотреть независимое назначение подключения/модели для Conversation, Supervisor/Planning, Critic, Native Writer, Memory, Vision, ASR, Text Normalization. Не требовать отдельной модели для каждой роли: наследование общего профиля по умолчанию. Допускать переопределение для проекта и конкретной согласованной задачи. Отдельно выбирать Native или External Executor; CLI, его аккаунт и модель задаются только в рамках реально поддерживаемых возможностей.
+Provide independent connection/model assignment for Conversation, Supervisor/Planning, Critic, Native Writer, Memory, Vision, ASR, and Text Normalization. Do not require a separate model for every role: inherit a shared profile by default. Allow overrides per project and per specific approved task. Separately select Native or External Executor; the CLI, its account, and model may only be specified within actually supported capabilities.
 
-Фиксировать фактическую модель и подключение в каждой попытке задачи/ревью. Разделение ролей и их полномочий сохраняется даже при одной модели. Изменение настроек не должно незаметно менять уже согласованную задачу или активную попытку; существенные изменения требуют новой фиксации контекста и при необходимости согласования.
+Record the actual model and connection in every task/review attempt. Role separation and authority boundaries remain in force even when using a single model. Changing settings must not silently alter an already approved task or active attempt; substantial changes require re-pinning context and approval where needed.
 
-На первом этапе ручной выбор и простое наследование. Опциональные fallback-цепочки — только после проверки необходимости. Различать недоступность, rate limit, auth error, unsupported capability и исчерпание бюджета. Не переключаться на платный, менее доверенный, облачный или иной аккаунт без разрешённой политики. Не повторять потенциально неидемпотентные tool calls при переключении. Не внедрять сложный интеллектуальный router заранее.
+In the first phase, use manual selection and simple inheritance. Optional fallback chains only after verifying actual need. Distinguish unavailability, rate limit, auth error, unsupported capability, and budget exhaustion. Do not switch to a paid, less-trusted, cloud, or different account without an allowed policy. Do not replay potentially non-idempotent tool calls when switching. Do not introduce a complex intelligent router prematurely.
 
 ## 10. Usage & Limits
 
-### 10.1. Наблюдаемые данные
+### 10.1. Observed Data
 
-Раздельно учитывать API и подписки, по пользователю, подключению/аккаунту, модели, роли, проекту и задаче (в пределах доступных данных): количество запросов, input/output/cached/reasoning tokens, ASR duration, ошибки, rate limits, Retry-After, время и стоимость. Хранить агрегаты и ограниченную историю в SQLite; применять retention. Не сохранять содержимое запросов для статистики без необходимости.
+Track APIs and subscriptions separately, broken down by user, connection/account, model, role, project, and task (within available data): request count, input/output/cached/reasoning tokens, ASR duration, errors, rate limits, Retry-After, elapsed time, and cost. Store aggregates and bounded history in SQLite; apply retention. Do not store request contents for statistics unnecessarily.
 
-Фиксировать единицы измерения, валюту, источник и время обновления. Суммировать только сопоставимые величины. Стоимость разделять на подтверждённую провайдером, расчётную по тарифам и неизвестную; отсутствие usage не означает нулевой расход. Расчётный тариф должен иметь дату/версию и не выдаваться за счёт поставщика.
+Record units, currency, source, and update timestamp. Aggregate only comparable quantities. Separate cost into provider-confirmed, tariff-estimated, and unknown; missing usage does not mean zero cost. An estimated tariff must carry a date/version and must not be presented as a vendor invoice.
 
-### 10.2. Квоты подписок и API
+### 10.2. Subscription and API Quotas
 
-При наличии официальных данных показывать отдельные окна: 5 часов, суточные, недельные, месячные и другие фактически поддерживаемые поставщиком. Для каждого — тип лимита, total/used/remaining либо процент, единица, reset_at, источник, checked_at. Не предполагать, что все подписки имеют одинаковые окна или фиксированный reset. Не вычислять достоверный остаток подписки только из токенов AKES: возможны другие устройства, динамические лимиты и непрозрачные правила.
+Where official data is available, show separate windows: 5-hour, daily, weekly, monthly, and others actually supported by the vendor. For each window, record limit type, total/used/remaining or percentage, unit, `reset_at`, source, and `checked_at`. Do not assume all subscriptions share identical windows or a fixed reset. Do not compute an authoritative subscription remainder solely from AKES tokens: other devices, dynamic limits, and opaque rules may apply.
 
-Статусы данных: provider-reported, locally-observed, estimated, unknown, stale, unsupported. Если CLI или официальный API не предоставляет остаток, честно показать «неизвестно», а не выдумывать процент. Допустим переход на официальный экран аккаунта. Не скрейпить закрытые страницы или вызывать недокументированные endpoints ради показателей.
+Data statuses: `provider-reported`, `locally-observed`, `estimated`, `unknown`, `stale`, `unsupported`. If a CLI or official API does not report remaining quota, honestly show "unknown" rather than fabricating a percentage. Linking to the official account screen is acceptable. Do not scrape private pages or call undocumented endpoints for metrics.
 
-### 10.3. Бюджеты и ограничения
+### 10.3. Budgets and Limits
 
-Использовать существующий Autonomy Budget и retry-механизмы. Настраиваемые лимиты запросов, токенов, времени и ориентировочной стоимости по подключению/задаче. Мягкое предупреждение и жёсткая остановка согласно политике пользователя. При неизвестной стоимости не обещать точное соблюдение денежного потолка; при строгой политике блокировать неизвестно тарифицируемый вызов. Не обещать абсолютное отсутствие перерасхода из-за задержки usage/параллельных вызовов; резервировать бюджет и ограничивать конкурентность там, где это необходимо.
+Use the existing Autonomy Budget and retry mechanisms. Configurable limits for requests, tokens, duration, and estimated cost per connection/task. Soft warning and hard stop according to user policy. When cost is unknown, do not promise strict enforcement of a monetary ceiling; under a strict policy, block calls with unknown pricing. Do not promise zero overspend due to delayed usage reporting or concurrent calls; reserve budget and limit concurrency where necessary.
 
-Обновлять квоты по запросу или с разумной частотой, учитывать Retry-After и backoff, не опрашивать все провайдеры постоянно. Истечение лимита — понятный blocked/deferred статус, а не бесконечный retry. Не возобновлять внешние действия без проверки идемпотентности и действительности разрешений.
+Refresh quotas on demand or at a reasonable cadence, respect `Retry-After` and backoff, and do not continuously poll all providers. Reaching a limit produces a clear blocked/deferred status rather than an infinite retry loop. Do not resume external actions without verifying idempotency and validity of approvals.
 
-## 11. Credentials и безопасность
+## 11. Credentials and Security
 
-Переиспользовать существующий security/config слой. В конфигурации и SQLite хранить ссылки на credentials, а не открытые ключи в обычных настройках. Поддержать env references и безопасное серверное хранение секретов при обоснованной необходимости. Если добавляется encrypted vault, мастер-ключ хранится отдельно от базы и резервных копий; описать модель угроз, ротацию, права доступа и процедуру восстановления. Не заявлять, что шифрование защищает от компрометации работающего хоста.
+Reuse the existing security/config layer. Store credential references in config and SQLite rather than plaintext keys in regular settings. Support env references and secure server-side secret storage where justified. If an encrypted vault is added, store the master key separately from the database and backups; document the threat model, rotation, access permissions, and recovery procedure. Do not claim that encryption protects against compromise of a running host.
 
-Ключи не возвращать браузеру, не включать в SSE, логи, audit payload, диффы, экспорт, LLM prompt и диагностические ошибки. UI принимает секрет по HTTPS и показывает только маскированное состояние. Запретить cross-provider утечку Authorization при redirects. Минимальные права токенов, отдельные credentials на каждое подключение, отзыв и обновление без вывода старого секрета. Использовать серверную авторизацию и CSRF/Origin-защиту для изменений настроек.
+Never return keys to the browser or include them in SSE, logs, audit payloads, diffs, exports, LLM prompts, or diagnostic errors. The UI accepts a secret over HTTPS and displays only a masked state. Prevent cross-provider leakage of `Authorization` headers across redirects. Enforce least-privilege token scopes, separate credentials per connection, and revocation/update without displaying the old secret. Use server-side authorization and CSRF/Origin protection for settings changes.
 
-Не передавать все credentials CLI или Native Writer. Tool Registry проверяет полномочия серверно; LLM не управляет ключами. Для внешней передачи кода, истории, изображений и аудио соблюдать политику доверия провайдера. Локальное подключение не автоматически означает отсутствие внешней передачи данных — проверять фактическую конфигурацию.
+Do not pass all credentials to a CLI or Native Writer. Tool Registry enforces permissions server-side; the LLM does not manage keys. For external transmission of code, history, images, and audio, enforce the provider trust policy. A local connection does not automatically imply absence of external data transfer — verify the actual configuration.
 
-При отключении/удалении подключения определить судьбу активных задач, fallback и зависимых профилей. Не удалять credentials штатного CLI из его глобального хранилища без отдельного разрешения. Backup/restore проверять на отсутствие открытых секретов и документировать порядок повторной авторизации.
+When disabling or deleting a connection, define the outcome for active tasks, fallbacks, and dependent profiles. Do not delete an official CLI's credentials from its global store without separate explicit permission. Verify backup/restore contains no plaintext secrets and document the re-authorization procedure.
 
-### 11.1. Аутентификация и управление пользователями
+### 11.1. Authentication and User Management
 
-AKES — одна self-hosted установка, несколько независимых пользователей; одна SQLite, один бинарник, без организаций, команд, SSO, публичной регистрации, облачного аккаунта AKES, сложной RBAC и обязательной MFA. Одна учётная запись также является нормальным сценарием. Первый аккаунт — Admin, последующие — User по умолчанию. Admin может использовать свой собственный AI Harness, но не читать чужие данные. Публичный исходный код не означает публичный доступ к экземпляру.
+AKES is a single self-hosted installation with multiple independent users; one SQLite database, one binary, without organizations, teams, SSO, public registration, an AKES cloud account, complex RBAC, or mandatory MFA. A single account is also a normal scenario. The first account is Admin; subsequent accounts are User by default. Admin may use their own AI Harness, but must not read other users' data. Public source code does not imply public access to an instance.
 
-- Первый запуск: имя пользователя и пароль первого Admin. Setup доступен лишь до инициализации, защищён от гонки и удалённого захвата; локальная/приватная настройка либо одноразовый bootstrap token, выданный локально, не в URL/логах. После завершения setup недействителен. Каждый новый пользователь получает персональный wizard с возможностью пропуска подключений; чужие настройки не наследуются.
-- Admin создаёт аккаунт, блокирует/разблокирует, сбрасывает пароль, отзывает сессии; нельзя удалить/заблокировать последнего активного Admin или случайно лишить систему управления. Дополнительный Admin при необходимости — только явная операция, без автоматического повышения роли. Сброс пароля не раскрывает старый пароль, создаёт временный пароль/одноразовый локальный механизм с обязательной сменой при входе; отозвать старые сессии. Не входить в чужой аккаунт от имени администратора через impersonation. Администратор хоста и лицо, контролирующее сброс пароля, технически обладают высоким доверием; не обещать криптографическую недоступность данных для них.
-- Переиспользовать PBKDF2-SHA256, проверить параметры по актуальным рекомендациям, случайную соль, constant-time verification, возможность rehash. Минимум 15 символов при однофакторной аутентификации, длинные фразы, разумный верхний предел без усечения, лимит размера запроса, без произвольных правил состава и обязательной периодической смены. Вход, выход, смена собственного пароля с текущим паролем, отзыв своих сессий. Локальный аварийный сброс через TTY/stdin без argv; явно выбрать аккаунт. Без email recovery по умолчанию.
-- Сессии привязаны к user_id, случайные ID, ротация после login, server-side expiry/revocation, HttpOnly, Secure при HTTPS, SameSite, CSRF/Origin, rate limiting по аккаунту и источнику, защита bootstrap. Блокировка/сброс отзывают сессии, включая SSE/долгие подключения; определить безопасную политику остановки активных задач заблокированного пользователя и запрет новых запусков. Не доверять произвольным X-Forwarded-*; доверенные reverse proxy настраиваются явно. Не кешировать чувствительные данные в PWA.
-- По умолчанию bind loopback; удалённый доступ через явно настроенный интерфейс/приватную сеть или HTTPS reverse proxy. WireGuard/LAN, HTTPS для мобильного браузера; приватная сеть не заменяет auth. MFA/TOTP/passkeys — отложенные опции, не обязательные зависимости.
+- First launch: username and password for the first Admin. Setup is available only before initialization and is protected against race conditions and remote hijacking; local/private setup or a one-time bootstrap token issued locally, never in URLs/logs. Setup becomes invalid after completion. Each new user gets a personal wizard with the option to skip connections; another user's settings are never inherited.
+- Admin creates accounts, blocks/unblocks users, resets passwords, and revokes sessions; it must not be possible to delete or block the last active Admin or accidentally lock out system administration. Creating an additional Admin, if needed, must be an explicit operation with no automatic role escalation. Password reset does not reveal the old password, creates a temporary password / one-time local mechanism requiring a change on login, and revokes old sessions. Do not log into another user's account as Admin via impersonation. The host administrator and anyone controlling password reset technically hold high trust; do not claim cryptographic data inaccessibility against them.
+- Reuse PBKDF2-SHA256, verify parameters against current recommendations, use a random salt, constant-time verification, and support rehash. Minimum 15 characters for single-factor authentication, long passphrases allowed, reasonable upper bound without truncation, request size limit, no arbitrary composition rules, and no mandatory periodic rotation. Sign in, sign out, change own password requiring current password, and revoke own sessions. Local emergency reset via TTY/stdin without argv; explicitly select the account. No email recovery by default.
+- Sessions are bound to `user_id`, use random IDs, rotate after login, enforce server-side expiry/revocation, `HttpOnly`, `Secure` over HTTPS, `SameSite`, CSRF/Origin checks, rate limiting by account and source, and bootstrap protection. Blocking or password reset revokes sessions, including SSE/long-lived connections; define a safe policy for stopping active tasks of a blocked user and preventing new launches. Do not trust arbitrary `X-Forwarded-*` headers; trusted reverse proxies are configured explicitly. Do not cache sensitive data in the PWA.
+- Bind loopback by default; remote access via an explicitly configured interface/private network or HTTPS reverse proxy. WireGuard/LAN and HTTPS for mobile browsers; a private network does not replace auth. MFA/TOTP/passkeys are deferred options, not mandatory dependencies.
 
-### 11.2. RBAC человеческих аккаунтов и полномочия агентов
+### 11.2. Human Account RBAC and Agent Permissions
 
-| Действие | Admin | User |
+| Action | Admin | User |
 |---|---|---|
-| Собственный AI Harness, настройки, подключения, проекты, память, задачи | Да | Да |
-| Создание/блокировка пользователей, сброс пароля, отзыв сессий | Да | Нет |
-| Общая статистика CPU/RAM/диска, uptime, очереди, агрегированная нагрузка | Да | Нет |
-| Системная диагностика, безопасные операционные настройки и обслуживание | Да | Нет |
-| Чужие диалоги, память, проекты, артефакты, ключи, токены, содержимое задач/логов | Нет | Нет |
-| Чужие approvals, публикации, смена исполнителя, выполнение инструментов от чужого имени | Нет | Нет |
+| Own AI Harness, settings, connections, projects, memory, tasks | Yes | Yes |
+| Create/block users, reset passwords, revoke sessions | Yes | No |
+| Aggregate CPU/RAM/disk statistics, uptime, queues, aggregate load | Yes | No |
+| System diagnostics, safe operational settings, and maintenance | Yes | No |
+| Other users' conversations, memory, projects, artifacts, keys, tokens, task/log contents | No | No |
+| Other users' approvals, publications, executor changes, tool execution on another's behalf | No | No |
 
-Минимальная админ-панель: Users (имя, роль, статус, дата создания/последнего входа при наличии, reset/block/revoke); System (CPU, RAM, disk, uptime, версия, здоровье, активные процессы и общие очереди); Usage (агрегированное число запросов/задач, ресурсная нагрузка, ошибки, при необходимости счётчики по пользователям без моделей содержимого, названий проектов, промптов и секретов); Maintenance (диагностика и состояние backup, безопасное обслуживание). Не предоставлять выгрузку сырых приватных данных/БД через админ-интерфейс: полный системный backup/restore — локальная доверенная операция хоста, защищённые файлы. Не предоставлять Admin произвольный доступ к shell или файловой системе. Управление общими ресурсными и сетевыми ограничениями не даёт доступа к частным объектам.
+Minimal admin panel: Users (username, role, status, created/last login timestamp if present, reset/block/revoke); System (CPU, RAM, disk, uptime, version, health, active processes, and overall queues); Usage (aggregate request/task counts, resource load, errors, and per-user counters if needed without model names, project names, prompts, or secrets); Maintenance (diagnostics and backup status, safe maintenance). Do not expose raw private data or DB downloads via the admin UI: full system backup/restore is a trusted local host operation producing protected files. Do not grant Admin arbitrary shell or filesystem access. Managing shared resource and network limits does not grant access to private objects.
 
-Supervisor, Writer, Critic, CLI и provider adapter — программные субъекты с ограниченными полномочиями, не пользовательские аккаунты:
+Supervisor, Writer, Critic, CLI, and provider adapter are software principals with restricted privileges, not user accounts:
 
-| Субъект | Разрешено | Запрещено по умолчанию |
+| Principal | Allowed | Denied by Default |
 |---|---|---|
-| Authenticated user | Свои ресурсы, профили, разрешения, задачи | Чужие ресурсы, обход обязательного Critic |
-| Supervisor | READ/PREPARE в контексте текущего пользователя | Чтение/выдача секретов, выдача EXECUTE/PUBLISH |
-| Native Writer / CLI | EXECUTE согласованной задачи в изолированной области | Доступ к чужим ресурсам, настройкам, БД, выдача approvals, самостоятельная публикация |
-| Critic | Чтение разрешённой ревизии и доказательств, review | Запись кода, произвольный shell, пользовательские разрешения |
-| Provider adapter | Использование конкретного credential для разрешённого вызова | Вывод секрета, передача ключа другому endpoint |
-| Anonymous | Login, ограниченный bootstrap, минимальный health | Приватные HTTP/API/SSE и файлы |
+| Authenticated user | Own resources, profiles, approvals, tasks | Other users' resources, bypassing mandatory Critic |
+| Supervisor | READ/PREPARE in the current user's context | Reading/exposing secrets, granting EXECUTE/PUBLISH |
+| Native Writer / CLI | EXECUTE an approved task within an isolated area | Access to other users' resources, settings, DB, granting approvals, self-publishing |
+| Critic | Reading the permitted revision and evidence, review | Writing code, arbitrary shell, user approvals |
+| Provider adapter | Using a specific credential for an authorized call | Exposing the secret, sending the key to another endpoint |
+| Anonymous | Login, restricted bootstrap, minimal health | Private HTTP/API/SSE endpoints and files |
 
-Deny by default. Проверять роль, принадлежность ресурса и разрешение операции на сервере при каждом HTTP/API/tool call и фоновом действии. Не полагаться на скрытие UI. Смена пароля, отзыв сессий, сброс чужого пароля, изменение/удаление credential, ослабление политики — повторная аутентификация соответствующего пользователя/Admin. Модель не может совершать эти действия от его имени. PUBLISH отдельно, обязательный approve для spec_hash/revision_id. Не ослаблять ранее исправленные инварианты.
+Deny by default. Verify role, resource ownership, and operation permission server-side on every HTTP/API/tool call and background action. Do not rely on UI hiding. Changing a password, revoking sessions, resetting another user's password, modifying/deleting a credential, or relaxing a policy requires re-authentication of the corresponding user/Admin. The model cannot perform these actions on their behalf. PUBLISH is separate, with mandatory approval for `spec_hash`/`revision_id`. Do not weaken previously fixed invariants.
 
-### 11.2a. Изоляция данных и миграция (обязательный фундамент до подключений)
+### 11.2a. Data Isolation and Migration (Mandatory Foundation Before Connections)
 
-- Ввести минимальный users/accounts слой, стабильный user_id, role/status, password hash, timestamps и привязанные к аккаунту sessions. Использовать SQLite, существующие миграции и сервисы, не отдельную БД на пользователя, не универсальный IAM. Сервер выводит субъект из проверенной сессии, а не из поля запроса; для worker — из сохранённого владельца задачи. Запрещать отсутствующий/невалидный user context.
-- Инвентаризировать и изолировать все пользовательские таблицы, связанные сущности и файлы: conversations/messages/history, memory (включая global memory — она глобальна только для конкретного пользователя), FTS5 и retrieval, projects/GitHub identities, tasks/specs/approvals/executions/reviews/events/budgets, attachments/artifacts, repositories/worktrees, logs, provider connections/credentials, model profiles/defaults/overrides, CLI auth/state, usage. Использовать owner_id/user_id и проверяемые FK/joins/уникальные ключи с учётом владельца. Не обязательно дублировать user_id во всех дочерних строках, если безопасная принадлежность гарантирована связью и проверяется в запросе. Никакой выдачи чужих результатов через ID, поисковые индексы, кэши, SSE, пагинацию, exports, диагностику или tool registry. Межпользовательская дедупликация не должна раскрывать наличие чужих файлов/записей.
-- Локальные пути выделять по неизменяемому user_id, а не имени пользователя; исключить произвольные host paths и общий writable workspace. CLI — отдельный HOME/config/cache/session/auth на пользователя и при необходимости на подключение; не использовать глобально авторизованный CLI хоста как общую учётную запись. Не позволять одному пользователю читать/записывать данные другого даже при выполнении недоверенных сборок и скриптов. Общее хранилище приложения, ключи и чужие каталоги скрыты в sandbox; реальная Linux-изоляция — обязательная приёмка. Нельзя считать общий Unix UID/ос.OpenRoot/SQL фильтр самостоятельной полной sandbox. Учитывать Git metadata, hooks, submodules, symlinks, hardlinks, subprocesses и разрешённые сетевые endpoints. Native Writer и checks не получают CLI credentials.
-- Очередь общая, каждый task/event привязан к владельцу, бюджет сохраняется при перезапуске и SwitchExecutor. Сохранить консервативный глобальный лимит конкурентности (по умолчанию одна задача), добавить простые per-user лимиты/квоты и защиту от монополизации очереди, диска/CPU/RAM. Не внедрять сложный планировщик. Ограничить объём загрузок, запросов и параллельных генераций. Admin видит нагрузку без приватного содержимого.
-- Миграция существующей single-user установки: создать/сопоставить первый аккаунт Admin с прежним владельцем, сохранить password hash (или безопасный явный локальный reset), присвоить его user_id всем существующим пользовательским данным, настройкам и файлам, включая FTS, историю approvals, task budgets, repository/worktree paths. Отозвать старые сессии при изменении модели идентификации. Не импортировать секреты глобальных CLI хоста автоматически; перенос только официальным безопасным способом либо повторная авторизация. Не оставлять строки/файлы без владельца. Проверить транзакционность, идемпотентность, повторный запуск после сбоя, backup/rollback, сохранение ревизий и путей. Миграцию выполнять до разрешения новых логинов/задач. Не уничтожать исходные данные до успешной проверки. Чистая установка и upgrade — отдельные тесты.
-- Блокировка пользователя: запрет входа/новых задач, отзыв сессий, контролируемая остановка/блокировка активных задач и недопущение публикации после отзыва. Удаление аккаунта как необратимая операция не требуется в первой версии; если реализуется, отдельное явное подтверждение и согласованная политика очистки. Не добавлять общие проекты/совместную память/шаринг ключей.
-- Security acceptance: два пользователя A/B и Admin, включая случай Admin как обычного владельца своего проекта. Проверить перекрёстные обращения к ID, FTS, памяти, задачам, approvals, SSE, attachments, artifacts, Git, profiles, usage, credentials, CLI HOME, backup/restore и прямым API/tool calls. Проверить отсутствие утечки при смене сессии/рестарте, кэше и конкурентном исполнении. Admin не может читать чужие объекты через UI/API. Проверить негативные сценарии с синтетическими секретами, включая доступ subprocess к чужим каталогам. До подтверждения платформенных проверок не заявлять полную production-ready multi-user изоляцию.
+- Introduce a minimal users/accounts layer with stable `user_id`, role/status, password hash, timestamps, and account-bound sessions. Use SQLite, existing migrations, and services — not a separate DB per user and not a general-purpose IAM. The server derives the principal from the verified session rather than a request field; for a worker, from the stored task owner. Reject missing or invalid user context.
+- Inventory and isolate all user-owned tables, related entities, and files: conversations/messages/history, memory (including global memory — it is global only per specific user), FTS5 and retrieval, projects/GitHub identities, tasks/specs/approvals/executions/reviews/events/budgets, attachments/artifacts, repositories/worktrees, logs, provider connections/credentials, model profiles/defaults/overrides, CLI auth/state, and usage. Use `owner_id`/`user_id` and verified FKs/joins/owner-scoped unique keys. It is not mandatory to duplicate `user_id` in every child row if ownership is guaranteed through the relationship and enforced in queries. Never leak another user's results via IDs, search indexes, caches, SSE, pagination, exports, diagnostics, or the tool registry. Cross-user deduplication must not reveal the existence of another user's files or records.
+- Allocate local paths by immutable `user_id` rather than username; disallow arbitrary host paths and a shared writable workspace. For CLI, isolate `HOME`/config/cache/session/auth per user and, where necessary, per connection; do not use a globally authenticated host CLI as a shared account. Prevent one user from reading or writing another user's data even during untrusted builds and scripts. Shared application storage, keys, and other users' directories are hidden in the sandbox; real Linux isolation is mandatory acceptance. Do not treat a shared Unix UID, `os.OpenRoot`, or SQL filtering alone as a complete sandbox. Account for Git metadata, hooks, submodules, symlinks, hardlinks, subprocesses, and permitted network endpoints. Native Writer and checks must not receive CLI credentials.
+- The queue is shared, each task/event is bound to its owner, and budgets persist across restarts and `SwitchExecutor`. Keep the conservative global concurrency limit (one task by default), add simple per-user limits/quotas, and protect against queue, disk, CPU, and RAM monopolization. Do not introduce a complex scheduler. Limit upload volume, request volume, and concurrent generations. Admin sees load metrics without private content.
+- Migration of an existing single-user installation: create/map the first Admin account to the previous owner, preserve the password hash (or provide a safe explicit local reset), and assign its `user_id` to all existing user data, settings, and files, including FTS, approval history, task budgets, and repository/worktree paths. Revoke old sessions when the identity model changes. Do not automatically import host-global CLI secrets; migrate only via an official secure method or require re-authorization. Leave no unowned rows or files. Verify transactionality, idempotency, re-run after failure, backup/rollback, and preservation of revisions and paths. Run migration before allowing new logins or tasks. Do not destroy source data until verification succeeds. Clean install and upgrade must have separate tests.
+- Blocking a user: prohibit login and new tasks, revoke sessions, perform controlled stop/blocking of active tasks, and prevent publication after revocation. Account deletion as an irreversible operation is not required in the first version; if implemented, require separate explicit confirmation and an agreed cleanup policy. Do not add shared projects, shared memory, or key sharing.
+- Security acceptance: two users A/B and Admin, including the case where Admin is a normal owner of their own project. Test cross-access attempts against IDs, FTS, memory, tasks, approvals, SSE, attachments, artifacts, Git, profiles, usage, credentials, CLI `HOME`, backup/restore, and direct API/tool calls. Verify no leakage across session switches, restarts, caches, and concurrent execution. Admin cannot read other users' objects via UI/API. Test negative scenarios with synthetic secrets, including subprocess access to other users' directories. Do not claim full production-ready multi-user isolation before platform checks are confirmed.
 
-### 11.3. Защита подключений и секретов при публичном распространении
+### 11.3. Connection and Secret Protection for Public Distribution
 
-- Проверять SSRF, DNS rebinding, redirects, протоколы, порты и фактический адрес назначения на каждом исходящем соединении. По умолчанию запрещать служебные metadata endpoints, произвольные file:// и иные несогласованные протоколы. Разрешать локальные/приватные LLM endpoints явно в рамках конкретного подключения и административной сетевой политики, не глобальным отключением защиты. Не передавать Authorization на другой origin; учитывать DNS и proxy. Не предоставлять моделям инструмент произвольного изменения endpoint.
-- Настройки подключения валидировать до сохранения и применения; ротация и отзыв ключа не должны раскрывать старое значение. Ограничивать размер запросов, ответов, число повторов и параллельных запросов. Отдельно защищать OAuth callback (state, PKCE при поддержке, точный redirect URI), refresh tokens и срок действия авторизации. Не добавлять собственную реализацию OAuth без необходимости.
-- Credentials по умолчанию не включать в резервные копии; при явно разрешённом экспорте секретов обеспечить защищённый формат и документировать восстановление. Не копировать целиком домашние каталоги CLI в backup; не допускать утечки из workspace/artifacts. Права файлов и каталогов ограничить владельцем. При ошибке хранилища или шифрования не переходить молча на plaintext.
-- Вести минимальный аудит чувствительных операций: вход/выход, неуспешная аутентификация, изменение настроек, создание/отзыв подключения, выдача approvals, публикация, экспорт/восстановление. Записывать время, субъект, операцию, безопасный ID ресурса и результат без секретов; ограничивать рост журнала.
-- Перед публичным релизом проверить безопасные defaults, отсутствие тестовых credentials в примерах/артефактах, документацию threat model, канал сообщения об уязвимостях (SECURITY.md), зависимости и лицензии. Не обещать защиту от администратора хоста или компрометации ОС.
+- Validate SSRF, DNS rebinding, redirects, protocols, ports, and the actual destination address on every outbound connection. By default, block cloud/service metadata endpoints, arbitrary `file://`, and other unapproved protocols. Permit local/private LLM endpoints explicitly per specific connection and administrative network policy, not by globally disabling protection. Do not forward `Authorization` to a different origin; account for DNS and proxies. Do not give models a tool to arbitrarily change endpoints.
+- Validate connection settings before saving and applying; rotating or revoking a key must not expose the old value. Bound request sizes, response sizes, retry counts, and concurrent requests. Separately protect OAuth callbacks (`state`, PKCE where supported, exact redirect URI), refresh tokens, and authorization expiration. Do not add a custom OAuth implementation unnecessarily.
+- Exclude credentials from backups by default; if secret export is explicitly permitted, use a protected format and document recovery. Do not copy entire CLI home directories into backups; prevent leakage from workspaces/artifacts. Restrict file and directory permissions to the owner. On store or encryption errors, do not silently fall back to plaintext.
+- Maintain minimal auditing of sensitive operations: login/logout, failed authentication, settings changes, connection creation/revocation, approval grants, publication, and export/restore. Record timestamp, principal, operation, safe resource ID, and outcome without secrets; bound log growth.
+- Before public release, verify secure defaults, absence of test credentials in examples/artifacts, threat model documentation, vulnerability reporting channel (`SECURITY.md`), dependencies, and licenses. Do not promise protection against the host administrator or OS compromise.
 
-### 11.4. Дополнительные критерии приёмки безопасности
+### 11.4. Additional Security Acceptance Criteria
 
-- Чистая установка: bootstrap нельзя захватить удалённо, повторный setup невозможен; AI-настройки пропускаются только после создания первого администратора.
-- Неаутентифицированный клиент не получает доступ к настройкам, чатам, SSE, файлам и задачам через прямые запросы; проверены CSRF, Origin, session fixation, rate limit, истечение и отзыв сессий.
-- Смена и локальный сброс пароля отзывают прежние сессии; пароли, токены и ключи отсутствуют в логах, URL, argv, браузерном постоянном хранилище и обычных backups.
-- Проверить матрицу полномочий для Supervisor/Writer/Critic и прямых API/tool calls: запрет изменения credentials, defaults, бюджета и выдачи approvals; отсутствие неразрешённой публикации.
-- Проверить раздельные credentials двух подключений, redirect на другой origin, SSRF к metadata, DNS rebinding, явно разрешённый локальный endpoint и изоляцию CLI в реальном Linux sandbox. Недоступные live-проверки фиксировать отдельно как BLOCKED/NOT RUN.
-- Проверить отказ сохранения настроек и секретов, отзыв подключения во время задачи, восстановление backup без секретов и отсутствие обхода обязательного Critic.
+- Clean install: bootstrap cannot be hijacked remotely, repeated setup is impossible; AI setup may be skipped only after creating the first administrator.
+- An unauthenticated client has no access to settings, chats, SSE, files, or tasks via direct requests; CSRF, Origin, session fixation, rate limiting, session expiration, and revocation are verified.
+- Password change and local password reset revoke prior sessions; passwords, tokens, and keys are absent from logs, URLs, argv, browser persistent storage, and regular backups.
+- Verify the permission matrix for Supervisor/Writer/Critic and direct API/tool calls: prohibition on modifying credentials, defaults, budgets, or granting approvals; no unauthorized publication.
+- Verify separate credentials across two connections, cross-origin redirects, SSRF to metadata, DNS rebinding, an explicitly permitted local endpoint, and CLI isolation in a real Linux sandbox. Record unavailable live checks separately as `BLOCKED`/`NOT RUN`.
+- Verify failure handling when saving settings and secrets, revoking a connection mid-task, restoring a backup without secrets, and inability to bypass mandatory Critic review.
 
-## 12. Последовательность реализации G7
+## 12. G7 Implementation Sequence
 
-| Шаг | Результат |
+| Step | Deliverable |
 |---|---|
-| G7.0 | Проверка baseline, точечная проверка последних исправлений, инвентаризация данных и границ доверия, ADR, матрица Existing/Partial/Missing/Not applicable; проверка официальных протоколов и условий |
-| G7.1 | Multi-user фундамент: accounts, Admin/User, sessions, миграция прежних данных, изоляция SQL/FTS/HTTP/SSE/tools/workers/files/CLI auth, минимальная Admin panel, негативные тесты A/B/Admin |
-| G7.2 | Персональная модель подключений, credential references, API и локальные endpoints, capabilities и профили ролей; миграция настроек |
-| G7.3 | Setup Wizard и персональные defaults, переключение модели/исполнителя в Chat/Settings/Project/Task |
-| G7.4 | Subscriptions, официальная CLI auth/status, изоляция аккаунтов; только подтверждённые сценарии |
-| G7.5 | ASR/Vision/formatter, существующие адаптеры |
-| G7.6 | Usage, квоты, бюджеты, простые правила fallback, системные метрики и ограничения ресурсов |
-| G7.7 | E2E, security regression, миграция/backup/restore, живые проверки при наличии условий, замеры и документация, итоговый CI и отчёт |
+| G7.0 | Baseline verification, spot-check of recent fixes, data and trust-boundary inventory, ADR, Existing/Partial/Missing/Not applicable matrix; verification of official protocols and terms |
+| G7.1 | Multi-user foundation: accounts, Admin/User, sessions, migration of existing data, isolation of SQL/FTS/HTTP/SSE/tools/workers/files/CLI auth, minimal Admin panel, negative A/B/Admin tests |
+| G7.2 | Per-user connection model, credential references, API and local endpoints, capabilities and role profiles; settings migration |
+| G7.3 | Setup Wizard and personal defaults, model/executor switching in Chat/Settings/Project/Task |
+| G7.4 | Subscriptions, official CLI auth/status, account isolation; verified scenarios only |
+| G7.5 | ASR/Vision/formatter, existing adapters |
+| G7.6 | Usage, quotas, budgets, simple fallback rules, system metrics, and resource limits |
+| G7.7 | E2E, security regression, migration/backup/restore, live checks where conditions allow, resource measurements and documentation, final CI and report |
 
-Сначала G7.1, затем расширение credentials. Не реализовывать все интеграции одновременно: существующий API, один дополнительный API, один локальный endpoint и один официально поддерживаемый сценарий подписки при наличии доступа; дополнительные интеграции по необходимости. Кандидатов без подтверждения не маркировать поддерживаемыми. Каждый этап — тестирование, ADR при необходимости, атомарный коммит, проверка регрессий. Не запускать новые теги/релизы. После G7 остановиться для независимой приёмки.
+Start with G7.1, then expand credentials. Do not implement all integrations simultaneously: existing API, one additional API, one local endpoint, and one officially supported subscription scenario if access is available; additional integrations as needed. Do not mark unverified candidates as supported. Each stage requires testing, ADR where necessary, atomic commit, and regression checks. Do not create new tags/releases. Stop after G7 for independent acceptance.
 
-## 13. Критерии приёмки
+## 13. Acceptance Criteria
 
-- Multi-user: чистая установка, безопасный bootstrap первого Admin, создание/блокировка/разблокировка User, reset пароля и отзыв сессий, персональные onboarding/settings, отсутствие публичной регистрации, отсутствие доступа Admin к чужому содержимому.
-- Миграция существующей single-user установки без потери данных, с проверкой FTS, ссылок, Git, артефактов, настроек, бюджета, сохранности паролей и rollback/recovery.
-- Два пользователя и Admin: все негативные проверки из §11.2a, изолированные API и CLI credentials, отсутствие cross-user доступа через native/CLI sandbox, SSE, инструменты и поиск; квоты/нагрузка/очередь не раскрывают содержимое.
-- Полный backup/restore включает все пользовательские данные и принадлежность, сохраняет уникальные локальные репозитории, не включает секреты по умолчанию; проверен обычный rollback и crash recovery.
+- Multi-user: clean install, secure bootstrap of first Admin, User creation/blocking/unblocking, password reset and session revocation, personal onboarding/settings, no public registration, no Admin access to other users' content.
+- Migration of an existing single-user installation without data loss, verifying FTS, links, Git, artifacts, settings, budgets, password preservation, and rollback/recovery.
+- Two users and Admin: all negative checks from §11.2a, isolated API and CLI credentials, no cross-user access via native/CLI sandbox, SSE, tools, or search; quotas/load/queue do not disclose private content.
+- Full backup/restore includes all user data and ownership, preserves unique local repositories, and excludes secrets by default; normal rollback and crash recovery verified.
+- Clean install starts with no active provider and no NVIDIA keys; the wizard can be skipped and completed later in Settings. A previously configured installation preserves its connections.
+- Model and executor selection in chat operates independently; switching models preserves the conversation and applies to the next request. Provider switching, unavailable model, missing tool calling, and switching between local and cloud connections are verified.
+- Personal defaults and local overrides do not mix; explicit default save, override reset, page refresh, restart, model change during SSE, and executor change on an active task without resetting budget or bypassing review are verified.
+- Wizard, Settings, and Chat use shared server operations and a single settings source; save errors are visible and the previous working configuration is preserved.
+- Legacy configurations migrate without losing settings or functionality; repeated migration is idempotent. Settings persist and restore across restarts.
+- Two API connections with different keys and models work simultaneously without mixing keys. Two connections for the same provider are also isolated.
+- Native Executor operates via a configured API or suitable local endpoint without installed coding CLIs. Separate Writer and Critic configuration does not break the shared review loop.
+- Tested both a model that supports tool calling and a model that does not. No fake capability emulation.
+- Separate ASR and Vision credentials; disabling one does not break independent profiles.
+- An authorized external CLI executes a bounded test task via an official sign-in method if account and terms permit. A subscription without confirmed API access is not offered as a regular API.
+- Usage is aggregated in accurate units; a provider without metadata is shown as `unknown`; confirmed vs. estimated data are distinguished. Windows and resets are shown only from authoritative data.
+- Rate limit, expired token, unreachable endpoint, exhausted budget, and unsupported capability produce accurate statuses. No unauthorized paid or cloud fallback.
+- Security: tests for key leakage in UI/logs/LLM/backup, cross-provider headers, SSRF/DNS rebinding/redirect, CSRF, modifying settings during a task, CLI credential isolation, and key revocation.
+- UI is usable on mobile and desktop, RU/EN; displays real status rather than fake successful checks.
+- CI, unit/integration/E2E/race/security gates, and Linux AMD64/ARM64 builds pass. Live checks are separated from mocks; missing credentials are marked `BLOCKED`/`NOT RUN`. Compare RSS, DB size, log volume, and network load against the current baseline.
 
-- Чистая установка запускается без активного провайдера и без ключей NVIDIA; wizard можно пропустить и завершить позднее в Settings. Настроенная ранее установка сохраняет свои подключения.
-- Выбор модели и исполнителя в чате работает независимо; переключение модели сохраняет диалог и применяется к следующему запросу. Проверены переключение провайдера, недоступная модель, отсутствие tool calling и переход между локальным и облачным подключением.
-- Персональные defaults и локальные overrides не смешиваются; проверены явное сохранение default, сброс override, обновление страницы, рестарт, смена модели во время SSE и смена исполнителя активной задачи без сброса бюджета или обхода ревью.
-- Wizard, Settings и Chat используют общие серверные операции и один источник настроек; ошибки сохранения видимы, прежняя рабочая конфигурация сохраняется.
-- Старые конфигурации мигрируют без потери настроек и работоспособности; повторная миграция идемпотентна. Сохранение и восстановление настроек после рестарта.
-- Два API-подключения с разными ключами и моделями работают одновременно, ключи не смешиваются. Два подключения одного провайдера также изолированы.
-- Native Executor работает через настроенный API или подходящий локальный endpoint без установленных coding CLI. Раздельная настройка Writer и Critic не нарушает общий цикл проверки.
-- Проверены модель, которая поддерживает tool calling, и модель, которая его не поддерживает. Нет фиктивной реализации capabilities.
-- Отдельные ASR и Vision credentials; отключение одного не ломает независимые профили.
-- Авторизованный внешний CLI выполняет ограниченную тестовую задачу через официальный способ входа, если аккаунт и условия это допускают. Подписка без подтверждённого API-доступа не предлагается как обычный API.
-- Usage агрегируется по корректным единицам; провайдер без metadata отображается как unknown; подтверждённые/расчётные данные различаются. Окна и reset показываются только по достоверным данным.
-- Rate limit, истёкший токен, недоступный endpoint, недостаток бюджета и неподдерживаемая capability дают корректный статус. Нет неразрешённого платного или облачного fallback.
-- Безопасность: тесты на утечку ключей в UI/логи/LLM/backup, cross-provider headers, SSRF/DNS rebinding/redirect, CSRF, изменение настроек во время задачи, изоляцию CLI credentials и отзыв ключа.
-- UI удобен на телефоне и desktop, RU/EN; отображает реальный статус вместо фиктивных успешных проверок.
-- CI, unit/integration/E2E/race/security gates и сборки Linux AMD64/ARM64 проходят. Живые проверки отдельно от mock; отсутствующие credentials обозначаются BLOCKED/NOT RUN. Сравнить RSS, размер БД, объём логов и сетевую нагрузку с актуальным baseline.
+Maintain a matrix for each provider: connection type, auth method, capabilities, official support, mock/live/platform status, usage/quota availability, limitations, verification date, and links to primary sources. Do not treat G7 as fully accepted until all mandatory agreed scenarios are factually verified.
 
-Для каждого провайдера вести матрицу: тип подключения, способ auth, capabilities, официальная поддержка, mock/live/platform status, доступность usage/quotas, ограничения, дата проверки, ссылки на первичные источники. Не считать G7 полностью принятой, пока обязательные согласованные сценарии не подтверждены фактически.
+## 14. Documentation and Limitations
 
-## 14. Документация и ограничения
+Update existing `docs/providers.md`, `docs/agents.md`, `docs/security.md`, `docs/architecture.md`, `docs/state.md`, ADRs, and CHANGELOG after implementation. Document secret-free configuration examples, flows for adding an API/local server/subscription, key rotation, diagnostics, and recovery procedures.
 
-Актуализировать существующие `docs/providers.md`, `docs/agents.md`, `docs/security.md`, `docs/architecture.md`, `docs/state.md`, ADR и CHANGELOG после реализации. Документировать примеры конфигурации без секретов, сценарии добавления API/локального сервера/подписки, ротацию ключей, диагностику и порядок восстановления.
+This document captures discussed requirements and design proposals; it does not confirm the current technical feasibility of connecting the listed subscriptions or reading their limits. Proposed entities, steps, and storage layouts are finalized after auditing. Do not treat this document as verification of official APIs or the existing AKES codebase. Do not modify TALOS, pair-mailbox, or NYX Vox.
 
-Этот документ фиксирует обсуждённые требования и проектные предложения, не подтверждает актуальную техническую возможность подключения перечисленных подписок или чтения их лимитов. Предложенные сущности, шаги и способы хранения уточняются после аудита. Не считать документ результатом проверки официальных API или существующего кода AKES. Не вносить изменения в TALOS, pair-mailbox или NYX Vox.
-
-**Итог:** предоставить baseline/final SHA, список коммитов, матрицу требований, результаты всех проверок, открытые ограничения DEF-011 и G7, показатели ресурсов, статус CI, готовность к отдельной независимой приёмке. Не заявлять готовность публичного релиза до проверки платформенной изоляции, миграции и реальных интеграций.
+**Summary:** deliver baseline/final SHAs, commit list, requirements matrix, results of all checks, open DEF-011 and G7 limitations, resource metrics, CI status, and readiness for separate independent acceptance. Do not claim public release readiness until platform isolation, migration, and real integrations are verified.

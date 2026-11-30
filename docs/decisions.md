@@ -1,297 +1,297 @@
-# Архитектурные решения (ADR) — AKES
+# Architecture Decision Records (ADR) — AKES
 
-> Реестр ключевых инженерных решений проекта AKES (Personal AI Harness v0.1.0).
-> Формат: Контекст → Решение → Инварианты → Последствия (+/-).
+> Registry of key engineering decisions for the AKES project (Personal AI Harness v0.1.0).
+> Format: Context → Decision → Invariants → Consequences (+/-).
 
-## ADR-017: Автоматический локальный retrieval истории и асинхронные rolling summaries
+## ADR-017: Automatic Local History Retrieval and Asynchronous Rolling Summaries
 
-**Дата:** 2026-11-30
-**Статус:** Принято
+**Date:** 2026-11-30
+**Status:** Accepted
 
-### Контекст
-Ответы должны учитывать прежние разговоры даже без tool calling или модели памяти. История уже хранится в SQLite и индексируется FTS5; оригинальные сообщения остаются источником истины.
+### Context
+Responses must take previous conversations into account even without tool calling or a memory model. History is already stored in SQLite and indexed with FTS5; original messages remain the source of truth.
 
-### Решение
-Каждый turn автоматически запускает user-scoped поиск по FTS5 с текущим запросом и последними пользовательскими репликами, добавляет обзор всех завершённых диалогов (rolling summary либо короткую extractive выдержку), а ошибки поиска возвращает как явную ошибку запроса и пишет структурированную диагностику. Rolling summary устаревших диалогов обновляются асинхронным пакетом через выделенную роль `memory`; этот вызов не блокирует обычный ответ. Новые watermark сводок используют SQLite rowid и пакетную выборку, чтобы продвижение продолжалось за пределами 200 сообщений. Индексы сообщений остаются синхронизированными SQLite-триггерами; rollback очищает сводки.
+### Decision
+Each turn automatically runs a user-scoped FTS5 search using the current query and recent user utterances, appends an overview of all completed conversations (a rolling summary or a short extractive excerpt), and returns search errors as an explicit request error while writing structured diagnostics. Rolling summaries of stale conversations are updated in an asynchronous batch via the dedicated `memory` role; this call does not block normal responses. New summary watermarks use SQLite `rowid` and batched fetching so progress continues beyond 200 messages. Message indexes stay synchronized via SQLite triggers; rollback clears summaries.
 
-### Инварианты
-Все retrieval-запросы ограничены `conversations.user_id`; FTS5 не заменяет оригиналы. Неподтверждённая генерация не записывается напрямую в active long-term memory. Обычный turn остаётся одним синхронным вызовом основной модели.
+### Invariants
+All retrieval queries are scoped by `conversations.user_id`; FTS5 does not replace original records. Unconfirmed generation is never written directly into active long-term memory. A normal turn remains a single synchronous call to the primary model.
 
-### Последствия
-(+) История доступна без tool calling, embeddings и отдельной модели памяти; обзор не требует ключевых слов, даты или ID.
-(-) Обзор включает все завершённые диалоги и поэтому растёт вместе с пользовательской историей; каждый элемент ограничен коротким фрагментом, а поисковая выдача ограничена релевантными результатами.
-
----
-
-### [2026-11-28] ADR-001: Pure-Go SQLite (`modernc.org/sqlite`) с WAL и FTS5
-**Статус:** Принято
-**Контекст:** AKES должен поставляться как единый бинарник для `linux/amd64` и `linux/arm64` (а также `darwin/arm64` для разработки) с минимальными системными зависимостями и без CGO cross-compilation боли.
-**Решение:** Использовать `modernc.org/sqlite` (pure-Go транспиляция SQLite с поддержкой FTS5, `CGO_ENABLED=0`), включить `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=5000`, `PRAGMA synchronous=NORMAL`, `SetMaxOpenConns(1)` для writer-сериализации или контролируемый пул с WAL + версионируемые SQL-миграции.
-**Инварианты:** Все таблицы состояния, долговременная память и оригинальная история сообщений индексируются в одной SQLite БД; FTS5 работает без CGO на `linux/amd64`, `linux/arm64` и `darwin/arm64`; API-ключи не хранятся открытым текстом в БД.
-**Последствия:**
-(+) Простая кросс-компиляция `CGO_ENABLED=0` без C-тулчейнов.
-(-) Чуть выше потребление CPU на сложные SQL-запросы по сравнению с native CGO, что несущественно для single-user нагрузки.
+### Consequences
+(+) History is accessible without tool calling, embeddings, or a separate memory model; the overview does not require keywords, dates, or IDs.
+(-) The overview includes all completed conversations and therefore grows with user history; each item is bounded to a short snippet, and search results are bounded to relevant matches.
 
 ---
 
-### [2026-11-28] ADR-002: Модульный монолит (Skeleton + Pluggable Modules) на Go stdlib + HTMX
-**Статус:** Принято
-**Контекст:** Требуется быстрый, ресурсоэффективный single-binary сервер с responsive Web UI / PWA и стримингом событий без тяжёлой JS-сборки, Node.js runtime или микросервисов.
-**Решение:** Использовать `net/http` (Go 1.22+ method/path routing), `html/template`, `embed.FS`, SSE для стриминга ответов и событий исполнения, и минимальный JS + локально встроенный (или vendored) HTMX 2.0 + семантические CSS-токены для светлой/тёмной тем и i18n (RU/EN).
-**Инварианты:** Все компоненты работают в одном процессе; UI не зависит от внешнего CDN для базовой работоспособности (HTMX встроен локально в `web/static/`); i18n-ключи централизованы.
-**Последствия:**
-(+) Нулевые внешние runtime-зависимости, быстрый старт, работа за VPN/reverse proxy.
-(-) Сложные клиентские взаимодействия строятся аккуратными серверными HTML-фрагментами и минимальным Vanilla JS.
+### [2026-11-28] ADR-001: Pure-Go SQLite (`modernc.org/sqlite`) with WAL and FTS5
+**Status:** Accepted
+**Context:** AKES must be distributed as a single binary for `linux/amd64` and `linux/arm64` (as well as `darwin/arm64` for development) with minimal system dependencies and without CGO cross-compilation pain.
+**Decision:** Use `modernc.org/sqlite` (pure-Go transpilation of SQLite with FTS5 support, `CGO_ENABLED=0`), enable `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=5000`, `PRAGMA synchronous=NORMAL`, `SetMaxOpenConns(1)` for writer serialization or a controlled pool with WAL + versioned SQL migrations.
+**Invariants:** All state tables, long-term memory, and original message history are indexed in a single SQLite DB; FTS5 works without CGO on `linux/amd64`, `linux/arm64`, and `darwin/arm64`; API keys are never stored in plaintext in the DB.
+**Consequences:**
+(+) Simple `CGO_ENABLED=0` cross-compilation without C toolchains.
+(-) Slightly higher CPU usage for complex SQL queries compared to native CGO, which is negligible for single-user workloads.
 
 ---
 
-### [2026-11-28] ADR-003: Серверная модель разрешений, конечный автомат задач и защита от prompt injection
-**Статус:** Принято
-**Контекст:** Управляющая LLM и внешние CLI-агенты обрабатывают недоверенные данные (код, GitHub issues/PR, изображения, веб-контент). Доверять LLM принятие решений о записи, исполнении или публикации недопустимо.
-**Решение:** Реализовать жёсткую серверную модель уровней доступа (`READ`, `PREPARE`, `EXECUTE`, `PUBLISH`, `DESTRUCTIVE`), привязку каждого `approval` к `task_id`, `task_version` (хеш постановки), `project_id`, `action_type`, `allowed_scope` и `created_at`, а также строгий конечный автомат состояний задачи (`draft -> awaiting_approval -> approved -> queued -> running -> verifying -> completed`, плюс `blocked`, `failed`, `cancelled`, `interrupted`).
-**Инварианты:** Изменение постановки задачи сбрасывает старое согласование; текст из репозитория/инструмента/изображения никогда не принимается как user approval; недопустимые переходы состояний отклоняются сервером; повторный запуск идемпотентно защищён claim-транзакцией в SQLite.
-**Последствия:**
-(+) Полный контроль пользователя над любыми мутациями и внешними публикациями.
-(-) Дополнительный шаг явного подтверждения перед выполнением.
+### [2026-11-28] ADR-002: Modular Monolith (Skeleton + Pluggable Modules) on Go stdlib + HTMX
+**Status:** Accepted
+**Context:** A fast, resource-efficient single-binary server with a responsive Web UI / PWA and event streaming is required without a heavy JS build pipeline, Node.js runtime, or microservices.
+**Decision:** Use `net/http` (Go 1.22+ method/path routing), `html/template`, `embed.FS`, SSE for streaming responses and execution events, and minimal JS + locally embedded (or vendored) HTMX 2.0 + semantic CSS tokens for light/dark themes and i18n (RU/EN).
+**Invariants:** All components run in a single process; the UI does not depend on an external CDN for core functionality (HTMX is embedded locally in `web/static/`); i18n keys are centralized.
+**Consequences:**
+(+) Zero external runtime dependencies, fast startup, works behind VPN/reverse proxy.
+(-) Complex client interactions are built using clean server-rendered HTML fragments and minimal Vanilla JS.
 
 ---
 
-### [2026-11-28] ADR-004: Fail-closed изоляция CLI-агентов и Git worktree
-**Статус:** Принято
-**Контекст:** Git worktree изолирует рабочее дерево от основной копии репозитория, но не ограничивает доступ процесса к ФС, сети, переменным окружения и секретам.
-**Решение:** Запускать CLI-агентов в отдельном Git worktree с привязкой к `base_commit_sha`, передавая промпт через аргумент/файл/stdin без shell-конкатенации (`exec.CommandContext`), с очищенным окружением (allowlist env vars, без серверных секретов AKES) и обёртыванием в доступный OS/container sandbox (`bwrap` на Linux, `sandbox-exec` на macOS, `docker` при настройке). При отсутствии надёжного sandbox запуск блокируется по умолчанию, пока пользователь явно не разрешит неизолированный режим (`allow_unisolated` в конфиге и явное подтверждение).
-**Инварианты:** Основная ветка/копия проекта не модифицируется исполнителем; при отсутствии sandbox исполнение не запускается молча.
-**Последствия:**
-(+) Защита от случайного или индуцированного prompt injection доступа к системе.
-(-) На окружениях без `bwrap`/`sandbox-exec`/`docker` пользователю нужно осознанно включить или установить sandbox.
+### [2026-11-28] ADR-003: Server-Side Permission Model, Task State Machine, and Prompt Injection Defense
+**Status:** Accepted
+**Context:** The orchestrating LLM and external CLI agents process untrusted data (code, GitHub issues/PRs, images, web content). Trusting the LLM with decisions to write, execute, or publish is unacceptable.
+**Decision:** Implement a strict server-side access-level model (`READ`, `PREPARE`, `EXECUTE`, `PUBLISH`, `DESTRUCTIVE`), bind every `approval` to `task_id`, `task_version` (specification hash), `project_id`, `action_type`, `allowed_scope`, and `created_at`, and enforce a strict task state machine (`draft -> awaiting_approval -> approved -> queued -> running -> verifying -> completed`, plus `blocked`, `failed`, `cancelled`, `interrupted`).
+**Invariants:** Modifying the task specification invalidates any prior approval; text from a repository, tool, or image is never accepted as user approval; invalid state transitions are rejected by the server; re-execution is idempotently protected by a claim transaction in SQLite.
+**Consequences:**
+(+) Full user control over any mutations and external publications.
+(-) Additional explicit confirmation step before execution.
 
 ---
 
-### [2026-11-28] ADR-005: Двуязычный поиск FTS5 (RU/EN) по памяти и истории сообщений
-**Статус:** Принято
-**Контекст:** Стандартный FTS5 `unicode61` не умеет лемматизировать русский язык (разные падежи/окончания) и иногда режет составные технические идентификаторы.
-**Решение:** Использовать в SQLite FTS5 комбинацию:
-1. Основной индекс `unicode61 remove_diacritics 2` для точного BM25 ранжирования по словам/идентификаторам (EN + RU точные формы) и префиксному поиску (`term*`).
-2. Дополнительный `trigram` FTS5-индекс (доступен в современном SQLite >= 3.34 в `modernc.org/sqlite`) для морфологически-инвариантного и подстрочного поиска по русским словоформам, путям файлов и camelCase/snake_case идентификаторам, с комбинированным ранжированием и фильтрацией по `project_id`, `category`, `status`, времени.
-**Инварианты:** Поиск работает без векторных БД и embeddings; удалённые пользователем записи (`deleted` / физически удалённые) не возвращаются и не восстанавливаются из истории автоматически; устаревшие решения (`superseded`) не выдаются за активные факты.
-**Последствия:**
-(+) Надёжный поиск на русском и английском по разным словоформам и техническим токенам без внешних зависимостей.
-(-) Несколько больший размер индекса FTS5 в SQLite (триграммы), что незначительно для персональной БД.
+### [2026-11-28] ADR-004: Fail-Closed CLI Agent Isolation and Git Worktrees
+**Status:** Accepted
+**Context:** A Git worktree isolates the working tree from the main repository copy, but does not restrict process access to the filesystem, network, environment variables, and secrets.
+**Decision:** Run CLI agents in a separate Git worktree pinned to `base_commit_sha`, passing the prompt via argument/file/stdin without shell concatenation (`exec.CommandContext`), with a sanitized environment (allowlisted env vars, no AKES server secrets) and wrapped in an available OS/container sandbox (`bwrap` on Linux, `sandbox-exec` on macOS, `docker` when configured). If no reliable sandbox is available, execution is blocked by default until the user explicitly authorizes unisolated mode (`allow_unisolated` in config and explicit confirmation).
+**Invariants:** The main branch/copy of the project is never modified by the executor; when no sandbox is available, execution never starts silently.
+**Consequences:**
+(+) Protection against accidental or prompt-injection-induced access to the host system.
+(-) On environments without `bwrap`/`sandbox-exec`/`docker`, the user must deliberately enable unisolated mode or install a sandbox.
 
 ---
 
-### [2026-11-28] ADR-006: Заменяемые OpenAI-compatible адаптеры для LLM (NVIDIA API) и ASR
-**Статус:** Принято
-**Контекст:** Потребность в независимости от конкретного провайдера при поддержке chat completions, streaming SSE, tool calling, vision и speech-to-text, при этом NVIDIA NIM (`https://integrate.api.nvidia.com/v1`) совместим с OpenAI Chat Completions, но не предоставляет drop-in `/v1/audio/transcriptions` REST на облачном каталоге.
-**Решение:**
-- LLM Provider Manager: единый интерфейс с OpenAI-compatible HTTP/SSE адаптером (профили: `chat`, `vision`, `memory`), преднастроенный шаблон NVIDIA API (`https://integrate.api.nvidia.com/v1`), таймауты, обработка `429 Retry-After` и backoff, учёт токенов, явная проверка capability `vision`/`tools` (без имитации анализа изображений текстовой моделью).
-- ASR Provider Manager: отдельный интерфейс `SpeechProvider` с OpenAI-compatible `/v1/audio/transcriptions` multipart REST адаптером (совместим с OpenAI, Groq Whisper, self-hosted Whisper/Speaches) и чёткой конфигурацией, без автопереключения на платных провайдеров.
-**Инварианты:** Бизнес-логика не привязана к конкретному model ID; секреты провайдеров берутся из env/файла конфигурации с правами `0600`, маскируются в UI и логах.
-**Последствия:**
-(+) Чистое подключение любого OpenAI-compatible LLM/ASR провайдера через YAML/Settings.
-(-) Для голосового ввода пользователю требуется указать отдельный ASR-эндпоинт/ключ (например, Groq/OpenAI/локальный Whisper endpoint), так как облачный NVIDIA API каталог не даёт универсальный `/v1/audio/transcriptions`.
+### [2026-11-28] ADR-005: Bilingual FTS5 Search (RU/EN) Over Memory and Message History
+**Status:** Accepted
+**Context:** Standard FTS5 `unicode61` cannot lemmatize Russian (different grammatical cases/endings) and sometimes splits compound technical identifiers.
+**Decision:** Use a combination in SQLite FTS5:
+1. Primary `unicode61 remove_diacritics 2` index for exact BM25 ranking over words/identifiers (EN + RU exact forms) and prefix search (`term*`).
+2. Secondary `trigram` FTS5 index (available in modern SQLite >= 3.34 in `modernc.org/sqlite`) for morphology-invariant and substring search over Russian word forms, file paths, and camelCase/snake_case identifiers, with combined ranking and filtering by `project_id`, `category`, `status`, and time.
+**Invariants:** Search operates without vector databases or embeddings; records deleted by the user (`deleted` / physically deleted) are never returned or automatically restored from history; superseded decisions (`superseded`) are not served as active facts.
+**Consequences:**
+(+) Reliable search in Russian and English across word forms and technical tokens without external dependencies.
+(-) Slightly larger FTS5 index size in SQLite (trigrams), which is negligible for a personal DB.
 
 ---
 
-## ADR-007: Неизменяемые ID требований, каноническая идентичность ревизий (Revision ID) и привязка публикации (G1.1)
-
-**Дата:** 2026-11-28  
-**Статус:** Принято
-
-### Контекст
-В v0.1.0 публикация (`PublishTask`) опиралась на `spec_hash`, не проверяя криптографически, что состояние worktree к моменту коммита/push не изменилось после верификации; кроме того, требования и критерии приёмки не имели стабильных идентификаторов, а `tasks` не хранила запрещённые действия и связанные ADR.
-
-### Решение
-1. Добавлена миграция `migrations/002_growth_g1.sql` (расширение `tasks`: `forbidden_actions_json`, `linked_decisions_json`, `approved_revision_id`, `latest_revision_id`, `max_corrections`, `correction_count`; `task_executions`: `revision_id`, `patch_sha256`; `projects`: `checks_json`; таблица `task_reviews` для G1.2).
-2. `internal/tasks` нормализует требования (`REQ-XX`) и критерии приёмки (`AC-XX`) при сохранении черновика, включает `ForbiddenActions` и `LinkedDecisions` в `spec_hash` и сбрасывает `approved_revision_id` при изменении постановки.
-3. Адаптирован паттерн `TALOS` (`AVP-Dev/talos`, commit `e08b8192ce094a39531daa2447014c2609af459d`, `src/revision.rs`): `internal/git/revision.go` строит канонический `RevisionSnapshot` (`--binary --no-ext-diff --no-renames` + отсортированные `--no-index` diff untracked-файлов, `PatchSHA256`, `RevisionID = sha256(manifest)`), с fail-closed остановкой (`ErrPatchTooLarge`) при превышении лимита захвата.
-4. `PublishTask` в `internal/execution` повторно снимает `RevisionSnapshot` перед коммитом/push и отклоняет публикацию (`ErrRevisionMismatch`), если live-ревизия не совпадает с верифицированной/одобренной.
-
-### Последствия
-(+) Исключена гонка/подмена worktree между проверкой и публикацией (TOCTOU).  
-(+) Требования и критерии приёмки адресуются стабильными ID (`REQ-01`, `AC-01`) без отдельной внешней базы знаний.  
-(-) Очень крупные диффы свыше лимита (`2 MiB` по умолчанию) требуют разбиения задачи или изменения лимита, а не молчаливого усечения.
+### [2026-11-28] ADR-006: Pluggable OpenAI-Compatible Adapters for LLM (NVIDIA API) and ASR
+**Status:** Accepted
+**Context:** Need provider independence while supporting chat completions, streaming SSE, tool calling, vision, and speech-to-text, noting that NVIDIA NIM (`https://integrate.api.nvidia.com/v1`) is compatible with OpenAI Chat Completions but does not provide a drop-in `/v1/audio/transcriptions` REST endpoint on the cloud catalog.
+**Decision:**
+- LLM Provider Manager: unified interface with an OpenAI-compatible HTTP/SSE adapter (profiles: `chat`, `vision`, `memory`), preconfigured NVIDIA API template (`https://integrate.api.nvidia.com/v1`), timeouts, `429 Retry-After` handling and backoff, token accounting, and explicit verification of `vision`/`tools` capabilities (without simulating image analysis using a text-only model).
+- ASR Provider Manager: separate `SpeechProvider` interface with an OpenAI-compatible `/v1/audio/transcriptions` multipart REST adapter (compatible with OpenAI, Groq Whisper, self-hosted Whisper/Speaches) and explicit configuration, without automatic fallback to paid providers.
+**Invariants:** Business logic is not coupled to a specific model ID; provider secrets are loaded from env/config file with `0600` permissions and masked in the UI and logs.
+**Consequences:**
+(+) Clean integration of any OpenAI-compatible LLM/ASR provider via YAML/Settings.
+(-) For voice input, the user must configure a separate ASR endpoint/key (e.g., Groq/OpenAI/local Whisper endpoint), as the NVIDIA cloud API catalog does not provide a universal `/v1/audio/transcriptions` endpoint.
 
 ---
 
-## ADR-008: Изолированные проектные проверки (Allowlist) и Structured Review Contract для Critic (G1.2)
+## ADR-007: Immutable Requirement IDs, Canonical Revision Identity (Revision ID), and Publish Binding (G1.1)
 
-**Дата:** 2026-11-28  
-**Статус:** Принято
+**Date:** 2026-11-28  
+**Status:** Accepted
 
-### Контекст
-Обычный exit code `0` CLI-агента и проверка области изменений недостаточны: необходимы запуск детерминированных проверок проекта (сборка, тесты, линтеры) внутри sandbox без секретов AKES и независимая проверка результата через AKES Critic по строгому контракту.
+### Context
+In v0.1.0, publishing (`PublishTask`) relied on `spec_hash` without cryptographically verifying that the worktree state at commit/push time had not changed after verification; additionally, requirements and acceptance criteria lacked stable identifiers, and `tasks` did not store forbidden actions or linked ADRs.
 
-### Решение
-1. В `internal/projects/checks.go` введён белый список разрешённых инструментов (`AllowedCheckTools`: `go`, `cargo`, `npm`, `pnpm`, `bun`, `yarn`, `npx`, `node`, `python3`, `pytest`, `ruff`, `make`, `cmake`, `ctest`, `mvn`, `gradle`, `dotnet`, `true`, `false`) без shell-интерпретаторов, с проверкой относительного `working_dir` внутри worktree.
-2. `internal/execution/checks.go` (адаптировано из TALOS `e08b8192ce094a39531daa2447014c2609af459d`, `src/checks.rs`) запускает проверки через `security.WrapCommand` (без сети и без секретов окружения, с `Setpgid` и SHA-256 хэшированием stdout/stderr); падение любой обязательной проверки блокирует завершение задачи.
-3. Адаптирован Structured Review Contract из TALOS (`docs/critic-review-contract.md`, `src/review.rs`): пакет `internal/review` валидирует строгий JSON (`DisallowUnknownFields`), точное совпадение `task_id`/`spec_hash`/`revision_id`, покрытие всех обязательных `REQ-XX`/`AC-XX`, относительность путей, перенос вне-скоупных замечаний в `backlog_notes`, и запрет `approve` при провале детерминированных проверок или наличии `blocker`/`major`.
-4. Critic запускается в отдельном чистом контексте `llm.Manager`, сохраняет ревью в `task_reviews` (просмотр в UI: `/tasks/{id}/review`), а `Runner` повторно сверяет live `RevisionID` после завершения ревью перед тем, как зафиксировать `approved_revision_id` и `PublishTask`.
+### Decision
+1. Added migration `migrations/002_growth_g1.sql` (extending `tasks`: `forbidden_actions_json`, `linked_decisions_json`, `approved_revision_id`, `latest_revision_id`, `max_corrections`, `correction_count`; `task_executions`: `revision_id`, `patch_sha256`; `projects`: `checks_json`; `task_reviews` table for G1.2).
+2. `internal/tasks` normalizes requirements (`REQ-XX`) and acceptance criteria (`AC-XX`) when saving a draft, includes `ForbiddenActions` and `LinkedDecisions` in `spec_hash`, and clears `approved_revision_id` when the specification changes.
+3. Adapted the `TALOS` pattern (`AVP-Dev/talos`, commit `e08b8192ce094a39531daa2447014c2609af459d`, `src/revision.rs`): `internal/git/revision.go` builds a canonical `RevisionSnapshot` (`--binary --no-ext-diff --no-renames` + sorted `--no-index` diffs of untracked files, `PatchSHA256`, `RevisionID = sha256(manifest)`), with fail-closed termination (`ErrPatchTooLarge`) if the capture limit is exceeded.
+4. `PublishTask` in `internal/execution` re-captures `RevisionSnapshot` before commit/push and rejects publication (`ErrRevisionMismatch`) if the live revision does not match the verified/approved revision.
 
-### Последствия
-(+) Недостоверный JSON критика, устаревший `revision_id` или падение тестов не могут привести к ложному `approve`.  
-(+) Независимый LLM-контекст и неизменяемое хранение ревью отвязывают приёмку от заявлений исполнителя.  
-(-) При отсутствии настроенного LLM API ключа шаг `project_critic` фиксируется как `Ran=false, Passed=false` с требованием ручной проверки, без имитации автоматического ревью.
-
----
-
-## ADR-009: Цикл корректировок, Autonomy Budget, защита от стагнации и смена исполнителя (G1.3)
-
-**Дата:** 2026-11-28  
-**Статус:** Принято
-
-### Контекст
-При отклонении результата Critic (`request_changes`) или падении проверяемых требований системе требовался управляемый автоматический цикл исправлений с жёсткими потолками и защитой от зацикливания, а также возможность переключить исполнителя без потери прогресса и без искажения требований.
-
-### Решение
-1. В FSM задач (`internal/tasks/service.go`) разрешён переход `verifying -> running` для очередного корректирующего цикла (и `verifying -> cancelled`). `AssignedAgent` исключён из `spec_hash`, чтобы замена исполнителя (`SwitchExecutor` / `POST /tasks/{id}/switch-executor` / `task.switch_executor`) сохраняла `SpecHash`, `worktree`, `RevisionID` и бюджет корректировок, требуя повторного подтверждения запуска пользователем.
-2. Реализованы `AutonomyBudget` (`max_corrections` по умолчанию `3`, `max_llm_calls`, `max_tokens`, таймаут длительности) и `StagnationTracker` (`internal/execution/stagnation.go`), адаптированные из `pair-mailbox` (`bea6f30`, `budget.py`) и `TALOS` (`e08b819`, `revision.rs`): обнаружение неизменившегося `patch_sha256`, осцилляций `A -> B -> A` и повторяющихся замечаний Critic с переводом задачи в `blocked`.
-3. Добавлен `buildCorrectionPrompt`, передающий исполнителю только минимально необходимый контекст (спецификация, текущая ревизия, упавшие проверки и открытые замечания Critic) без истории личного чата и секретов AKES.
-4. В `Runner` добавлена блокировка одного активного Writer (`acquireWriterLock` по `wsDir`) и восстановление истории корректировок/ревью после перезапуска (`RecoverInterrupted` + последующее возобновление). Инструменты `task.status` и `task.result` возвращают также список неизменяемых ревью без мутации задачи.
-
-### Последствия
-(+) Исключены бесконечные циклы, гонка двух Writer в одном worktree и осцилляция патчей.  
-(+) При аварии или смене исполнителя (включая дальнейшее переключение Native <-> CLI в G2) не теряются diff, открытые замечания и использованный бюджет.  
-(-) Повторное выполнение той же ошибочной команды CLI без изменений немедленно останавливается как стагнация вместо повторной траты попыток.
+### Consequences
+(+) Eliminates race conditions and worktree substitution between verification and publication (TOCTOU).  
+(+) Requirements and acceptance criteria are addressable by stable IDs (`REQ-01`, `AC-01`) without a separate external knowledge base.  
+(-) Very large diffs exceeding the limit (`2 MiB` by default) require splitting the task or adjusting the limit rather than silent truncation.
 
 ---
 
-## ADR-010: Изолированные инструменты записи/патчей/исполнения для рабочей области и разделение контекстов (G2.1)
+## ADR-008: Isolated Project Checks (Allowlist) and Structured Review Contract for Critic (G1.2)
 
-**Дата:** 2026-11-28  
-**Статус:** Принято
+**Date:** 2026-11-28  
+**Status:** Accepted
 
-### Контекст
-Для Native Coding Executor (G2) требуются операции изменения файлов и контролируемого запуска сборочных/тестовых команд, но без предоставления основному разговорному чату (Supervisor) и Critic прав на модификацию файлов или запуск произвольного shell.
+### Context
+A simple CLI agent exit code `0` and changed-scope check are insufficient: deterministic project checks (build, tests, linters) must be run inside a sandbox without AKES secrets, and the result must be independently verified by AKES Critic under a strict contract.
 
-### Решение
-1. В `internal/tools/registry.go` добавлен метод `DefinitionsForAccess(...)`; разговорный Agent Loop (`internal/conversation/service.go`) ограничен только `AccessRead` и `AccessPrepare` и никогда не видит инструменты `AccessExecute`/`AccessPublish`/`AccessDestructive`.
-2. В `internal/execution/toolbox.go` реализован изолированный `NewWorkspaceToolbox` с отдельной политикой `TaskPermissionPolicy` (требует актуального `EXECUTE`-одобрения, привязанного к `spec_hash`, и блокирует `PUBLISH`/`DESTRUCTIVE`).
-3. Все файловые операции (`fs.create`, `fs.write`, `fs.apply_patch`, `fs.mkdir`, `fs.move`, `fs.delete`) жёстко ограничены `os.OpenRoot(realWS)`, проверкой `AllowedScope`, запретом `.git/` и чувствительных файлов (`IsSensitivePath`), лимитом размера (`512 KiB`) и проверкой оптимистичного хеша `expected_sha256` при перезаписи.
-4. Запуск команд (`exec.run`, `exec.status`, `exec.cancel`) допускает только allowlist-утилиты (`AllowedExecTools`, без `sh`/`bash`/`curl`), запускается внутри `security.WrapCommand` с `Setpgid: true` и завершается по таймауту или отмене.
+### Decision
+1. `internal/projects/checks.go` introduces an allowlist of permitted tools (`AllowedCheckTools`: `go`, `cargo`, `npm`, `pnpm`, `bun`, `yarn`, `npx`, `node`, `python3`, `pytest`, `ruff`, `make`, `cmake`, `ctest`, `mvn`, `gradle`, `dotnet`, `true`, `false`) with no shell interpreters and with validation of relative `working_dir` inside the worktree.
+2. `internal/execution/checks.go` (adapted from TALOS `e08b8192ce094a39531daa2447014c2609af459d`, `src/checks.rs`) executes checks via `security.WrapCommand` (no network and no environment secrets, with `Setpgid` and SHA-256 hashing of stdout/stderr); failure of any required check blocks task completion.
+3. Adapted the Structured Review Contract from TALOS (`docs/critic-review-contract.md`, `src/review.rs`): package `internal/review` validates strict JSON (`DisallowUnknownFields`), exact match of `task_id`/`spec_hash`/`revision_id`, coverage of all mandatory `REQ-XX`/`AC-XX`, relative paths, deferral of out-of-scope findings to `backlog_notes`, and forbids `approve` when deterministic checks fail or `blocker`/`major` findings exist.
+4. Critic runs in a separate clean `llm.Manager` context, persists the review in `task_reviews` (viewable in UI: `/tasks/{id}/review`), and `Runner` re-verifies the live `RevisionID` after the review completes before committing `approved_revision_id` and calling `PublishTask`.
 
-### Последствия
-(+) Разговорный чат и Critic изолированы от мутаций рабочей области по конструкции.  
-(+) Предотвращены TOCTOU-побеги через симлинки, обход `.git`, перезапись неожиданно изменённых файлов и произвольный shell.  
-(-) Произвольные shell-пайплайны в `exec.run` недоступны; при необходимости сложных сценариев команды нужно явно добавлять в allowlist проекта или исполнять по шагам.
-
----
-
-## ADR-011: Интеграция Native Coding Executor в единую архитектуру Runner (G2.2)
-
-**Дата:** 2026-11-28  
-**Статус:** Принято
-
-### Контекст
-AKES должен выполнять согласованные инженерные задачи полностью самостоятельно при отсутствии установленных внешних CLI (`codex`, `opencode`, `pi`, `omp`, `agy`), не создавая дублирующего движка задач, разрешений и верификации.
-
-### Решение
-1. В `internal/execution/native.go` реализован `runNativeAttempt` — встроенный цикл Native Writer поверх настроенного OpenAI-compatible `llm.Provider` (с обязательной проверкой `SupportsTools == true`), изолированного `WorkspaceToolbox` (`os.OpenRoot`, `AllowedScope`, `expected_sha256`, sandboxed `exec.run`) и компактного управления контекстом (`compactNativeMessages` без потери исходных требований и критериев приёмки).
-2. `Runner.resolveExecutor` (`internal/execution/runner.go`) поддерживает явный выбор `"native"`, `Project.PreferredAgent`, настройку `ExecutionConfig.DefaultExecutor` (`auto`/`native`/CLI) и автоматический fallback на Native при режиме `auto`, если внешние CLI недоступны.
-3. Native Executor разделяет тот же цикл `prepareWorkspace`, single-writer lock, `verifyWorkspace` (`RevisionSnapshot`, `RunProjectChecks`), `Critic`, `AutonomyBudget`, `StagnationTracker`, `SwitchExecutor` (`Native <-> External CLI`) и `PublishTask`.
-4. В Web UI (`/agents`, `/tasks`, `/settings`) добавлено отображение статуса Native Coding Executor и выбор исполнителя по умолчанию (`akes.runtime.yaml`).
-
-### Последствия
-(+) AKES полностью самодостаточен для разработки и корректировки кода без внешних CLI-зависимостей.  
-(+) Контексты Supervisor (чат), Native Writer и Critic строго изолированы по системным промптам и наборам инструментов.  
-(-) Качество работы Native Executor зависит от выбранной LLM-модели и её поддержки tool calling.
+### Consequences
+(+) Invalid Critic JSON, stale `revision_id`, or failing tests cannot produce a false `approve`.  
+(+) Independent LLM context and immutable review storage decouple acceptance from executor claims.  
+(-) When no LLM API key is configured, the `project_critic` step is recorded as `Ran=false, Passed=false` requiring manual review, without simulating an automated review.
 
 ---
 
-## ADR-012: Зрелость CLI-адаптеров, JSON-события и идентификация процессов OS (G3)
+## ADR-009: Correction Loop, Autonomy Budget, Stagnation Protection, and Executor Switching (G1.3)
 
-**Дата:** 2026-11-28  
-**Статус:** Принято
+**Date:** 2026-11-28  
+**Status:** Accepted
 
-### Контекст
-При исполнении внешних CLI-процессов нельзя полагаться на один PID (риск повторного использования PID после рестарта/перезагрузки ОС), а логи CLI требуют структурированного разбора событий (`session_id`, прогресс, ошибки авторизации/rate-limit) и честной матрицы подтверждённых возможностей.
+### Context
+When Critic rejects a result (`request_changes`) or verifiable requirements fail, the system needed a controlled automatic correction loop with hard ceilings and loop protection, as well as the ability to switch the executor without losing progress or distorting requirements.
 
-### Решение
-1. Добавлена миграция `migrations/003_growth_g3.sql` (`process_fingerprint`, `cli_session_id` на `task_executions`).
-2. Адаптирован модуль `process_identity` из `TALOS` (`AVP-Dev/talos`, `e08b819`, `src/process_identity.rs`): `internal/security/process_identity*.go` снимает платформенный fingerprint (`/proc/sys/kernel/random/boot_id` + `/proc/<pid>/stat` на Linux; `kern.bootsessionuuid` + `ps` на macOS) и проверяет его перед завершением процесса.
-3. Усилен `BuildCleanEnv` (на базе `pair-mailbox/docs/THREAT_MODEL.md`): принудительно блокируются опасные переменные загрузчика/интерпретаторов (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONPATH`, `NODE_OPTIONS`, `BASH_ENV`, `GOFLAGS` и др.).
-4. В `internal/agents`: добавлен `ClaudeAdapter` (`claude -p --output-format json --permission-mode acceptEdits`, `--resume`), структурированный парсер JSONL/auth/rate-limit `ParseStructuredLine` (`events.go`) с записью в `task_events` и `cli_session_id`, а также `VerificationMatrix` (`Detected`/`VersionVerified`/`CapabilitiesVerified`/`MockTested`/`LiveTested`/`PlatformVerified`) в `/agents`, не допускающая отметки `LiveTested=true` без реальной сессии.
+### Decision
+1. In the task FSM (`internal/tasks/service.go`), the `verifying -> running` transition is allowed for the next correction cycle (as well as `verifying -> cancelled`). `AssignedAgent` is excluded from `spec_hash` so that replacing the executor (`SwitchExecutor` / `POST /tasks/{id}/switch-executor` / `task.switch_executor`) preserves `SpecHash`, `worktree`, `RevisionID`, and the correction budget while requiring renewed user confirmation to run.
+2. Implemented `AutonomyBudget` (`max_corrections` default `3`, `max_llm_calls`, `max_tokens`, duration timeout) and `StagnationTracker` (`internal/execution/stagnation.go`), adapted from `pair-mailbox` (`bea6f30`, `budget.py`) and `TALOS` (`e08b819`, `revision.rs`): detects unchanged `patch_sha256`, `A -> B -> A` oscillations, and repeated Critic findings, transitioning the task to `blocked`.
+3. Added `buildCorrectionPrompt`, passing only the minimal necessary context to the executor (specification, current revision, failed checks, and open Critic findings) without personal chat history or AKES secrets.
+4. `Runner` adds a single active Writer lock (`acquireWriterLock` on `wsDir`) and recovery of correction/review history after restart (`RecoverInterrupted` + subsequent resume). Tools `task.status` and `task.result` also return the list of immutable reviews without mutating the task.
 
-### Последствия
-(+) Исключено ошибочное завершение чужого процесса при reuse PID и инъекции через loader env vars.  
-(+) Матрица `/agents` чётко разделяет подтверждённую mock-проверку и неподтверждённый live CLI прогон.  
-(-) Живые платные прогоны `codex`/`claude`/`opencode`/`pi`/`omp`/`agy` по-прежнему требуют наличия установленных CLI и авторизации оператора.
-
----
-
-## ADR-013: Усиленный Batch ASR, RU/EN технический словарь и безопасная нормализация (G4a)
-
-**Дата:** 2026-11-28  
-**Статус:** Принято
-
-### Контекст
-Голосовой ввод на мобильных браузерах (iOS Safari MP4/AAC, Android/Desktop WebM/Opus) требует серверной валидации контейнера/размера, контекстных RU/EN подсказок без утечки секретов и чёткого разделения `raw_text` и опциональной нормализации, не искажающей числа, отрицания и идентификаторы.
-
-### Решение
-1. Адаптированы промпты и правила форматирования из `NYX Vox` (`AVP-Dev/nyx-vox`, `8665230`, `src-tauri/src/prompts.rs`): `internal/speech/prompts.go` формирует санированный RU/EN `BuildTechnicalASRPrompt` (базовые IT-термины + публичное имя/ветки проекта, с фильтрацией секретов и лимитом 600 символов).
-2. `OpenAIASR.TranscribeWithOptions` (`internal/speech/asr.go`) проверяет пустые и >25 MiB записи, белый список расширений (`.webm`, `.ogg`, `.opus`, `.mp4`, `.m4a`, `.mp3`, `.wav`, `.flac`, `.aac`), добавляет `prompt` и повторяет временные сбои (`429`, `5xx`) с проверкой `ctx.Done()`.
-3. `NormalizeTranscript` возвращает два поля (`RawText` и `NormalizedText`) и проверяет детерминированными инвариантами (`preservesTranscriptInvariants`), что числа и отрицания (`не`, `нет`, `not`, `never` и т.д.) не потеряны и модель не ответила диалогом вместо транскрибации — при нарушении или недоступности LLM возвращается `RawText` (`FormattingFallback=true`).
-4. `web/static/app.js` подбирает кодек через `MediaRecorder.isTypeSupported`, ограничивает запись 5 минутами, поддерживает `AbortController` и сохраняет аудио при ошибке для `Retry ASR`.
-
-### Последствия
-(+) Исключены незаметная подмена чисел/отрицаний LLM-форматтером и сбои WebM-only на Safari/iOS.  
-(-) Потоковый VAD/Whisper ASR (`G4b`) остаётся отложенным и не эмулируется поверх batch API.
+### Consequences
+(+) Eliminates infinite loops, two-Writer races in the same worktree, and patch oscillation.  
+(+) On crash or executor switch (including subsequent Native <-> CLI switching in G2), diffs, open findings, and consumed budget are preserved.  
+(-) Repeating the exact same failing CLI command without changes immediately halts as stagnation instead of wasting further attempts.
 
 ---
 
-## ADR-014: Lightweight Multi-User и RBAC (G7.1)
+## ADR-010: Isolated Workspace Write/Patch/Exec Tools and Context Separation (G2.1)
 
-**Дата:** 2026-11-29  
-**Статус:** Принято
+**Date:** 2026-11-28  
+**Status:** Accepted
 
-### Контекст
-AKES развивается от Single User к поддержке нескольких независимых пользователей в одной self-hosted установке без введения тяжёлой корпоративной IAM-системы, отдельных БД на пользователя или микросервисов.
+### Context
+The Native Coding Executor (G2) requires file-modification operations and controlled execution of build/test commands, without granting the main conversational chat (Supervisor) or Critic permissions to modify files or run an arbitrary shell.
 
-### Решение
-1. Вводится минимальный слой `users` (`id`, `username`, `role` in `{'admin', 'user'}`, `status` in `{'active', 'blocked'}`, `password_hash`, `must_change_password`, `created_at`, `last_login_at`) и привязка `auth_sessions.user_id`.
-2. Только две человеческие роли: `admin` и `user`. Первый аккаунт при чистой установке (или при миграции существующего владельца) получает роль `admin`. Публичная регистрация отсутствует; новых пользователей создаёт `admin`.
-3. Строгая изоляция данных по `user_id`: `projects` (и `UNIQUE(user_id, slug)`), `conversations`, `memory_entries` (включая `global` память — она глобальна только в пределах конкретного пользователя, и `memory_fts`/`memory_trigram_fts`), `tasks`, `approvals`, `task_executions`, `task_reviews`, `attachments` (`UNIQUE(user_id, sha256)`), `provider_connections`, `role_profiles`, `usage_events`, `user_settings`.
-4. Сервер всегда выводит субъект (`user_id`) из проверенной сессии (или из владельца задачи для фоновых воркеров), игнорируя любые `user_id` из пользовательских запросов.
-5. `admin` может управлять аккаунтами (создавать, блокировать/разблокировать, сбрасывать пароль, отзывать сессии), просматривать агрегированную статистику системы (CPU, RAM, диск, uptime, очереди, счётчики) и выполнять обслуживание, но **не имеет доступа** через UI/API к чужим диалогам, памяти, проектам, задачам, вложениям, артефактам, ключам и логам. Impersonation запрещён. Последнего активного администратора нельзя заблокировать или понизить.
-6. Файловые пространства (`repositories/<user_id>`, `workspaces/<user_id>`, `attachments/<user_id>`, `artifacts/<user_id>`, `cli_home/<user_id>`) выделяются по неизменяемому `user_id`.
+### Decision
+1. Added `DefinitionsForAccess(...)` to `internal/tools/registry.go`; the conversational Agent Loop (`internal/conversation/service.go`) is restricted to `AccessRead` and `AccessPrepare` only and never sees `AccessExecute`/`AccessPublish`/`AccessDestructive` tools.
+2. Implemented an isolated `NewWorkspaceToolbox` in `internal/execution/toolbox.go` with a separate `TaskPermissionPolicy` (requires an active `EXECUTE` approval bound to `spec_hash` and blocks `PUBLISH`/`DESTRUCTIVE`).
+3. All file operations (`fs.create`, `fs.write`, `fs.apply_patch`, `fs.mkdir`, `fs.move`, `fs.delete`) are strictly bounded by `os.OpenRoot(realWS)`, `AllowedScope` checks, prohibition of `.git/` and sensitive files (`IsSensitivePath`), a size limit (`512 KiB`), and optimistic `expected_sha256` verification on overwrite.
+4. Command execution (`exec.run`, `exec.status`, `exec.cancel`) permits only allowlisted utilities (`AllowedExecTools`, excluding `sh`/`bash`/`curl`), runs inside `security.WrapCommand` with `Setpgid: true`, and terminates on timeout or cancellation.
 
-### Последствия
-(+) Полная совместимость с моделью «один бинарник, одна SQLite БД».  
-(+) Исключён cross-user доступ через ID, FTS5, SSE, вложения и CLI HOME.  
-(-) Администратор хоста технически сохраняет доступ к ОС и файлу БД; криптографическая изоляция от владельца хоста не обещается.
+### Consequences
+(+) Conversational chat and Critic are isolated from workspace mutations by construction.  
+(+) Prevents TOCTOU symlink escapes, `.git` tampering, overwriting unexpectedly modified files, and arbitrary shell execution.  
+(-) Arbitrary shell pipelines in `exec.run` are unavailable; complex workflows require explicitly adding commands to the project allowlist or running step by step.
 
 ---
 
-## ADR-015: Персональные подключения провайдеров, учётные данные и профили ролей (G7.2–G7.3)
+## ADR-011: Integration of Native Coding Executor into the Unified Runner Architecture (G2.2)
 
-**Дата:** 2026-11-29  
-**Статус:** Принято
+**Date:** 2026-11-28  
+**Status:** Accepted
 
-### Контекст
-Единый глобальный API-ключ NVIDIA в `akes.yaml` не подходит для multi-user и для гибкого использования облачных API, локальных моделей (Ollama, LM Studio, llama.cpp), подписок и внешних CLI.
+### Context
+AKES must execute approved engineering tasks completely autonomously when external CLIs (`codex`, `opencode`, `pi`, `omp`, `agy`) are not installed, without creating a duplicate task, permission, and verification engine.
 
-### Решение
-1. Сущности разделяются: `provider_connections` (пользовательское подключение с типом `cloud_api` / `local` / `subscription`, пресетом провайдера, `base_url`, моделью, таймаутами, лимитами, проверенными `capabilities_json`, `auth_mode`, `credential_ref`), `role_profiles` (назначение подключения и модели для `conversation`, `supervisor`, `writer`, `critic`, `memory`, `vision`, `asr`, `text_norm`), `usage_events` и `provider_quotas`.
-2. Чистая установка не активирует никакого провайдера по умолчанию и не требует `NVIDIA_API_KEY` для запуска. NVIDIA NIM остаётся равноправным пресетом.
-3. Секреты хранятся либо как ссылки на переменные окружения (`env:VAR_NAME`), либо в зашифрованном серверном хранилище (AES-256-GCM с мастер-ключом, хранящимся отдельно от SQLite и обычных бэкапов) и никогда не возвращаются в UI/SSE/логи/экспорт/резервные копии по умолчанию.
-4. Переопределение модели и исполнителя работает по иерархии `Task -> Chat -> Project -> User defaults` с сохранением зафиксированной конфигурации на время активной попытки исполнения.
+### Decision
+1. Implemented `runNativeAttempt` in `internal/execution/native.go` — a built-in Native Writer loop over the configured OpenAI-compatible `llm.Provider` (with mandatory `SupportsTools == true` check), isolated `WorkspaceToolbox` (`os.OpenRoot`, `AllowedScope`, `expected_sha256`, sandboxed `exec.run`), and compact context management (`compactNativeMessages` without losing original requirements or acceptance criteria).
+2. `Runner.resolveExecutor` (`internal/execution/runner.go`) supports explicit `"native"` selection, `Project.PreferredAgent`, `ExecutionConfig.DefaultExecutor` (`auto`/`native`/CLI), and automatic fallback to Native in `auto` mode when external CLIs are unavailable.
+3. The Native Executor shares the same `prepareWorkspace`, single-writer lock, `verifyWorkspace` (`RevisionSnapshot`, `RunProjectChecks`), `Critic`, `AutonomyBudget`, `StagnationTracker`, `SwitchExecutor` (`Native <-> External CLI`), and `PublishTask` pipeline.
+4. Added Native Coding Executor status display and default executor selection (`akes.runtime.yaml`) in the Web UI (`/agents`, `/tasks`, `/settings`).
 
-### Последствия
-(+) Несколько подключений одного и того же провайдера с разными ключами и моделями.  
-(+) Единый источник конфигурации для Setup Wizard, Settings и селекторов в чате.
+### Consequences
+(+) AKES is fully self-contained for code development and correction without external CLI dependencies.  
+(+) Supervisor (chat), Native Writer, and Critic contexts are strictly isolated by system prompts and tool sets.  
+(-) Native Executor quality depends on the selected LLM model and its tool-calling support.
 
-## ADR-016: Независимый pipeline возможностей и проверяемый каталог пресетов (G8)
+---
 
-**Дата:** 2026-11-29
+## ADR-012: CLI Adapter Maturity, JSON Events, and OS Process Identity (G3)
 
-**Статус:** Принято
+**Date:** 2026-11-28  
+**Status:** Accepted
 
-Пресет поставляется как версионированный JSON. Применённые рекомендации, ручные переопределения и локальный режим хранятся в персональном `user_settings`. Миграция 009 добавляет `conversations.pipeline_mode`, таблицу `capability_results` с каскадным удалением и фиксирует model ID существующих назначений `vision`, `asr` и `text_norm`. Ключи остаются в G7 Vault. Маршрутизация чата сохраняет прежний провайдер до окончания запроса.
+### Context
+When executing external CLI processes, relying on PID alone is unsafe (risk of PID reuse after restart/OS reboot), and CLI logs require structured event parsing (`session_id`, progress, auth/rate-limit errors) and an honest matrix of verified capabilities.
 
-Явное применение пресета проверяет документированные endpoints на сгенерированных данных. Слот доступен только при успешной проверке и совпадении конфигурации подключения. Обновление каталога требует действия пользователя. `POST /settings/capabilities` и `POST /conversations/{id}/pipeline` используют существующие авторизацию и CSRF. Разговорный цикл сверяет вызовы модели с разрешёнными определениями из реестра, включая отключение Web Search и локальный режим.
+### Decision
+1. Added migration `migrations/003_growth_g3.sql` (`process_fingerprint`, `cli_session_id` on `task_executions`).
+2. Adapted the `process_identity` module from `TALOS` (`AVP-Dev/talos`, `e08b819`, `src/process_identity.rs`): `internal/security/process_identity*.go` captures a platform fingerprint (`/proc/sys/kernel/random/boot_id` + `/proc/<pid>/stat` on Linux; `kern.bootsessionuuid` + `ps` on macOS) and verifies it before terminating a process.
+3. Hardened `BuildCleanEnv` (based on `pair-mailbox/docs/THREAT_MODEL.md`): forcibly strips dangerous loader/interpreter variables (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONPATH`, `NODE_OPTIONS`, `BASH_ENV`, `GOFLAGS`, etc.).
+4. In `internal/agents`: added `ClaudeAdapter` (`claude -p --output-format json --permission-mode acceptEdits`, `--resume`), structured JSONL/auth/rate-limit parser `ParseStructuredLine` (`events.go`) recording to `task_events` and `cli_session_id`, and `VerificationMatrix` (`Detected`/`VersionVerified`/`CapabilitiesVerified`/`MockTested`/`LiveTested`/`PlatformVerified`) in `/agents`, preventing `LiveTested=true` without an actual live session.
 
-Интервал запросов NVIDIA ограничивается в транспорте между HTTP-клиентом и SSRF-защищённым dialer. Ключ очереди хранится в памяти как digest bearer credential, общий для облачных API NVIDIA. Это сохраняет проверку DNS, сети и redirect. Для каждой попытки используется существующий механизм бюджетов и Usage. Сведения о каталоге, этапы, ограничения и инструкция находятся в [документации G8](capabilities-pipeline.md).
+### Consequences
+(+) Eliminates accidental termination of an unrelated process on PID reuse and injection via loader env vars.  
+(+) The `/agents` matrix clearly separates verified mock tests from unverified live CLI runs.  
+(-) Live paid runs of `codex`/`claude`/`opencode`/`pi`/`omp`/`agy` still require installed CLIs and operator authorization.
 
-### Уточнение по итогам целевого аудита G8
+---
 
-Миграция 010 добавляет отдельные метаданные покрытия PDF и источника видеокадра к существующему кешу. Путь диалога использует один snapshot основной модели и один конвейер вложений. Для обычного непроектного чата ограничение истории выполняется локально. Явно назначенная память G7 продолжает обслуживать проектный режим. Ограничители RPM и параллелизма настраиваются на уровне процесса и применяются общим транспортом. Обновление политики внутри процесса сохраняет очередь и время последнего старта. Список моделей чата отделяет автоматические предложения от явно выбранной модели.
+## ADR-013: Hardened Batch ASR, RU/EN Technical Vocabulary, and Safe Normalization (G4a)
+
+**Date:** 2026-11-28  
+**Status:** Accepted
+
+### Context
+Voice input on mobile browsers (iOS Safari MP4/AAC, Android/Desktop WebM/Opus) requires server-side container/size validation, contextual RU/EN hints without leaking secrets, and a clear separation between `raw_text` and optional normalization that does not corrupt numbers, negations, or identifiers.
+
+### Decision
+1. Adapted prompts and formatting rules from `NYX Vox` (`AVP-Dev/nyx-vox`, `8665230`, `src-tauri/src/prompts.rs`): `internal/speech/prompts.go` builds a sanitized RU/EN `BuildTechnicalASRPrompt` (core IT terms + public project name/branches, with secret filtering and a 600-character limit).
+2. `OpenAIASR.TranscribeWithOptions` (`internal/speech/asr.go`) rejects empty and >25 MiB recordings, enforces an extension allowlist (`.webm`, `.ogg`, `.opus`, `.mp4`, `.m4a`, `.mp3`, `.wav`, `.flac`, `.aac`), attaches `prompt`, and retries transient failures (`429`, `5xx`) while respecting `ctx.Done()`.
+3. `NormalizeTranscript` returns two fields (`RawText` and `NormalizedText`) and verifies deterministic invariants (`preservesTranscriptInvariants`) ensuring numbers and RU/EN negation tokens (`not`, `never`, and Russian equivalents) are not dropped and the model did not reply conversationally instead of transcribing — on violation or LLM unavailability, `RawText` is returned (`FormattingFallback=true`).
+4. `web/static/app.js` selects a codec via `MediaRecorder.isTypeSupported`, caps recording at 5 minutes, supports `AbortController`, and preserves audio on error for `Retry ASR`.
+
+### Consequences
+(+) Eliminates silent alteration of numbers/negations by the LLM formatter and WebM-only failures on Safari/iOS.  
+(-) Streaming VAD/Whisper ASR (`G4b`) remains deferred and is not emulated over the batch API.
+
+---
+
+## ADR-014: Lightweight Multi-User and RBAC (G7.1)
+
+**Date:** 2026-11-29  
+**Status:** Accepted
+
+### Context
+AKES is evolving from Single User to supporting multiple independent users in a single self-hosted installation without introducing a heavy enterprise IAM system, separate per-user databases, or microservices.
+
+### Decision
+1. Introduces a minimal `users` layer (`id`, `username`, `role` in `{'admin', 'user'}`, `status` in `{'active', 'blocked'}`, `password_hash`, `must_change_password`, `created_at`, `last_login_at`) and `auth_sessions.user_id` binding.
+2. Only two human roles: `admin` and `user`. The first account on a clean install (or when migrating the existing owner) receives the `admin` role. Public registration does not exist; `admin` creates new users.
+3. Strict data isolation by `user_id`: `projects` (and `UNIQUE(user_id, slug)`), `conversations`, `memory_entries` (including `global` memory — it is global only within a specific user, and `memory_fts`/`memory_trigram_fts`), `tasks`, `approvals`, `task_executions`, `task_reviews`, `attachments` (`UNIQUE(user_id, sha256)`), `provider_connections`, `role_profiles`, `usage_events`, `user_settings`.
+4. The server always derives the subject (`user_id`) from the verified session (or from the task owner for background workers), ignoring any `user_id` supplied in client requests.
+5. `admin` can manage accounts (create, block/unblock, reset password, revoke sessions), view aggregated system statistics (CPU, RAM, disk, uptime, queues, counters), and perform maintenance, but **has no access** via UI/API to other users' conversations, memory, projects, tasks, attachments, artifacts, keys, or logs. Impersonation is forbidden. The last active admin cannot be blocked or demoted.
+6. Filesystem namespaces (`repositories/<user_id>`, `workspaces/<user_id>`, `attachments/<user_id>`, `artifacts/<user_id>`, `cli_home/<user_id>`) are partitioned by immutable `user_id`.
+
+### Consequences
+(+) Full compatibility with the "single binary, single SQLite DB" model.  
+(+) Eliminates cross-user access via IDs, FTS5, SSE, attachments, and CLI HOME.  
+(-) The host administrator technically retains access to the OS and DB file; cryptographic isolation from the host owner is not promised.
+
+---
+
+## ADR-015: Personal Provider Connections, Credentials, and Role Profiles (G7.2–G7.3)
+
+**Date:** 2026-11-29  
+**Status:** Accepted
+
+### Context
+A single global NVIDIA API key in `akes.yaml` is unsuitable for multi-user setups and for flexible use of cloud APIs, local models (Ollama, LM Studio, llama.cpp), subscriptions, and external CLIs.
+
+### Decision
+1. Entities are separated: `provider_connections` (user-owned connection with type `cloud_api` / `local` / `subscription`, provider preset, `base_url`, model, timeouts, limits, verified `capabilities_json`, `auth_mode`, `credential_ref`), `role_profiles` (connection and model assignment for `conversation`, `supervisor`, `writer`, `critic`, `memory`, `vision`, `asr`, `text_norm`), `usage_events`, and `provider_quotas`.
+2. A clean installation activates no provider by default and does not require `NVIDIA_API_KEY` to start. NVIDIA NIM remains an equal-footing preset.
+3. Secrets are stored either as environment variable references (`env:VAR_NAME`) or in an encrypted server-side vault (AES-256-GCM with a master key stored separately from SQLite and regular backups) and are never returned in UI/SSE/logs/exports/backups by default.
+4. Model and executor overrides follow the `Task -> Chat -> Project -> User defaults` hierarchy while pinning the resolved configuration for the duration of an active execution attempt.
+
+### Consequences
+(+) Multiple connections to the same provider with different keys and models.  
+(+) Single source of configuration across the Setup Wizard, Settings, and in-chat selectors.
+
+## ADR-016: Independent Capabilities Pipeline and Verifiable Preset Catalog (G8)
+
+**Date:** 2026-11-29
+
+**Status:** Accepted
+
+The preset is shipped as versioned JSON. Applied recommendations, manual overrides, and local-only mode are stored in per-user `user_settings`. Migration 009 adds `conversations.pipeline_mode`, the `capability_results` table with cascading deletes, and pins the model IDs of existing `vision`, `asr`, and `text_norm` assignments. Keys remain in the G7 Vault. Chat routing preserves the prior provider until the end of a request.
+
+Explicit preset application verifies documented endpoints using generated data. A slot is available only upon successful verification and matching connection configuration. Catalog updates require explicit user action. `POST /settings/capabilities` and `POST /conversations/{id}/pipeline` use existing authorization and CSRF protection. The conversation loop validates model calls against permitted registry definitions, including Web Search disabling and local-only mode.
+
+NVIDIA request pacing is enforced in the transport layer between the HTTP client and the SSRF-protected dialer. The queue key is held in memory as a digest of the bearer credential shared across NVIDIA cloud APIs. This preserves DNS, network, and redirect checks. Each attempt uses the existing budget and Usage mechanisms. Catalog details, stages, limits, and instructions are documented in the [G8 documentation](capabilities-pipeline.md).
+
+### Clarification Following the G8 Target Audit
+
+Migration 010 adds separate PDF coverage and video frame source metadata to the existing cache. The conversation path uses a single primary model snapshot and a single attachment pipeline. For regular non-project chat, history truncation is performed locally. Explicitly assigned G7 memory continues to serve project mode. RPM and concurrency limiters are configured at the process level and enforced by the shared transport. In-process policy updates preserve the queue and last-start timestamp. The chat model selector separates automatic suggestions from the explicitly selected model.

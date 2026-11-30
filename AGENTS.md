@@ -1,47 +1,54 @@
 # AKES — Personal AI Harness
 
-Self-hosted single-user, single-binary, single-database Personal AI Harness (v0.1.0) with long-term memory, repository exploration, task orchestration, and sandboxed CLI agent execution.
+Self-hosted, single-user/multi-user, single-binary, single-database Personal AI Harness (`v0.2.2`) with long-term memory, procedural skills, repository exploration, task orchestration, MCP/Telegram integrations, and sandboxed CLI agent execution.
 
-Этот файл содержит рабочие соглашения проекта согласно Agent Starter Kit ([протокол онбординга](docs/onboarding-protocol.md)).
+This file contains the project's working agreements aligned with the [onboarding protocol](docs/onboarding-protocol.md).
 
-## Контекст проекта
+## Project context
 
-- **Стек и версии:** Go 1.26+, pure-Go SQLite (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL + FTS5), HTML + Go `html/template` + HTMX 2.0 + minimal JS (embedded via `embed.FS`), YAML (`gopkg.in/yaml.v3`), OpenAI-compatible HTTP LLM/ASR clients, Git CLI + GitHub REST API, isolated CLI agent subprocesses + Git worktrees.
-- **Структура и владельцы модулей:**
-  - `cmd/akes/` — CLI entrypoint (`serve`, `health`, `backup`, `restore`, `doctor`).
-  - `internal/config/` — YAML config loading, env overrides, validation, startup checks.
-  - `internal/domain/` — shared domain types, enums, state transitions, correlation IDs.
+- **Stack and versions:** Go 1.26+ (`CGO_ENABLED=0`), pure-Go SQLite (`modernc.org/sqlite`, WAL + FTS5), HTML + Go `html/template` + HTMX 2.0 + minimal JS (embedded via `embed.FS`), YAML (`gopkg.in/yaml.v3`), OpenAI-compatible HTTP LLM/ASR clients, Git CLI + GitHub REST API, isolated CLI agent subprocesses + Git worktrees.
+- **Structure and module owners:**
+  - `cmd/akes/` — CLI entrypoint (`serve`, `health`, `backup`, `restore`, `doctor`, `set-password`, `cli-login`).
+  - `internal/config/` — YAML config loading, env overrides, validation, secret resolution.
+  - `internal/domain/` — shared domain types, enums, state transitions, user/correlation IDs.
   - `internal/storage/` — SQLite connection pool (WAL, FK, busy_timeout), versioned migrations (`migrations/`), backup/restore, audit journal.
-  - `internal/security/` — single-user auth (PBKDF2/scrypt/HMAC sessions, CSRF, login rate limiting), secret redaction, path traversal guards, OS/container sandbox detection & enforcement.
-  - `internal/llm/` — LLM provider interface, OpenAI-compatible adapter (streaming, tool calling, vision, rate-limit/retry, NVIDIA API defaults).
-  - `internal/context/` — dynamic context builder with token budgeting and message summarization.
-  - `internal/memory/` — long-term memory store, SQLite FTS5 + BM25 + bilingual (RU/EN) search, deduplication, superseding, candidate proposal.
+  - `internal/security/` — auth (scrypt/HMAC sessions, CSRF, login rate limiting), AES-256-GCM vault, SSRF guards, secret redaction, path traversal guards, pre-execution command filter (`InspectExecCommand`), OS/container sandbox detection & enforcement (`bwrap`, `sandbox-exec`, `docker`).
+  - `internal/llm/` — LLM provider interface, OpenAI-compatible adapter (streaming, tool calling, vision, rate-limit/retry, provider-aware `prompt_cache_key`, `FallbackProvider`, metering).
+  - `internal/context/` — layered context builder (`Stable / Context / Volatile`), token budgeting, zero-LLM historical tool output pruning.
+  - `internal/memory/` — long-term memory store, SQLite FTS5 + BM25 bilingual (EN/RU) search, deduplication, superseding, candidate proposal.
+  - `internal/skills/` — user-isolated, versioned procedural skills (`skills` + `skill_revisions`) with `skill.list`, `skill.view`, `skill.save`, `skill.archive`.
   - `internal/projects/` + `internal/git/` + `internal/github/` — project registry, safe Git sync (commit SHA pinning, dirty-tree protection), GitHub REST API client, read-only repo exploration.
   - `internal/tools/` — structured Tool Registry with schema validation, permission gates, timeouts, output truncation, audit logging.
-  - `internal/tasks/` + `internal/approvals/` + `internal/execution/` + `internal/agents/` — task state machine, explicit approval binding, persistent SQLite queue + worker pool, Git worktrees, CLI agent adapters (`codex`, `opencode`, `pi`, `omp`, `agy`, `generic`), output verification.
+  - `internal/tasks/` + `internal/approvals/` + `internal/execution/` + `internal/agents/` — task state machine, explicit approval binding, persistent SQLite queue + worker pool, Git worktrees, CLI agent adapters (`codex`, `claude`, `opencode`, `pi`, `omp`, `agy`, `generic`), output verification.
+  - `internal/mcp/` — pure-Go SSRF-safe JSON-RPC 2.0 MCP HTTP client (`AccessExecute` default for non-allowlisted tools).
+  - `internal/scheduler/` — SQLite-backed recurring job scheduler (`@every`, `@hourly`, `@daily`, `HH:MM` UTC).
+  - `internal/gateway/` — fail-closed Telegram Bot API gateway (`AllowedChatUsers` mapping).
   - `internal/attachments/` + `internal/speech/` — safe file/image uploads (magic-byte sniffing, SHA-256 deduplication) and ASR provider (`OpenAI-compatible /audio/transcriptions`).
-  - `internal/conversation/` + `internal/web/` — conversations, agent loop, HTTP/SSE server, i18n (RU/EN), embedded templates/PWA static assets.
-- **Команды разработки и проверки:**
-  - `./scripts/verify-project.sh` — полный Acceptance Gate (`gofmt` check, `go vet`, `go test`, `go test -race`, `security-scan.sh`, `build linux/amd64`, `build linux/arm64`).
+  - `internal/conversation/` + `internal/web/` — conversations, agent loop, `conversation.search`, `conversation.clarify`, `conversation.todo_update`, `conversation.delegate_readonly`, HTTP/SSE server, i18n (EN primary, RU secondary), embedded templates/PWA static assets.
+- **Development and verification commands:**
+  - `./scripts/verify-project.sh` — full Acceptance Gate (`gofmt-check`, `go-vet`, `go-test`, `go-test-race`, `security-secrets`, `build-linux-amd64`, `build-linux-arm64`).
   - `go test ./...` — unit and integration tests (uses mock LLM and mock CLI executor; no paid APIs required).
-- **Стадия эксплуатации и триггеры пересмотра:** `Prototype / MVP -> Production-ready single-user self-hosted binary (v0.1.0)`. Безопасность, транзакционная целостность SQLite, защита от prompt injection, изоляция CLI-исполнителей и контроль секретов действуют по Production-требованиям с первого дня. Триггеры пересмотра: добавление remote executors, смена схемы БД, добавление новых внешних провайдеров.
+- **Operational stage and review triggers:** `Production-ready self-hosted binary (v0.2.2)`. Security, SQLite transactional integrity, prompt injection defenses, CLI executor isolation, and secret redaction apply at production strictness. Review triggers: adding remote executors, changing DB schemas, adding new external providers.
 
-## Обязательные границы
+## Mandatory boundaries
 
-| Зона | Полномочия |
+The human approvals in this section form the Confirmation Gate. Technical verification does not substitute for explicit approval.
+
+| Zone | Authority |
 |---|---|
-| Zone 1 | Агент реализует обратимые изменения внутри принятого контракта и проверяет их тестами. |
-| Zone 2 | Изменения схемы БД, API-контрактов, модели разрешений, sandbox-политики и состояния задач согласуются с DESIGN-манифестом и фиксируются в ADR. |
-| Zone 3 | Необратимые внешние действия (push в удалённый GitHub-репозиторий, создание PR/репозиториев, merge, deployment, удаление данных, запуск неизолированных агентов) выполняются только с явного разрешения пользователя. |
+| Zone 1 | The agent implements reversible changes within the accepted contract and verifies them with tests. |
+| Zone 2 | Schema changes, API contracts, permission models, sandbox policies, and task state transitions require alignment with the DESIGN manifest and recording in an ADR. |
+| Zone 3 | Irreversible external actions (Git push, PR/repo creation, merge, deployment, data deletion, running unisolated agents) require explicit user authorization. |
 
-- Никогда не изменять исходный код целевых проектов без явного разрешения пользователя (`approvals`).
-- LLM не является источником истины для разрешений, переходов состояний или результатов исполнения — всё проверяется серверным кодом.
-- Секреты (API-ключи, GitHub токены, session secrets) не хранятся в исходном коде, не сохраняются открытым текстом в SQLite и не попадают в логи, UI или LLM-контекст.
-- Если надёжная OS/контейнерная изоляция недоступна, запуск CLI-агентов блокируется по умолчанию; неизолированный режим возможен только при явном разрешении пользователя.
-- Форматирование проверяется без автоматической перезаписи в CI (`gofmt -l`).
+- Never modify target project source code without explicit user approval (`approvals`).
+- The LLM is never the source of truth for permissions, state transitions, or execution outcomes — all are enforced server-side.
+- Secrets (API keys, GitHub tokens, session secrets, Telegram bot tokens) must never be hardcoded, stored in plaintext in SQLite, or exposed in logs, UI, or LLM context.
+- If reliable OS/container isolation is unavailable, CLI agent execution is blocked by default; unisolated mode requires explicit user authorization.
+- Formatting is checked without auto-rewriting in CI (`gofmt -l`).
+- Documentation, development notes, and code comments are maintained in English; Russian is retained only as the secondary user-facing UI/system language.
 
-## Проверка результата
+## Result verification
 
-1. Каждый этап разработки завершается тестами (positive, negative, security, regression), `go vet`, `gofmt -l`, `./scripts/security-scan.sh` и обновлением `docs/state.md`.
-2. Используйте `./scripts/verify-project.sh` как единый Acceptance Gate перед коммитами и релизом.
-3. Подробная политика проверок: [docs/verification.md](docs/verification.md), архитектура: [docs/architecture.md](docs/architecture.md), решения: [docs/decisions.md](docs/decisions.md), дизайн-манифест: [docs/design-akes-v0.1.0.md](docs/design-akes-v0.1.0.md).
+1. Each development stage concludes with tests (positive, negative, security, regression), `go vet`, `gofmt -l`, `./scripts/security-scan.sh`, and updating `docs/state.md`.
+2. Use `./scripts/verify-project.sh` as the single Acceptance Gate before commits and releases.
+3. Detailed policies: [verification](docs/verification.md), [architecture](docs/architecture.md), [decisions](docs/decisions.md), [design manifest](docs/design-akes-v0.1.0.md).

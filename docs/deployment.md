@@ -1,10 +1,10 @@
-# Развёртывание и перенос (v0.1.0)
+# Deployment & Migration (`v0.2.2`)
 
-## Целевые платформы
+## Target Platforms
 
-Бинарник собирается без CGO (`CGO_ENABLED=0`) для `linux/amd64`, `linux/arm64` (включая Orange Pi / Raspberry Pi / VPS) и `darwin/arm64`.
+The binary builds without CGO (`CGO_ENABLED=0`) for `linux/amd64`, `linux/arm64` (including Orange Pi / Raspberry Pi / VPS), and `darwin/arm64`.
 
-## Установка на Linux
+## Linux Installation
 
 ```bash
 sudo useradd --system --home /opt/akes --shell /usr/sbin/nologin akes
@@ -14,32 +14,32 @@ sudo cp configs/akes.example.yaml /opt/akes/akes.yaml
 sudo chmod 600 /opt/akes/akes.yaml
 sudo chown -R akes:akes /opt/akes
 
-# Задать пароль администратора (без echo на TTY или через --stdin, пароль в argv запрещён)
+# Set admin password (echo-disabled TTY or --stdin; argv rejected)
 sudo -u akes /opt/akes/akes set-password --config /opt/akes/akes.yaml
 
-# Установить systemd unit
+# Install systemd unit
 sudo cp deploy/akes.service /etc/systemd/system/akes.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now akes
 ```
 
-> Примечание: в `deploy/akes.service` заданы `ProtectSystem=strict`, `ProtectHome=true` и `NoNewPrivileges=true`. Убедитесь, что `bwrap` и используемые CLI-бинарники доступны в `/usr/local/bin` или `/opt/akes`, а при использовании `/setup` через веб-UI разрешите запись для `/opt/akes/akes.yaml` или задайте пароль заранее через `akes set-password`.
+> Note: `deploy/akes.service` sets `ProtectSystem=strict`, `ProtectHome=true`, and `NoNewPrivileges=true`. Ensure `bwrap` and any CLI binaries are accessible in `/usr/local/bin` or `/opt/akes`. When using `/setup` via the web UI, ensure `/opt/akes/akes.yaml` is writable or pre-configure the password via `akes set-password`.
 
-## Приватный доступ (WireGuard + HTTPS Reverse Proxy)
+## Private Access (WireGuard + HTTPS Reverse Proxy)
 
-1. Оставьте `server.listen_addr: "127.0.0.1:8080"` (или IP WireGuard-интерфейса).
-2. Настройте Caddy / Nginx с TLS (HTTPS обязателен для микрофона и Service Worker PWA на мобильных браузерах).
-3. Включите `server.trust_proxy: true` в `akes.yaml` при работе за reverse proxy.
+1. Keep `server.listen_addr: "127.0.0.1:8080"` (or the WireGuard interface IP).
+2. Configure Caddy or Nginx with TLS (HTTPS is required for microphone access and PWA Service Workers on mobile browsers).
+3. Enable `server.trust_proxy: true` in `akes.yaml` when running behind a reverse proxy.
 
-## Резервное копирование и восстановление
+## Backup & Restore
 
 ```bash
-# Создание согласованной копии SQLite (VACUUM INTO + integrity_check; --force для перезаписи)
+# Create a consistent SQLite snapshot (VACUUM INTO + integrity_check; --force to overwrite)
 ./akes backup --config /opt/akes/akes.yaml /opt/akes/data/backups/akes-snap.db
 
-# Дополнительно скопируйте /opt/akes/data/attachments, /opt/akes/data/artifacts,
-# /opt/akes/data/repositories, /opt/akes/akes.yaml и переменные окружения с секретами
+# Also back up /opt/akes/data/attachments, /opt/akes/data/artifacts,
+# /opt/akes/data/repositories, /opt/akes/akes.yaml, and secret environment variables
 
-# Восстановление (блокируется через akes.lock, если сервер запущен)
+# Restore (protected by akes.lock if the server is running)
 ./akes restore --config /opt/akes/akes.yaml /opt/akes/data/backups/akes-snap.db
 ```

@@ -2,7 +2,7 @@
 
 <div align="center">
 
-**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.2.1`)**
+**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.2.2`)**
 
 Long-term memory · Repository exploration · Approval-gated CLI coding agents · Multimodal capabilities pipeline · Mobile-ready PWA
 

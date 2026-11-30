@@ -1,45 +1,45 @@
 # DESIGN: AKES v0.1.0 — Personal AI Harness
 
-## 0. Контекст и границы
-- **Версия:** `0.1.0`
-- **Стек:** Go 1.26, `modernc.org/sqlite` (`CGO_ENABLED=0`), HTML/Go Templates/HTMX 2.0/minimal JS, YAML, Git CLI, GitHub REST API, OpenAI-compatible HTTP/SSE LLM & ASR.
-- **Lifecycle stage:** `Prototype / MVP -> Production-grade single-user self-hosted binary` (безопасность, целостность данных и изоляция исполнителей — по требованиям Production с первого релиза).
+## 0. Context and Boundaries
+- **Version:** `0.1.0`
+- **Stack:** Go 1.26, `modernc.org/sqlite` (`CGO_ENABLED=0`), HTML/Go Templates/HTMX 2.0/minimal JS, YAML, Git CLI, GitHub REST API, OpenAI-compatible HTTP/SSE LLM & ASR.
+- **Lifecycle stage:** `Prototype / MVP -> Production-grade single-user self-hosted binary` (security, data integrity, and executor isolation meet Production requirements from the first release).
 
-## 1. Инварианты системы
-1. **Неизменность кода без разрешения:** Read-only исследование не модифицирует репозитории; CLI-агенты запускаются только после явного `approval`, привязанного к конкретному `task_id`, `spec_hash` (версии постановки), `project_id`, `action_type` и `allowed_scope`.
-2. **Сервер как источник истины:** LLM никогда не авторизует действия, не переводит состояния задач напрямую и не подменяет проверку результата.
-3. **Изоляция данных и секретов:** API-ключи, токены GitHub и session secrets не попадают в БД открытым текстом, в логи, в LLM-контекст и в окружение дочерних CLI-процессов.
-4. **Безопасность исполнения (Fail-Closed Sandbox):** Без доступной изоляции (`bwrap`, `sandbox-exec`, `docker`) запуск CLI-агентов блокируется, если пользователь явно не разрешил неизолированный режим.
-5. **Целостность Git:** Автоматически никогда не выполняются `git reset --hard`, `git push --force`, откат/удаление пользовательских изменений или переключение грязного рабочего дерева.
-6. **Память и история:** `SQLite` — единый источник истины; FTS5 индексирует как `memory_entries`, так и оригинальные `messages`; устаревшие решения (`superseded`) сохраняют связь `supersedes_id` и не выдаются за текущие факты; удалённая память не восстанавливается автоматически.
-7. **Защита от дублей исполнения:** Воркер забирает задачу из SQLite-очереди атомарной транзакцией (`UPDATE ... WHERE status = 'queued'`); при старте после сбоя незавершённые `running` запуски переводятся в `interrupted` и не перезапускаются вслепую.
+## 1. System Invariants
+1. **Code immutability without authorization:** Read-only exploration does not modify repositories; CLI agents are launched only after an explicit `approval` bound to a specific `task_id`, `spec_hash` (specification version), `project_id`, `action_type`, and `allowed_scope`.
+2. **Server as source of truth:** The LLM never authorizes actions, never transitions task states directly, and never substitutes for result verification.
+3. **Data and secret isolation:** API keys, GitHub tokens, and session secrets never appear in plaintext in the DB, logs, LLM context, or child CLI process environments.
+4. **Execution security (Fail-Closed Sandbox):** Without available isolation (`bwrap`, `sandbox-exec`, `docker`), CLI agent execution is blocked unless the user has explicitly authorized unisolated mode.
+5. **Git integrity:** The system never automatically executes `git reset --hard`, `git push --force`, rollback/deletion of user changes, or switching branches on a dirty working tree.
+6. **Memory and history:** `SQLite` is the single source of truth; FTS5 indexes both `memory_entries` and original `messages`; outdated decisions (`superseded`) preserve the `supersedes_id` link and are not presented as current facts; deleted memory is never automatically restored.
+7. **Duplicate execution protection:** A worker claims a task from the SQLite queue in an atomic transaction (`UPDATE ... WHERE status = 'queued'`); on startup after a crash, unfinished `running` runs are transitioned to `interrupted` and are not blindly restarted.
 
-## 2. Конечный автомат задач (`tasks.status`)
+## 2. Task State Machine (`tasks.status`)
 ```
 draft -> awaiting_approval -> approved -> queued -> running -> verifying -> completed
                                                      |          |
                                                      v          v
                                                 interrupted   failed / blocked
-Любое активное/ожидающее состояние -> cancelled (по запросу пользователя)
-blocked / failed / interrupted -> awaiting_approval / draft (после пересмотра)
+Any active/waiting state -> cancelled (on user request)
+blocked / failed / interrupted -> awaiting_approval / draft (after revision)
 ```
-Переходы валидируются серверной матрицей `AllowedTransitions` в `internal/tasks`.
+Transitions are validated by the server-side `AllowedTransitions` matrix in `internal/tasks`.
 
-## 3. Проверенные внешние контракты (Pre-Implementation Verification)
-- **`modernc.org/sqlite`:** Pure-Go, без CGO, поддержка FTS5 (`unicode61` и `trigram`) для `linux/amd64`, `linux/arm64`, `darwin/arm64`.
-- **NVIDIA API (`https://integrate.api.nvidia.com/v1`):** OpenAI-compatible `/chat/completions`, поддержка `stream: true`, `tools` / `tool_calls` (на поддерживающих моделях, например `meta/llama-3.3-70b-instruct`), vision `image_url` (на VLM моделях). Не поддерживается drop-in `/v1/audio/transcriptions` на облачном каталоге — для ASR используется отдельный настраиваемый OpenAI-compatible ASR endpoint.
-- **Установленные CLI-агенты (проверены по `--help`):**
+## 3. Verified External Contracts (Pre-Implementation Verification)
+- **`modernc.org/sqlite`:** Pure-Go, CGO-free, FTS5 (`unicode61` and `trigram`) support for `linux/amd64`, `linux/arm64`, `darwin/arm64`.
+- **NVIDIA API (`https://integrate.api.nvidia.com/v1`):** OpenAI-compatible `/chat/completions`, supports `stream: true`, `tools` / `tool_calls` (on supported models, e.g. `meta/llama-3.3-70b-instruct`), vision `image_url` (on VLM models). Drop-in `/v1/audio/transcriptions` is not supported on the cloud catalog — a separate configurable OpenAI-compatible ASR endpoint is used for ASR.
+- **Installed CLI agents (verified via `--help`):**
   - `codex` (0.172.0): `codex exec -C <dir> -s workspace-write --json -o <last_msg_file> [--model <m>] <prompt>`
   - `opencode` (v2.3.0): `opencode run --format json [--model <m>] [--auto] <prompt>` (cwd = workspace)
   - `pi` (0.82.1): `pi -p --mode json --no-session [--model <m>] <prompt>` (cwd = workspace)
   - `omp` (18.8.7): `omp -p --mode json --no-session --cwd <dir> [--model <m>] <prompt>`
   - `agy` (1.5.19): `agy -p --output-format stream-json --mode accept-edits [--model <m>] <prompt>` (cwd = workspace)
-  - `generic`: конфигурируемый шаблон команды + аргументов (без shell-конкатенации).
+  - `generic`: configurable command + arguments template (without shell concatenation).
 
 ## 4. Acceptance Invariants
-- Все 7 этапов завершаются зелёным `./scripts/verify-project.sh`.
-- Реальные тесты покрывают: миграции SQLite, конкурентную запись, FTS5 RU/EN поиск, дедупликацию и замену памяти, удаление памяти, контекст-бюджет, валидацию инструментов, проверку разрешений, конечный автомат задач, защиту от двойного запуска, восстановление после сбоя (`interrupted`), обработку ошибок LLM и rate limits, грязный Git-репозиторий, изоляцию worktree, проверку результата агента, path traversal, command injection, CSRF, auth/rate-limiting, secret redaction в логах, безопасную загрузку файлов, backup/restore.
+- All 7 stages complete with a green `./scripts/verify-project.sh`.
+- Real tests cover: SQLite migrations, concurrent writes, FTS5 RU/EN search, memory deduplication and superseding, memory deletion, context budgeting, tool validation, permission checks, task state machine, duplicate launch protection, crash recovery (`interrupted`), LLM error and rate limit handling, dirty Git repository, worktree isolation, agent output verification, path traversal, command injection, CSRF, auth/rate-limiting, secret redaction in logs, safe file uploads, backup/restore.
 
-## 5. Расширение G8 — специализированные возможности
+## 5. G8 Extension — Specialized Capabilities
 
-Назначение модели чата отделено от разрешений и назначений специализированных слотов. Default pipeline включается после явного согласия. Любые результаты внешних источников поступают как недоверенные данные, а исполнение инструментов требует разрешения в конкретном запросе. Хранилище результатов и сетевой контракт описаны в [ADR-016](decisions.md#adr-016-независимый-pipeline-возможностей-и-проверяемый-каталог-пресетов-g8).
+Chat model assignment is separated from permissions and specialized slot assignments. The default pipeline is enabled only after explicit consent. Any results from external sources enter as untrusted data, and tool execution requires per-request permission. The results store and network contract are described in [ADR-016](decisions.md#adr-016-independent-capabilities-pipeline-and-verifiable-preset-catalog-g8).

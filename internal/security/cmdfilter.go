@@ -9,9 +9,9 @@ import (
 )
 
 var (
-	pipeToInterpRe = regexp.MustCompile(`(?i)\b(curl|wget|fetch)\b[^|]*\|\s*(sh|bash|zsh|dash|ksh|python\d*|perl|ruby|node)\b`)
-	obfuscatedRe   = regexp.MustCompile(`(?i)(\bbase64\s+(-d|--decode)\b.*\|\s*(sh|bash|python|perl)|\beval\s+\$\(|\$'\\x[0-9a-f]{2})`)
-	destructiveRe  = regexp.MustCompile(`(?i)(\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|~|\$HOME|\.\.)(\s|$)|\bmkfs(\.[a-z0-9]+)?\b|\bdd\s+if=/dev/|\bgit\s+push\s+.*(--force|-f)(\s|$))`)
+	pipeToInterpRe = regexp.MustCompile(`(?i)\b(curl|wget|fetch)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh|dash|ksh|python\d*|perl|ruby|node)\b`)
+	obfuscatedRe   = regexp.MustCompile(`(?i)(\bbase64\s+(-d|--decode)\b.*\|\s*(sudo\s+)?(sh|bash|python|perl)|\beval\s+\$\(|\$'\\x[0-9a-f]{2})`)
+	destructiveRe  = regexp.MustCompile(`(?i)(\brm\s+-([a-z]*r[a-z]*f[a-z]*|[a-z]*f[a-z]*r[a-z]*)\s+(/\*?|~|\$HOME|\.\.)(\s|$)|\bmkfs(\.[a-z0-9]+)?\b|\bdd\s+if=/dev/|\bgit\s+push\s+.*(--force|-f)(\s|$))`)
 	sensitiveRe    = regexp.MustCompile(`(?i)(\.env\b|/\.ssh/|id_rsa|id_ed25519|vault\.key|master\.key)`)
 	networkToolRe  = regexp.MustCompile(`(?i)\b(curl|wget|nc|ncat|netcat|scp|rsync|ssh)\b`)
 	urlRe          = regexp.MustCompile(`https?://[^\s'"]+`)

@@ -230,11 +230,23 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			AllowedChatUsers: cfg.Telegram.AllowedChatUsers,
 		}, func(ctx context.Context, chatID int64, text string) (string, error) {
 			title := fmt.Sprintf("Telegram (%d)", chatID)
-			conv, cErr := convSvc.CreateConversation(ctx, "", title, "ru")
-			if cErr != nil {
-				return "", cErr
+			var convID string
+			if existing, lErr := convSvc.ListConversations(ctx, "", 50); lErr == nil {
+				for _, c := range existing {
+					if c.Title == title {
+						convID = c.ID
+						break
+					}
+				}
 			}
-			msg, rErr := convSvc.RunTurn(ctx, conv.ID, text, nil)
+			if convID == "" {
+				conv, cErr := convSvc.CreateConversation(ctx, "", title, "en")
+				if cErr != nil {
+					return "", cErr
+				}
+				convID = conv.ID
+			}
+			msg, rErr := convSvc.RunTurn(ctx, convID, text, nil)
 			if rErr != nil {
 				return "", rErr
 			}

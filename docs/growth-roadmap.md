@@ -1,192 +1,192 @@
-# AKES — стабилизация и последовательное развитие
+# AKES — Stabilization and Incremental Development
 
-## 0. Текущее состояние проекта
+## 0. Current Project State
 
 **AKES — Personal AI Harness**
 
-Репозиторий: https://github.com/AVP-Dev/akes
+Repository: https://github.com/AVP-Dev/akes
 
-Первичная реализация v0.1.0 завершена. Проведена стабилизация, выявлены и исправлены дефекты P0/P1.
+Initial v0.1.0 implementation is complete. Stabilization has been carried out, and P0/P1 defects have been identified and fixed.
 
-Перед дальнейшим развитием:
+Before further development:
 
-1. Зафиксировать внесённые исправления в Git.
-2. Отправить изменения в репозиторий.
-3. Проверить прохождение CI на новом commit SHA.
-4. Актуализировать документацию, CHANGELOG и состояние проекта.
-5. Закрыть оставшиеся обязательные проверки на целевой платформе.
-6. Не считать отсутствие credentials или необходимого окружения успешным прохождением проверки.
-7. Не перемещать существующий тег v0.1.0.
-8. Выпуск исправленной версии v0.1.1 осуществлять после успешной финальной приёмки и отдельного согласования.
+1. Commit the applied fixes to Git.
+2. Push the changes to the repository.
+3. Verify CI passes on the new commit SHA.
+4. Update documentation, CHANGELOG, and project state.
+5. Close remaining mandatory checks on the target platform.
+6. Do not treat missing credentials or missing required environments as a passed check.
+7. Do not move the existing `v0.1.0` tag.
+8. Release the patched `v0.1.1` version only after successful final acceptance and separate approval.
 
-Если часть проверок невозможно провести в текущей среде, зафиксировать конкретные блокеры и подготовить воспроизводимые инструкции для их закрытия.
+If part of the checks cannot be run in the current environment, record specific blockers and prepare reproducible instructions to close them.
 
-Не приступать к реализации новой функциональности до завершения стабилизации и согласования следующего этапа.
+Do not start implementing new functionality before stabilization is complete and the next stage is approved.
 
-Настоящий документ является единым планом дальнейшего развития AKES. Сохранить его в `docs/growth-roadmap.md`.
+This document is the single roadmap for further AKES development. Save it at `docs/growth-roadmap.md`.
 
-На протяжении всей разработки соблюдать инженерные стандарты, инструкции и рабочие процессы Agent Starter Kit.
-
----
-
-# 1. Концепция дальнейшего развития
-
-AKES должен развиваться как самостоятельный персональный интеллектуальный помощник, обладающий долговременной памятью, собственными инструментами исследования, архитектурного анализа, разработки и управления исполнением.
-
-Пользователь взаимодействует непосредственно с AKES.
-
-AKES совмещает роли:
-
-- Персонального помощника.
-- Архитектора.
-- Аналитика.
-- Планировщика.
-- Технического руководителя.
-- Критика.
-- Контролёра исполнения.
-- Хранителя пользовательского и проектного контекста.
-- Самостоятельного исполнителя инженерных задач.
-
-Система должна поддерживать два независимых способа исполнения:
-
-1. **Native Executor** — собственный агент AKES, выполняющий задачи посредством LLM API и встроенных инструментов.
-2. **External Executor** — внешние CLI-агенты, такие как Codex, Antigravity, OpenCode, Pi, OMP, Claude Code и другие.
-
-Внешние CLI являются альтернативными исполнителями, а не обязательными зависимостями системы.
-
-При отсутствии установленных CLI-агентов AKES должен сохранять возможность самостоятельно исследовать проекты, писать код, создавать файлы, исправлять ошибки, выполнять проверки и реализовывать согласованные задачи.
-
-Основной управляющий контекст, память, разрешения, состояние задач и результаты проверок должны принадлежать AKES, а не конкретному исполнителю.
+Throughout development, follow the engineering standards, instructions, and workflows of the Agent Starter Kit.
 
 ---
 
-# 2. Архитектурные принципы
+# 1. Future Development Concept
+
+AKES must evolve as a standalone personal intelligent assistant equipped with long-term memory and its own tools for research, architectural analysis, software development, and execution management.
+
+The user interacts directly with AKES.
+
+AKES combines the roles of:
+
+- Personal assistant.
+- Architect.
+- Analyst.
+- Planner.
+- Technical lead.
+- Critic.
+- Execution controller.
+- Custodian of user and project context.
+- Autonomous executor of engineering tasks.
+
+The system must support two independent execution modes:
+
+1. **Native Executor** — AKES's own agent, executing tasks via an LLM API and built-in tools.
+2. **External Executor** — external CLI agents such as Codex, Antigravity, OpenCode, Pi, OMP, Claude Code, and others.
+
+External CLIs are alternative executors, not mandatory system dependencies.
+
+When no CLI agents are installed, AKES must retain the ability to independently explore projects, write code, create files, fix bugs, run checks, and implement approved tasks.
+
+The primary control context, memory, permissions, task state, and verification results must belong to AKES rather than to any specific executor.
+
+---
+
+# 2. Architectural Principles
 
 - KISS, YAGNI, DRY, separation of concerns.
-- Модульный Go-монолит.
+- Modular Go monolith.
 - Single User, Single Binary, Single Database.
-- SQLite как единый источник постоянного состояния приложения.
-- Минимальное потребление системных ресурсов.
-- Независимость от оборудования.
-- Независимость от LLM-провайдеров.
-- Независимость от внешних CLI-агентов.
-- Контролируемая автономность.
-- Безопасность по умолчанию.
-- Прозрачность действий.
-- Проверяемость результатов.
-- Простота эксплуатации и переноса между серверами.
-- Поддержка Linux AMD64 и ARM64.
+- SQLite as the single source of persistent application state.
+- Minimal system resource consumption.
+- Hardware independence.
+- LLM provider independence.
+- External CLI agent independence.
+- Controlled autonomy.
+- Secure by default.
+- Action transparency.
+- Verifiability of results.
+- Ease of operation and migration between servers.
+- Linux AMD64 and ARM64 support.
 
-Не добавлять без практической необходимости:
+Do not add without practical necessity:
 
-- Микросервисы.
+- Microservices.
 - Kubernetes.
 - PostgreSQL.
 - Redis.
-- Внешние брокеры сообщений.
-- Отдельные векторные базы.
-- Тяжёлые агентные фреймворки.
-- Распределённые кластеры исполнителей.
-- Обязательные локальные LLM.
-- Сложные иерархии субагентов.
+- External message brokers.
+- Separate vector databases.
+- Heavy agent frameworks.
+- Distributed executor clusters.
+- Mandatory local LLMs.
+- Complex subagent hierarchies.
 
-Не создавать новые подсистемы, если соответствующая функциональность может быть реализована расширением существующих компонентов.
+Do not create new subsystems if the required functionality can be implemented by extending existing components.
 
-Перед реализацией каждого направления сопоставлять требования с фактическим кодом:
+Before implementing each area, map requirements against the actual code:
 
-- Existing — уже реализовано.
-- Partial — реализовано частично.
-- Missing — отсутствует.
-- Not applicable — не требуется.
+- Existing — already implemented.
+- Partial — partially implemented.
+- Missing — absent.
+- Not applicable — not required.
 
-Не дублировать существующую функциональность.
+Do not duplicate existing functionality.
 
 ---
 
-# 3. Использование существующих инженерных наработок
+# 3. Leveraging Existing Engineering Work
 
-В качестве источников проверенных подходов использовать проекты:
+Use the following projects as sources of proven approaches:
 
 - TALOS: https://github.com/AVP-Dev/talos
 - Pair-mailbox: https://github.com/AVP-Dev/pair-mailbox
 - NYX Vox: https://github.com/AVP-Dev/nyx-vox
 
-Эти проекты содержат наработки в области:
+These projects contain prior art in:
 
-- Управления CLI-агентами.
-- Независимого ревью.
-- Контроля ревизий.
-- Верификации результатов.
-- Контроля обязательств.
-- Ограничения автономности.
-- Изоляции процессов.
-- Восстановления после сбоев.
-- Обработки аудио.
-- Распознавания технической речи.
-- Интеграции ASR-провайдеров.
+- CLI agent management.
+- Independent review.
+- Revision control.
+- Result verification.
+- Obligation tracking.
+- Autonomy bounds.
+- Process isolation.
+- Crash recovery.
+- Audio processing.
+- Technical speech recognition.
+- ASR provider integration.
 
-AKES является самостоятельным проектом.
+AKES is an independent project.
 
-Не подключать перечисленные проекты как обязательные runtime-зависимости.
+Do not add the listed projects as mandatory runtime dependencies.
 
-Не переносить целиком подсистемы на Rust или Python.
+Do not port subsystems wholesale in Rust or Python.
 
-Заимствовать:
+Adopt:
 
-- Алгоритмы.
-- Архитектурные решения.
-- Контракты взаимодействия.
-- Инженерные инварианты.
-- Регрессионные тесты.
-- Проверенные способы устранения дефектов.
+- Algorithms.
+- Architectural decisions.
+- Interaction contracts.
+- Engineering invariants.
+- Regression tests.
+- Proven defect fixes.
 
-Адаптировать их к Go и существующей архитектуре AKES.
+Adapt them to Go and the existing AKES architecture.
 
-Перед переносом каждого компонента:
+Before porting each component:
 
-1. Изучить актуальный исходный код.
-2. Зафиксировать исходный commit SHA.
-3. Проверить лицензию.
-4. Сохранить необходимые атрибуции.
-5. Проверить наличие аналогичного механизма в AKES.
-6. Изучить связанные тесты и ранее обнаруженные дефекты.
-7. Обосновать необходимость переноса.
+1. Inspect the current source code.
+2. Record the source commit SHA.
+3. Check the license.
+4. Preserve required attributions.
+5. Check whether an equivalent mechanism already exists in AKES.
+6. Review related tests and previously discovered defects.
+7. Justify the need for porting.
 
-Не изменять исходные репозитории TALOS, pair-mailbox и NYX Vox.
+Do not modify the source repositories TALOS, pair-mailbox, or NYX Vox.
 
 ---
 
-# 4. G1 — Supervisor, Architect и Critic
+# 4. G1 — Supervisor, Architect, and Critic
 
-## 4.1. Назначение
+## 4.1. Purpose
 
-AKES должен стать постоянным управляющим интеллектуальным слоем, с которым взаимодействует пользователь.
+AKES must become the persistent intelligent control layer with which the user interacts.
 
-Исполнители выполняют практическую работу.
+Executors perform the hands-on work.
 
-AKES отвечает за:
+AKES is responsible for:
 
-- Понимание запроса пользователя.
-- Восстановление контекста.
-- Исследование проекта.
-- Анализ архитектуры.
-- Обсуждение решений.
-- Выявление ограничений.
-- Формирование требований.
-- Декомпозицию задач при необходимости.
-- Определение критериев приёмки.
-- Передачу задачи исполнителю.
-- Контроль полноты реализации.
-- Обнаружение отклонений.
-- Предотвращение расфокуса.
-- Независимое ревью.
-- Формирование корректирующих задач.
-- Повторную проверку.
-- Предоставление доказательств выполнения.
+- Understanding the user request.
+- Restoring context.
+- Exploring the project.
+- Analyzing architecture.
+- Discussing solutions.
+- Identifying constraints.
+- Formulating requirements.
+- Decomposing tasks when needed.
+- Defining acceptance criteria.
+- Handing off the task to an executor.
+- Checking implementation completeness.
+- Detecting deviations.
+- Preventing scope drift.
+- Independent review.
+- Generating corrective tasks.
+- Re-verification.
+- Providing execution evidence.
 
-AKES должен контролировать весь жизненный цикл задачи, независимо от выбранного исполнителя.
+AKES must control the entire task lifecycle regardless of the selected executor.
 
-## 4.2. Модель взаимодействия
+## 4.2. Interaction Model
 
 ```text
 User
@@ -231,21 +231,21 @@ Final report
 Separate publication approval
 ```
 
-При обнаружении дефектов AKES должен сформировать конкретные замечания и передать их исполнителю для исправления.
+When defects are found, AKES must generate concrete findings and pass them to the executor for fixing.
 
-После исправления повторно проверить фактический результат.
+After fixing, re-verify the actual result.
 
-Не создавать обязательного отдельного постоянного CLI-критика.
+Do not create a mandatory separate persistent CLI critic.
 
-AKES должен использовать управляющую LLM в отдельном контексте ревью.
+AKES must run the control-plane LLM in a separate review context.
 
-Контекст критика не должен зависеть исключительно от утверждений исполнителя.
+The Critic context must not depend solely on the executor's claims.
 
-Допускается использование отдельного профиля модели для критики или второго независимого reviewer при наличии практической необходимости.
+Using a separate model profile for the Critic or a second independent reviewer is permitted when practically needed.
 
-Использование отдельного контекста само по себе не гарантирует независимость и безошибочность модели.
+Using a separate context alone does not guarantee model independence or infallibility.
 
-## 4.3. Источники инженерных решений
+## 4.3. Engineering Design Sources
 
 TALOS:
 
@@ -261,7 +261,7 @@ Pair-mailbox:
 - https://github.com/AVP-Dev/pair-mailbox/blob/master/mcp/pair_mailbox/budget.py
 - https://github.com/AVP-Dev/pair-mailbox/blob/master/docs/PROTOCOL.md
 
-Перенять:
+Adopt:
 
 - Structured Review Contract.
 - Evidence-based Acceptance.
@@ -270,38 +270,38 @@ Pair-mailbox:
 - Autonomy Budget.
 - Execution Boundary.
 - Ground Truth.
-- Контроль обязательств.
-- Обнаружение стагнации.
-- Контроль корректирующих итераций.
+- Obligation tracking.
+- Stagnation detection.
+- Corrective iteration control.
 
-Не переносить:
+Do not port:
 
 - MCP mailbox.
-- Файловую шину сообщений.
+- File-based message bus.
 - TUI.
-- tmux-оркестрацию.
-- Обязательную симметричную коммуникацию двух CLI.
-- Сложные иерархии управляющих агентов.
+- tmux orchestration.
+- Mandatory symmetric communication between two CLIs.
+- Complex hierarchies of control-plane agents.
 
-## 4.4. Неизменяемая постановка задачи
+## 4.4. Immutable Task Specification
 
-Использовать существующий механизм `spec_hash`.
+Use the existing `spec_hash` mechanism.
 
-Согласованная задача должна содержать:
+An approved task must contain:
 
-- Цель.
-- Требования.
-- Ограничения.
-- Разрешённую область изменений.
-- Запрещённые действия.
-- Критерии приёмки.
-- Базовый commit SHA.
-- Связанные архитектурные решения.
-- Необходимые проверки.
+- Goal.
+- Requirements.
+- Constraints.
+- Permitted change scope.
+- Prohibited actions.
+- Acceptance criteria.
+- Base commit SHA.
+- Related architectural decisions.
+- Required checks.
 
-Каждое обязательное требование и критерий приёмки должны иметь стабильный идентификатор.
+Each mandatory requirement and acceptance criterion must have a stable identifier.
 
-Например:
+For example:
 
 ```text
 REQ-01
@@ -310,110 +310,110 @@ AC-01
 AC-02
 ```
 
-Не создавать отдельную сложную базу знаний для отслеживания требований.
+Do not build a separate complex knowledge base for requirements tracking.
 
-Использовать существующую SQLite и минимально необходимые структурированные записи.
+Use the existing SQLite database and minimal necessary structured records.
 
-При существенном изменении согласованного объёма работы формировать новую ревизию постановки и получать соответствующее согласование.
+On substantial changes to the approved scope of work, create a new revision of the specification and obtain corresponding approval.
 
-Исполнитель не должен самостоятельно расширять объём задачи.
+The executor must not expand the task scope on its own.
 
 ## 4.5. Revision Identity
 
-Адаптировать механизм проверки ревизий из TALOS.
+Adapt the revision verification mechanism from TALOS.
 
-Каждый результат исполнителя должен быть связан с конкретным снимком изменений.
+Every executor output must be bound to a concrete snapshot of changes.
 
-Учитывать:
+Account for:
 
 - Base commit SHA.
 - Staged changes.
 - Unstaged changes.
 - Untracked files.
-- Удалённые файлы.
-- Бинарные изменения.
-- Фактический список изменённых путей.
+- Deleted files.
+- Binary changes.
+- Actual list of modified paths.
 
-Формировать канонический снимок изменений и вычислять SHA-256.
+Build a canonical change snapshot and compute SHA-256.
 
-Не вычислять идентификатор исключительно по усечённому diff.
+Do not compute the identifier solely from a truncated diff.
 
-Если полный артефакт превышает допустимый размер, разбивать проверку на части либо явно фиксировать невозможность полной верификации.
+If the full artifact exceeds the allowed size, split the review into chunks or explicitly record the inability to perform full verification.
 
-Не выдавать частичную проверку за полную.
+Do not present a partial check as a full check.
 
-Не включать секреты и чувствительные служебные данные в LLM-контекст.
+Do not include secrets or sensitive internal data in the LLM context.
 
-При этом детерминированная проверка должна обнаруживать неразрешённые изменения, даже если их содержимое нельзя передавать модели.
+At the same time, deterministic verification must detect unauthorized changes even when their contents cannot be passed to the model.
 
-После завершения ревью повторно проверять Revision ID.
+After review completes, re-verify the Revision ID.
 
-Если результат изменился после проверки, прежнее одобрение становится недействительным.
+If the output changed after review, the prior approval becomes invalid.
 
-Перед публикацией повторно проверять соответствие одобренной ревизии фактическому результату.
+Before publication, re-verify that the approved revision matches the actual result.
 
-Предотвращать гонку между проверкой и публикацией посредством блокировки либо публикации конкретного неизменяемого commit SHA.
+Prevent race conditions between review and publication via locking or by publishing a specific immutable commit SHA.
 
-## 4.6. Детерминированная верификация
+## 4.6. Deterministic Verification
 
-Не считать заявления исполнителя достаточным доказательством выполнения.
+Do not treat executor claims as sufficient proof of completion.
 
-Проверять:
+Verify:
 
-- Фактический exit code.
-- Состояние процесса.
+- Actual exit code.
+- Process state.
 - Git diff.
-- Изменённые файлы.
-- Соответствие разрешённой области изменений.
-- Результаты сборки.
-- Результаты тестирования.
-- Результаты линтеров.
-- Статический анализ.
-- Обязательные проектные проверки.
-- Изменения зависимостей.
-- Изменения конфигурации.
-- Изменения тестов и CI.
+- Modified files.
+- Compliance with the permitted change scope.
+- Build results.
+- Test results.
+- Linter results.
+- Static analysis.
+- Mandatory project checks.
+- Dependency changes.
+- Configuration changes.
+- Test and CI changes.
 
-Не допускать ослабления тестов ради получения успешного результата.
+Do not allow tests to be weakened to obtain a passing result.
 
-Тесты, сборки и другие команды должны выполняться с соответствующими ограничениями безопасности.
+Tests, builds, and other commands must run under appropriate security restrictions.
 
-Не выполнять недоверенный код с полномочиями управляющего сервера.
+Do not execute untrusted code with the privileges of the control-plane server.
 
-Не считать незапущенные тесты пройденными.
+Do not treat unrun tests as passed.
 
-## 4.7. Интеллектуальное ревью
+## 4.7. Intelligent Review
 
-AKES Critic должен оценивать:
+AKES Critic must evaluate:
 
-- Полноту реализации.
-- Соответствие требованиям.
-- Соответствие критериям приёмки.
-- Архитектурную корректность.
-- Логические ошибки.
-- Потенциальные регрессии.
-- Нарушение существующих инвариантов.
-- Необоснованное усложнение.
-- Дублирование функциональности.
-- Ненужные зависимости.
-- Отклонения от задачи.
-- Пропущенные сценарии.
-- Безопасность.
-- Обработку ошибок.
+- Implementation completeness.
+- Compliance with requirements.
+- Compliance with acceptance criteria.
+- Architectural correctness.
+- Logic bugs.
+- Potential regressions.
+- Violations of existing invariants.
+- Unjustified complexity.
+- Duplicated functionality.
+- Unnecessary dependencies.
+- Deviations from the task.
+- Missed edge cases.
+- Security.
+- Error handling.
 
-Не ограничиваться анализом отчёта исполнителя.
+Do not limit review to analyzing the executor's report.
 
-Использовать фактические файлы, изменения, тесты и проектные правила.
+Use the actual files, diffs, tests, and project rules.
 
-Для больших изменений предусмотреть проверку по частям с общей идентичностью ревизии и отслеживанием покрытия требований.
+For large changes, support chunked review with a shared revision identity and requirement coverage tracking.
 
-Отсутствие полного покрытия обязательных требований должно препятствовать автоматическому approval.
+Incomplete coverage of mandatory requirements must block automatic approval.
 
 ## 4.8. Structured Review Contract
 
-Предусмотреть структурированный результат ревью.
+Provide a structured review output.
 
-Предлагаемый формат:
+Proposed format:
 
 ```json
 {
@@ -443,62 +443,62 @@ AKES Critic должен оценивать:
 }
 ```
 
-Формат является ориентиром и должен быть адаптирован к существующей модели данных.
+The format is a reference guideline and must be adapted to the existing data model.
 
-Допустимые решения:
+Allowed decisions:
 
 - approve
 - request_changes
 - blocked
 
-Статусы критериев:
+Criterion statuses:
 
 - passed
 - failed
 - not_verified
 - not_applicable
 
-Для `not_applicable` необходимо обоснование.
+`not_applicable` requires justification.
 
-Уровни серьёзности:
+Severity levels:
 
 - blocker
 - major
 - minor
 - note
 
-Сервер должен валидировать:
+The server must validate:
 
-- Версию схемы.
-- Идентификатор задачи.
+- Schema version.
+- Task identifier.
 - Spec hash.
 - Revision ID.
-- Допустимость verdict.
+- Verdict validity.
 - Severity.
-- Пути файлов.
-- Ссылки на требования.
-- Полноту обязательных критериев.
+- File paths.
+- Requirement references.
+- Completeness of mandatory criteria.
 
-Ошибка парсинга, отсутствие доказательств, устаревшая ревизия, провал обязательных проверок или неполное покрытие не должны приводить к автоматическому одобрению.
+Parse errors, missing evidence, stale revisions, failed mandatory checks, or incomplete coverage must not result in automatic approval.
 
-## 4.9. Автоматический цикл корректировок
+## 4.9. Automatic Correction Loop
 
-При обнаружении блокирующих дефектов в пределах согласованной задачи AKES формирует корректирующий пакет.
+When blocking defects are detected within the approved task, AKES builds a correction packet.
 
-Пакет должен содержать:
+The packet must contain:
 
-- Идентификатор задачи.
-- Текущую ревизию.
-- Исходные требования.
-- Открытые замечания.
-- Конкретные доказательства проблемы.
-- Разрешённую область изменений.
-- Запрещённые действия.
-- Необходимые проверки.
+- Task identifier.
+- Current revision.
+- Original requirements.
+- Open findings.
+- Concrete evidence of the issue.
+- Permitted change scope.
+- Prohibited actions.
+- Required checks.
 
-Не передавать исполнителю всю историю диалогов и полный внутренний контекст AKES.
+Do not pass the entire conversation history or full internal AKES context to the executor.
 
-Рабочий цикл:
+Workflow loop:
 
 ```text
 Writer
@@ -520,152 +520,152 @@ Critic
         Writer
 ```
 
-Исправления в пределах согласованной задачи могут выполняться автоматически согласно настроенной политике автономности.
+Fixes within the approved task may run automatically according to the configured autonomy policy.
 
-Существенное расширение требований требует нового согласования.
+Substantial requirement expansion requires new approval.
 
-Публикация, merge и deployment требуют отдельных разрешений.
+Publication, merge, and deployment require separate approvals.
 
 ## 4.10. Autonomy Budget
 
-Не допускать бесконечных циклов между Writer и Critic.
+Prevent infinite loops between Writer and Critic.
 
-Первоначальное предлагаемое ограничение:
+Suggested initial limit:
 
-- Максимум три автоматические корректирующие итерации на задачу.
+- Maximum of three automatic corrective iterations per task.
 
-Значение должно быть настраиваемым.
+The value must be configurable.
 
-Дополнительно учитывать:
+Additionally track:
 
-- Продолжительность исполнения.
-- Количество перезапусков.
-- Количество LLM-запросов.
-- Токен-бюджет.
-- Стоимость платных вызовов, если применимо.
+- Execution duration.
+- Restart count.
+- LLM request count.
+- Token budget.
+- Cost of paid calls, where applicable.
 
-После исчерпания бюджета переводить задачу в блокированное состояние и предоставлять отчёт пользователю.
+Once the budget is exhausted, transition the task to a blocked state and provide a report to the user.
 
-Не увеличивать бюджет автоматически без соответствующей политики или разрешения.
+Do not automatically increase the budget without an explicit policy or approval.
 
-## 4.11. Обнаружение стагнации и расфокуса
+## 4.11. Stagnation and Drift Detection
 
-Обнаруживать:
+Detect:
 
-- Неизменившийся patch hash после корректировки.
-- Повторяющиеся замечания.
-- Циклические изменения A → B → A.
-- Повторение одинаковых действий без нового результата.
-- Необоснованное расширение области изменений.
-- Отсутствие измеримого прогресса.
-- Исправление второстепенных проблем вместо основной задачи.
-- Нарушение архитектурных ограничений.
+- Unchanged patch hash after correction.
+- Repeated findings.
+- Oscillating changes A → B → A.
+- Repeated identical actions without new results.
+- Unjustified scope expansion.
+- Lack of measurable progress.
+- Fixing minor issues instead of the primary task.
+- Violation of architectural constraints.
 
-Не повторять идентичные попытки без нового основания.
+Do not repeat identical attempts without new grounds.
 
-Замечания вне согласованной области и неблокирующие улучшения переносить в backlog.
+Move out-of-scope findings and non-blocking improvements to the backlog.
 
-Не допускать превращения небольшой задачи в бесконечный рефакторинг проекта.
+Prevent a small task from turning into an endless project-wide refactor.
 
-## 4.12. Замена исполнителя
+## 4.12. Executor Replacement
 
-AKES должен сохранять:
+AKES must preserve:
 
-- Согласованную постановку.
+- Approved specification.
 - Base commit SHA.
-- Текущий diff.
-- Открытые замечания.
-- Результаты проверок.
-- Историю попыток.
-- Текущий бюджет.
-- Фактическое состояние рабочей области.
+- Current diff.
+- Open findings.
+- Check results.
+- Attempt history.
+- Current budget.
+- Actual workspace state.
 
-Пользователь должен иметь возможность заменить исполнителя, включая переключение:
+The user must be able to replace the executor, including switching:
 
 - Native Executor → External Executor.
 - External Executor → Native Executor.
 - External Executor A → External Executor B.
 
-Новый исполнитель получает минимально необходимый восстановленный контекст.
+The new executor receives the minimal necessary restored context.
 
-Не запускать два пишущих процесса в одной рабочей области.
+Do not run two writer processes in the same workspace.
 
-Не переключаться автоматически на платного провайдера без соответствующего разрешения.
+Do not switch automatically to a paid provider without corresponding authorization.
 
-## 4.13. Взаимодействие во время исполнения
+## 4.13. Interaction During Execution
 
-AKES должен оставаться доступным для общения во время выполнения фоновых серверных задач.
+AKES must remain available for conversation while background server tasks are running.
 
-Пользователь должен иметь возможность:
+The user must be able to:
 
-- Узнать текущий статус.
-- Посмотреть прогресс.
-- Ознакомиться с замечаниями критика.
-- Обсудить возникшую проблему.
-- Запросить объяснение решения.
-- Остановить исполнение.
-- Согласовать изменение задачи.
-- Заменить исполнителя.
-- Просмотреть доказательства выполнения.
+- Check current status.
+- View progress.
+- Inspect Critic findings.
+- Discuss an encountered issue.
+- Request an explanation of a decision.
+- Stop execution.
+- Approve a task modification.
+- Replace the executor.
+- Inspect execution evidence.
 
-Запрос статуса не должен изменять согласованную постановку задачи.
+Status inquiries must not modify the approved task specification.
 
-Новые существенные инструкции оформляются как изменение постановки, а не скрытая модификация уже одобренных требований.
+Substantial new instructions are formalized as a specification update rather than silently modifying already approved requirements.
 
-## 4.14. Критерии готовности G1
+## 4.14. G1 Acceptance Criteria
 
-Подготовить автоматизированные сценарии:
+Prepare automated test scenarios:
 
-- Пропущенное обязательное требование.
-- Изменение вне разрешённой области.
-- Ложное заявление исполнителя о прохождении тестов.
-- Логический дефект при успешной сборке.
-- Изменение файлов после успешного ревью.
-- Невалидный структурированный ответ критика.
-- Отсутствие прогресса после корректировки.
-- Повторяющееся замечание.
-- Исчерпание бюджета.
-- Отмена исполнения.
-- Перезапуск AKES во время корректирующего цикла.
-- Попытка двойного запуска Writer.
-- Обнаружение дефекта вне текущей задачи.
+- Missed mandatory requirement.
+- Change outside the permitted scope.
+- False claim by the executor that tests passed.
+- Logic defect despite a passing build.
+- File modifications after a passing review.
+- Invalid structured Critic response.
+- Lack of progress after correction.
+- Repeated finding.
+- Budget exhaustion.
+- Execution cancellation.
+- AKES restart during a correction loop.
+- Attempted double launch of Writer.
+- Defect discovered outside the current task.
 
-Успешный сценарий должен проходить от согласования до проверенного результата с доказательствами по каждому обязательному критерию.
+A successful scenario must run from approval to a verified result with evidence for every mandatory criterion.
 
-Публикация результата по умолчанию не выполняется.
+Result publication is not performed by default.
 
 ---
 
 # 5. G2 — Native Coding Executor
 
-## 5.1. Назначение
+## 5.1. Purpose
 
-AKES должен уметь самостоятельно выполнять инженерные задачи без установленных сторонних CLI.
+AKES must be able to perform engineering tasks independently without third-party CLIs installed.
 
-Native Executor использует настроенную LLM через API и собственный инструментальный цикл.
+Native Executor uses a configured LLM via API and its own tool loop.
 
-Поддерживаемые сценарии:
+Supported scenarios:
 
-- Создание нового проекта.
-- Написание кода.
-- Исправление ошибок.
-- Изменение существующих файлов.
-- Создание новых файлов.
-- Создание тестов.
-- Рефакторинг в согласованных пределах.
-- Подготовка документации.
-- Выполнение сборок.
-- Запуск тестирования.
-- Анализ ошибок.
-- Исправление замечаний Critic.
+- Creating a new project.
+- Writing code.
+- Fixing bugs.
+- Modifying existing files.
+- Creating new files.
+- Writing tests.
+- Refactoring within approved boundaries.
+- Preparing documentation.
+- Running builds.
+- Running tests.
+- Analyzing errors.
+- Fixing Critic findings.
 
-При отсутствии внешних CLI система должна оставаться функционально самостоятельной.
+When external CLIs are absent, the system must remain functionally self-sufficient.
 
-При этом Native Executor не обязан сразу соответствовать всем возможностям зрелых coding agents.
+At the same time, Native Executor is not required to match every capability of mature coding agents immediately.
 
-## 5.2. Архитектура
+## 5.2. Architecture
 
-Использовать существующие компоненты:
+Use existing components:
 
 - Agent Loop.
 - Tool Registry.
@@ -680,9 +680,9 @@ Native Executor использует настроенную LLM через API �
 - Verification.
 - Critic.
 
-Не создавать вторую независимую систему агентного исполнения.
+Do not build a second independent agent execution system.
 
-Native Executor должен быть ещё одним типом исполнителя в общей архитектуре.
+Native Executor must be another executor type within the shared architecture.
 
 ```text
 Execution Manager
@@ -706,13 +706,13 @@ Execution Manager
         +-- Generic CLI
 ```
 
-Оба типа исполнителей используют одинаковую модель задач, разрешений, рабочих областей, верификации и публикации.
+Both executor types share the same task, permission, workspace, verification, and publication model.
 
-## 5.3. Инструменты Native Executor
+## 5.3. Native Executor Tools
 
-Расширить существующий Tool Registry минимально необходимыми инструментами.
+Extend the existing Tool Registry with the minimal necessary tools.
 
-Исследование:
+Exploration:
 
 ```text
 fs.list
@@ -725,7 +725,7 @@ git.log
 git.show
 ```
 
-Изменение файлов:
+File modification:
 
 ```text
 fs.create
@@ -736,7 +736,7 @@ fs.move
 fs.delete
 ```
 
-Исполнение:
+Execution:
 
 ```text
 exec.run
@@ -744,19 +744,19 @@ exec.status
 exec.cancel
 ```
 
-Названия являются предварительными.
+Names are preliminary.
 
-Не дублировать инструменты, уже реализованные в AKES.
+Do not duplicate tools already implemented in AKES.
 
-Предпочитать точечное редактирование и применение патчей полной перезаписи больших файлов.
+Prefer targeted edits and patch application over full rewrites of large files.
 
-Инструменты записи должны поддерживать проверку ожидаемой версии или хеша файла для предотвращения перезаписи неожиданно изменённого содержимого.
+Write tools must support checking an expected file version or hash to prevent overwriting unexpectedly modified content.
 
-Удаление файлов в пределах согласованной задачи должно контролироваться политикой разрешений.
+Deleting files within an approved task must be controlled by the permission policy.
 
-Удаление рабочих областей, пользовательских данных, Git-веток и других потенциально необратимых объектов требует соответствующих отдельных разрешений.
+Deleting workspaces, user data, Git branches, and other potentially irreversible objects requires separate explicit approvals.
 
-## 5.4. Собственный исполнительный цикл
+## 5.4. Native Execution Loop
 
 ```text
 Approved task
@@ -789,48 +789,48 @@ Revision snapshot
 Verification and Critic
 ```
 
-Исполнитель должен иметь возможность:
+The executor must be able to:
 
-- Исследовать существующую реализацию.
-- Определять необходимые изменения.
-- Читать связанные файлы.
-- Применять изменения.
-- Запускать проверки.
-- Анализировать ошибки компиляции и тестирования.
-- Исправлять выявленные проблемы.
-- Завершать задачу при достижении критериев готовности.
+- Explore the existing implementation.
+- Determine necessary changes.
+- Read related files.
+- Apply changes.
+- Run checks.
+- Analyze compilation and test errors.
+- Fix identified issues.
+- Complete the task when readiness criteria are met.
 
-LLM не является источником истины относительно разрешений, состояния файлов и результатов выполнения.
+The LLM is not the source of truth for permissions, file state, or execution results.
 
-Все действия контролируются серверным кодом.
+All actions are controlled by server-side code.
 
-## 5.5. Разделение контекстов и полномочий
+## 5.5. Context and Privilege Separation
 
-Разделить контексты:
+Separate contexts:
 
 - Conversation / Supervisor.
 - Native Writer.
 - Critic.
 
-Supervisor обсуждает и согласовывает задачи.
+Supervisor discusses and approves tasks.
 
-Native Writer выполняет согласованную работу.
+Native Writer executes approved work.
 
-Critic проверяет фактический результат.
+Critic verifies the actual result.
 
-Допускается использование одной LLM-модели для всех ролей.
+Using a single LLM model for all roles is allowed.
 
-При этом роли должны иметь раздельные системные инструкции, контексты и наборы доступных инструментов.
+However, the roles must have separate system instructions, contexts, and sets of available tools.
 
-Инструменты записи и выполнения команд не должны автоматически становиться доступными основному разговорному Agent Loop.
+Write and command-execution tools must not automatically become available to the main conversational Agent Loop.
 
-Critic не должен получать права изменения исходного кода.
+Critic must not be granted permission to modify source code.
 
-Не позволять Native Writer самостоятельно выдавать разрешения, изменять критерии приёмки или одобрять собственную работу.
+Do not allow Native Writer to grant approvals on its own, alter acceptance criteria, or approve its own work.
 
-## 5.6. Безопасность встроенного исполнения
+## 5.6. Native Execution Security
 
-Native Executor должен использовать существующую модель разрешений:
+Native Executor must use the existing permission model:
 
 - READ.
 - PREPARE.
@@ -838,156 +838,156 @@ Native Executor должен использовать существующую �
 - PUBLISH.
 - DESTRUCTIVE / DEPLOY.
 
-Работа с файлами ограничивается согласованной рабочей областью.
+File operations are restricted to the approved workspace.
 
-Обеспечить:
+Ensure:
 
-- Проверку путей.
-- Защиту от path traversal.
-- Защиту от symlink escape.
-- Защиту от TOCTOU.
-- Проверку области изменений.
-- Ограничение доступа к секретам.
-- Контролируемое окружение процессов.
-- Ограничение CPU и RAM.
-- Таймауты.
-- Ограничение размера вывода.
+- Path validation.
+- Path traversal protection.
+- Symlink escape protection.
+- TOCTOU protection.
+- Change scope validation.
+- Restricted access to secrets.
+- Controlled process environment.
+- CPU and RAM limits.
+- Timeouts.
+- Output size limits.
 - Cancellation.
-- Журналирование операций.
+- Operation logging.
 
-Не предоставлять модели неограниченный доступ к файловой системе управляющего сервера.
+Do not grant the model unrestricted access to the control-plane server's filesystem.
 
-Не выполнять команды вне sandbox.
+Do not run commands outside the sandbox.
 
-Инструменты изменения файлов также должны обеспечивать собственную строгую проверку границ рабочей области.
+File modification tools must also enforce their own strict workspace boundary checks.
 
-Не запускать команды с повышенными привилегиями.
+Do not run commands with elevated privileges.
 
-Не передавать окружение управляющего процесса целиком дочерним процессам.
+Do not pass the entire control-plane process environment to child processes.
 
-Сетевой доступ, установка зависимостей и обращения к внешним сервисам должны контролироваться политикой выполнения.
+Network access, dependency installation, and calls to external services must be governed by the execution policy.
 
-Не допускать обхода sandbox через инструменты Git, shell, интерпретаторы, сборочные скрипты и дочерние процессы.
+Prevent sandbox bypass via Git tools, shell, interpreters, build scripts, and child processes.
 
-Fail-closed остаётся поведением по умолчанию.
+Fail-closed remains the default behavior.
 
-## 5.7. Управление контекстом исполнителя
+## 5.7. Executor Context Management
 
-Передавать Native Writer:
+Provide Native Writer with:
 
-- Согласованную постановку задачи.
-- Разрешённую область изменений.
-- Критерии приёмки.
-- Архитектурные решения.
-- Проектные инструкции.
-- Релевантные участки кода.
-- Результаты инструментов.
-- Открытые замечания.
+- Approved task specification.
+- Permitted change scope.
+- Acceptance criteria.
+- Architectural decisions.
+- Project instructions.
+- Relevant code regions.
+- Tool outputs.
+- Open findings.
 
-Не передавать весь репозиторий при каждом LLM-запросе.
+Do not send the entire repository on every LLM request.
 
-Использовать существующие механизмы динамического контекста и токен-бюджета.
+Use the existing dynamic context and token budget mechanisms.
 
-При исчерпании контекста сохранять необходимые сведения о текущем состоянии работы и продолжать в пределах установленного бюджета.
+When context is exhausted, preserve essential state about the current work and continue within the configured budget.
 
-Не терять исходные требования при сокращении контекста.
+Do not lose the original requirements during context compaction.
 
-## 5.8. Провайдеры и модели
+## 5.8. Providers and Models
 
-Native Executor должен работать с OpenAI-compatible LLM API.
+Native Executor must work with OpenAI-compatible LLM APIs.
 
-Сохранять возможность подключения:
+Preserve support for connecting:
 
 - NVIDIA API.
 - DeepSeek.
 - Qwen.
 - GLM.
-- Других совместимых провайдеров.
+- Other compatible providers.
 
-Не привязывать реализацию к конкретному идентификатору модели.
+Do not hardcode the implementation to a specific model identifier.
 
-Перед выбором модели проверять:
+Before selecting a model, verify:
 
-- Поддержку tool calling.
-- Контекстное окно.
-- Корректность структурированных вызовов.
-- Ограничения API.
-- Качество выполнения инженерных задач.
+- Tool calling support.
+- Context window.
+- Correctness of structured calls.
+- API limitations.
+- Engineering task performance.
 
-Не считать все OpenAI-compatible API полностью идентичными.
+Do not assume all OpenAI-compatible APIs are completely identical.
 
-Не предполагать, что бесплатные API безлимитны.
+Do not assume free APIs are unlimited.
 
-Не осуществлять автоматический переход на платного провайдера без разрешения.
+Do not automatically fail over to a paid provider without permission.
 
-## 5.9. Управление исполнителями
+## 5.9. Executor Management
 
-В настройках приложения предусмотреть выбор:
+In application settings, provide selection for:
 
 - Native Executor.
-- Конкретного внешнего CLI.
-- Предпочтительного исполнителя для проекта.
+- A specific external CLI.
+- Preferred executor per project.
 
-В интерфейсе показывать:
+In the UI, display:
 
-- Тип исполнителя.
-- Используемую модель или CLI.
-- Доступность.
-- Текущий статус.
-- Известные ограничения.
+- Executor type.
+- Model or CLI in use.
+- Availability.
+- Current status.
+- Known limitations.
 
-Если внешние CLI отсутствуют, Native Executor остаётся доступным при наличии подходящей настроенной LLM.
+If external CLIs are absent, Native Executor remains available whenever a suitable LLM is configured.
 
-Автоматический выбор исполнителя по сложности задачи допускается в дальнейшем при наличии согласованной политики.
+Automatic executor selection based on task complexity may be added later under an agreed policy.
 
-Не создавать сложную систему маршрутизации моделей и исполнителей в первой реализации Native Executor.
+Do not build a complex model and executor routing system in the initial Native Executor implementation.
 
-## 5.10. Ограничение автономности
+## 5.10. Autonomy Bounds
 
-Использовать общие ограничения G1.
+Use the shared G1 limits.
 
-Дополнительно ограничивать:
+Additionally bound:
 
-- Количество tool calls.
-- Количество последовательных LLM-итераций.
-- Размер создаваемых файлов.
-- Размер патчей.
-- Продолжительность команд.
-- Количество повторных запусков проверок.
-- Токен-потребление.
+- Number of tool calls.
+- Number of consecutive LLM iterations.
+- Size of created files.
+- Patch size.
+- Command duration.
+- Number of check re-runs.
+- Token consumption.
 
-Предотвращать бесконечные циклы исправления ошибок.
+Prevent infinite bug-fix loops.
 
-При невозможности завершить задачу в установленном бюджете предоставлять фактический результат и понятную диагностику.
+When a task cannot be completed within the configured budget, return the actual state and clear diagnostics.
 
-Не выдавать частично реализованную задачу за завершённую.
+Do not report a partially implemented task as completed.
 
-## 5.11. Критерии готовности G2
+## 5.11. G2 Acceptance Criteria
 
-Проверить работу без установленных внешних CLI.
+Verify operation without external CLIs installed.
 
-Обязательные сценарии:
+Mandatory scenarios:
 
-1. Создание простого проекта с нуля.
-2. Создание нескольких связанных файлов.
-3. Изменение существующего проекта.
-4. Исправление намеренно внесённой ошибки.
-5. Создание автоматизированного теста.
-6. Анализ ошибки сборки.
-7. Корректировка после замечания Critic.
-8. Контролируемый запуск тестов.
-9. Создание проверяемого Git diff.
-10. Попытка записи вне рабочей области.
-11. Попытка доступа к секретам.
-12. Попытка выхода за разрешённую область изменений.
-13. Попытка запуска запрещённой команды.
-14. Отмена длительного процесса.
-15. Исчерпание бюджета.
-16. Перезапуск приложения во время задачи.
-17. Замена Native Executor внешним CLI.
-18. Замена внешнего CLI нативным исполнителем.
+1. Creating a simple project from scratch.
+2. Creating multiple related files.
+3. Modifying an existing project.
+4. Fixing an intentionally introduced bug.
+5. Creating an automated test.
+6. Analyzing a build error.
+7. Applying corrections after a Critic finding.
+8. Controlled test execution.
+9. Producing a verifiable Git diff.
+10. Attempted write outside the workspace.
+11. Attempted access to secrets.
+12. Attempted modification outside the permitted change scope.
+13. Attempted execution of a forbidden command.
+14. Cancellation of a long-running process.
+15. Budget exhaustion.
+16. Application restart mid-task.
+17. Replacing Native Executor with an external CLI.
+18. Replacing an external CLI with Native Executor.
 
-Успешный сценарий должен проходить полный цикл без внешних CLI:
+A successful scenario must complete the full cycle without external CLIs:
 
 ```text
 User request
@@ -1000,15 +1000,15 @@ User request
   → Verified result
 ```
 
-Не утверждать, что Native Executor способен выполнять любые инженерные задачи независимо от качества модели.
+Do not claim Native Executor can perform arbitrary engineering tasks regardless of model quality.
 
 ---
 
-# 6. G3 — зрелость исполнения и внешних CLI-адаптеров
+# 6. G3 — Execution and External CLI Adapter Maturity
 
-## 6.2. CLI-адаптеры
+## 6.2. CLI Adapters
 
-Изучить:
+Study:
 
 - https://github.com/AVP-Dev/talos/tree/master/src/adapter
 - https://github.com/AVP-Dev/talos/blob/master/src/process_identity.rs
@@ -1018,11 +1018,11 @@ User request
 - https://github.com/AVP-Dev/pair-mailbox/blob/master/mcp/pair_mailbox/linux_sandbox.py
 - https://github.com/AVP-Dev/pair-mailbox/blob/master/docs/THREAT_MODEL.md
 
-## 6.2. CLI-адаптеры
+## 6.2. CLI Adapters
 
-Сопоставить существующие адаптеры AKES с реализацией TALOS.
+Compare existing AKES adapters against the TALOS implementation.
 
-Поддерживаемые и потенциальные исполнители:
+Supported and candidate executors:
 
 - Codex.
 - Antigravity / AGY.
@@ -1033,28 +1033,28 @@ User request
 - Kilo.
 - Generic CLI.
 
-Изучить возможность заимствования:
+Evaluate adopting:
 
-- Обнаружения установленного CLI.
-- Определения версии.
-- Проверки доступных возможностей.
-- Проверки авторизации.
+- Installed CLI detection.
+- Version detection.
+- Capability probing.
+- Authentication checks.
 - Headless execution.
-- Обработки JSON-событий.
-- Получения session ID.
-- Управления группами процессов.
-- Корректной отмены.
-- Ограничения вывода.
-- Таймаутов.
-- Диагностики ошибок.
-- Обработки rate limits.
-- Восстановления исполнения.
+- JSON event handling.
+- Session ID extraction.
+- Process group management.
+- Graceful cancellation.
+- Output limiting.
+- Timeouts.
+- Error diagnostics.
+- Rate limit handling.
+- Execution recovery.
 
-Перед использованием конкретного флага проверять документацию и фактически установленную версию CLI.
+Before using any specific flag, check the documentation and the actually installed CLI version.
 
-Не считать наличие адаптера доказательством его работоспособности.
+Do not treat the existence of an adapter as proof that it works.
 
-Для каждого исполнителя вести матрицу:
+Maintain a matrix for each executor:
 
 ```text
 Detected
@@ -1066,19 +1066,19 @@ Platform verified
 Known limitations
 ```
 
-Сохранять поддержку generic CLI adapter.
+Preserve support for the generic CLI adapter.
 
-Не требовать одинакового протокола от всех исполнителей.
+Do not require an identical protocol from all executors.
 
-Не реализовывать неподдерживаемые возможности посредством фиктивной эмуляции.
+Do not emulate unsupported capabilities with fake implementations.
 
-Поддерживать официальные способы авторизации и использования подписок, если они предоставляются соответствующим CLI и допускаются условиями провайдера.
+Support official authentication methods and subscription usage when provided by the respective CLI and permitted by the provider's terms.
 
-Не извлекать токены пользовательских подписок для обхода официальных механизмов доступа.
+Do not extract user subscription tokens to bypass official access mechanisms.
 
-## 6.3. Идентификация процессов и восстановление
+## 6.3. Process Identity and Recovery
 
-Изучить наработки TALOS:
+Study TALOS prior art:
 
 - Boot ID.
 - PID.
@@ -1086,55 +1086,55 @@ Known limitations
 - Process start time.
 - Process fingerprint.
 
-Не доверять одному PID после перезапуска системы.
+Do not trust a bare PID after a system reboot.
 
-Предотвращать завершение постороннего процесса при повторном использовании PID операционной системой.
+Prevent killing an unrelated process when the OS reuses a PID.
 
-Использовать надёжные OS-примитивы без неоправданного расширения зависимостей.
+Use reliable OS primitives without unjustified dependency growth.
 
-При невозможности подтвердить идентичность процесса не выполнять потенциально опасное действие автоматически.
+When process identity cannot be confirmed, do not automatically perform potentially dangerous actions.
 
-Обеспечить:
+Ensure:
 
-- Восстановление состояния очереди.
-- Обнаружение прерванных задач.
-- Отсутствие двойного исполнения.
-- Контролируемую отмену.
-- Корректное завершение дочерних процессов.
-- Диагностику потерянных процессов.
-- Сохранение доказательств предыдущих попыток.
+- Queue state recovery.
+- Detection of interrupted tasks.
+- Prevention of double execution.
+- Controlled cancellation.
+- Clean termination of child processes.
+- Diagnostics for orphaned/lost processes.
+- Preservation of evidence from previous attempts.
 
-## 6.4. Возобновление CLI-сессий
+## 6.4. CLI Session Resumption
 
-Использовать resume существующей CLI-сессии только при наличии документированной и практически проверенной поддержки.
+Use resume of an existing CLI session only when documented and practically verified support exists.
 
-Если безопасное возобновление невозможно, создавать новое исполнение с восстановленным task context.
+If safe resumption is not possible, start a new execution with restored task context.
 
-Не повторять автоматически потенциально неидемпотентные внешние действия.
+Do not automatically replay potentially non-idempotent external actions.
 
-## 6.5. Безопасность исполнителей
+## 6.5. Executor Security
 
-Использовать результаты стабилизации существующего sandbox AKES.
+Use the stabilization results of the existing AKES sandbox.
 
-Из pair-mailbox перенести полезные сценарии проверки изоляции и предотвращения обхода ограничений.
+Port useful isolation and bypass-prevention test scenarios from pair-mailbox.
 
-Не переносить механически модель полномочий pair-mailbox: основной критик AKES не является отдельным CLI-процессом.
+Do not mechanically copy pair-mailbox's permission model: AKES's primary Critic is not a separate CLI process.
 
-Проверять:
+Verify:
 
-- Изоляцию Writer.
-- Доступ к рабочей области.
-- Доступ к секретам.
-- Доступ к конфигурации приложения.
-- Доступ к другим проектам.
-- Запуск дочерних процессов.
-- Сетевые ограничения.
+- Writer isolation.
+- Workspace access.
+- Access to secrets.
+- Access to application configuration.
+- Access to other projects.
+- Child process spawning.
+- Network restrictions.
 
-Fail-closed остаётся поведением по умолчанию.
+Fail-closed remains the default behavior.
 
-## 6.6. Наблюдаемость исполнения
+## 6.6. Execution Observability
 
-Предусмотреть унифицированные внутренние события:
+Provide unified internal events:
 
 ```text
 Task started
@@ -1152,44 +1152,44 @@ Task completed
 Task cancelled
 ```
 
-Использовать существующее хранилище событий и SSE.
+Use the existing event store and SSE.
 
-Не создавать отдельный брокер сообщений или распределённую event-инфраструктуру.
+Do not build a separate message broker or distributed event infrastructure.
 
-Интерфейс должен одинаково отображать прогресс нативных и внешних исполнителей с учётом доступных возможностей.
+The UI must display progress for native and external executors consistently within available capabilities.
 
-## 6.7. Критерии готовности G3
+## 6.7. G3 Acceptance Criteria
 
-Каждый заявленный поддерживаемый исполнитель должен иметь:
+Each declared supported executor must have:
 
-- Подтверждённое обнаружение.
-- Проверяемые параметры запуска.
-- Документированные возможности.
-- Контролируемую отмену.
-- Проверку результата.
-- Обработку ошибок.
-- Известные ограничения.
-- Результаты mock и live-тестирования, где это доступно.
+- Verified detection.
+- Verifiable launch parameters.
+- Documented capabilities.
+- Controlled cancellation.
+- Result verification.
+- Error handling.
+- Known limitations.
+- Mock and live test results, where available.
 
-Удалённых исполнителей через SSH пока не реализовывать без практической необходимости.
+Do not implement remote executors over SSH yet without practical necessity.
 
 ---
 
-# 7. G4 — развитие голосового ввода
+# 7. G4 — Voice Input Development
 
-## 7.1. Назначение
+## 7.1. Purpose
 
-AKES должен обеспечивать удобную техническую диктовку с мобильного телефона и компьютера.
+AKES must provide convenient technical dictation from mobile phones and desktop computers.
 
-Использовать накопленный опыт разработки NYX Vox.
+Leverage experience gained from developing NYX Vox.
 
-Не переносить NYX Vox как отдельное desktop-приложение.
+Do not port NYX Vox as a separate desktop application.
 
-Базовый ASR уже присутствует в AKES. Перед расширением необходимо подтвердить его практическую работоспособность.
+Basic ASR is already present in AKES. Verify its practical operation before extending it.
 
-## 7.2. Источники
+## 7.2. Sources
 
-Изучить:
+Study:
 
 - https://github.com/AVP-Dev/nyx-vox/blob/main/src-tauri/src/prompts.rs
 - https://github.com/AVP-Dev/nyx-vox/blob/main/src-tauri/src/cloud_stt.rs
@@ -1198,68 +1198,68 @@ AKES должен обеспечивать удобную техническую
 - https://github.com/AVP-Dev/nyx-vox/blob/main/docs/STT_PROVIDERS_AUDIT.md
 - https://github.com/AVP-Dev/nyx-vox/tree/main/src-tauri/src
 
-Особое внимание уделить:
+Pay special attention to:
 
-- Технической русско-английской речи.
-- Контекстным подсказкам.
-- Обработке пауз.
-- Нормализации аудио.
-- Защите от потери начала и окончания речи.
-- Обработке сетевых сбоев.
-- Дедупликации сегментов.
-- Разделению транскрибации и форматирования.
+- Technical Russian-English speech.
+- Context prompts.
+- Pause handling.
+- Audio normalization.
+- Protection against clipping speech start and end.
+- Network failure handling.
+- Segment deduplication.
+- Separating transcription from formatting.
 
-Не изменять замороженные подсистемы NYX Vox.
+Do not modify frozen NYX Vox subsystems.
 
-## 7.3. G4a — улучшенный Batch ASR
+## 7.3. G4a — Improved Batch ASR
 
-Первоначально сосредоточиться на надёжном распознавании завершённой голосовой записи.
+Initially focus on reliable recognition of a completed voice recording.
 
-Проверить браузеры:
+Verify browsers:
 
 - Safari / iOS.
 - Chrome / Android.
 - Desktop browsers.
 
-Учитывать фактическую поддержку MIME и аудиокодеков.
+Account for actual MIME and audio codec support.
 
-Не предполагать, что все устройства записывают WebM.
+Do not assume all devices record WebM.
 
-Обеспечить:
+Ensure:
 
-- Ограничение длительности записи.
-- Ограничение размера записи.
-- Корректную передачу MIME.
-- Серверную валидацию.
-- Повторную отправку при временной ошибке.
-- Возможность отмены.
-- Контролируемое хранение аудио.
-- Диагностику ошибок провайдера.
+- Recording duration limits.
+- Recording size limits.
+- Correct MIME transmission.
+- Server-side validation.
+- Retry on transient errors.
+- Cancellation support.
+- Controlled audio retention.
+- Provider error diagnostics.
 
-При неудачной транскрибации не уничтожать запись до успешного повторного распознавания или отмены пользователем в пределах установленной политики хранения.
+On failed transcription, do not discard the recording until retry succeeds or the user cancels, within the configured retention policy.
 
-Не обещать абсолютное отсутствие потерь при аварийном завершении браузера или устройства.
+Do not promise zero loss on browser or device crashes.
 
-API-ключи должны оставаться на сервере.
+API keys must remain on the server.
 
-## 7.4. Техническая речь RU/EN
+## 7.4. Technical RU/EN Speech
 
-Адаптировать подсказки из NYX Vox для распознавания смешанной технической речи.
+Adapt prompts from NYX Vox for mixed technical speech recognition.
 
-Учитывать названия:
+Include names of:
 
-- Проектов.
-- Репозиториев.
-- Языков программирования.
-- Библиотек.
-- Фреймворков.
-- CLI-агентов.
-- Технологий.
-- Веток Git.
+- Projects.
+- Repositories.
+- Programming languages.
+- Libraries.
+- Frameworks.
+- CLI agents.
+- Technologies.
+- Git branches.
 
-При поддержке соответствующей возможности ASR-провайдером формировать динамический словарь на основании разрешённого контекста.
+Where supported by the ASR provider, build a dynamic vocabulary from permitted context.
 
-Например:
+For example:
 
 ```text
 AKES
@@ -1280,67 +1280,67 @@ master
 dev
 ```
 
-Не включать в ASR-подсказки секреты, приватные данные или полное содержимое проектов.
+Do not include secrets, private data, or full project contents in ASR prompts.
 
-## 7.5. Разделение транскрибации и форматирования
+## 7.5. Separating Transcription and Formatting
 
-Предусмотреть два независимых результата:
+Provide two independent outputs:
 
 - Raw transcript.
 - Normalized transcript.
 
-Raw transcript — исходный результат ASR.
+Raw transcript — original ASR output.
 
-Normalized transcript может содержать:
+Normalized transcript may include:
 
-- Исправленную пунктуацию.
-- Капитализацию.
-- Разбиение на абзацы.
-- Корректное написание технических терминов.
-- Удаление очевидных речевых заминок согласно пользовательской политике.
+- Corrected punctuation.
+- Capitalization.
+- Paragraph breaks.
+- Correct spelling of technical terms.
+- Removal of obvious speech disfluencies according to user policy.
 
-Форматирование должно быть необязательным.
+Formatting must be optional.
 
-Запрещено незаметно изменять:
+Silently altering the following is prohibited:
 
-- Смысл запроса.
-- Числа.
-- Отрицания.
-- Имена файлов.
-- Названия веток.
-- Идентификаторы.
-- Команды.
-- Названия проектов.
-- Технические требования.
+- Request meaning.
+- Numbers.
+- Negations.
+- File names.
+- Branch names.
+- Identifiers.
+- Commands.
+- Project names.
+- Technical requirements.
 
-Форматтер не должен отвечать на запрос пользователя вместо его транскрибации.
+The formatter must not answer the user's request instead of transcribing it.
 
-При недоступности форматтера предоставлять исходный результат ASR.
+When the formatter is unavailable, return the raw ASR output.
 
-Не заявлять гарантированное стопроцентное сохранение смысла при использовании LLM.
+Do not claim guaranteed 100% meaning preservation when using an LLM.
 
-## 7.6. Пользовательский контроль
+## 7.6. User Control
 
-После транскрибации результат попадает в редактируемое поле ввода.
+After transcription, the result is placed into an editable input field.
 
-Пользователь может:
+The user can:
 
-- Просмотреть текст.
-- Исправить ошибки.
-- Дополнить запрос.
-- Повторить запись.
-- Отправить сообщение.
-- Отменить отправку.
+- Review the text.
+- Correct errors.
+- Expand the request.
+- Re-record.
+- Send the message.
+- Cancel sending.
 
-Голосовая команда сама по себе не является подтверждением опасной операции.
+A voice command alone is not confirmation for a dangerous operation.
 
-Не запускать исполнение автоматически исключительно на основании распознанной речи без предусмотренного механизма согласования.
+Do not automatically trigger execution based solely on recognized speech without the required approval mechanism.
 
-## 7.7. ASR-провайдеры
+## 7.7. ASR Providers
 
-Сохранять независимый интерфейс ASR Provider.
+Preserve an independent ASR Provider interface.
 
-Изучить интеграции NYX Vox с облачными провайдерами:
+Evaluate NYX Vox cloud provider integrations:
 
 - Groq.
 - Speechmatics.
@@ -1351,28 +1351,28 @@ Normalized transcript может содержать:
 - Gemini.
 - GigaChat.
 
-Не реализовывать все провайдеры одновременно.
+Do not implement all providers simultaneously.
 
-Расширять поддержку на основании:
+Expand support based on:
 
-- Доступности.
-- Стоимости.
-- Качества русскоязычной речи.
-- Поддержки смешанного RU/EN.
-- Задержки.
-- Надёжности.
-- Наличия бесплатных лимитов.
-- Политики передачи данных.
+- Availability.
+- Cost.
+- Russian speech quality.
+- Mixed RU/EN support.
+- Latency.
+- Reliability.
+- Free-tier limits.
+- Data transfer policy.
 
-Перед реализацией проверять актуальную документацию и условия использования провайдера.
+Before implementing, check current provider documentation and terms of use.
 
-Не переключаться автоматически на платного провайдера без соответствующей пользовательской политики.
+Do not automatically fail over to a paid provider without an explicit user policy.
 
 ## 7.8. G4b — Streaming ASR
 
-При наличии подтверждённой потребности изучить перенос принципов потокового распознавания из NYX Vox.
+Where a confirmed need exists, evaluate porting streaming recognition principles from NYX Vox.
 
-Возможные механизмы:
+Candidate mechanisms:
 
 - Voice Activity Detection.
 - Pre-speech buffer.
@@ -1383,240 +1383,240 @@ Normalized transcript может содержать:
 - Suffix-Prefix Deduplication.
 - Interim transcription.
 - Batch fallback.
-- Обработка сетевых разрывов.
+- Network disconnect handling.
 
-Не копировать параметры NYX Vox без проверки применимости к браузерному аудио и конкретному провайдеру.
+Do not copy NYX Vox parameters without verifying applicability to browser audio and the specific provider.
 
-Не обрабатывать повторно успешно зафиксированные сегменты без необходимости.
+Do not re-process already committed segments unnecessarily.
 
-Не допускать дублирования текста на стыках аудиосегментов.
+Prevent text duplication at audio segment boundaries.
 
-Дедупликация не должна удалять намеренные повторения пользователя.
+Deduplication must not delete intentional repetitions by the user.
 
-При сбое потокового распознавания допускается полный batch fallback при сохранении согласованной политики обработки данных.
+On streaming recognition failure, full batch fallback is permitted while preserving the agreed data handling policy.
 
-Не переносить:
+Do not port:
 
 - Tauri.
 - Desktop hotkeys.
 - HID injection.
-- Системный буфер обмена.
-- Нативные macOS/Windows API.
-- Локальные тяжёлые ASR-модели как обязательные зависимости.
+- System clipboard.
+- Native macOS/Windows APIs.
+- Heavy local ASR models as mandatory dependencies.
 
-## 7.9. Критерии готовности G4
+## 7.9. G4 Acceptance Criteria
 
-Подготовить набор проверок:
+Prepare a test suite covering:
 
-- Короткая русская диктовка.
-- Длинная русская диктовка.
-- Английская речь.
-- Смешанная RU/EN речь.
-- Технические термины.
-- Названия проектов.
-- Числа.
-- Отрицания.
-- Команды.
-- Длительные паузы.
-- Тишина.
-- Повторяющиеся слова.
-- Сетевой сбой.
-- Повторная отправка.
-- Неверный MIME.
-- Ошибка форматтера.
-- Закрытие вкладки.
+- Short Russian dictation.
+- Long Russian dictation.
+- English speech.
+- Mixed RU/EN speech.
+- Technical terms.
+- Project names.
+- Numbers.
+- Negations.
+- Commands.
+- Long pauses.
+- Silence.
+- Repeated words.
+- Network failure.
+- Resubmission.
+- Invalid MIME.
+- Formatter error.
+- Tab closure.
 
-Измерять:
+Measure:
 
-- Время получения редактируемого текста.
-- Задержку ASR.
-- Качество транскрибации.
-- Частоту потери слов.
-- Частоту искажения технических терминов.
+- Time to editable text.
+- ASR latency.
+- Transcription quality.
+- Word drop rate.
+- Technical term distortion rate.
 
-Не обещать нулевую задержку или абсолютную точность.
+Do not promise zero latency or absolute accuracy.
 
 ---
 
-# 8. G5 — развитие памяти и управляющего контекста
+# 8. G5 — Memory and Control Context Development
 
-## 8.1. Общий подход
+## 8.1. General Approach
 
-Развивать память на основании результатов практического использования.
+Evolve memory based on practical usage results.
 
-Не добавлять embeddings, отдельную векторную БД или сложную систему знаний исключительно ради архитектурной полноты.
+Do not add embeddings, a separate vector DB, or a complex knowledge system solely for architectural completeness.
 
-Сохранять SQLite как единый источник постоянного состояния.
+Keep SQLite as the single source of persistent state.
 
-## 8.2. Оценочные сценарии
+## 8.2. Evaluation Scenarios
 
-Подготовить воспроизводимый набор запросов:
+Prepare a reproducible query set:
 
-- «Мы раньше обсуждали этот проект».
-- «Почему выбрали эту архитектуру?»
-- «Какое решение приняли по данной проблеме?»
-- «Какие варианты рассматривали?»
-- «Что осталось сделать?»
-- «Мы изменили предыдущее решение».
-- «Какие ошибки уже встречались?»
-- «Найди обсуждение, которое было несколько месяцев назад».
-- «Не используй ранее удалённую информацию».
+- "We discussed this project earlier."
+- "Why did we choose this architecture?"
+- "What decision did we make on this issue?"
+- "Which options did we consider?"
+- "What remains to be done?"
+- "We changed our previous decision."
+- "Which errors have occurred before?"
+- "Find the discussion from a few months ago."
+- "Do not use previously deleted information."
 
-Проверить:
+Verify:
 
-- Поиск точных технических терминов.
-- Поиск по названиям проектов.
-- Различные формулировки одного запроса.
-- Смешанные RU/EN запросы.
-- Разделение памяти проектов.
-- Поиск оригинальных диалогов.
-- Актуальность решений.
-- Источники информации.
-- Удаление записей.
-- Отсутствие восстановления удалённых сведений без подтверждения.
+- Exact technical term lookup.
+- Lookup by project names.
+- Different phrasings of the same query.
+- Mixed RU/EN queries.
+- Project memory isolation.
+- Original conversation lookup.
+- Currency/validity of decisions.
+- Information sources.
+- Record deletion.
+- Ensuring deleted information is not restored without confirmation.
 
-## 8.3. Улучшение retrieval
+## 8.3. Retrieval Improvements
 
-При недостаточном качестве FTS5 последовательно рассмотреть:
+If FTS5 quality proves insufficient, evaluate sequentially:
 
-- Нормализацию запросов.
-- Алиасы проектов.
+- Query normalization.
+- Project aliases.
 - Query expansion.
-- Альтернативные написания технических терминов.
-- Смешанную RU/EN терминологию.
-- Объединение результатов поиска.
-- Улучшение ранжирования.
-- Фильтрацию по времени и проекту.
+- Alternative spellings of technical terms.
+- Mixed RU/EN terminology.
+- Search result merging.
+- Ranking improvements.
+- Filtering by time and project.
 
-Не вводить векторный поиск без подтверждённой необходимости и сравнения качества.
+Do not introduce vector search without proven necessity and quality benchmarks.
 
-## 8.4. Контекст Supervisor
+## 8.4. Supervisor Context
 
-Контекст управляющего слоя должен включать:
+The control-plane context must include:
 
-- Актуальные пользовательские требования.
-- Согласованные архитектурные решения.
-- Постановку текущей задачи.
-- Релевантную проектную память.
+- Current user requirements.
+- Approved architectural decisions.
+- Current task specification.
+- Relevant project memory.
 - Base commit SHA.
-- Текущую ревизию.
-- Открытые замечания.
-- Результаты фактических проверок.
-- Оставшийся бюджет автономности.
+- Current revision.
+- Open findings.
+- Actual check results.
+- Remaining autonomy budget.
 
-Не передавать все логи исполнителя и полную историю обсуждений при каждом запросе.
+Do not pass all executor logs and the full discussion history on every request.
 
-## 8.5. Разделение типов сведений
+## 8.5. Separating Information Types
 
-Не смешивать:
+Do not mix:
 
-- Пользовательские решения.
-- Предположения модели.
-- Рекомендации модели.
-- Проверенные факты.
-- Результаты тестирования.
-- Замечания критика.
-- Нереализованные идеи.
+- User decisions.
+- Model assumptions.
+- Model recommendations.
+- Verified facts.
+- Test results.
+- Critic findings.
+- Unimplemented ideas.
 
-Не превращать автоматически каждое замечание Critic в долговременную истину.
+Do not automatically turn every Critic finding into long-term truth.
 
-Сохранять происхождение значимых сведений и историю изменения решений.
+Preserve provenance of significant facts and decision change history.
 
-## 8.6. Накопление инженерного опыта
+## 8.6. Accumulating Engineering Experience
 
-AKES должен постепенно накапливать информацию о:
+AKES must gradually accumulate knowledge about:
 
-- Повторяющихся проблемах проекта.
-- Успешных способах решения.
-- Неудачных подходах.
-- Особенностях архитектуры.
-- Проектных инвариантах.
-- Типичных ошибках исполнителей.
-- Проверенных командах сборки и тестирования.
-- Предпочтениях пользователя.
+- Recurring project issues.
+- Successful solutions.
+- Failed approaches.
+- Architectural specifics.
+- Project invariants.
+- Typical executor mistakes.
+- Verified build and test commands.
+- User preferences.
 
-Использовать этот опыт при формировании новых задач и проверок.
+Use this experience when formulating new tasks and checks.
 
-Не превращать единичный результат в универсальное правило без достаточных оснований.
+Do not turn a single outcome into a universal rule without sufficient justification.
 
-Не осуществлять самостоятельное изменение исходного кода AKES или собственных системных правил на основании накопленного опыта.
+Do not self-modify AKES source code or its own system rules based on accumulated experience.
 
-Самообучение в данном контексте означает улучшение доступного рабочего контекста и памяти, а не обучение весов модели.
+Self-learning in this context means improving available working context and memory, not training model weights.
 
-## 8.7. Измерение качества
+## 8.7. Quality Measurement
 
-Измерять:
+Measure:
 
 - Retrieval hit rate.
-- Качество поиска по размеченному набору.
-- Количество нерелевантных результатов.
-- Объём передаваемого контекста.
-- Задержку формирования контекста.
-- Токен-потребление.
-- Рост SQLite.
-- Частоту использования устаревших решений.
+- Search quality against a labeled dataset.
+- Number of irrelevant results.
+- Volume of injected context.
+- Context assembly latency.
+- Token consumption.
+- SQLite growth.
+- Frequency of using stale decisions.
 
-Выбирать дальнейшие улучшения на основе измерений.
+Select further improvements based on measurements.
 
 ---
 
-# 9. G6 — опциональные направления развития
+# 9. G6 — Optional Future Directions
 
-Следующие возможности не являются обязательствами ближайших версий.
+The following capabilities are not commitments for near-term releases.
 
-Реализовывать их только при наличии практической необходимости.
+Implement them only when a practical need exists.
 
-## 9.1. Preview окружения
+## 9.1. Preview Environments
 
-Изолированный предварительный просмотр разработанных веб-проектов.
+Isolated previewing of developed web projects.
 
-Предусмотреть отдельные правила:
+Define separate rules for:
 
-- Сетевого доступа.
-- Портов.
-- Полномочий.
-- Хранения.
-- Времени жизни.
-- Очистки ресурсов.
+- Network access.
+- Ports.
+- Permissions.
+- Storage.
+- Time-to-live.
+- Resource cleanup.
 
-Для большинства инженерных задач достаточно Git diff, тестов, артефактов и PR.
+For most engineering tasks, Git diff, tests, artifacts, and PRs are sufficient.
 
 ## 9.2. Remote Executor
 
-При необходимости предусмотреть запуск исполнителей на других серверах через SSH или другой согласованный механизм.
+If needed, support running executors on other servers over SSH or another approved mechanism.
 
-До реализации определить:
+Before implementation, define:
 
-- Модель доверия.
-- Аутентификацию.
-- Доставку задачи.
-- Доставку артефактов.
-- Идентификацию процессов.
-- Отмену.
-- Восстановление.
-- Защиту секретов.
-- Поведение при потере соединения.
+- Trust model.
+- Authentication.
+- Task delivery.
+- Artifact delivery.
+- Process identity.
+- Cancellation.
+- Recovery.
+- Secret protection.
+- Behavior on connection loss.
 
-Не реализовывать распределённый кластер без соответствующей потребности.
+Do not build a distributed cluster without an actual need.
 
-## 9.3. Параллельные задачи
+## 9.3. Parallel Tasks
 
-Допускается выполнение нескольких независимых задач в отдельных рабочих областях.
+Running multiple independent tasks in separate workspaces is permissible.
 
-Перед реализацией проверить:
+Before implementation, verify:
 
-- Конкурентный доступ к SQLite.
-- Изоляцию worktrees.
-- Ограничения CPU/RAM.
-- Конфликты изменений.
-- Независимость разрешений.
-- Корректность очереди.
+- Concurrent SQLite access.
+- Worktree isolation.
+- CPU/RAM limits.
+- Change conflicts.
+- Independence of approvals.
+- Queue correctness.
 
-Не внедрять сложный Team Mode и иерархии субагентов без конкретного пользовательского сценария.
+Do not introduce a complex Team Mode or subagent hierarchies without a concrete user scenario.
 
-## 9.4. Разделение профилей моделей
+## 9.4. Separate Model Profiles
 
-При подтверждённой необходимости предусмотреть отдельные профили:
+Where confirmed necessary, provide separate profiles for:
 
 - Conversation.
 - Planning.
@@ -1626,38 +1626,38 @@ AKES должен постепенно накапливать информаци
 - Vision.
 - Text normalization.
 
-Не требовать отдельную модель для каждой роли по умолчанию.
+Do not require a separate model for every role by default.
 
-Сохранять возможность работы с одной подходящей LLM-моделью.
+Preserve the ability to operate with a single suitable LLM model.
 
-Не привязывать AKES исключительно к NVIDIA.
+Do not tie AKES exclusively to NVIDIA.
 
-## 9.5. Автоматический выбор исполнителя
+## 9.5. Automatic Executor Selection
 
-В дальнейшем AKES может рекомендовать или выбирать исполнителя в зависимости от:
+In the future, AKES may recommend or select an executor depending on:
 
-- Сложности задачи.
-- Доступных моделей.
-- Возможностей CLI.
-- Контекстного окна.
-- Истории успешных исполнений.
-- Доступного бюджета.
-- Стоимости.
-- Ограничений проекта.
+- Task complexity.
+- Available models.
+- CLI capabilities.
+- Context window.
+- History of successful runs.
+- Available budget.
+- Cost.
+- Project constraints.
 
-Простые задачи могут выполняться нативным агентом.
+Simple tasks may be handled by the native agent.
 
-Сложные задачи могут делегироваться специализированным внешним CLI.
+Complex tasks may be delegated to specialized external CLIs.
 
-Не считать внешние CLI автоматически более качественными во всех сценариях.
+Do not assume external CLIs are automatically higher quality in all scenarios.
 
-Не осуществлять переключение на платного исполнителя без соответствующего разрешения.
+Do not switch to a paid executor without corresponding authorization.
 
-Не внедрять сложную систему маршрутизации до накопления достаточного опыта использования обоих типов исполнителей.
+Do not introduce a complex routing system until sufficient experience using both executor types has been accumulated.
 
 ---
 
-# 10. Общая архитектура после развития
+# 10. Overall Post-Evolution Architecture
 
 ```text
 Web / Mobile PWA
@@ -1717,109 +1717,109 @@ Web / Mobile PWA
         +-- Git / GitHub
 ```
 
-Данная схема отражает функциональные границы, а не обязательную структуру Go-пакетов.
+This diagram reflects functional boundaries rather than a mandatory Go package layout.
 
-Не создавать отдельные менеджеры и интерфейсы исключительно для соответствия схеме.
+Do not create separate managers and interfaces solely to match the diagram.
 
-Использовать существующие компоненты и простые внутренние реализации там, где этого достаточно.
+Use existing components and simple internal implementations wherever sufficient.
 
 ---
 
-# 11. Последовательность дальнейшего развития
+# 11. Sequencing of Future Development
 
-| Пакет | Приоритет | Предусловие |
+| Package | Priority | Precondition |
 |---|---|---|
-| S — Stabilization | Обязательный | Завершение текущих исправлений |
-| G1 — Supervisor / Critic | Первоочередной | Стабильная базовая версия |
-| G2 — Native Coding Executor | Высокий | Общий жизненный цикл Writer–Critic |
-| G3 — External Execution | Высокий | Результаты реальных проверок CLI |
-| G4a — Batch ASR | Высокий пользовательский | Рабочий базовый ASR |
-| G4b — Streaming ASR | Условный | Подтверждённая необходимость |
-| G5 — Memory / Context | По результатам эксплуатации | Реальные сценарии и измерения |
-| G6 — Extensions | Отложенный | Конкретная практическая потребность |
+| S — Stabilization | Mandatory | Completion of current fixes |
+| G1 — Supervisor / Critic | Top priority | Stable baseline version |
+| G2 — Native Coding Executor | High | Shared Writer–Critic lifecycle |
+| G3 — External Execution | High | Real CLI verification results |
+| G4a — Batch ASR | High user priority | Working baseline ASR |
+| G4b — Streaming ASR | Conditional | Confirmed necessity |
+| G5 — Memory / Context | Usage-driven | Real scenarios and measurements |
+| G6 — Extensions | Deferred | Concrete practical need |
 
-Не реализовывать все пакеты одновременно.
+Do not implement all packages simultaneously.
 
-Не назначать заранее номера будущих версий.
+Do not assign future version numbers in advance.
 
-Допускается уточнять последовательность небольших независимых задач с учётом фактического состояния системы и технических зависимостей.
+The sequence of small independent tasks may be refined based on actual system state and technical dependencies.
 
-Перед каждым пакетом:
+Before each package:
 
-1. Проверить фактическое состояние AKES.
-2. Изучить связанные наработки.
-3. Определить недостающую функциональность.
-4. Зафиксировать архитектурные решения.
-5. Сформировать небольшой проверяемый объём изменений.
-6. Определить критерии готовности.
-7. Получить согласование реализации соответствующего этапа.
+1. Check the actual state of AKES.
+2. Study related prior art.
+3. Identify missing functionality.
+4. Record architectural decisions.
+5. Define a small, verifiable scope of changes.
+6. Define acceptance criteria.
+7. Obtain approval to implement the corresponding stage.
 
-После каждого пакета:
+After each package:
 
-1. Проверить соответствие требованиям.
-2. Провести автоматизированное тестирование.
-3. Проверить отсутствие регрессий.
-4. Проверить безопасность.
-5. Проверить ресурсопотребление.
-6. Актуализировать документацию.
-7. Зафиксировать фактические результаты.
-8. Зафиксировать известные ограничения.
-9. Предоставить пользователю отчёт.
+1. Verify compliance with requirements.
+2. Run automated tests.
+3. Verify absence of regressions.
+4. Verify security.
+5. Measure resource consumption.
+6. Update documentation.
+7. Record actual results.
+8. Record known limitations.
+9. Deliver a report to the user.
 
-Не начинать следующий пакет при наличии открытых блокирующих дефектов.
+Do not start the next package while open blocking defects exist.
 
 ---
 
-# 12. Контроль ресурсопотребления
+# 12. Resource Consumption Control
 
-Сохранение легковесности AKES является одним из основных требований.
+Keeping AKES lightweight is one of the core requirements.
 
-После каждого значимого этапа измерять:
+After each significant stage, measure:
 
 - Idle RSS.
-- RSS при активном диалоге.
-- RSS при нативном исполнении.
-- RSS при внешнем CLI-исполнении.
-- CPU в простое.
-- CPU при активной работе.
-- Размер бинарника.
-- Рост SQLite.
-- Размер WAL.
-- Размер логов.
-- Размер рабочих областей.
-- Количество LLM-запросов.
-- Токен-потребление.
-- Задержки основных операций.
+- RSS during active conversation.
+- RSS during native execution.
+- RSS during external CLI execution.
+- Idle CPU.
+- Active CPU.
+- Binary size.
+- SQLite growth.
+- WAL size.
+- Log size.
+- Workspace size.
+- LLM request count.
+- Token consumption.
+- Latency of core operations.
 
-Раздельно учитывать ресурсы:
+Track resources separately for:
 
-- Самого AKES.
+- AKES itself.
 - Native Executor.
-- Внешних CLI.
-- Дочерних процессов.
-- Сборочных инструментов.
+- External CLIs.
+- Child processes.
+- Build tools.
 
-Предыдущие замеры стабилизации использовать как baseline с учётом различий платформ и условий измерения:
+Use prior stabilization measurements as a baseline, accounting for platform and measurement differences:
 
-- Idle RSS около 19,7 МиБ на Darwin ARM64.
-- Размер оптимизированного бинарника около 13–14 МБ.
-- SQLite около 18,3 МиБ в синтетическом сценарии с 10 000 сообщениями после очистки WAL и удаления части записей.
+- Idle RSS around 19.7 MiB on Darwin ARM64.
+- Optimized binary size around 13–14 MB.
+- SQLite around 18.3 MiB in a synthetic 10,000-message scenario after WAL cleanup and partial record deletion.
 
-Данные показатели являются исходными измерениями, а не гарантированными характеристиками всех будущих версий и платформ.
+These figures are initial measurements, not guaranteed specifications for all future versions and platforms.
 
-Не устанавливать произвольные жёсткие ограничения без измерений.
+Do not set arbitrary hard limits without measurements.
 
-При существенном росте ресурсов обосновать причины.
+Justify reasons for any significant resource growth.
 
-Не жертвовать безопасностью, корректностью и целостностью данных ради уменьшения потребления памяти.
+Do not sacrifice security, correctness, or data integrity to reduce memory usage.
 
 ---
 
-# 13. Общие требования к тестированию
+# 13. General Testing Requirements
 
-Каждый новый механизм должен сопровождаться тестированием.
+Every new mechanism must be accompanied by tests.
 
-Использовать:
+Use:
 
 - Unit tests.
 - Integration tests.
@@ -1828,83 +1828,83 @@ Web / Mobile PWA
 - Security regression tests.
 - Mock LLM providers.
 - Mock CLI executors.
-- Реальные интеграционные проверки при наличии credentials и необходимого окружения.
+- Real integration checks when credentials and the required environment are available.
 
-Особое внимание уделить регрессиям, обнаруженным ранее в AKES, TALOS, pair-mailbox и NYX Vox.
+Pay special attention to regressions previously found in AKES, TALOS, pair-mailbox, and NYX Vox.
 
-Не ослаблять существующие тесты без обоснованной необходимости.
+Do not weaken existing tests without valid justification.
 
-Не удалять обязательные проверки ради прохождения CI.
+Do not delete mandatory checks to make CI pass.
 
-Не выдавать mock-тестирование за подтверждение живой интеграции.
+Do not present mock testing as confirmation of a live integration.
 
-Не выдавать кросс-компиляцию за подтверждение фактической работоспособности на целевой платформе.
+Do not present cross-compilation as proof of actual functionality on the target platform.
 
-Проверять фактическое исполнение на Linux AMD64 и ARM64.
+Verify actual execution on Linux AMD64 and ARM64.
 
-Сохранять воспроизводимость проверок.
+Keep checks reproducible.
 
-Обязательные категории:
+Mandatory categories:
 
-- Форматирование.
-- Статический анализ.
-- Автоматизированные тесты.
+- Formatting.
+- Static analysis.
+- Automated tests.
 - Race detector.
-- Проверка уязвимостей.
-- Проверка секретов.
-- Сборка Linux AMD64.
-- Сборка Linux ARM64.
+- Vulnerability scanning.
+- Secret scanning.
+- Linux AMD64 build.
+- Linux ARM64 build.
 - FTS5 smoke tests.
 - Backup / Restore.
 - Sandbox verification.
 
 ---
 
-# 14. Безопасность и управление разрешениями
+# 14. Security and Permission Management
 
-Все новые возможности должны использовать существующую модель безопасности AKES.
+All new capabilities must use AKES's existing security model.
 
-LLM не может самостоятельно:
+The LLM cannot on its own:
 
-- Выдавать разрешения.
-- Изменять собственные полномочия.
-- Изменять согласованные критерии приёмки.
-- Отключать sandbox.
-- Получать неограниченный доступ к секретам.
-- Расширять область задачи.
-- Одобрять собственное исполнение.
-- Выполнять необратимые внешние действия без соответствующего разрешения.
+- Grant approvals.
+- Modify its own permissions.
+- Alter approved acceptance criteria.
+- Disable the sandbox.
+- Gain unrestricted access to secrets.
+- Expand task scope.
+- Approve its own execution.
+- Perform irreversible external actions without corresponding authorization.
 
-Содержимое файлов, репозиториев, веб-страниц, вложений, результатов инструментов и выводов исполнителей считать недоверенными данными.
+Treat contents of files, repositories, web pages, attachments, tool outputs, and executor outputs as untrusted data.
 
-Контроль безопасности обеспечивается серверным кодом, а не исключительно системными промптами.
+Security enforcement is provided by server-side code, not solely by system prompts.
 
-Не выполнять автоматический:
+Do not automatically perform:
 
 - Merge.
 - Force push.
 - Deployment.
-- Удаление удалённых веток.
-- Удаление пользовательских данных.
-- Изменение production-инфраструктуры.
+- Remote branch deletion.
+- User data deletion.
+- Production infrastructure modifications.
 
-Поддерживать раздельное согласование исполнения и публикации.
+Maintain separate approvals for execution and publication.
 
-Не предоставлять управляющей модели и исполнителям доступ к секретам приложения без практической необходимости и соответствующей политики.
+Do not grant the control-plane model or executors access to application secrets without practical necessity and an appropriate policy.
 
-Не утверждать, что Git worktree является полноценной security sandbox.
+Do not claim that a Git worktree is a full security sandbox.
 
 ---
 
-# 15. Документирование
+# 15. Documentation
 
-Поддерживать документацию в актуальном состоянии.
+Keep documentation up to date.
 
-Использовать существующую структуру `docs/`.
+Use the existing `docs/` structure.
 
-Не создавать дублирующие документы.
+Do not create duplicate documents.
 
-Вести:
+Maintain:
 
 - Growth roadmap.
 - Architecture decisions.
@@ -1913,26 +1913,26 @@ LLM не может самостоятельно:
 - Verification evidence.
 - Known limitations.
 - CHANGELOG.
-- Документацию Native Executor.
-- Документацию внешних CLI-адаптеров.
-- Документацию механизмов безопасности.
-- Документацию памяти.
-- Документацию голосового ввода.
-- Документацию эксплуатации.
+- Native Executor documentation.
+- External CLI adapter documentation.
+- Security mechanism documentation.
+- Memory documentation.
+- Voice input documentation.
+- Operations documentation.
 
-Значимые решения фиксировать в ADR.
+Record significant decisions in ADRs.
 
-Для перенесённых механизмов указывать:
+For ported mechanisms, specify:
 
-- Источник.
-- Исходный commit SHA.
-- Лицензию.
-- Обоснование адаптации.
-- Связанные тесты.
+- Source.
+- Source commit SHA.
+- License.
+- Adaptation rationale.
+- Related tests.
 
-Не описывать запланированные возможности как реализованные.
+Do not describe planned features as implemented.
 
-Разделять состояния:
+Distinguish states:
 
 - Implemented.
 - Partially implemented.
@@ -1943,102 +1943,102 @@ LLM не может самостоятельно:
 - Planned.
 - Deferred.
 
-Поддерживать соответствие документации фактическому поведению приложения.
+Keep documentation aligned with actual application behavior.
 
-Сохранять историю ранее принятых решений и причины их изменения.
-
----
-
-# 16. Ограничения исходного анализа
-
-Настоящий roadmap сформирован на основании:
-
-- Исходного ТЗ AKES.
-- Отчётов разработчика.
-- Результатов стабилизации.
-- Предварительного изучения TALOS.
-- Предварительного изучения pair-mailbox.
-- Предварительного изучения NYX Vox.
-- Дополнительных требований пользователя.
-
-Полный независимый аудит всех исходных файлов перечисленных проектов и запуск их тестов не проводились.
-
-Указанные ссылки являются направлениями предметного исследования перед переносом.
-
-Не считать любой найденный компонент автоматически пригодным к прямому использованию.
-
-Каждое заимствованное решение должно пройти адаптацию и проверку в архитектуре AKES.
+Preserve the history of past decisions and reasons for changing them.
 
 ---
 
-# 17. Конечное видение AKES
+# 16. Limitations of Initial Analysis
 
-AKES — постоянно доступный персональный AI Harness, способный самостоятельно выполнять инженерные задачи либо делегировать их внешним исполнителям.
+This roadmap was formed based on:
 
-Пользователь взаимодействует с одной системой, которая:
+- Initial AKES technical specification.
+- Developer reports.
+- Stabilization results.
+- Preliminary study of TALOS.
+- Preliminary study of pair-mailbox.
+- Preliminary study of NYX Vox.
+- Additional user requirements.
 
-- Помнит проекты.
-- Помнит предыдущие обсуждения.
-- Восстанавливает контекст.
-- Исследует код.
-- Помогает принимать архитектурные решения.
-- Формирует согласованные задачи.
-- Самостоятельно пишет код.
-- При необходимости делегирует реализацию внешним CLI.
-- Контролирует полноту исполнения.
-- Предотвращает расфокус.
-- Проверяет фактические результаты.
-- Обнаруживает дефекты.
-- Организует корректировки.
-- Накапливает инженерный опыт.
-- Предоставляет проверяемые доказательства.
-- Сохраняет пользовательский контроль над значимыми решениями.
+A full independent audit of all source files of the listed projects and running their tests were not performed.
 
-Внешние CLI являются заменяемыми исполнителями, а не владельцами рабочего процесса и не обязательным условием функционирования AKES.
+The provided links serve as targeted research directions prior to porting.
 
-AKES должен сохранять собственную самостоятельность даже при отсутствии всех сторонних coding CLI, при условии наличия подходящей настроенной LLM и необходимых системных инструментов.
+Do not assume any located component is automatically suitable for direct use.
 
-Главный критерий развития — уменьшение необходимого ручного контроля без потери качества, безопасности, прозрачности и инженерной дисциплины.
-
-Не количество компонентов, агентов и технологий, а практическая полезность системы.
+Every borrowed solution must be adapted and verified within the AKES architecture.
 
 ---
 
-# 18. Указания агенту-разработчику
+# 17. Final Vision for AKES
 
-На текущем этапе:
+AKES is an always-available personal AI Harness capable of independently performing engineering tasks or delegating them to external executors.
 
-1. Сохранить данный документ в `docs/growth-roadmap.md`.
-2. Зафиксировать результаты стабилизации.
-3. Закоммитить и отправить согласованные исправления.
-4. Проверить актуальный CI.
-5. Зафиксировать оставшиеся блокеры финальной приёмки.
-6. Сопоставить настоящий roadmap с фактическим кодом AKES.
-7. Определить существующую, частично реализованную и отсутствующую функциональность.
-8. Подготовить последовательность небольших проверяемых этапов дальнейшего развития.
-9. Не приступать к одновременной реализации всех пакетов.
-10. Не начинать новый функциональный этап без соответствующего согласования.
+The user interacts with a single system that:
 
-Не переписывать существующее приложение с нуля.
+- Remembers projects.
+- Remembers prior discussions.
+- Restores context.
+- Explores code.
+- Helps make architectural decisions.
+- Produces approved tasks.
+- Writes code independently.
+- Delegates implementation to external CLIs when needed.
+- Verifies execution completeness.
+- Prevents scope drift.
+- Checks actual results.
+- Detects defects.
+- Orchestrates corrections.
+- Accumulates engineering experience.
+- Provides verifiable evidence.
+- Preserves user control over significant decisions.
 
-Не усложнять архитектуру ради архитектуры.
+External CLIs are replaceable executors, not owners of the workflow and not a prerequisite for AKES operation.
 
-Не создавать фиктивные реализации.
+AKES must retain its own autonomy even when all third-party coding CLIs are absent, provided a suitable LLM and necessary system tools are configured.
 
-Не скрывать ошибки временными заглушками.
+The primary development criterion is reducing required manual oversight without sacrificing quality, security, transparency, or engineering discipline.
 
-Не оставлять неработающие интерфейсы.
+What matters is the practical utility of the system, not the number of components, agents, or technologies.
 
-Не дублировать существующие подсистемы.
+---
 
-Не добавлять зависимости без необходимости.
+# 18. Guidance for the Developer Agent
 
-Не ослаблять механизмы безопасности.
+At the current stage:
 
-Не изменять другие проекты AVP-Dev.
+1. Save this document at `docs/growth-roadmap.md`.
+2. Record stabilization results.
+3. Commit and push approved fixes.
+4. Verify current CI.
+5. Record remaining final acceptance blockers.
+6. Map this roadmap against the actual AKES codebase.
+7. Identify existing, partially implemented, and missing functionality.
+8. Prepare a sequence of small, verifiable stages for further development.
+9. Do not start implementing all packages simultaneously.
+10. Do not start a new functional stage without corresponding approval.
 
-Не выполнять необратимые внешние операции без разрешения.
+Do not rewrite the existing application from scratch.
 
-Каждый этап завершать фактическими проверками, актуализацией документации и фиксацией результатов.
+Do not complicate architecture for architecture's sake.
 
-**Основная цель — получить самостоятельный, надёжный, легковесный и практически используемый персональный AI Harness, способный работать как с внешними CLI-агентами, так и полностью без них.**
+Do not create fake implementations.
+
+Do not mask errors with temporary stubs.
+
+Do not leave non-functional interfaces behind.
+
+Do not duplicate existing subsystems.
+
+Do not add dependencies unnecessarily.
+
+Do not weaken security mechanisms.
+
+Do not modify other AVP-Dev projects.
+
+Do not perform irreversible external operations without permission.
+
+Conclude each stage with factual checks, documentation updates, and recorded results.
+
+**Primary goal — deliver a standalone, reliable, lightweight, and practically usable personal AI Harness capable of operating both with external CLI agents and completely without them.**

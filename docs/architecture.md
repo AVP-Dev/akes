@@ -1,30 +1,35 @@
-# Архитектура AKES (v0.1.0)
+# AKES Architecture (`v0.2.2`)
 
-AKES построен как модульный монолит на Go (`Lightweight Multi-User, Single Binary, Single Database`) по принципам KISS, YAGNI, DRY и строгого разделения исследования и исполнения.
+AKES is built as a modular Go monolith (`Lightweight Multi-User, Single Binary, Single Database`) following KISS, YAGNI, DRY, and strict separation of read-only exploration and side-effecting execution.
 
-## Карта пакетов (`internal/` и `cmd/`)
+## Package Map (`internal/` and `cmd/`)
 
-- `cmd/akes/main.go` — точка входа CLI (`serve`, `health`, `backup`, `restore`, `doctor`, `set-password`).
-- `internal/app/` — композиционный корень (`Application`), связывающий подсистемы и HTTP-маршруты.
-- `internal/config/` — загрузка и валидация `akes.yaml` и `AKES_*` env overrides.
-- `internal/domain/` — общие доменные перечисления (`AccessLevel`, `TaskStatus`, `MemoryScope`, `MemoryStatus`), correlation IDs.
-- `internal/storage/` — единая SQLite БД (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL, FK, `busy_timeout`), версионируемые миграции (`migrations/001..007`), `VACUUM INTO` и `.tar.gz` бэкапы с crash-safe журналом восстановления, аудит (`audit_events`).
-- `internal/users/` — аккаунты пользователей (`admin` / `user`), идемпотентная миграция Single-User -> Multi-User, управление статусом и паролями.
-- `internal/providers/` + `internal/usage/` — персональные подключения провайдеров (`cloud_api`, `local`, `subscription`), иерархия `role_profiles`, учёт usage, квот и бюджетов.
-- `internal/observability/` — структурированный JSON-логгер на `log/slog` с ротацией файлов и автоматической редакцией секретов.
-- `internal/security/` — аутентификация (PBKDF2-SHA256, rate limiter, CSRF), `Redactor`, `SafeJoin`, фильтр чувствительных файлов, детектор и обёртка OS/container sandbox (`bwrap`, `sandbox-exec`, `docker`).
-- `internal/llm/` — интерфейс `Provider`, OpenAI-compatible HTTP/SSE адаптер (`NVIDIA NIM` по умолчанию), профили `chat`/`vision`/`memory`.
-- `internal/context/` — динамический сборщик контекста с токен-бюджетом и защитным преамбулом от prompt injection.
-- `internal/conversation/` — хранение диалогов и сообщений (с FTS5 индексацией), SSE-брокер и Core Agent Loop.
-- `internal/tools/` — серверный Tool Registry с валидацией JSON Schema, проверкой прав, таймаутами, обрезкой вывода и аудитом.
-- `internal/memory/` — долговременная память на SQLite FTS5 (`unicode61` + `trigram`), дедупликация, замена решений (`supersedes_id`), защита удалённых записей.
-- `internal/git/` + `internal/github/` + `internal/projects/` — безопасная работа с Git, GitHub REST API, реестр проектов и read-only инструменты `fs.*`.
-- `internal/approvals/` + `internal/tasks/` + `internal/agents/` + `internal/execution/` — конечный автомат задач, `spec_hash`-согласования, атомарная очередь на SQLite, Git worktrees, CLI-адаптеры и проверка diff/scope.
-- `internal/attachments/` + `internal/speech/` — безопасные вложения (magic bytes + SHA-256) и OpenAI-compatible ASR провайдер.
-- `internal/web/` + `web/` — встроенный (`embed.FS`) HTTP/SSE сервер, локализация RU/EN, адаптивный интерфейс и PWA.
+- `cmd/akes/main.go` — CLI entrypoint (`serve`, `health`, `backup`, `restore`, `doctor`, `set-password`, `cli-login`).
+- `internal/app/` — composition root (`Application`) wiring subsystems, background lifecycles, and HTTP routes.
+- `internal/config/` — YAML config (`akes.yaml`) loading, `AKES_*` env overrides, validation, and secret resolution.
+- `internal/domain/` — shared domain enums (`AccessLevel`, `TaskStatus`, `MemoryScope`, `MemoryStatus`), user/correlation IDs.
+- `internal/storage/` — single SQLite database (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL, FK, `busy_timeout`), versioned migrations (`migrations/001..013`), `VACUUM INTO` and `.tar.gz` backups with crash-safe restore journal, audit journal (`audit_events`).
+- `internal/users/` — user accounts (`admin` / `user`), idempotent Single-User -> Multi-User migration, status and passphrase management.
+- `internal/providers/` + `internal/usage/` — personal provider connections (`cloud_api`, `local`, `subscription`), `role_profiles` hierarchy, usage accounting, quotas, and atomic budget reservations.
+- `internal/observability/` — structured JSON logger (`log/slog`) with file rotation and automatic secret redaction.
+- `internal/security/` — authentication (scrypt/PBKDF2, rate limiter, CSRF), AES-256-GCM vault, SSRF guards, `Redactor`, `SafeJoin`, sensitive path filter, pre-execution shell command filter (`InspectExecCommand`), OS/container sandbox detection & enforcement (`bwrap`, `sandbox-exec`, `docker`).
+- `internal/llm/` — `Provider` interface, OpenAI-compatible HTTP/SSE adapter, provider-aware `prompt_cache_key`, `FallbackProvider`, and per-user `Manager`.
+- `internal/context/` — layered context builder (`Stable / Context / Volatile`), token budgeting, zero-LLM historical tool output pruning, and prompt injection boundary.
+- `internal/conversation/` — conversation & message storage (with FTS5 indexing), SSE broker, Core Agent Loop, `conversation.search`, `conversation.clarify`, `conversation.todo_update`, and `conversation.delegate_readonly`.
+- `internal/tools/` — server-side Tool Registry with JSON Schema validation, permission gates, timeouts, output truncation, and audit logging.
+- `internal/memory/` — long-term memory on SQLite FTS5 (`unicode61` + `trigram`), deduplication, superseding (`supersedes_id`), deletion protection.
+- `internal/skills/` — user-isolated, versioned procedural skills (`skills` + `skill_revisions`) with `skill.list`, `skill.view`, `skill.save`, `skill.archive`.
+- `internal/git/` + `internal/github/` + `internal/projects/` — safe Git operations, GitHub REST API client, project registry, and read-only `fs.*` tools.
+- `internal/approvals/` + `internal/tasks/` + `internal/agents/` + `internal/execution/` — task state machine, `spec_hash`-bound approvals, atomic SQLite queue, Git worktrees, CLI adapters, and diff/scope verification.
+- `internal/mcp/` — pure-Go SSRF-safe JSON-RPC 2.0 MCP HTTP client (`AccessExecute` default for non-allowlisted tools).
+- `internal/scheduler/` — SQLite-backed recurring job scheduler (`@every`, `@hourly`, `@daily`, `HH:MM` UTC).
+- `internal/gateway/` — fail-closed Telegram Bot API gateway (`AllowedChatUsers` mapping).
+- `internal/terminal/` — host diagnostic `terminal_exec` / `terminal_stop` tools governed by `execution.terminal_access_mode`.
+- `internal/attachments/` + `internal/speech/` + `internal/capabilities/` — safe file/image uploads (magic-byte sniffing + SHA-256), OpenAI-compatible ASR, and local-first media/vision pipeline.
+- `internal/web/` + `web/` — embedded (`embed.FS`) HTTP/SSE server, i18n (EN primary, RU secondary), responsive UI, and PWA.
 
-## Разделение исследования и исполнения
+## Separation of Exploration and Execution
 
-1. **Исследование (`READ` / `PREPARE`):** поиск по памяти, синхронизация remote refs с фиксацией commit SHA, чтение/поиск файлов. Исходный код не изменяется.
-2. **Исполнение (`EXECUTE`):** доступно только после явного подтверждения человеком задачи с неизменным `spec_hash`, выполняется в отдельном Git worktree и OS/контейнерном sandbox.
-3. **Публикация (`PUBLISH`):** коммит, push ветки и создание PR/репозитория требуют отдельного подтверждения пользователя.
+1. **Exploration (`READ` / `PREPARE`):** memory/history search, remote ref sync with commit SHA pinning, file reads/search, read-only subagent delegation. Target source code is never modified.
+2. **Execution (`EXECUTE`):** available only after explicit human approval bound to `task_id` and `spec_hash`, executed inside an isolated Git worktree and OS/container sandbox.
+3. **Publication (`PUBLISH`):** committing, pushing branches, and creating PRs or repositories require separate explicit user confirmation.

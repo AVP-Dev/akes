@@ -1,37 +1,41 @@
-# Долговременная память AKES (v0.2.1)
+# Long-Term Memory & History (`v0.2.2`)
 
-Единственным источником истины для памяти и истории диалогов является база SQLite (`akes.db`).
+SQLite (`akes.db`) is the single source of truth for long-term memory, procedural skills, and conversation history.
 
-## Типы памяти (`scope`)
+## Memory Scopes (`scope`)
 
-- `user` — предпочтения, принципы, рабочие привычки и ограничения пользователя.
-- `project` — назначение, стек, архитектура и особенности конкретного проекта.
-- `decision` — принятые решения, обоснование, альтернативы и статус актуальности.
-- `episodic` — значимые обсуждения, события и итоги задач.
-- `idea` — нереализованные предложения и открытые вопросы.
-- `experience` — обнаруженные ошибки, проверенные решения и выводы.
+- `user` — user preferences, principles, working habits, and constraints.
+- `project` — project purpose, stack, architecture, and repository specifics.
+- `decision` — accepted decisions, rationale, alternatives, and validity status.
+- `episodic` — notable discussions, events, and task outcomes.
+- `idea` — unimplemented proposals and open questions.
+- `experience` — discovered bugs, verified fixes, and lessons learned.
 
-## Статусы записей
+## Entry Statuses
 
-- `candidate` — автоматически предложенный моделью кандидат (не считается подтверждённым фактом).
-- `active` — подтверждённая актуальная запись.
-- `superseded` — устаревшее решение, заменённое новой записью (`supersedes_id`).
-- `archived` — перенесённая в архив запись.
+- `candidate` — model-proposed candidate (not treated as confirmed fact).
+- `active` — confirmed current entry.
+- `superseded` — outdated decision replaced by a newer entry (`supersedes_id`).
+- `archived` — archived entry.
 
-## Двуязычный поиск (RU/EN FTS5 + BM25)
+## Bilingual Search (EN/RU FTS5 + BM25)
 
-В SQLite поддерживаются два синхронизируемых триггерами индекса для `memory_entries` и `messages`:
-1. `unicode61 remove_diacritics 2` — точное и префиксное BM25-ранжирование по английским и русским словам и идентификаторам.
-2. `trigram` — морфологически-устойчивый поиск по русским словоформам (основа слова/подстроки) и техническим идентификаторам (`AuthMiddleware`, `camelCase`, пути файлов).
+SQLite maintains two trigger-synchronized FTS5 indexes for `memory_entries` and `messages`:
+1. `unicode61 remove_diacritics 2` — exact and prefix BM25 ranking across English and Russian words and identifiers.
+2. `trigram` — morphology-tolerant substring search across Russian word forms and technical identifiers (`AuthMiddleware`, `camelCase`, file paths).
 
-## Дедупликация, замена и удаление
+## Deduplication, Superseding & Deletion Protection
 
-- **Дедупликация:** уникальный частичный индекс `(scope, COALESCE(project_id, ''), canonical_key)` для `active`-записей + сравнение `content_hash` (SHA-256). Записи разных проектов никогда не сливаются.
-- **Замена решений:** при обновлении с флагом `Supersede` старая запись переводится в `superseded`, а новая получает `supersedes_id`. Устаревшие решения исключаются из обычного поиска.
-- **Защита от автовосстановления:** при удалении пользователем (`deleted_at != NULL`) записи убираются из FTS5 и не могут быть автоматически пересозданы из старых диалогов (`source != "user"`).
+- **Deduplication:** unique partial index `(scope, COALESCE(project_id, ''), canonical_key)` for `active` entries plus `content_hash` (SHA-256) comparison. Entries from different projects are never merged.
+- **Superseding:** updating with `Supersede` transitions the prior entry to `superseded` and links `supersedes_id`. Superseded entries are excluded from standard search.
+- **Deletion Protection:** deleted entries (`deleted_at != NULL`) are removed from FTS5 and cannot be auto-recreated from historical conversations (`source != "user"`).
 
-## Автоматический retrieval истории
+## Automatic History Retrieval & Rolling Summaries
 
-На каждом пользовательском запросе AKES локально ищет по FTS5 в сообщениях всех диалогов текущего пользователя, добавляя текст последних пользовательских реплик как контекст поиска. Результаты включаются в системный контекст с ID исходного сообщения и диалога. Общий обзор без ключевых слов, даты или ID включает все завершённые диалоги: rolling summary, если он есть, или короткую extractive выдержку из оригинальных сообщений. Поэтому старая история доступна и без назначенной модели `memory` и без вызова `conversation.search`.
+On every user turn, AKES searches FTS5 locally across the current user's conversations using recent user utterances as search context, injecting matching snippets with source message/conversation IDs. Broad overview queries without keywords/dates/IDs include completed conversations via rolling summaries or short extractive excerpts from original messages.
 
-Rolling summary обновляется фоновым пакетом до трёх устаревших диалогов на turn через назначенную роль `memory`; выборка идёт по SQLite rowid окнами до 200 сообщений, так что watermark продвигается и для длинной истории. Основной ответ не ждёт эти вызовы. Существующие ограничения профиля и бюджета применяются provider manager. Ошибки FTS/SQLite различаются от пустого результата, логируются с источником, количеством, временем, оценкой токенов и ошибкой, а turn завершается явным retrieval error. Редактирование и rollback сообщений оставляют FTS согласованным через триггеры; rollback очищает сводки, чтобы они не содержали удалённый хвост. Удаление диалога каскадно удаляет сводки, а сами оригинальные сообщения доступны до удаления пользователем.
+Incremental rolling summaries are updated via the `memory` role when context overflow triggers `NeedsSummary` (for project conversations, preserving the G8 single-request plain-chat invariant). Message edits and rollbacks keep FTS5 synchronized via triggers and clear stale summaries. Deleting a conversation cascades to its summaries.
+
+## Procedural Skills (`internal/skills/`)
+
+Versioned, user-isolated how-to procedures are stored in `skills` and `skill_revisions` (`migrations/012_skills_and_todos.sql`) and exposed via `skill.list`, `skill.view`, `skill.save`, and `skill.archive`.

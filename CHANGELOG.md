@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-30
+
+### Added
+- **Core Hardening & Context Optimization:** Multi-phase context compression (zero-LLM historical tool output pruning + incremental rolling summarization preserving G8 single-request plain chat), `Stable / Context / Volatile` prompt layering with provider-aware `prompt_cache_key`, `conversation.search` tool over SQLite FTS5, and pre-execution shell content inspection (`InspectExecCommand`).
+- **Skills & Reliability:** User-isolated, versioned procedural skills (`migrations/012_skills_and_todos.sql`, `skill.list`/`view`/`save`/`archive`), `FallbackProvider` + `ResolveRoleFallbacks` respecting `local_only` and `allow_paid_auto_fallback`, and `conversation.clarify` / `conversation.todo_update` tools.
+- **Autonomy & Integrations:** Pure-Go SSRF-safe JSON-RPC 2.0 `MCP Client` (`mcp.servers` config, `AccessExecute` default for non-allowlisted tools), SQLite-backed `Scheduler` (`migrations/013_scheduler.sql`, `schedule.*` tools, background lifecycle in `Application`), read-only subagent (`conversation.delegate_readonly`), and fail-closed `TelegramGateway` (`telegram` config, persistent per-chat conversation).
+- **Documentation & Governance:** Migrated all project, architecture, verification, and decision documentation to English aligned with `agent-starter-kit`.
+
 ## [0.2.1] - 2026-11-30
 
 ### Added
