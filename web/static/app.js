@@ -1034,7 +1034,16 @@
     return el;
   }
 
-  function appendMsgActions(msgEl, role, msgId) {
+  function formatDurationCompact(ms) {
+    var secs = Math.max(1, Math.round(ms / 1000));
+    var isRu = document.documentElement.lang === "ru";
+    if (secs < 60) return secs + (isRu ? "с" : "s");
+    var mins = Math.floor(secs / 60);
+    var rem = secs % 60;
+    return mins + (isRu ? "м " : "m ") + rem + (isRu ? "с" : "s");
+  }
+
+  function appendMsgActions(msgEl, role, msgId, durationMs) {
     if (!msgEl || !msgId || msgEl.querySelector(".msg-actions")) return;
     msgEl.setAttribute("data-msg-id", msgId);
     msgEl.setAttribute("data-role", role);
@@ -1051,18 +1060,24 @@
         '<button type="button" class="msg-act-btn" data-msg-retry="' + escapeHTML(msgId) + '" title="Перегенерировать ответ" aria-label="Перегенерировать ответ">' + ICON_RETRY + '</button>' +
         '<button type="button" class="msg-act-btn" data-msg-copy="' + escapeHTML(msgId) + '" title="Копировать" aria-label="Копировать">' + ICON_COPY + '</button>' +
         '<button type="button" class="msg-act-btn msg-act-del" data-msg-delete="' + escapeHTML(msgId) + '" title="Откатить (удалить отсюда)" aria-label="Откатить">' + ICON_DEL + '</button>';
+      if (durationMs > 0) {
+        var dur = document.createElement("span");
+        dur.className = "msg-duration";
+        dur.textContent = formatDurationCompact(durationMs);
+        bar.appendChild(dur);
+      }
     }
     msgEl.appendChild(bar);
   }
 
-  function attachStream(aDiv, aBody, reloadOnIdle, uDiv) {
+  function attachStream(aDiv, aBody, reloadOnIdle, uDiv, startedAt) {
     if (!convId || !window.EventSource) return;
     if (streamSource) streamSource.close();
 
     var accumulated = "";
     var thinkingText = "";
     var thinkStartedAt = 0;
-    var waitStartedAt = Date.now();
+    var waitStartedAt = startedAt || Date.now();
     var thinkCollapsed = false;
     var finished = false;
 
@@ -1266,7 +1281,7 @@
           var doneSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
           thinkSummary.textContent = "Мысли (" + doneSecs + "с)";
         }
-        appendMsgActions(aDiv, "assistant", ev.msg_id || "live");
+        appendMsgActions(aDiv, "assistant", ev.msg_id || "live", Date.now() - waitStartedAt);
         streamSource.close();
         cleanupUI();
       } else if (ev.type === "idle") {
@@ -1870,6 +1885,7 @@
     body.set("attachment_ids", attIds);
     body.set("async", "1");
     body.set("csrf_token", csrfToken());
+    var reqStartedAt = Date.now();
     if (activePostAbort) activePostAbort.abort();
     activePostAbort = new AbortController();
     fetch("/api/conversations/" + convId + "/messages", {
@@ -1882,7 +1898,7 @@
       activePostAbort = null;
       if (!r.ok) return r.text().then(function (t) { throw new Error(t || ("HTTP " + r.status)); });
       if (pendingTyping && pendingTyping.parentNode) pendingTyping.parentNode.removeChild(pendingTyping);
-      attachStream(aDiv, aBody, false, uDiv);
+      attachStream(aDiv, aBody, false, uDiv, reqStartedAt);
     }).catch(function (err) {
       activePostAbort = null;
       if (pendingTyping && pendingTyping.parentNode) pendingTyping.parentNode.removeChild(pendingTyping);

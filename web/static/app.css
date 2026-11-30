@@ -559,10 +559,18 @@ textarea {
 .export-pill:hover { background: var(--secondary) !important; }
 .msg-actions {
   display: flex;
+  align-items: center;
   gap: 0.25rem;
   margin-top: 0.45rem;
   opacity: 0.55;
   transition: opacity 0.15s ease;
+}
+.msg-duration {
+  margin-left: auto;
+  font-size: 0.74rem;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
 }
 .msg-user .msg-actions { justify-content: flex-end; }
 .msg:hover .msg-actions,
