@@ -47,6 +47,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("GET /api/conversations/{id}/stream", authWrap(a.handleStreamConversation))
 		mux.HandleFunc("POST /api/conversations/{id}/stop", authWrap(a.handleStopConversation))
 		mux.HandleFunc("POST /api/conversations/{id}/steer", authWrap(a.handleSteerConversation))
+		mux.HandleFunc("GET /api/sync", authWrap(a.handleSyncState))
 		mux.HandleFunc("GET /api/conversations/{id}/export", authWrap(a.handleExportConversation))
 		mux.HandleFunc("POST /api/tools/toggle", authWrap(a.handleToggleToolGroup))
 		mux.HandleFunc("POST /api/terminal/actions/{id}/approve", authWrap(a.handleApproveTerminalAction))
@@ -675,6 +676,30 @@ func (a *Application) handleSteerConversation(w http.ResponseWriter, r *http.Req
 	steered := a.Conversation.Steer(convID, note)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"steered": steered})
+}
+
+func (a *Application) handleSyncState(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	convs, err := a.Conversation.ListConversations(ctx, "", 30)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	resp := map[string]any{
+		"conversations": convs,
+	}
+	convID := strings.TrimSpace(r.URL.Query().Get("conv"))
+	if convID != "" {
+		if _, err := a.Conversation.GetConversation(ctx, convID); err == nil {
+			msgs, mErr := a.Conversation.ListMessages(ctx, convID, 120)
+			if mErr == nil {
+				resp["messages"] = msgs
+			}
+			resp["running"] = a.Conversation.IsRunning(convID)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (a *Application) handleExportConversation(w http.ResponseWriter, r *http.Request) {

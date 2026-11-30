@@ -2006,4 +2006,98 @@
     pendingAttachments = [];
     syncAttachmentUI();
   });
+
+  // Cross-device / multi-tab real-time sync (sidebar conversations + active chat messages).
+  var syncBusy = false;
+  function syncCrossDevice() {
+    if (syncBusy || document.visibilityState === "hidden") return;
+    if ((streamSource && streamSource.readyState !== 2) || activePostAbort) return;
+    syncBusy = true;
+    var url = "/api/sync" + (convId ? ("?conv=" + encodeURIComponent(convId)) : "");
+    fetch(url, { headers: { "Accept": "application/json" }, credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data) return;
+        var sidebar = document.querySelector(".sidebar-history");
+        if (sidebar && Array.isArray(data.conversations)) {
+          for (var i = data.conversations.length - 1; i >= 0; i--) {
+            var c = data.conversations[i];
+            if (!c || !c.id) continue;
+            var existingRow = sidebar.querySelector('[data-conv-row="' + CSS.escape(c.id) + '"]');
+            if (!existingRow) {
+              var row = document.createElement("div");
+              row.className = "history-row" + (c.id === convId ? " active" : "") + (c.pinned ? " pinned" : "");
+              row.setAttribute("data-conv-row", c.id);
+              var lnk = document.createElement("a");
+              lnk.className = "history-item";
+              lnk.href = "/?conv=" + encodeURIComponent(c.id);
+              lnk.title = c.title || "";
+              lnk.textContent = (c.pinned ? "📌 " : "") + (c.title || "Новый диалог");
+              row.appendChild(lnk);
+              var firstNonPinned = sidebar.querySelector(".history-row:not(.pinned)");
+              if (c.pinned || !firstNonPinned) {
+                sidebar.insertBefore(row, sidebar.firstChild);
+              } else {
+                sidebar.insertBefore(row, firstNonPinned);
+              }
+            } else {
+              var linkEl = existingRow.querySelector(".history-item");
+              var expected = (c.pinned ? "📌 " : "") + (c.title || "");
+              if (linkEl && c.title && linkEl.textContent.trim() !== expected.trim()) {
+                linkEl.textContent = expected;
+                linkEl.title = c.title;
+              }
+            }
+          }
+        }
+        if (msgList && convId && Array.isArray(data.messages)) {
+          var nearBottom = (msgList.scrollHeight - msgList.scrollTop - msgList.clientHeight) < 120;
+          var appended = false;
+          data.messages.forEach(function (m) {
+            if (!m || !m.id || (m.role !== "user" && m.role !== "assistant")) return;
+            if (!m.content || !m.content.trim()) return;
+            if (msgList.querySelector('[data-msg-id="' + CSS.escape(m.id) + '"]')) return;
+            var div = document.createElement("div");
+            div.className = "msg " + (m.role === "user" ? "msg-user" : "msg-assistant");
+            if (m.role === "assistant") {
+              var roleEl = document.createElement("div");
+              roleEl.className = "msg-role";
+              roleEl.textContent = m.model_id || activeModelLabel();
+              div.appendChild(roleEl);
+            }
+            var bodyEl = document.createElement("div");
+            bodyEl.className = "msg-body";
+            if (m.role === "assistant") {
+              bodyEl.innerHTML = renderSafeMarkdown(m.content);
+            } else {
+              bodyEl.textContent = m.content;
+            }
+            div.appendChild(bodyEl);
+            appendMsgActions(div, m.role, m.id, m.duration_ms || 0);
+            msgList.appendChild(div);
+            appended = true;
+          });
+          if (appended && nearBottom) {
+            msgList.scrollTop = msgList.scrollHeight;
+          }
+          if (data.running && (!streamSource || streamSource.readyState === 2)) {
+            var liveDiv = document.createElement("div");
+            liveDiv.className = "msg msg-assistant";
+            liveDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
+            liveDiv.querySelector(".msg-role").textContent = activeModelLabel();
+            msgList.appendChild(liveDiv);
+            sendBtn.disabled = true;
+            sendBtn.hidden = true;
+            if (stopBtn) stopBtn.hidden = false;
+            attachStream(liveDiv, liveDiv.querySelector(".msg-body"), false);
+          }
+        }
+      })
+      .catch(function () {})
+      .finally(function () { syncBusy = false; });
+  }
+  setInterval(syncCrossDevice, 3000);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") syncCrossDevice();
+  });
 })();
