@@ -471,7 +471,10 @@
             credentials: "same-origin",
           }).then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status);
-            window.location.reload();
+            var hLink = document.querySelector('.history-item[href*="conv=' + encodeURIComponent(cid) + '"] .history-title');
+            if (hLink) hLink.textContent = nextTitle.trim();
+            closeHistoryMenus(null);
+            uiToast(isRU() ? "Переименовано" : "Renamed", "success");
           }).catch(function (err) {
             uiToast((isRU() ? "Не удалось переименовать: " : "Rename failed: ") + err.message, "error");
           });
@@ -1434,6 +1437,32 @@
     });
   }
 
+  function removeMessagesFrom(card, inclusive) {
+    if (!card || !msgList) return;
+    var cur = inclusive ? card : card.nextElementSibling;
+    while (cur) {
+      var next = cur.nextElementSibling;
+      if (cur.classList && cur.classList.contains("msg")) {
+        cur.remove();
+      }
+      cur = next;
+    }
+  }
+
+  function startLiveAssistantReply() {
+    var aDiv = document.createElement("div");
+    aDiv.className = "msg msg-assistant";
+    aDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
+    aDiv.querySelector(".msg-role").textContent = activeModelLabel();
+    msgList.appendChild(aDiv);
+    var aBody = aDiv.querySelector(".msg-body");
+    msgList.scrollTop = msgList.scrollHeight;
+    sendBtn.disabled = true;
+    sendBtn.hidden = true;
+    if (stopBtn) stopBtn.hidden = false;
+    attachStream(aDiv, aBody, false, null, Date.now());
+  }
+
   if (msgList && convId) {
     msgList.addEventListener("click", function (evt) {
       var copyBtn = evt.target.closest("[data-msg-copy]");
@@ -1465,7 +1494,8 @@
             credentials: "same-origin",
           }).then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status);
-            window.location.reload();
+            removeMessagesFrom(delBtn.closest(".msg"), true);
+            uiToast(isRU() ? "Удалено" : "Deleted", "success");
           }).catch(function (err) { uiToast((isRU() ? "Ошибка удаления: " : "Delete error: ") + err.message, "error"); });
         });
         return;
@@ -1474,6 +1504,7 @@
       var retryBtn = evt.target.closest("[data-msg-retry]");
       if (retryBtn) {
         var retryId = retryBtn.getAttribute("data-msg-retry");
+        var retryCard = retryBtn.closest(".msg");
         retryBtn.disabled = true;
         fetch("/api/conversations/" + encodeURIComponent(convId) + "/messages/" + encodeURIComponent(retryId) + "/retry", {
           method: "POST",
@@ -1481,7 +1512,9 @@
           credentials: "same-origin",
         }).then(function (r) {
           if (!r.ok) throw new Error("HTTP " + r.status);
-          window.location.reload();
+          var isAssistant = retryCard && retryCard.classList.contains("msg-assistant");
+          removeMessagesFrom(retryCard, isAssistant);
+          startLiveAssistantReply();
         }).catch(function (err) {
           retryBtn.disabled = false;
           uiToast((isRU() ? "Ошибка повтора: " : "Retry error: ") + err.message, "error");
@@ -1536,7 +1569,11 @@
             credentials: "same-origin",
           }).then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status);
-            window.location.reload();
+            box.remove();
+            bEl.textContent = nextText;
+            bEl.hidden = false;
+            removeMessagesFrom(card, false);
+            startLiveAssistantReply();
           }).catch(function (err) {
             saveBtn.disabled = false;
             uiToast((isRU() ? "Ошибка редактирования: " : "Edit error: ") + err.message, "error");
