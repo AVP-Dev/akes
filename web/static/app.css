@@ -320,8 +320,9 @@ textarea {
 
 .field { margin-bottom: 0.85rem; }
 .field label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; color: var(--muted-foreground); }
+.checkbox-row,
 .field label.checkbox-row {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 0.5rem;
   font-weight: 500;

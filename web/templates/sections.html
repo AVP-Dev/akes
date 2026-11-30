@@ -1420,36 +1420,33 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
 <section id="capabilities" class="card">
   <div class="toolbar-row" style="justify-content:space-between; margin-bottom:0.5rem">
     <div>
-      <h2 style="margin:0; font-size:1.05rem">{{call .T "pipeline.title"}}</h2>
-      <div class="muted" style="font-size:0.84rem; margin-top:0.15rem">
-        Автоанализ прикреплённых фото (Vision), документов и перевода ·
-        Профиль: <strong>{{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}Ручная настройка{{end}}</strong>
-        {{if gt $p.CatalogVersion $p.Version}}{{if $p.Preset}} · {{call .T "pipeline.update"}} v{{$p.CatalogVersion}}{{end}}{{end}}
-      </div>
+      <h2 style="margin:0; font-size:1.05rem">Анализ фото, PDF и видео</h2>
+      <p class="muted" style="font-size:0.84rem; margin:0.2rem 0 0">
+        Автоматически распознаёт вложения перед ответом. Если выключено — вложения читает основная модель чата.
+      </p>
     </div>
     {{if $p.Enabled}}
-      <span class="badge badge-ok">Активна</span>
+      <span class="badge badge-ok">Включено</span>
     {{else}}
-      <span class="badge">Выключена</span>
+      <span class="badge">Выключено</span>
     {{end}}
   </div>
-  <form method="post" action="/settings/capabilities" class="toolbar-row" style="margin-bottom:0.5rem">
+  <form method="post" action="/settings/capabilities" style="display:flex; flex-direction:column; gap:0.55rem; align-items:flex-start; margin-bottom:0.65rem">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <label class="checkbox-row"><input type="checkbox" name="enabled" {{if $p.Enabled}}checked{{end}}> <span>{{call .T "pipeline.enabled"}}</span></label>
-    <label class="checkbox-row"><input type="checkbox" name="inherit_default" {{if not $p.DefaultOff}}checked{{end}}> <span>{{call .T "pipeline.default"}}</span></label>
-    <label class="checkbox-row"><input type="checkbox" name="local_only" {{if $p.LocalOnly}}checked{{end}}> <span>{{call .T "pipeline.local"}}</span></label>
-    <button class="btn btn-sm" name="action" value="controls">{{call .T "pipeline.save"}}</button>
+    <label class="checkbox-row"><input type="checkbox" name="enabled" {{if $p.Enabled}}checked{{end}}> <span>Включить автоанализ вложений</span></label>
+    <label class="checkbox-row"><input type="checkbox" name="inherit_default" {{if not $p.DefaultOff}}checked{{end}}> <span>Включать автоматически в новых чатах</span></label>
+    <label class="checkbox-row"><input type="checkbox" name="local_only" {{if $p.LocalOnly}}checked{{end}}> <span>Только локальные модели (отключает веб-поиск и облако)</span></label>
+    <button class="btn btn-sm btn-primary" name="action" value="controls" style="margin-top:0.2rem">{{call .T "pipeline.save"}}</button>
   </form>
-  <p class="muted" style="font-size:0.84rem">{{call .T "pipeline.privacy"}}</p>
   {{template "pipeline_preset_offer" .}}
-  {{if $p.Preset}}
-  <form method="post" action="/settings/capabilities" style="margin-top:0.5rem">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <button class="btn btn-sm" name="action" value="custom">{{call .T "pipeline.custom"}}</button>
-  </form>
-  {{end}}
-  <details style="margin-top:0.75rem">
-    <summary class="muted" style="cursor:pointer; font-size:0.85rem; font-weight:500">Продвинутое: какие модели обрабатывают фото, PDF и перевод</summary>
+  <details style="margin-top:0.65rem">
+    <summary class="muted" style="cursor:pointer; font-size:0.85rem; font-weight:500">Для продвинутых: профиль ({{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}ручной{{end}}) и слоты</summary>
+    {{if $p.Preset}}
+    <form method="post" action="/settings/capabilities" style="margin-top:0.6rem">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button class="btn btn-sm" name="action" value="custom">{{call .T "pipeline.custom"}}</button>
+    </form>
+    {{end}}
     <div class="list-stack" style="margin-top:0.65rem">
   {{range $p.Rows}}
     <details>
