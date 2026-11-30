@@ -322,7 +322,7 @@ func (t *Turn) process(ctx context.Context, id, op, query string, timestamp floa
 	}
 	switch op {
 	case Document:
-		if att.Kind != "image" {
+		if att.Kind != "image" && att.Kind != "document" {
 			return r, attachments.ErrNoLocalText
 		}
 		query = ""

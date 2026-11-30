@@ -58,8 +58,13 @@ func ExtractText(att Attachment, data []byte) (string, error) {
 		return extractTextFile(att.SafeName, data), nil
 	case "document":
 		switch strings.ToLower(filepath.Ext(att.SafeName)) {
-		case ".docx", ".xlsx":
+		case ".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm",
+			".pptx", ".pptm", ".potx", ".potm", ".odt", ".ods", ".odp":
 			return extractOffice(data, filepath.Ext(strings.ToLower(att.SafeName)))
+		case ".rtf":
+			return extractRTF(data), nil
+		case ".zip", ".epub", ".pages", ".numbers", ".key":
+			return extractArchiveText(data)
 		}
 	}
 	return "", ErrNoLocalText
@@ -125,13 +130,13 @@ func runExtractor(ctx context.Context, input io.Reader, limit int, name string, 
 
 func extractOffice(data []byte, ext string) (string, error) {
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || len(z.File) > 2048 {
+	if err != nil || len(z.File) > 4096 {
 		return "", ErrUnsupportedType
 	}
 	var out strings.Builder
 	var shared []string
 	for _, f := range z.File {
-		if ext == ".xlsx" && f.Name == "xl/sharedStrings.xml" {
+		if (ext == ".xlsx" || ext == ".xlsm" || ext == ".xltx" || ext == ".xltm") && strings.EqualFold(f.Name, "xl/sharedStrings.xml") {
 			err := officeXML(f, func(n string, text string) {
 				if n == "si" {
 					shared = append(shared, text)
@@ -144,9 +149,11 @@ func extractOffice(data []byte, ext string) (string, error) {
 	}
 	sheets := 0
 	for _, f := range z.File {
-		word := ext == ".docx" && (strings.EqualFold(f.Name, "word/document.xml") || strings.EqualFold(f.Name, "word/document2.xml"))
-		sheet := ext == ".xlsx" && strings.HasPrefix(f.Name, "xl/worksheets/sheet") && strings.HasSuffix(f.Name, ".xml")
-		if !word && !sheet {
+		word := isWordXML(ext) && (strings.EqualFold(f.Name, "word/document.xml") || strings.EqualFold(f.Name, "word/document2.xml"))
+		presentation := isPresentationXML(ext) && strings.HasPrefix(strings.ToLower(f.Name), "ppt/slides/slide") && strings.HasSuffix(strings.ToLower(f.Name), ".xml")
+		odf := (ext == ".odt" || ext == ".ods" || ext == ".odp") && strings.EqualFold(f.Name, "content.xml")
+		sheet := isSpreadsheetXML(ext) && strings.HasPrefix(strings.ToLower(f.Name), "xl/worksheets/sheet") && strings.HasSuffix(strings.ToLower(f.Name), ".xml")
+		if !word && !sheet && !presentation && !odf {
 			continue
 		}
 		sheets++
@@ -155,6 +162,14 @@ func extractOffice(data []byte, ext string) (string, error) {
 		}
 		if sheet {
 			out.WriteString(f.Name + "\n")
+		}
+		if odf {
+			text, err := extractOpenDocument(f, ExcerptBytes-out.Len())
+			if err != nil {
+				return "", err
+			}
+			out.WriteString(text)
+			continue
 		}
 		err := officeXML(f, func(n, value string) {
 			if out.Len() >= ExcerptBytes {
@@ -184,6 +199,228 @@ func extractOffice(data []byte, ext string) (string, error) {
 	return Excerpt(out.String(), ExcerptBytes), nil
 }
 
+func isWordXML(ext string) bool {
+	return ext == ".docx" || ext == ".docm" || ext == ".dotx" || ext == ".dotm"
+}
+
+func isSpreadsheetXML(ext string) bool {
+	return ext == ".xlsx" || ext == ".xlsm" || ext == ".xltx" || ext == ".xltm"
+}
+
+func isPresentationXML(ext string) bool {
+	return ext == ".pptx" || ext == ".pptm" || ext == ".potx" || ext == ".potm"
+}
+
+func extractOpenDocument(f *zip.File, limit int) (string, error) {
+	const xmlLimit = 16 << 20
+	if f.UncompressedSize64 > xmlLimit {
+		return "", ErrTooLarge
+	}
+	r, err := f.Open()
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	b, err := io.ReadAll(io.LimitReader(r, xmlLimit+1))
+	if err != nil || len(b) > xmlLimit {
+		return "", ErrTooLarge
+	}
+	d := xml.NewDecoder(bytes.NewReader(b))
+	var out strings.Builder
+	paragraphDepth, cellDepth, rowDepth := 0, 0, 0
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", ErrUnsupportedType
+		}
+		switch tok := tok.(type) {
+		case xml.StartElement:
+			switch tok.Name.Local {
+			case "p", "h":
+				paragraphDepth++
+			case "table-row":
+				rowDepth++
+				out.WriteByte('\n')
+			case "table-cell":
+				cellDepth++
+			}
+		case xml.CharData:
+			if paragraphDepth > 0 {
+				out.Write(tok)
+			}
+		case xml.EndElement:
+			switch tok.Name.Local {
+			case "p", "h":
+				if paragraphDepth > 0 {
+					paragraphDepth--
+					out.WriteByte('\n')
+				}
+			case "table-cell":
+				if cellDepth > 0 {
+					cellDepth--
+					out.WriteByte('\t')
+				}
+			case "table-row":
+				if rowDepth > 0 {
+					rowDepth--
+					out.WriteByte('\n')
+				}
+			}
+		}
+		if out.Len() >= limit {
+			break
+		}
+	}
+	return Excerpt(out.String(), limit), nil
+}
+
+func extractRTF(data []byte) string {
+	var out strings.Builder
+	for i := 0; i < len(data); {
+		c := data[i]
+		switch c {
+		case '{', '}':
+			i++
+		case '\\':
+			i++
+			if i >= len(data) {
+				break
+			}
+			switch data[i] {
+			case '\\', '{', '}':
+				out.WriteByte(data[i])
+				i++
+			case '\'':
+				if i+2 < len(data) {
+					if b, err := strconv.ParseUint(string(data[i+1:i+3]), 16, 8); err == nil {
+						out.WriteByte(byte(b))
+					}
+					i += 3
+				} else {
+					i = len(data)
+				}
+			default:
+				if data[i] == '\n' || data[i] == '\r' {
+					i++
+					continue
+				}
+				start := i
+				for i < len(data) && ((data[i] >= 'A' && data[i] <= 'Z') || (data[i] >= 'a' && data[i] <= 'z')) {
+					i++
+				}
+				word := string(data[start:i])
+				if i == start {
+					control := data[i]
+					i++
+					switch control {
+					case '~':
+						out.WriteRune(' ')
+					case '_':
+						out.WriteRune('‑')
+					case '*': // Optional destination marker.
+					case '-': // Optional hyphen.
+					default:
+						out.WriteByte(control)
+					}
+					if out.Len() >= ExcerptBytes {
+						break
+					}
+					continue
+				}
+				neg := false
+				if i < len(data) && data[i] == '-' {
+					neg = true
+					i++
+				}
+				numStart := i
+				for i < len(data) && data[i] >= '0' && data[i] <= '9' {
+					i++
+				}
+				arg := 0
+				if i > numStart {
+					arg, _ = strconv.Atoi(string(data[numStart:i]))
+					if neg {
+						arg = -arg
+					}
+				}
+				if i < len(data) && data[i] == ' ' {
+					i++
+				}
+				switch word {
+				case "par", "line":
+					out.WriteByte('\n')
+				case "tab":
+					out.WriteByte('\t')
+				case "u":
+					out.WriteRune(rune(uint16(arg)))
+					if i < len(data) && data[i] == '?' {
+						i++
+					}
+				case "bin":
+					i = min(len(data), i+max(0, arg))
+				}
+			}
+		default:
+			if c >= 0x20 && c != 0x7f {
+				out.WriteByte(c)
+			}
+			i++
+		}
+		if out.Len() >= ExcerptBytes {
+			break
+		}
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(out.String(), "�"))
+}
+
+func extractArchiveText(data []byte) (string, error) {
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || len(z.File) > 4096 {
+		return "", ErrUnsupportedType
+	}
+	var out strings.Builder
+	for _, f := range z.File {
+		if f.FileInfo().IsDir() || f.UncompressedSize64 > 2<<20 || !isTextArchiveMember(f.Name) {
+			continue
+		}
+		if out.Len() >= ExcerptBytes {
+			break
+		}
+		r, err := f.Open()
+		if err != nil {
+			return "", ErrUnsupportedType
+		}
+		b, readErr := io.ReadAll(io.LimitReader(r, (2<<20)+1))
+		_ = r.Close()
+		if readErr != nil || len(b) > 2<<20 || bytes.ContainsRune(b, 0) || !utf8.Valid(b) {
+			continue
+		}
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+		remaining := ExcerptBytes - out.Len()
+		out.WriteString(Excerpt(f.Name+"\n", remaining))
+		remaining = ExcerptBytes - out.Len()
+		if remaining > 0 {
+			out.WriteString(Excerpt(extractTextFile(f.Name, b), remaining))
+		}
+		if out.Len() >= ExcerptBytes {
+			break
+		}
+	}
+	if strings.TrimSpace(out.String()) == "" {
+		return "", ErrNoLocalText
+	}
+	return Excerpt(out.String(), ExcerptBytes), nil
+}
+
+func isTextArchiveMember(name string) bool {
+	return filepath.IsLocal(name) && strings.Contains(".txt .md .markdown .rst .csv .tsv .json .jsonl .yaml .yml .toml .xml .html .htm .xhtml .go .py .js .ts .sql .sh .log .", strings.ToLower(filepath.Ext(name))+" ")
+}
+
 func parseIndex(s string) int {
 	n := 0
 	if len(s) == 0 || len(s) > 6 {
@@ -199,7 +436,7 @@ func parseIndex(s string) int {
 }
 
 func officeXML(f *zip.File, visit func(string, string)) error {
-	const limit = 1 << 20
+	const limit = 16 << 20
 	if f.UncompressedSize64 > limit {
 		return ErrTooLarge
 	}
@@ -346,10 +583,12 @@ func runVideo(ctx context.Context, data []byte, limit int, binary string, args .
 
 func videoDemuxer(att Attachment) (string, error) {
 	switch att.MimeType {
-	case "video/mp4":
+	case "video/mp4", "video/quicktime", "video/3gpp":
 		return "mov", nil
-	case "video/webm":
+	case "video/webm", "video/x-matroska":
 		return "matroska", nil
+	case "video/x-msvideo":
+		return "avi", nil
 	}
 	return "", ErrUnsupportedType
 }

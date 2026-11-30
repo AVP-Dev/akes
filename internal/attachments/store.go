@@ -37,7 +37,7 @@ type Attachment struct {
 	Filename       string `json:"filename"`
 	SafeName       string `json:"safe_name"`
 	MimeType       string `json:"mime_type"`
-	Kind           string `json:"kind"` // "image", "text", "audio"
+	Kind           string `json:"kind"` // "image", "text", "audio", "video", or "document"
 	SizeBytes      int64  `json:"size_bytes"`
 	SHA256         string `json:"sha256"`
 	StoragePath    string `json:"storage_path"`
@@ -221,28 +221,66 @@ func detectSafeType(filename string, data []byte) (mime string, kind string, err
 
 	sniff := http.DetectContentType(data)
 	baseMime := strings.Split(sniff, ";")[0]
+	if len(data) >= 2 && bytes.Equal(data[:2], []byte("BM")) {
+		return "image/bmp", "image", nil
+	}
+	if len(data) >= 4 && (bytes.Equal(data[:4], []byte{'I', 'I', 42, 0}) || bytes.Equal(data[:4], []byte{'M', 'M', 0, 42})) {
+		return "image/tiff", "image", nil
+	}
 
 	// Safe raster images (intentionally exclude SVG due to XSS risk)
 	switch baseMime {
-	case "image/png", "image/jpeg", "image/webp", "image/gif":
+	case "image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp", "image/tiff":
 		return baseMime, "image", nil
 	}
 
-	// Audio containers (WebM, Ogg, WAV, MP3, MP4/M4A)
 	ext := strings.ToLower(filepath.Ext(filename))
-	if bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}) && ext == ".webm" &&
+	if (ext == ".heic" || ext == ".heif") && hasBMFFBrand(data, "heic", "heix", "hevc", "hevx", "mif1", "msf1") {
+		return "image/heic", "image", nil
+	}
+	if ext == ".avif" && hasBMFFBrand(data, "avif", "avis") {
+		return "image/avif", "image", nil
+	}
+
+	// Audio & video containers (WebM, MKV, Ogg, WAV, MP3, FLAC, MP4/M4A, MOV)
+	if bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}) && (ext == ".webm" || ext == ".mkv") &&
 		(bytes.Contains(data[:min(len(data), 4096)], []byte("V_VP8")) || bytes.Contains(data[:min(len(data), 4096)], []byte("V_VP9")) ||
-			bytes.Contains(data[:min(len(data), 4096)], []byte("V_AV1"))) {
+			bytes.Contains(data[:min(len(data), 4096)], []byte("V_AV1")) || ext == ".mkv") {
+		if ext == ".mkv" {
+			return "video/x-matroska", "video", nil
+		}
 		return "video/webm", "video", nil
 	}
-	if ext == ".mp4" && len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")) {
-		return "video/mp4", "video", nil
+	if len(data) >= 12 && bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("AVI ")) {
+		return "video/x-msvideo", "video", nil
+	}
+	if (ext == ".mp4" || ext == ".m4v" || ext == ".mov" || ext == ".3gp") && len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")) {
+		switch ext {
+		case ".mov":
+			return "video/quicktime", "video", nil
+		case ".3gp":
+			return "video/3gpp", "video", nil
+		default:
+			return "video/mp4", "video", nil
+		}
 	}
 	if bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}) && ext == ".webm" {
 		return "audio/webm", "audio", nil
 	}
 	if bytes.HasPrefix(data, []byte("OggS")) || baseMime == "application/ogg" {
 		return "audio/ogg", "audio", nil
+	}
+	if bytes.HasPrefix(data, []byte("fLaC")) && ext == ".flac" {
+		return "audio/flac", "audio", nil
+	}
+	if len(data) >= 12 && bytes.HasPrefix(data, []byte("FORM")) && (bytes.Equal(data[8:12], []byte("AIFF")) || bytes.Equal(data[8:12], []byte("AIFC"))) {
+		return "audio/aiff", "audio", nil
+	}
+	if bytes.HasPrefix(data, []byte("#!AMR\n")) || bytes.HasPrefix(data, []byte("#!AMR-WB\n")) {
+		return "audio/amr", "audio", nil
+	}
+	if len(data) >= 2 && data[0] == 0xff && data[1]&0xf6 == 0xf0 {
+		return "audio/aac", "audio", nil
 	}
 	if baseMime == "audio/wave" || baseMime == "audio/x-wav" || (len(data) > 12 && bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WAVE"))) {
 		return "audio/wav", "audio", nil
@@ -257,30 +295,84 @@ func detectSafeType(filename string, data []byte) (mime string, kind string, err
 	if baseMime == "application/pdf" && ext == ".pdf" {
 		return baseMime, "document", nil
 	}
-	if (ext == ".docx" || ext == ".xlsx") && baseMime == "application/zip" {
+	if ext == ".rtf" && bytes.HasPrefix(data, []byte(`{\rtf`)) {
+		return "application/rtf", "document", nil
+	}
+	if isZipDocumentExt(ext) && baseMime == "application/zip" {
 		z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil || len(z.File) > 4096 {
 			return "", "", ErrUnsupportedType
 		}
+		if ext == ".zip" {
+			if len(z.File) == 0 {
+				return "", "", ErrUnsupportedType
+			}
+			return "application/zip", "document", nil
+		}
+		if ext == ".epub" {
+			if zipHasFile(z.File, "META-INF/container.xml") {
+				return "application/epub+zip", "document", nil
+			}
+			return "", "", ErrUnsupportedType
+		}
+		if ext == ".pages" || ext == ".numbers" || ext == ".key" {
+			if !zipHasPrefix(z.File, "Index/") {
+				return "", "", ErrUnsupportedType
+			}
+			return map[string]string{".pages": "application/vnd.apple.pages", ".numbers": "application/vnd.apple.numbers", ".key": "application/vnd.apple.keynote"}[ext], "document", nil
+		}
 		target, mime := "word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-		if ext == ".xlsx" {
+		switch ext {
+		case ".docm":
+			mime = "application/vnd.ms-word.document.macroEnabled.12"
+		case ".dotx":
+			mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.template"
+		case ".dotm":
+			mime = "application/vnd.ms-word.template.macroEnabled.12"
+		case ".xlsx", ".xlsm", ".xltx", ".xltm":
 			target, mime = "xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+			if ext == ".xlsm" || ext == ".xltm" {
+				mime = "application/vnd.ms-excel.sheet.macroEnabled.12"
+			} else if ext == ".xltx" {
+				mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.template"
+			}
+		case ".pptx", ".pptm", ".potx", ".potm":
+			target, mime = "ppt/presentation.xml", "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+			if ext == ".pptm" || ext == ".potm" {
+				mime = "application/vnd.ms-powerpoint.presentation.macroEnabled.12"
+			} else if ext == ".potx" {
+				mime = "application/vnd.openxmlformats-officedocument.presentationml.template"
+			}
+		case ".odt":
+			target, mime = "content.xml", "application/vnd.oasis.opendocument.text"
+		case ".ods":
+			target, mime = "content.xml", "application/vnd.oasis.opendocument.spreadsheet"
+		case ".odp":
+			target, mime = "content.xml", "application/vnd.oasis.opendocument.presentation"
 		}
 		for _, f := range z.File {
-			match := strings.EqualFold(f.Name, target) || (ext == ".docx" && strings.EqualFold(f.Name, "word/document2.xml"))
+			match := strings.EqualFold(f.Name, target) || (isWordXML(ext) && strings.EqualFold(f.Name, "word/document2.xml"))
 			if match && f.UncompressedSize64 <= 16<<20 {
 				return mime, "document", nil
 			}
 		}
 		return "", "", ErrUnsupportedType
 	}
+	if isLegacyOfficeExt(ext) && isOLECompoundFile(data) {
+		mime := map[string]string{".doc": "application/msword", ".xls": "application/vnd.ms-excel", ".ppt": "application/vnd.ms-powerpoint"}[ext]
+		return mime, "document", nil
+	}
 
 	// Plain text / source code / config formats (must be valid UTF-8 without NUL bytes)
 	if !bytes.ContainsRune(data, 0) && utf8.Valid(data) {
 		switch ext {
-		case ".txt", ".md", ".log", ".csv", ".json", ".yaml", ".yml", ".toml", ".xml",
-			".go", ".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".java", ".c", ".cpp", ".h",
-			".sh", ".sql", ".css", ".html", ".diff", ".patch":
+		case ".txt", ".md", ".markdown", ".rst", ".adoc", ".tex", ".log", ".csv", ".tsv",
+			".eml", ".ics", ".vcf", ".bib", ".properties", ".env", ".makefile",
+			".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml", ".xml", ".ini", ".conf", ".cfg",
+			".go", ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte",
+			".rs", ".java", ".kt", ".swift", ".cs", ".php", ".rb", ".c", ".cpp", ".cc", ".h", ".hpp",
+			".sh", ".zsh", ".bash", ".ps1", ".bat", ".sql", ".css", ".scss", ".less", ".html", ".htm",
+			".proto", ".graphql", ".gql", ".tf", ".hcl", ".diff", ".patch":
 			return "text/plain; charset=utf-8", "text", nil
 		}
 		if strings.HasPrefix(baseMime, "text/plain") {
@@ -289,4 +381,54 @@ func detectSafeType(filename string, data []byte) (mime string, kind string, err
 	}
 
 	return "", "", ErrUnsupportedType
+}
+
+func hasBMFFBrand(data []byte, brands ...string) bool {
+	if len(data) < 12 || !bytes.Equal(data[4:8], []byte("ftyp")) {
+		return false
+	}
+	for i := 8; i+4 <= min(len(data), 64); i += 4 {
+		for _, brand := range brands {
+			if bytes.Equal(data[i:i+4], []byte(brand)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func zipHasFile(files []*zip.File, name string) bool {
+	for _, f := range files {
+		if strings.EqualFold(f.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func zipHasPrefix(files []*zip.File, prefix string) bool {
+	for _, f := range files {
+		if strings.HasPrefix(strings.ToLower(f.Name), strings.ToLower(prefix)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isZipDocumentExt(ext string) bool {
+	switch ext {
+	case ".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm",
+		".pptx", ".pptm", ".potx", ".potm", ".odt", ".ods", ".odp", ".zip", ".epub", ".pages", ".numbers", ".key":
+		return true
+	default:
+		return false
+	}
+}
+
+func isLegacyOfficeExt(ext string) bool {
+	return ext == ".doc" || ext == ".xls" || ext == ".ppt"
+}
+
+func isOLECompoundFile(data []byte) bool {
+	return len(data) >= 8 && bytes.Equal(data[:8], []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1})
 }

@@ -368,9 +368,9 @@ func TestCapabilitySettingsRenderAndModeRequireCSRF(t *testing.T) {
 	}
 	for _, lang := range []string{"en", "ru"} {
 		w := check(http.MethodGet, "/settings", lang, "")
-		label := "Capabilities Pipeline"
+		label := "Photo, PDF &amp; Video Processing"
 		if lang == "ru" {
-			label = "Специализированная обработка"
+			label = "Анализ фото, PDF и видео"
 		}
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), label) {
 			t.Fatalf("settings did not render %s capability controls: %d", lang, w.Code)

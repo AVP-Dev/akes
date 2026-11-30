@@ -56,3 +56,86 @@ func TestLocalOfficeExtractionAndArchiveLimit(t *testing.T) {
 		t.Fatalf("oversized archive entry was accepted: %v", err)
 	}
 }
+
+func TestExpandedOfficeAndArchiveExtraction(t *testing.T) {
+	pack := func(files map[string]string) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		for name, data := range files {
+			w, err := z.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write([]byte(data)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	samples := []struct {
+		name, expected string
+		data           []byte
+	}{
+		{"slides.pptx", "Visible slide text", pack(map[string]string{
+			"ppt/presentation.xml":  `<presentation/>`,
+			"ppt/slides/slide1.xml": `<sld><p><r><t>Visible slide text</t></r></p></sld>`,
+		})},
+		{"text.odt", "OpenDocument text", pack(map[string]string{
+			"mimetype":    "application/vnd.oasis.opendocument.text",
+			"content.xml": `<document><p>OpenDocument text</p></document>`,
+		})},
+	}
+	for _, sample := range samples {
+		mime, kind, err := detectSafeType(sample.name, sample.data)
+		if err != nil || kind != "document" {
+			t.Fatalf("detect %s: kind=%q err=%v", sample.name, kind, err)
+		}
+		got, err := ExtractText(Attachment{SafeName: sample.name, MimeType: mime, Kind: kind}, sample.data)
+		if err != nil || !strings.Contains(got, sample.expected) {
+			t.Fatalf("extract %s: text=%q err=%v", sample.name, got, err)
+		}
+	}
+
+	rtf := []byte(`{\rtf1\ansi First line\par Second line}`)
+	got, err := ExtractText(Attachment{SafeName: "notes.rtf", Kind: "document"}, rtf)
+	if err != nil || !strings.Contains(got, "First line") || !strings.Contains(got, "Second line") {
+		t.Fatalf("extract RTF: text=%q err=%v", got, err)
+	}
+
+	archive := pack(map[string]string{"README.md": "Archive text"})
+	mime, kind, err := detectSafeType("source.zip", archive)
+	if err != nil || mime != "application/zip" || kind != "document" {
+		t.Fatalf("detect ZIP: mime=%q kind=%q err=%v", mime, kind, err)
+	}
+	got, err = ExtractText(Attachment{SafeName: "source.zip", Kind: kind}, archive)
+	if err != nil || !strings.Contains(got, "Archive text") {
+		t.Fatalf("extract ZIP text: text=%q err=%v", got, err)
+	}
+}
+
+func TestExpandedCommonMediaSignatures(t *testing.T) {
+	cases := []struct {
+		name string
+		data []byte
+		mime string
+		kind string
+	}{
+		{"scan.tiff", []byte{'I', 'I', 42, 0, 8, 0, 0, 0}, "image/tiff", "image"},
+		{"photo.avif", []byte{0, 0, 0, 20, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f', 0, 0, 0, 0}, "image/avif", "image"},
+		{"voice.aac", []byte{0xff, 0xf1, 0x50, 0x80}, "audio/aac", "audio"},
+		{"voice.aiff", []byte{'F', 'O', 'R', 'M', 0, 0, 0, 4, 'A', 'I', 'F', 'F'}, "audio/aiff", "audio"},
+		{"clip.avi", []byte{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'A', 'V', 'I', ' '}, "video/x-msvideo", "video"},
+		{"old.doc", []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}, "application/msword", "document"},
+	}
+	for _, tc := range cases {
+		mime, kind, err := detectSafeType(tc.name, tc.data)
+		if err != nil || mime != tc.mime || kind != tc.kind {
+			t.Errorf("detect %s: got (%q, %q, %v), want (%q, %q)", tc.name, mime, kind, err, tc.mime, tc.kind)
+		}
+	}
+}
