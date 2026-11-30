@@ -738,7 +738,6 @@
             inner.appendChild(planItem);
           }
         }
-        el.remove();
       });
 
       var label = totalOps > 0
@@ -753,13 +752,20 @@
       det.appendChild(sum);
       det.appendChild(inner);
 
-      if (firstTarget && firstTarget.parentNode) {
-        firstTarget.parentNode.insertBefore(det, firstTarget);
-      } else if (list.firstChild) {
-        list.insertBefore(det, list.firstChild);
-      } else {
-        list.appendChild(det);
+      // Insert det BEFORE removing run elements so firstTarget is still attached to its parent
+      if (inner.children.length > 0) {
+        if (firstTarget && firstTarget.parentNode) {
+          firstTarget.parentNode.insertBefore(det, firstTarget);
+        } else if (list.firstChild) {
+          list.insertBefore(det, list.firstChild);
+        } else {
+          list.appendChild(det);
+        }
       }
+
+      run.forEach(function (el) {
+        el.remove();
+      });
       run = [];
       firstTarget = null;
     }
@@ -1065,6 +1071,7 @@
   var streamSource = null;
   var activePostAbort = null;
   var activeTypingCleanup = null;
+  var lastTurnFinishedAt = 0;
   var lastAudioBlob = null;
   var lastAudioName = "voice.webm";
 
@@ -1669,6 +1676,7 @@
     aDiv.insertBefore(typingEl, aBody);
 
     function cleanupUI() {
+      lastTurnFinishedAt = Date.now();
       clearInterval(waitTimer);
       activeTypingCleanup = null;
       if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
@@ -1798,8 +1806,27 @@
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "done") {
         finished = true;
+        lastTurnFinishedAt = Date.now();
         delete aDiv.dataset.liveTurn;
+        if (reloadOnIdle) {
+          streamSource.close();
+          cleanupUI();
+          window.location.reload();
+          return;
+        }
+        if (ev.msg_id && msgList.querySelector('.msg-assistant[data-msg-id="' + CSS.escape(ev.msg_id) + '"]:not([data-live-turn="1"])')) {
+          aDiv.remove();
+          streamSource.close();
+          cleanupUI();
+          return;
+        }
         if (ev.content && !accumulated) aBody.innerHTML = renderSafeMarkdown(ev.content);
+        if (!accumulated && !ev.content && !aBody.textContent.trim()) {
+          aDiv.remove();
+          streamSource.close();
+          cleanupUI();
+          return;
+        }
         if (thinkingText && !thinkCollapsed) {
           thinkEl.open = false;
           var doneSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
@@ -2575,15 +2602,14 @@
             // 2. Skip assistant messages with only thinking tags and no actual user response
             if (m.role === "assistant" && !m.content.replace(/<think>[\s\S]*?<\/think>/gi, "").trim()) return;
 
-            // 3. Prevent duplicate user bubble: bind ID to optimistic unassigned user bubble with matching content
+            // 3. Prevent duplicate user bubble: bind ID to optimistic unassigned user bubble
             if (m.role === "user") {
+              if (msgList.querySelector('.msg-user[data-msg-id="' + CSS.escape(m.id) + '"]')) return;
               var unassigned = msgList.querySelector('.msg-user:not([data-msg-id])');
               if (unassigned) {
-                var uBodyEl = unassigned.querySelector(".msg-body");
-                if (uBodyEl && uBodyEl.textContent.trim() === m.content.trim()) {
-                  appendMsgActions(unassigned, "user", m.id);
-                  return;
-                }
+                unassigned.setAttribute("data-msg-id", m.id);
+                appendMsgActions(unassigned, "user", m.id);
+                return;
               }
             }
 
@@ -2591,7 +2617,15 @@
             if (msgList.querySelector('[data-msg-id="' + CSS.escape(m.id) + '"]')) return;
 
             // 5. If this is an assistant message and there is an active live turn, don't create a second bubble
-            if (m.role === "assistant" && msgList.querySelector('[data-live-turn="1"]')) return;
+            if (m.role === "assistant") {
+              if (msgList.querySelector('[data-live-turn="1"]')) return;
+              var unassignedA = msgList.querySelector('.msg-assistant:not([data-msg-id]):not([data-live-turn="1"])');
+              if (unassignedA) {
+                unassignedA.setAttribute("data-msg-id", m.id);
+                appendMsgActions(unassignedA, "assistant", m.id, m.duration_ms || 0);
+                return;
+              }
+            }
 
             var div = document.createElement("div");
             div.className = "msg " + (m.role === "user" ? "msg-user" : "msg-assistant");
@@ -2616,7 +2650,7 @@
           if (appended && nearBottom) {
             msgList.scrollTop = msgList.scrollHeight;
           }
-          if (data.running && (!streamSource || streamSource.readyState === 2) && !msgList.querySelector('[data-live-turn="1"]')) {
+          if (data.running && (Date.now() - lastTurnFinishedAt > 3500) && (!streamSource || streamSource.readyState === 2) && !msgList.querySelector('[data-live-turn="1"]')) {
             var liveDiv = document.createElement("div");
             liveDiv.className = "msg msg-assistant";
             liveDiv.dataset.liveTurn = "1";

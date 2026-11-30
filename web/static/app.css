@@ -548,6 +548,7 @@ textarea {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.03);
 }
 .msg-tool { font-size: 0.84rem; background: var(--code-bg); border: 1px dashed var(--border); border-radius: var(--radius); overflow-wrap: anywhere; padding: 0.45rem 0.75rem; }
+.msg-intermediate { display: none !important; }
 .msg-role { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--primary); margin-bottom: 0.35rem; }
 .msg-body { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; line-height: 1.65; font-size: 0.95rem; min-width: 0; max-width: 100%; }
 .msg-body h3, .msg-body h4 { margin: 0.65rem 0 0.3rem; font-weight: 650; line-height: 1.35; color: var(--foreground); }

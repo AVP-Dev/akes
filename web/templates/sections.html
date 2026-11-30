@@ -58,7 +58,7 @@
         {{if eq .Role "tool"}}
           <div class="msg msg-tool" data-tool="{{.ToolName}}" data-call-id="{{.ToolCallID}}">⚙ <strong>{{.ToolName}}</strong>: {{.Content}}</div>
         {{else}}
-          <div class="msg msg-{{.Role}}{{if .ToolCalls}} msg-intermediate{{end}}" data-msg-id="{{.ID}}" data-role="{{.Role}}"{{if .ToolCalls}} data-intermediate="1"{{end}}>
+          <div class="msg msg-{{.Role}}{{if .ToolCalls}} msg-intermediate{{end}}" data-msg-id="{{.ID}}" data-role="{{.Role}}"{{if .ToolCalls}} data-intermediate="1" style="display:none"{{end}}>
             {{if ne .Role "user"}}<div class="msg-role">{{if .ModelID}}{{.ModelID}}{{else}}AKES{{end}}</div>{{end}}
             {{if .AttachmentIDs}}
               <div class="msg-atts">

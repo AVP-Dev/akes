@@ -336,6 +336,19 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 17: Pseudo-XML tag fallbacks passed");
 })();
 
+// TEST 18: Intermediate message and thinking bubble isolation
+(function testIntermediateIsolation() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+  assert(cssSource.includes(".msg-intermediate { display: none !important; }"), "app.css must hide intermediate messages");
+
+  const sectionsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/sections.html"), "utf-8");
+  assert(sectionsHtml.includes('style="display:none"'), "sections.html must set display:none for tool-calling intermediate messages");
+
+  assert(appJsSource.includes("lastTurnFinishedAt"), "app.js must track lastTurnFinishedAt to debounce sync");
+  assert(appJsSource.includes("insertBefore(det, firstTarget)"), "app.js must insert collapsible activity before removing targets");
+  console.log("✔ Test 18: Intermediate message and thinking bubble isolation passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 17 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 18 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");
