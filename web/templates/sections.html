@@ -605,50 +605,51 @@
 {{define "memory_body"}}
 {{template "settings_subnav" .}}
 {{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
 <div class="page-wrap">
   <div class="page-header">
     <div>
       <h1 class="page-title">{{call .T "memory.title"}}</h1>
       <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">
-        Долговременные факты и правила между диалогами. Записи «О вас / общие правила» подставляются в каждый чат автоматически, остальные — находятся по поиску. Проще всего сказать в чате: <em>«Запомни, что…»</em>.
+        {{if $ru}}Долговременные факты и правила между диалогами. Записи «О вас / общие правила» подставляются в каждый чат автоматически, остальные — находятся по поиску. Проще всего сказать в чате: <em>«Запомни, что…»</em>.{{else}}Long-term facts and rules persisted across conversations. "About you / global rules" entries are injected into every chat automatically; others are retrieved by search. Easiest way: tell the assistant in chat <em>"Remember that…"</em>.{{end}}
       </p>
     </div>
   </div>
 
   <div class="card">
-    <h2 style="margin-top:0; font-size:1.05rem">Добавить запись вручную</h2>
+    <h2 style="margin-top:0; font-size:1.05rem">{{if $ru}}Добавить запись вручную{{else}}Add memory entry{{end}}</h2>
     <form method="post" action="/memory">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
         <div class="field">
-          <label>Тип записи</label>
+          <label>{{if $ru}}Тип записи{{else}}Entry type{{end}}</label>
           <select class="select" name="scope">
-            <option value="user">О вас / общие правила (всегда в каждом чате)</option>
-            <option value="project">О проекте (подтягивается по поиску)</option>
-            <option value="decision">Принятое решение (стек, архитектура)</option>
-            <option value="experience">Опыт (как починили баг / настроили)</option>
-            <option value="idea">Идея / заметка</option>
-            <option value="episodic">Факт из переписки</option>
+            <option value="user">{{if $ru}}О вас / общие правила (всегда в каждом чате){{else}}About you / global rules (always in every chat){{end}}</option>
+            <option value="project">{{if $ru}}О проекте (подтягивается по поиску){{else}}Project fact (retrieved by search){{end}}</option>
+            <option value="decision">{{if $ru}}Принятое решение (стек, архитектура){{else}}Decision (stack, architecture){{end}}</option>
+            <option value="experience">{{if $ru}}Опыт (как починили баг / настроили){{else}}Experience (troubleshooting / setup){{end}}</option>
+            <option value="idea">{{if $ru}}Идея / заметка{{else}}Idea / note{{end}}</option>
+            <option value="episodic">{{if $ru}}Факт из переписки{{else}}Episodic fact{{end}}</option>
           </select>
         </div>
         <div class="field">
-          <label>Привязка к проекту (необязательно)</label>
+          <label>{{if $ru}}Привязка к проекту (необязательно){{else}}Project (optional){{end}}</label>
           <select class="select" name="project_id">
-            <option value="">Для всех проектов (глобально)</option>
+            <option value="">{{if $ru}}Для всех проектов (глобально){{else}}Global (all projects){{end}}</option>
             {{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
           </select>
         </div>
       </div>
       <div class="grid-2">
-        <div class="field"><label>Короткий заголовок</label><input class="input" name="title" placeholder="Например: Рабочая папка на сервере" required></div>
+        <div class="field"><label>{{if $ru}}Короткий заголовок{{else}}Short title{{end}}</label><input class="input" name="title" placeholder="{{if $ru}}Например: Рабочая папка на сервере{{else}}e.g. Server work directory{{end}}" required></div>
         <div class="field">
-          <label>Ключ для обновления (необязательно)</label>
-          <input class="input" name="canonical_key" placeholder="Например: server.work_dir">
+          <label>{{if $ru}}Ключ для обновления (необязательно){{else}}Update key (optional){{end}}</label>
+          <input class="input" name="canonical_key" placeholder="{{if $ru}}Например: server.work_dir{{else}}e.g. server.work_dir{{end}}">
         </div>
       </div>
-      <div class="field"><label>Что запомнить</label><textarea class="textarea" name="content" placeholder="Например: Основные проекты лежат в /mnt/storage/work на сервере nyxos." required></textarea></div>
+      <div class="field"><label>{{if $ru}}Что запомнить{{else}}Content{{end}}</label><textarea class="textarea" name="content" placeholder="{{if $ru}}Например: Основные проекты лежат в /mnt/storage/work на сервере nyxos.{{else}}e.g. Main projects live in /mnt/storage/work on nyxos.{{end}}" required></textarea></div>
       <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap">
-        <label class="checkbox-row"><input type="checkbox" name="supersede" value="1"> <span>Перезаписать старую запись с тем же ключом</span></label>
+        <label class="checkbox-row"><input type="checkbox" name="supersede" value="1"> <span>{{if $ru}}Перезаписать старую запись с тем же ключом{{else}}Replace previous entry with the same key{{end}}</span></label>
         <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
       </div>
     </form>
@@ -658,7 +659,7 @@
     <form method="get" action="/memory" class="toolbar-row" style="margin-bottom:0.85rem">
       <input class="input search-input" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}} (RU/EN)..." style="max-width:300px">
       <select class="select" name="scope" style="width:auto">
-        <option value="">Все области</option>
+        <option value="">{{if $ru}}Все области{{else}}All scopes{{end}}</option>
         <option value="user" {{if eq $d.Scope "user"}}selected{{end}}>user</option>
         <option value="project" {{if eq $d.Scope "project"}}selected{{end}}>project</option>
         <option value="decision" {{if eq $d.Scope "decision"}}selected{{end}}>decision</option>
@@ -679,18 +680,18 @@
             </div>
             <div class="toolbar-row">
               {{if eq (printf "%s" .Status) "candidate"}}
-                <form method="post" action="/memory/{{.ID}}/activate" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-primary btn-sm" type="submit">Подтвердить</button></form>
+                <form method="post" action="/memory/{{.ID}}/activate" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Подтвердить{{else}}Approve{{end}}</button></form>
               {{end}}
-              <form method="post" action="/memory/{{.ID}}/archive" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-sm" type="submit">В архив</button></form>
+              <form method="post" action="/memory/{{.ID}}/archive" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-sm" type="submit">{{if $ru}}В архив{{else}}Archive{{end}}</button></form>
               <form method="post" action="/memory/{{.ID}}/delete" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger btn-sm" type="submit">{{call $.T "common.delete"}}</button></form>
             </div>
           </div>
           <p style="margin:0.45rem 0; white-space:pre-wrap">{{.Content}}</p>
-          <div class="muted" style="font-size:0.8rem">Источник: {{.Source}} {{if .SourceReference}}({{.SourceReference}}){{end}} {{if .SupersedesID}}· Заменяет: {{.SupersedesID}}{{end}}</div>
+          <div class="muted" style="font-size:0.8rem">{{if $ru}}Источник{{else}}Source{{end}}: {{.Source}} {{if .SourceReference}}({{.SourceReference}}){{end}} {{if .SupersedesID}}· {{if $ru}}Заменяет{{else}}Supersedes{{end}}: {{.SupersedesID}}{{end}}</div>
         </div>
       {{else}}
         <div class="empty-state">
-          <p class="muted" style="margin:0">Записей памяти пока нет.</p>
+          <p class="muted" style="margin:0">{{if $ru}}Записей памяти пока нет.{{else}}No memory entries yet.{{end}}</p>
         </div>
       {{end}}
     </div>
@@ -749,7 +750,7 @@
 {{define "settings_subnav"}}
 <div class="page-wrap">
 <div class="subnav">
-  <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">Настройки</a>
+  <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">{{call .T "nav.settings"}}</a>
   <a href="/memory" class="{{if eq .ActiveNav "memory"}}active{{end}}">{{call .T "nav.memory"}}</a>
   <a href="/agents" class="{{if eq .ActiveNav "agents"}}active{{end}}">{{call .T "nav.agents"}}</a>
   <a href="/account" class="{{if eq .ActiveNav "account"}}active{{end}}">{{call .T "nav.account"}} ({{.Username}})</a>
@@ -762,23 +763,24 @@
 {{define "settings_body"}}
 {{template "settings_subnav" .}}
 {{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
 <div class="page-wrap">
   {{if $d.Error}}<div class="alert alert-error">{{$d.Error}}</div>{{end}}
   {{if $d.Notice}}<div class="alert alert-success">{{$d.Notice}}</div>{{end}}
 
-  <div class="settings-tabs" role="tablist" aria-label="Разделы настроек">
-    <button type="button" class="settings-tab active" data-settings-tab="models" role="tab" aria-selected="true">Модели</button>
-    <button type="button" class="settings-tab" data-settings-tab="interface" role="tab" aria-selected="false">Интерфейс</button>
-    <button type="button" class="settings-tab" data-settings-tab="system" role="tab" aria-selected="false">Папки и лимиты</button>
+  <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+    <button type="button" class="settings-tab active" data-settings-tab="models" role="tab" aria-selected="true">{{if $ru}}Модели{{else}}Models{{end}}</button>
+    <button type="button" class="settings-tab" data-settings-tab="interface" role="tab" aria-selected="false">{{if $ru}}Интерфейс{{else}}Interface{{end}}</button>
+    <button type="button" class="settings-tab" data-settings-tab="system" role="tab" aria-selected="false">{{if $ru}}Папки и лимиты{{else}}Folders &amp; Limits{{end}}</button>
   </div>
 
   <section class="settings-panel" data-settings-panel="models">
   <div class="page-header" id="providers">
     <div>
-      <h1 class="page-title">Подключения к моделям</h1>
-      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Добавьте облачный API (OpenAI, NVIDIA, DeepSeek, OpenRouter) или локальную Ollama.</p>
+      <h1 class="page-title">{{if $ru}}Подключения к моделям{{else}}Model Connections{{end}}</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">{{if $ru}}Добавьте облачный API (OpenAI, NVIDIA, DeepSeek, OpenRouter) или локальную Ollama.{{else}}Connect a cloud API (OpenAI, NVIDIA, DeepSeek, OpenRouter) or local Ollama.{{end}}</p>
     </div>
-    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">+ Добавить</button>
+    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">{{if $ru}}+ Добавить{{else}}+ Add{{end}}</button>
   </div>
 
   <div id="akes-new-provider" class="card" hidden style="margin-bottom:1rem">
@@ -824,19 +826,19 @@
             {{if not .Enabled}}<span class="badge badge-err">отключена</span>{{end}}
           </div>
           <div class="toolbar-row">
-            <button type="button" class="btn btn-sm" onclick="akesLoadModels('{{.ID}}', '{{.ModelID}}', '{{$.CSRFToken}}', '{{.Name}}', '{{.BaseURL}}', '{{.AuthMode}}')">Выбрать модель</button>
-            <form method="post" action="/providers/{{.ID}}/delete" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm btn-danger">Удалить</button></form>
+            <button type="button" class="btn btn-sm" onclick="akesLoadModels('{{.ID}}', '{{.ModelID}}', '{{$.CSRFToken}}', '{{.Name}}', '{{.BaseURL}}', '{{.AuthMode}}')">{{if $ru}}Выбрать модель{{else}}Select model{{end}}</button>
+            <form method="post" action="/providers/{{.ID}}/delete" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm btn-danger">{{call $.T "common.delete"}}</button></form>
           </div>
         </div>
         <div class="muted" style="font-size:0.84rem; margin-top:0.35rem">
-          Модель: <code>{{.ModelID}}</code>{{if .LastError}} · Ошибка: <code>{{.LastError}}</code>{{end}}
+          {{if $ru}}Модель{{else}}Model{{end}}: <code>{{.ModelID}}</code>{{if .LastError}} · {{if $ru}}Ошибка{{else}}Error{{end}}: <code>{{.LastError}}</code>{{end}}
         </div>
         <div id="akes-models-{{.ID}}" hidden style="margin-top:0.6rem"></div>
         <details style="margin-top:0.5rem">
-          <summary class="muted" style="cursor:pointer; font-size:0.82rem">Настроить</summary>
+          <summary class="muted" style="cursor:pointer; font-size:0.82rem">{{if $ru}}Настроить{{else}}Configure{{end}}</summary>
           <div class="toolbar-row" style="margin-top:0.5rem; gap:0.4rem">
-            <form method="post" action="/providers/{{.ID}}/check" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">Проверить соединение</button></form>
-            <form method="post" action="/providers/{{.ID}}/toggle" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if .Enabled}}Отключить{{else}}Включить{{end}}</button></form>
+            <form method="post" action="/providers/{{.ID}}/check" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if $ru}}Проверить соединение{{else}}Test connection{{end}}</button></form>
+            <form method="post" action="/providers/{{.ID}}/toggle" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if .Enabled}}{{if $ru}}Отключить{{else}}Disable{{end}}{{else}}{{if $ru}}Включить{{else}}Enable{{end}}{{end}}</button></form>
           </div>
           <form method="post" action="/providers/{{.ID}}/update" style="margin-top:0.75rem">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -865,8 +867,8 @@
   </div>
 
   <details class="card">
-    <summary style="cursor:pointer; font-weight:600">Для продвинутых: отдельные модели по ролям</summary>
-    <p class="muted" style="margin:0.5rem 0 0.75rem; font-size:0.84rem">Необязательно. По умолчанию везде используется основная модель из чата.</p>
+    <summary style="cursor:pointer; font-weight:600">{{if $ru}}Для продвинутых: отдельные модели по ролям{{else}}Advanced: per-role model overrides{{end}}</summary>
+    <p class="muted" style="margin:0.5rem 0 0.75rem; font-size:0.84rem">{{if $ru}}Необязательно. По умолчанию везде используется основная модель из чата.{{else}}Optional. By default, your main chat model is used for everything.{{end}}</p>
     <form method="post" action="/settings/roles">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
@@ -904,20 +906,20 @@
 
   <section class="settings-panel" data-settings-panel="interface" hidden>
   <div class="card">
-    <h2 style="margin:0 0 0.25rem; font-size:1.05rem">Внешний вид</h2>
-    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">Тема оформления и язык интерфейса.</p>
+    <h2 style="margin:0 0 0.25rem; font-size:1.05rem">{{if $ru}}Внешний вид{{else}}Appearance{{end}}</h2>
+    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">{{if $ru}}Тема оформления и язык интерфейса.{{else}}Color theme and interface language.{{end}}</p>
     <div class="toolbar-row" style="gap:0.65rem">
       <form method="post" action="/ui/theme" style="margin:0">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <input type="hidden" name="next" value="/settings#interface">
         <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else}}dark{{end}}">
-        <button type="submit" class="btn btn-sm">Тема: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else}}{{call .T "theme.light"}}{{end}}</button>
+        <button type="submit" class="btn btn-sm">{{if $ru}}Тема{{else}}Theme{{end}}: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else}}{{call .T "theme.light"}}{{end}}</button>
       </form>
       <form method="post" action="/ui/lang" style="margin:0">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <input type="hidden" name="next" value="/settings#interface">
         <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
-        <button type="submit" class="btn btn-sm">Язык: {{if eq .Lang "ru"}}Русский{{else}}English{{end}}</button>
+        <button type="submit" class="btn btn-sm">{{if $ru}}Язык{{else}}Language{{end}}: {{if eq .Lang "ru"}}Русский{{else}}English{{end}}</button>
       </form>
     </div>
   </div>
@@ -926,17 +928,17 @@
 
   <section class="settings-panel" data-settings-panel="system" hidden>
   <div class="card">
-    <h2 style="margin:0 0 0.25rem; font-size:1.05rem">Папки на сервере</h2>
-    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">Укажите, какие папки на сервере можно добавлять в «Проекты». Для обычного общения и просмотра файлов это не требуется.</p>
+    <h2 style="margin:0 0 0.25rem; font-size:1.05rem">{{if $ru}}Папки на сервере{{else}}Server Folders{{end}}</h2>
+    <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">{{if $ru}}Укажите, какие папки на сервере можно добавлять в «Проекты». Для обычного общения и просмотра файлов это не требуется.{{else}}Specify which host directories can be registered in Projects. Not required for normal chat or read-only inspection.{{end}}</p>
     <form method="post" action="/settings">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="field">
-        <label>Разрешённые папки для проектов (через запятую)</label>
+        <label>{{if $ru}}Разрешённые папки для проектов (через запятую){{else}}Allowed project roots (comma-separated){{end}}</label>
         <input class="input" name="allowed_project_roots" value="{{$d.AllowedProjectRoots}}" placeholder="/mnt/storage/work, /home/alexios/work">
       </div>
 
       <details style="margin:0.65rem 0 0.85rem">
-        <summary class="muted" style="cursor:pointer; font-size:0.85rem; font-weight:500">Для администратора: голос (ASR), GitHub, песочница и CLI-агенты</summary>
+        <summary class="muted" style="cursor:pointer; font-size:0.85rem; font-weight:500">{{if $ru}}Для администратора: голос (ASR), GitHub, песочница и CLI-агенты{{else}}Admin: voice (ASR), GitHub, sandbox &amp; CLI agents{{end}}</summary>
         <div style="margin-top:0.85rem; display:flex; flex-direction:column; gap:1rem">
           {{if not $d.Connections}}
           <div style="padding-bottom:0.75rem; border-bottom:1px solid var(--border)">
@@ -1014,20 +1016,20 @@
   </div>
 
   <div class="card">
-    <h2 style="margin:0 0 0.35rem; font-size:1.05rem">Расходы и лимиты</h2>
+    <h2 style="margin:0 0 0.35rem; font-size:1.05rem">{{if $ru}}Расходы и лимиты{{else}}Usage &amp; Budgets{{end}}</h2>
     <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">
-      Запросы: <code>{{$d.UsageSummary.Requests}}</code> · Токены: <code>{{$d.UsageSummary.TotalTokens}}</code> · Оценка: <code>${{printf "%.4f" $d.UsageSummary.EstimatedCostUSD}}</code>
+      {{if $ru}}Запросы{{else}}Requests{{end}}: <code>{{$d.UsageSummary.Requests}}</code> · {{if $ru}}Токены{{else}}Tokens{{end}}: <code>{{$d.UsageSummary.TotalTokens}}</code> · {{if $ru}}Оценка{{else}}Est. cost{{end}}: <code>${{printf "%.4f" $d.UsageSummary.EstimatedCostUSD}}</code>
     </p>
     <form method="post" action="/settings/budget">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
-        <div class="field"><label>Макс. запросов (0 = без лимита)</label><input class="input" type="number" name="max_requests" value="{{$d.UserBudget.MaxRequests}}"></div>
-        <div class="field"><label>Макс. токенов (0 = без лимита)</label><input class="input" type="number" name="max_tokens" value="{{$d.UserBudget.MaxTokens}}"></div>
-        <div class="field"><label>Макс. бюджет USD (0 = без лимита)</label><input class="input" type="number" step="0.01" name="max_cost_usd" value="{{$d.UserBudget.MaxCostUSD}}"></div>
-        <div class="field"><label>Предупреждение при %</label><input class="input" type="number" name="soft_warn_pct" value="{{if $d.UserBudget.SoftWarnPct}}{{$d.UserBudget.SoftWarnPct}}{{else}}80{{end}}"></div>
+        <div class="field"><label>{{if $ru}}Макс. запросов (0 = без лимита){{else}}Max requests (0 = unlimited){{end}}</label><input class="input" type="number" name="max_requests" value="{{$d.UserBudget.MaxRequests}}"></div>
+        <div class="field"><label>{{if $ru}}Макс. токенов (0 = без лимита){{else}}Max tokens (0 = unlimited){{end}}</label><input class="input" type="number" name="max_tokens" value="{{$d.UserBudget.MaxTokens}}"></div>
+        <div class="field"><label>{{if $ru}}Макс. бюджет USD (0 = без лимита){{else}}Max budget USD (0 = unlimited){{end}}</label><input class="input" type="number" step="0.01" name="max_cost_usd" value="{{$d.UserBudget.MaxCostUSD}}"></div>
+        <div class="field"><label>{{if $ru}}Предупреждение при %{{else}}Soft warning at %{{end}}</label><input class="input" type="number" name="soft_warn_pct" value="{{if $d.UserBudget.SoftWarnPct}}{{$d.UserBudget.SoftWarnPct}}{{else}}80{{end}}"></div>
       </div>
-      <div class="field"><label class="checkbox-row"><input type="checkbox" name="block_unknown_cost" value="1" {{if $d.UserBudget.BlockUnknownCost}}checked{{end}}> <span>Блокировать запросы с неизвестным тарифом</span></label></div>
-      <button type="submit" class="btn btn-primary btn-sm">Сохранить лимиты</button>
+      <div class="field"><label class="checkbox-row"><input type="checkbox" name="block_unknown_cost" value="1" {{if $d.UserBudget.BlockUnknownCost}}checked{{end}}> <span>{{if $ru}}Блокировать запросы с неизвестным тарифом{{else}}Block requests with unknown pricing{{end}}</span></label></div>
+      <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
     </form>
   </div>
   </section>
@@ -1435,30 +1437,31 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
 
 {{define "capabilities_settings"}}
 {{$p := .Data.Pipeline}}
+{{$ru := eq .Lang "ru"}}
 <section id="capabilities" class="card">
   <div class="toolbar-row" style="justify-content:space-between; margin-bottom:0.5rem">
     <div>
-      <h2 style="margin:0; font-size:1.05rem">Анализ фото, PDF и видео</h2>
+      <h2 style="margin:0; font-size:1.05rem">{{if $ru}}Анализ фото, PDF и видео{{else}}Photo, PDF &amp; Video Processing{{end}}</h2>
       <p class="muted" style="font-size:0.84rem; margin:0.2rem 0 0">
-        Автоматически распознаёт вложения перед ответом. Если выключено — вложения читает основная модель чата.
+        {{if $ru}}Автоматически распознаёт вложения перед ответом. Если выключено — вложения читает основная модель чата.{{else}}Automatically parses attachments before answering. When disabled, your main chat model handles attachments directly.{{end}}
       </p>
     </div>
     {{if $p.Enabled}}
-      <span class="badge badge-ok">Включено</span>
+      <span class="badge badge-ok">{{call .T "pipeline.on"}}</span>
     {{else}}
-      <span class="badge">Выключено</span>
+      <span class="badge">{{call .T "pipeline.off"}}</span>
     {{end}}
   </div>
   <form method="post" action="/settings/capabilities" style="display:flex; flex-direction:column; gap:0.55rem; align-items:flex-start; margin-bottom:0.65rem">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <label class="checkbox-row"><input type="checkbox" name="enabled" {{if $p.Enabled}}checked{{end}}> <span>Включить автоанализ вложений</span></label>
-    <label class="checkbox-row"><input type="checkbox" name="inherit_default" {{if not $p.DefaultOff}}checked{{end}}> <span>Включать автоматически в новых чатах</span></label>
-    <label class="checkbox-row"><input type="checkbox" name="local_only" {{if $p.LocalOnly}}checked{{end}}> <span>Только локальные модели (отключает веб-поиск и облако)</span></label>
+    <label class="checkbox-row"><input type="checkbox" name="enabled" {{if $p.Enabled}}checked{{end}}> <span>{{if $ru}}Включить автоанализ вложений{{else}}Enable attachment auto-analysis{{end}}</span></label>
+    <label class="checkbox-row"><input type="checkbox" name="inherit_default" {{if not $p.DefaultOff}}checked{{end}}> <span>{{call .T "pipeline.default"}}</span></label>
+    <label class="checkbox-row"><input type="checkbox" name="local_only" {{if $p.LocalOnly}}checked{{end}}> <span>{{call .T "pipeline.local"}}</span></label>
     <button class="btn btn-sm btn-primary" name="action" value="controls" style="margin-top:0.2rem">{{call .T "pipeline.save"}}</button>
   </form>
   {{template "pipeline_preset_offer" .}}
   <details style="margin-top:0.65rem">
-    <summary class="muted" style="cursor:pointer; font-size:0.85rem; font-weight:500">Для продвинутых: профиль ({{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}ручной{{end}}) и слоты</summary>
+    <summary class="muted" style="cursor:pointer; font-size:0.85rem; font-weight:500">{{if $ru}}Для продвинутых: профиль ({{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}ручной{{end}}) и слоты{{else}}Advanced: profile ({{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}custom{{end}}) &amp; slots{{end}}</summary>
     {{if $p.Preset}}
     <form method="post" action="/settings/capabilities" style="margin-top:0.6rem">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
