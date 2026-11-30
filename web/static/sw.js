@@ -1,4 +1,4 @@
-const CACHE_NAME = "akes-static-v6";
+const CACHE_NAME = "akes-static-v7";
 const STATIC_ASSETS = [
   "/static/app.css",
   "/static/app.js",
@@ -14,16 +14,16 @@ const OFFLINE_HTML = `<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f766e">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#101114">
   <title>AKES — Offline</title>
   <style>
     body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
-      background: #09090b; color: #f4f4f5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 1.5rem; }
-    .box { max-width: 380px; width: 100%; background: #111114; border: 1px solid #27272a; border-radius: 12px; padding: 1.5rem; text-align: center; }
+      background: #101114; color: #f1f1f1; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left)); }
+    .box { max-width: 380px; width: 100%; background: #16181d; border: 1px solid #262a34; border-radius: 14px; padding: 1.5rem; text-align: center; }
     h1 { font-size: 1.15rem; margin: 0 0 0.5rem; }
-    p { font-size: 0.9rem; color: #a1a1aa; margin: 0 0 1rem; line-height: 1.5; }
-    button { background: #0f766e; color: #fff; border: none; border-radius: 8px; padding: 0.6rem 1.2rem; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+    p { font-size: 0.9rem; color: #9ca3af; margin: 0 0 1rem; line-height: 1.5; }
+    button { background: #818CF8; color: #101114; border: none; border-radius: 10px; min-height: 44px; padding: 0.6rem 1.2rem; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
   </style>
 </head>
 <body>

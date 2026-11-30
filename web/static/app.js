@@ -165,7 +165,7 @@
     });
 
     var ua = window.navigator.userAgent || "";
-    var isIOS = /iPhone|iPad|iPod/i.test(ua) && !window.MSStream;
+    var isIOS = (/iPhone|iPad|iPod/i.test(ua) || (window.navigator.platform === "MacIntel" && window.navigator.maxTouchPoints > 1)) && !window.MSStream;
     if (isIOS) {
       installBtn.hidden = false;
     }
@@ -185,6 +185,24 @@
         var hint = installBtn.getAttribute("data-ios-hint") || "Tap Share -> Add to Home Screen.";
         showToast(hint, 4500);
       }
+    });
+  })();
+
+  (function initVisualViewportSync() {
+    var vv = window.visualViewport;
+    if (!vv) return;
+    var root = document.documentElement;
+    var sync = function () {
+      if (vv.height > 0 && Math.abs(window.innerHeight - vv.height) > 40) {
+        root.style.setProperty("--app-vh", Math.round(vv.height) + "px");
+      } else {
+        root.style.removeProperty("--app-vh");
+      }
+    };
+    vv.addEventListener("resize", sync);
+    window.addEventListener("orientationchange", function () {
+      root.style.removeProperty("--app-vh");
+      setTimeout(sync, 120);
     });
   })();
 

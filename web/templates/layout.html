@@ -3,17 +3,17 @@
 <html lang="{{.Lang}}" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="{{if eq .Theme "dark"}}#101114{{else}}#f8fafc{{end}}">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="{{if eq .Theme "dark"}}black{{else}}default{{end}}">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="{{.AppName}}">
   <meta name="csrf-token" content="{{.CSRFToken}}">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="/static/icon-192.png" type="image/png">
-  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png">
   <title>{{.PageTitle}} — {{.AppName}}</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
