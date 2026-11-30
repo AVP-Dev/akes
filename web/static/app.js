@@ -192,17 +192,45 @@
     var vv = window.visualViewport;
     if (!vv) return;
     var root = document.documentElement;
+    var baseH = window.innerHeight;
     var sync = function () {
-      if (vv.height > 0 && Math.abs(window.innerHeight - vv.height) > 40) {
+      if (window.innerHeight > baseH) baseH = window.innerHeight;
+      var kbOpen = (baseH - vv.height > 100) || (window.innerHeight - vv.height > 80);
+      if (kbOpen) {
+        root.classList.add("keyboard-open");
         root.style.setProperty("--app-vh", Math.round(vv.height) + "px");
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
+          window.scrollTo(0, 0);
+        }
       } else {
+        root.classList.remove("keyboard-open");
         root.style.removeProperty("--app-vh");
       }
     };
     vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", function () {
+      if (root.classList.contains("keyboard-open") && (window.scrollY !== 0 || vv.offsetTop !== 0)) {
+        window.scrollTo(0, 0);
+      }
+    });
+    document.addEventListener("focusin", function (evt) {
+      if (evt.target && evt.target.id === "akes-chat-input") {
+        setTimeout(function () {
+          sync();
+          window.scrollTo(0, 0);
+          var msgs = document.getElementById("akes-messages");
+          if (msgs) msgs.scrollTop = msgs.scrollHeight;
+        }, 60);
+      }
+    });
     window.addEventListener("orientationchange", function () {
+      baseH = 0;
+      root.classList.remove("keyboard-open");
       root.style.removeProperty("--app-vh");
-      setTimeout(sync, 120);
+      setTimeout(function () {
+        baseH = window.innerHeight;
+        sync();
+      }, 150);
     });
   })();
 

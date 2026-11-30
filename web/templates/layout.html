@@ -3,11 +3,11 @@
 <html lang="{{.Lang}}" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="{{if eq .Theme "dark"}}#101114{{else}}#f8fafc{{end}}">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="{{if eq .Theme "dark"}}black{{else}}default{{end}}">
   <meta name="apple-mobile-web-app-title" content="{{.AppName}}">
   <meta name="csrf-token" content="{{.CSRFToken}}">
   <link rel="manifest" href="/manifest.webmanifest">
