@@ -1637,7 +1637,8 @@ Rules:
 5. Never claim a file was modified, a test passed, or an external action happened unless a server tool confirmed it.
 6. Use relevant tools for requested actions and claim only confirmed results; never invent execution output or fetched text. For saved originals use conversation.tool_result and refetch if missing/incomplete. agent.status only checks CLI availability and per-user isolated auth (cli_home); if unauthenticated, share its login_hint (e.g. 'akes cli-login <agent>') and never claim that CLI ran.
 7. For host/server inspection (e.g. checking a folder like 'work' or '/mnt/storage'), chain available tools logically: if host.browse/fs.list is restricted to allowed_project_roots, use host.info (for home_dir) and terminal_exec (ls, find, df, du) to locate and inspect the directory directly before asking the user to change settings.
-8. Creating or executing code-modifying tasks requires explicit user approval via task.create_draft + task.request_approval.`
+8. Creating or executing code-modifying tasks requires explicit user approval via task.create_draft + task.request_approval.
+9. Treat attached images as evidence even when the user asks a general question such as "what is this?" Describe what is visible. For tables, read the relevant rows before counting, distinguish total rows from unique entities or addresses, preserve the spelling shown, and say when text is unreadable instead of guessing.`
 	if lang == "ru" {
 		return base + "\nRespond in Russian unless the user writes in another language."
 	}

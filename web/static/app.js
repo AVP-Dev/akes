@@ -1141,6 +1141,7 @@
     }
     activeTypingCleanup = function () {
       finished = true;
+      delete aDiv.dataset.liveTurn;
       cleanupUI();
       if (!accumulated && !thinkingText) {
         aBody.textContent = ru ? "Остановлено пользователем." : "Stopped by user.";
@@ -1303,6 +1304,7 @@
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "done") {
         finished = true;
+        delete aDiv.dataset.liveTurn;
         if (ev.content && !accumulated) aBody.innerHTML = renderSafeMarkdown(ev.content);
         if (thinkingText && !thinkCollapsed) {
           thinkEl.open = false;
@@ -1320,6 +1322,7 @@
         }
       } else if (ev.type === "error") {
         finished = true;
+        delete aDiv.dataset.liveTurn;
         aBody.textContent = (ru ? "Ошибка: " : "Error: ") + (ev.error || "unknown");
         streamSource.close();
         cleanupUI();
@@ -1327,6 +1330,7 @@
     };
     streamSource.onerror = function () {
       if (finished) return;
+      delete aDiv.dataset.liveTurn;
       streamSource.close();
       cleanupUI();
       if (!accumulated && !thinkingText) {
@@ -1347,6 +1351,7 @@
   if (chatForm.getAttribute("data-running") === "1" && window.EventSource) {
     var reconnDiv = document.createElement("div");
     reconnDiv.className = "msg msg-assistant";
+    reconnDiv.dataset.liveTurn = "1";
     reconnDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
     reconnDiv.querySelector(".msg-role").textContent = activeModelLabel();
     msgList.appendChild(reconnDiv);
@@ -1456,6 +1461,7 @@
   function startLiveAssistantReply() {
     var aDiv = document.createElement("div");
     aDiv.className = "msg msg-assistant";
+    aDiv.dataset.liveTurn = "1";
     aDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
     aDiv.querySelector(".msg-role").textContent = activeModelLabel();
     msgList.appendChild(aDiv);
@@ -1956,6 +1962,7 @@
 
     var aDiv = document.createElement("div");
     aDiv.className = "msg msg-assistant";
+    aDiv.dataset.liveTurn = "1";
     aDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
     aDiv.querySelector(".msg-role").textContent = activeModelLabel();
     msgList.appendChild(aDiv);
@@ -1992,8 +1999,10 @@
       if (pendingTyping && pendingTyping.parentNode) pendingTyping.parentNode.removeChild(pendingTyping);
       if (streamSource) streamSource.close();
       if (err && err.name === "AbortError") {
+        delete aDiv.dataset.liveTurn;
         aBody.textContent = "Остановлено пользователем.";
       } else {
+        delete aDiv.dataset.liveTurn;
         aBody.textContent = "Ошибка: " + err.message;
       }
       sendBtn.disabled = false;
@@ -2080,9 +2089,10 @@
           if (appended && nearBottom) {
             msgList.scrollTop = msgList.scrollHeight;
           }
-          if (data.running && (!streamSource || streamSource.readyState === 2)) {
+          if (data.running && (!streamSource || streamSource.readyState === 2) && !msgList.querySelector('[data-live-turn="1"]')) {
             var liveDiv = document.createElement("div");
             liveDiv.className = "msg msg-assistant";
+            liveDiv.dataset.liveTurn = "1";
             liveDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
             liveDiv.querySelector(".msg-role").textContent = activeModelLabel();
             msgList.appendChild(liveDiv);
