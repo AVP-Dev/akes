@@ -1,6 +1,6 @@
 # State Ledger — AKES
 
-## Current Release: v0.2.2 — Core Hardening, Autonomy & English Docs
+## Current Release: v0.3.0 — Full Agent Parity, MCP Stdio, Steering & Cross-Device Sync
 
 - **Recent Runtime & UX Fixes (2026-11-30):**
   - Host diagnostics & exploration: exposed `ls`, `find`, `stat`, `file` in `terminal_exec` description, generalized `isAllowedLS` and `isAllowedDF` (path args in `df -h|-k|-hT`), and added logical host-inspection chaining in `systemPromptForLang`.

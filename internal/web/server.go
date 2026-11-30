@@ -26,7 +26,7 @@ import (
 	webassets "github.com/AVP-Dev/akes/web"
 )
 
-const Version = "0.2.2"
+const Version = "0.3.0"
 
 // Server implements the HTTP/SSE/HTML server for AKES.
 type Server struct {

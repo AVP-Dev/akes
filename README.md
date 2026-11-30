@@ -1,130 +1,100 @@
-# AKES — Personal AI Harness
-
 <div align="center">
 
-**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.2.2`)**
+# AKES — Personal AI Harness
 
-Long-term memory · Repository exploration · Approval-gated CLI coding agents · Multimodal capabilities pipeline · Mobile-ready PWA
+**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.3.0`)**
+
+Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn steering · Sandboxed CLI agents · Mobile PWA
 
 </div>
 
 ---
 
-**AKES** is a self-hosted Personal AI Harness built in Go (`CGO_ENABLED=0`) with pure-Go SQLite (`modernc.org/sqlite`). It brings together conversational AI, bilingual long-term memory, SSRF-safe web & host tools, multimodal document/image/video/audio processing, read-only repository exploration, and sandboxed CLI coding-agent execution (`codex`, `claude`, `opencode`, `agy`, `pi`, `omp`) inside isolated Git worktrees.
+**AKES** is a self-hosted Personal AI Harness built in Go (`CGO_ENABLED=0`) with embedded pure-Go SQLite (`modernc.org/sqlite`, WAL + FTS5) and embedded HTML/Go templates + PWA assets (`embed.FS`). It combines conversational AI, cross-device live sync, bilingual long-term memory, SSRF-safe web & host diagnostics, MCP tool integrations (including headless Playwright via `stdio`), multimodal media/document processing, read-only repository exploration, and sandboxed CLI coding-agent execution (`codex`, `claude`, `opencode`, `agy`, `pi`, `omp`) inside isolated Git worktrees.
 
 ## Key Capabilities
 
-- **Single Binary & Embedded SQLite:** Pure-Go SQLite with WAL mode, foreign keys, versioned migrations (`migrations/`), and embedded HTML/Go Templates/PWA assets (`embed.FS`). Zero external database or Node.js runtime required.
-- **Modern Chat & Agent Loop (`internal/conversation`):**
-  - Server-controlled agent loop with dynamic token budgeting (`internal/context`), SSE streaming with event replay (`SubscribeWithReplay`), stream stall watchdog, and instant cancel/abort.
-  - Live **Thinking / Reasoning** visualization (`reasoning_content` & `<think>...</think>`), collapsible tool-execution accordions, Markdown tables/code blocks with one-click copy, and message **Edit / Retry / Rollback** + **Markdown/JSON export**.
-  - Unified in-composer **Provider + Model** selector synced with Settings, plus per-user tool permission toggles (**Web** / **Host**).
+- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..014`). Zero external database required at runtime.
+- **Agent Loop, Steering & Cross-Device Live Sync (`internal/conversation`):**
+  - Server-controlled loop with dynamic token budgeting (`internal/context`), SSE streaming with replay, stall watchdog, and **mid-turn steering** (`/api/conversations/{id}/steer`).
+  - Seamless DOM updates (edit, retry, delete, rename without page reloads), collapsed-by-default thinking & agent step accordions, persisted response duration (`duration_ms`), Markdown/JSON export, and **`/api/sync`** for real-time multi-device/tab sync.
+- **Bilingual Memory & Procedural Skills (`internal/memory`, `internal/skills`):**
+  - SQLite FTS5 (`unicode61` + `trigram`) + BM25 search across long-term memory and conversation history (`conversation.search`).
+  - Always-in-context **Core Memory Blocks** (`memory.block_set`), candidate consolidation (`memory.consolidate`), and versioned user-isolated procedural skills (`skill.*`).
+- **MCP (`HTTP` & `stdio`), Web, Host & Telegram (`internal/mcp`, `internal/webtools`, `internal/hosttools`, `internal/gateway`):**
+  - Pure-Go JSON-RPC 2.0 MCP client supporting both SSRF-safe HTTP and local `stdio` servers (e.g., `@playwright/mcp`), with `AccessExecute` default for non-allowlisted tools.
+  - `web.fetch`, `web.fetch_many`, `web.search`, `web.sitemap` over `NewSafeHTTPClient`.
+  - Read-only host diagnostics (`host.info`, `host.browse`, `terminal_exec` for `df`, `ls`, `find`, `du`, etc.) and approval-gated `terminal_request`.
+  - Fail-closed Telegram Bot API gateway (`AllowedChatUsers`) with `/approve` / `/reject` and inline callback support, plus SQLite-backed recurring `scheduler`.
 - **Multimodal & Capabilities Pipeline (`internal/capabilities`, `internal/attachments`, `internal/speech`):**
-  - Drag & drop and clipboard paste uploads with magic-byte checks, SHA-256 deduplication, an inline **Image Lightbox & Annotation Editor** (pen, rectangle, arrow, colors), and multimodal Vision routing.
-  - Local-first PDF/document/video frame extraction, dedicated Vision/Parse/ASR/Translation adapters, per-user capability presets (including NVIDIA Free), and a shared `providerhttp` rate-limit & concurrency queue.
-- **Bilingual Long-Term Memory (`internal/memory`):** SQLite FTS5 (`unicode61` + `trigram`) + BM25 search across long-term memory (`user`, `project`, `decision`, `episodic`, `idea`, `experience`) and original conversation history, with deduplication and superseding (`supersedes_id`).
-- **Web, Host & Safe Git/GitHub Tools (`internal/webtools`, `internal/hosttools`, `internal/projects`):**
-  - `web.fetch`, `web.search`, and `web.sitemap` over SSRF-hardened `NewSafeHTTPClient`.
-  - `host.info` and `host.browse` strictly scoped to `allowed_project_roots` (hiding `.ssh`, `.env`, keys).
-  - Read-only `fs.*`, `git.*`, and `github.*` tools with commit SHA pinning, dirty-tree protection, and `.env`/key blocking.
+  - Drag & drop / clipboard uploads with magic-byte checks, SHA-256 deduplication, inline image annotation editor, local-first PDF/video frame extraction, and OpenAI-compatible ASR.
 - **Approval-Gated Task Execution (`internal/tasks`, `internal/approvals`, `internal/execution`, `internal/agents`):**
-  - Finite-state-machine tasks with server-enforced approvals (`spec_hash`), persistent atomic SQLite queue, isolated Git worktrees, fail-closed OS/container sandboxing (`bwrap`, `sandbox-exec`, `docker`), and independent diff/scope verification.
+  - Finite-state-machine tasks with server-enforced approvals (`spec_hash`), persistent SQLite queue, isolated Git worktrees, fail-closed OS/container sandboxing (`bwrap`, `sandbox-exec`, `docker`), and independent verification.
 
 ## Architecture
 
 ```text
-Web / Mobile PWA (HTML + Go Templates + Minimal JS)
+Web / Mobile PWA (HTML + Go Templates + Minimal JS + Network-First SW)
         │
-    HTTP / SSE (PBKDF2 Auth + CSRF + Rate Limiting)
+    HTTP / SSE (/api/sync, /stream, /steer)
         │
     AKES Core (Modular Monolith)
         ├── Agent Loop, Context Budgeting & Tool Registry
         ├── Capabilities Pipeline & Provider Rate-Limit Queue
-        ├── Memory Manager (SQLite FTS5 unicode61 + trigram)
+        ├── Memory (FTS5 + Core Blocks) & Versioned Skills
+        ├── MCP Client (HTTP & stdio) + Web/Host/Terminal Tools
         ├── Project Manager + Git CLI + GitHub REST API
         ├── Task Manager, Approvals & Sandboxed Worktree Runner
-        ├── Web Tools (fetch/search/sitemap) & Host Tools (info/browse)
-        ├── Attachment / Media Extractor & ASR Provider
+        ├── Scheduler + Fail-Closed Telegram Gateway
         └── Secret Redactor & Audit Journal
         │
         ├── SQLite (WAL, FK, FTS5) + Local File Storage
-        └── OpenAI-compatible LLMs (Cloud & Local) / ASR / CLI Agents
+        └── OpenAI-compatible LLMs / ASR / MCP Servers / CLI Agents
 ```
 
 ## Requirements
 
-- Go `1.26+` (to build from source; runtime requires no external DB or Node.js)
-- `git` CLI installed on host
+- Go `1.26+` (to build from source)
+- `git` CLI on host
 - For sandboxed CLI agent execution: `bwrap` (Linux Bubblewrap), `sandbox-exec` (macOS), or `docker`
+- Optional: Node.js (`npx`) for `stdio` MCP servers like `@playwright/mcp`
 
 ## Quick Start
 
 ```bash
-# Build binary
 CGO_ENABLED=0 go build -o akes ./cmd/akes
-
-# Copy example config and customize (no AI provider is required to start)
 cp configs/akes.example.yaml akes.yaml
 chmod 600 akes.yaml
 
-# Run diagnostics and start server (listens on 127.0.0.1:8080 by default)
 ./akes doctor --config akes.yaml
 ./akes serve --config akes.yaml
 ```
 
-On first start without users, AKES writes a single-use cryptographic bootstrap token (`0600`, 30m TTL) to `./data/.akes.bootstrap.token`. Open `http://127.0.0.1:8080/setup`, enter the bootstrap token, create the first `admin` account, and complete the **Setup Wizard** (`/onboarding`) — or skip AI setup and configure providers later in **Settings**.
+On first start without users, AKES writes a single-use bootstrap token (`0600`, 30m TTL) to `./data/.akes.bootstrap.token`. Open `http://127.0.0.1:8080/setup` to create the `admin` account and run the Setup Wizard.
 
-## Multi-User, Roles & Account Isolation
+## Multi-User & Security Model
 
-- **RBAC (`admin` / `user`):** Projects, repositories (`repositories/<user_id>`), conversations, memory + FTS5, tasks, approvals, attachments, provider connections, role profiles, usage events, budgets, and isolated CLI `HOME` (`cli_home/<user_id>`) are strictly isolated per `user_id`.
-- **Admin Controls (`/admin`):** Create users with temporary passwords (`must_change_password = 1`), block/unblock accounts, revoke sessions, and set per-user `max_concurrent_tasks` and storage quotas (`max_storage_bytes`).
-- **Password Recovery:**
-  ```bash
-  ./akes set-password --config akes.yaml --user <username>
-  ```
-  Updates the PBKDF2-SHA256 hash in SQLite and revokes all active sessions and running SSE/LLM streams.
+- **Strict per-user isolation (`admin` / `user`):** Projects, repositories (`repositories/<user_id>`), conversations, memory + FTS5, tasks, approvals, attachments, AES-256-GCM encrypted provider keys, budgets, and isolated CLI `HOME` (`cli_home/<user_id>`) are scoped by `user_id`.
+- **Access tiers:** `READ`, `PREPARE`, `EXECUTE`, `PUBLISH`, `DESTRUCTIVE`. LLM tool calls never bypass server approval gates.
+- **Sandbox fail-closed:** CLI agent execution is blocked by default if no OS/container sandbox is available.
 
-## Configuration & Personal Providers
-
-See [configs/akes.example.yaml](configs/akes.example.yaml). Clean installs start with no active provider; each user configures personal connections in `/settings` or `/onboarding`:
-
-- **Cloud APIs:** OpenAI, Anthropic, Gemini, OpenRouter, NVIDIA NIM, Kimi/Moonshot, GLM/Zhipu, DeepSeek, or custom OpenAI-compatible endpoints. API keys are encrypted in SQLite with AES-256-GCM bound to `user_id:cred_id` using `.akes.master.key` (`0600`).
-- **Local Models (Ollama, vLLM, LM Studio, llama.cpp):** Supported over LAN or WireGuard (`auth_mode: none` or key), governed by `execution.allowed_local_endpoints`.
-- **Host Project Roots:** Configure `execution.allowed_project_roots` (in `akes.yaml` or Settings) to allow browsing and registering existing host folders (e.g. `~/Work`) via `host.browse` and `project.register`.
-- **Budgets & Quotas:** SQLite-persisted atomic budget reservations (`budget_reservations`) enforce user-level and connection-level `MaxRequests`, `MaxTokens`, `MaxCostUSD`, and `BlockUnknownCost`.
-
-## Connecting CLI Agents & GitHub
-
-- **CLI Agents (Isolated Per-User HOME):**
-  ```bash
-  ./akes cli-login --config akes.yaml --user <username> <codex|claude|opencode|agy|pi|omp>
-  ```
-  Credentials are stored under `data/cli_home/<user_id>` with isolated `HOME` and `XDG_*` variables; host `$HOME` credentials are never inherited. Use `agent.status` in chat to inspect availability, auth state, and non-secret config.
-- **GitHub:** Set `GITHUB_TOKEN` (fine-grained PAT). Creating repos/PRs and pushing branches require explicit `PUBLISH` approval.
-
-## Private Access (WireGuard + Reverse Proxy)
-
-Bind `server.listen_addr` to `127.0.0.1:8080` or your WireGuard interface IP, place Caddy/Nginx with HTTPS in front (required for mobile browser microphone/clipboard/PWA APIs), and set `server.trust_proxy: true`.
-
-## Backup & Restore (Host-Owner Only)
+## CLI Agents, Backup & Recovery
 
 ```bash
-# Consistent online SQLite snapshot or full bundle (excludes .akes.master.key and cli_home by default)
-./akes backup --config akes.yaml ./data/backups/manual.db
+# Authenticate an isolated per-user CLI agent
+./akes cli-login --config akes.yaml --user <username> <codex|claude|opencode|agy|pi|omp>
 
-# Restore verified snapshot/bundle (refuses if server is running)
+# Reset user password and revoke all active sessions/streams
+./akes set-password --config akes.yaml --user <username>
+
+# Online SQLite backup & offline restore
+./akes backup --config akes.yaml ./data/backups/manual.db
 ./akes restore --config akes.yaml ./data/backups/manual.db
 ```
 
-## Security Model
-
-- Access tiers: `READ`, `PREPARE`, `EXECUTE`, `PUBLISH`, `DESTRUCTIVE`. LLM tool calls cannot bypass server approval checks.
-- Outbound HTTP clients (`webtools`, LLM, ASR, GitHub) use `security.NewSafeHTTPClient` (connect-time DNS rebinding protection, private/loopback blocking unless explicitly allowlisted, cloud metadata blocking, cross-origin credential stripping).
-- CLI execution is **blocked by default** if no OS/container sandbox (`bwrap`, `sandbox-exec`, `docker`) is available.
-
 ## Documentation
 
-Detailed documentation (RU) under `docs/`: [architecture.md](docs/architecture.md), [memory.md](docs/memory.md), [security.md](docs/security.md), [providers.md](docs/providers.md), [agents.md](docs/agents.md), [capabilities-pipeline.md](docs/capabilities-pipeline.md), [deployment.md](docs/deployment.md), [development.md](docs/development.md).
+Technical documentation under `docs/`: [architecture.md](docs/architecture.md), [memory.md](docs/memory.md), [security.md](docs/security.md), [providers.md](docs/providers.md), [agents.md](docs/agents.md), [capabilities-pipeline.md](docs/capabilities-pipeline.md), [deployment.md](docs/deployment.md), [development.md](docs/development.md), [state.md](docs/state.md).
 
 ---
 

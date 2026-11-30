@@ -1,6 +1,6 @@
 # AKES — Personal AI Harness
 
-Self-hosted, single-user/multi-user, single-binary, single-database Personal AI Harness (`v0.2.2`) with long-term memory, procedural skills, repository exploration, task orchestration, MCP/Telegram integrations, and sandboxed CLI agent execution.
+Self-hosted, single-user/multi-user, single-binary, single-database Personal AI Harness (`v0.3.0`) with long-term memory, procedural skills, repository exploration, task orchestration, MCP/Telegram integrations, and sandboxed CLI agent execution.
 
 This file contains the project's working agreements aligned with the [onboarding protocol](docs/onboarding-protocol.md).
 
@@ -28,7 +28,7 @@ This file contains the project's working agreements aligned with the [onboarding
 - **Development and verification commands:**
   - `./scripts/verify-project.sh` — full Acceptance Gate (`gofmt-check`, `go-vet`, `go-test`, `go-test-race`, `security-secrets`, `build-linux-amd64`, `build-linux-arm64`).
   - `go test ./...` — unit and integration tests (uses mock LLM and mock CLI executor; no paid APIs required).
-- **Operational stage and review triggers:** `Production-ready self-hosted binary (v0.2.2)`. Security, SQLite transactional integrity, prompt injection defenses, CLI executor isolation, and secret redaction apply at production strictness. Review triggers: adding remote executors, changing DB schemas, adding new external providers.
+- **Operational stage and review triggers:** `Production-ready self-hosted binary (v0.3.0)`. Security, SQLite transactional integrity, prompt injection defenses, CLI executor isolation, and secret redaction apply at production strictness. Review triggers: adding remote executors, changing DB schemas, adding new external providers.
 
 ## Mandatory boundaries
 
