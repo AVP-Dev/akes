@@ -340,4 +340,16 @@ func TestConversationClarifyAndTodo(t *testing.T) {
 	if formatted == "" {
 		t.Fatal("expected non-empty formatted todos")
 	}
+
+	if _, err := store.DB().Exec(`INSERT INTO projects(id, user_id, name, slug, local_path, default_branch, created_at, updated_at) VALUES ('proj_123', 'u1', 'Demo', 'demo', '/tmp/demo', 'main', 'now', 'now')`); err != nil {
+		t.Fatal(err)
+	}
+	bRes := reg.Execute(ctxU1, "conversation.bind_project", `{"conversation_id":"`+conv.ID+`","project_id":"proj_123"}`)
+	if bRes.Error != "" {
+		t.Fatalf("bind_project error: %s", bRes.Error)
+	}
+	updated, err := svc.GetConversation(ctxU1, conv.ID)
+	if err != nil || updated.ProjectID != "proj_123" {
+		t.Fatalf("expected project_id=proj_123, got %+v (err=%v)", updated, err)
+	}
 }

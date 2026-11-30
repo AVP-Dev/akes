@@ -129,7 +129,7 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 		return err
 	}
 
-	return reg.Register(tools.Tool{
+	if err := reg.Register(tools.Tool{
 		Name:        "conversation.todo_update",
 		Description: "Update the working checklist/todo list for the current conversation.",
 		AccessLevel: domain.AccessPrepare,
@@ -178,6 +178,33 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 				return nil, err
 			}
 			return map[string]any{"conversation_id": convID, "count": len(items), "items": items}, nil
+		},
+	}); err != nil {
+		return err
+	}
+
+	return reg.Register(tools.Tool{
+		Name:        "conversation.bind_project",
+		Description: "Bind the current conversation to a registered project_id so subsequent turns, memory, and tasks operate in that project's context.",
+		AccessLevel: domain.AccessPrepare,
+		Timeout:     5 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"conversation_id": map[string]any{"type": "string"},
+				"project_id":      map[string]any{"type": "string"},
+			},
+			"required": []string{"conversation_id", "project_id"},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			convID, _ := args["conversation_id"].(string)
+			projID, _ := args["project_id"].(string)
+			convID = strings.TrimSpace(convID)
+			projID = strings.TrimSpace(projID)
+			if err := svc.UpdateConversationProject(ctx, convID, projID); err != nil {
+				return nil, err
+			}
+			return map[string]any{"conversation_id": convID, "project_id": projID, "bound": true}, nil
 		},
 	})
 }

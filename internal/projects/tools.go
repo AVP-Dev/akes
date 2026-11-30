@@ -74,15 +74,16 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 		},
 		{
 			Name:        "project.register",
-			Description: "Register a local or GitHub-backed project.",
+			Description: "Register an existing local/GitHub project or create and initialize a new local project directory (inside allowed_project_roots or user repository root).",
 			AccessLevel: domain.AccessPrepare,
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"name":             map[string]any{"type": "string"},
-					"github_full_name": map[string]any{"type": "string"},
-					"local_path":       map[string]any{"type": "string"},
-					"description":      map[string]any{"type": "string"},
+					"name":              map[string]any{"type": "string"},
+					"github_full_name":  map[string]any{"type": "string"},
+					"local_path":        map[string]any{"type": "string"},
+					"description":       map[string]any{"type": "string"},
+					"create_if_missing": map[string]any{"type": "boolean", "description": "Create and initialize the directory if local_path does not exist yet."},
 				},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -93,7 +94,13 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 				name, _ := args["name"].(string)
 				lp, _ := args["local_path"].(string)
 				desc, _ := args["description"].(string)
-				return svc.Register(ctx, RegisterInput{Name: name, LocalPath: lp, Description: desc, InitLocalDir: lp == ""})
+				createIfMissing, _ := args["create_if_missing"].(bool)
+				return svc.Register(ctx, RegisterInput{
+					Name:         name,
+					LocalPath:    lp,
+					Description:  desc,
+					InitLocalDir: lp == "" || createIfMissing,
+				})
 			},
 		},
 		{
