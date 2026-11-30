@@ -6,6 +6,107 @@
     return meta ? meta.getAttribute("content") : "";
   }
 
+  function isRU() {
+    return document.documentElement.lang === "ru";
+  }
+
+  function uiToast(message, kind) {
+    var stack = document.getElementById("akes-toast-stack");
+    if (!stack) return;
+    var el = document.createElement("div");
+    el.className = "akes-toast" + (kind ? " " + kind : "");
+    var span = document.createElement("span");
+    span.textContent = message;
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "akes-toast-close";
+    closeBtn.setAttribute("aria-label", "Close");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", function () { el.remove(); });
+    el.appendChild(span);
+    el.appendChild(closeBtn);
+    stack.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.remove(); }, 4500);
+  }
+
+  function uiModal(opts) {
+    return new Promise(function (resolve) {
+      var backdrop = document.getElementById("akes-ui-modal");
+      var titleEl = document.getElementById("akes-modal-title");
+      var msgEl = document.getElementById("akes-modal-msg");
+      var inputEl = document.getElementById("akes-modal-input");
+      var okBtn = document.getElementById("akes-modal-ok");
+      var cancelBtn = document.getElementById("akes-modal-cancel");
+      if (!backdrop || !titleEl || !msgEl || !inputEl || !okBtn || !cancelBtn) {
+        resolve(opts.mode === "prompt" ? null : false);
+        return;
+      }
+      titleEl.textContent = opts.title || (isRU() ? "Подтверждение" : "Confirm");
+      msgEl.textContent = opts.message || "";
+      msgEl.hidden = !opts.message;
+      inputEl.hidden = opts.mode !== "prompt";
+      inputEl.value = opts.value || "";
+      okBtn.textContent = opts.okText || (isRU() ? "Подтвердить" : "Confirm");
+      okBtn.className = "btn btn-sm " + (opts.danger ? "btn-danger" : "btn-primary");
+      cancelBtn.textContent = opts.cancelText || (isRU() ? "Отмена" : "Cancel");
+      backdrop.hidden = false;
+      setTimeout(function () {
+        if (opts.mode === "prompt") { inputEl.focus(); inputEl.select(); } else { okBtn.focus(); }
+      }, 10);
+
+      function cleanup(val) {
+        backdrop.hidden = true;
+        okBtn.removeEventListener("click", onOk);
+        cancelBtn.removeEventListener("click", onCancel);
+        backdrop.removeEventListener("click", onBackdrop);
+        document.removeEventListener("keydown", onKey);
+        resolve(val);
+      }
+      function onOk() {
+        cleanup(opts.mode === "prompt" ? inputEl.value : true);
+      }
+      function onCancel() {
+        cleanup(opts.mode === "prompt" ? null : false);
+      }
+      function onBackdrop(e) {
+        if (e.target === backdrop) onCancel();
+      }
+      function onKey(e) {
+        if (e.key === "Escape") { e.preventDefault(); onCancel(); }
+        if (e.key === "Enter" && opts.mode === "prompt") { e.preventDefault(); onOk(); }
+      }
+      okBtn.addEventListener("click", onOk);
+      cancelBtn.addEventListener("click", onCancel);
+      backdrop.addEventListener("click", onBackdrop);
+      document.addEventListener("keydown", onKey);
+    });
+  }
+
+  window.akesUI = {
+    toast: uiToast,
+    confirm: function (opts) { return uiModal(Object.assign({ mode: "confirm" }, opts || {})); },
+    prompt: function (opts) { return uiModal(Object.assign({ mode: "prompt" }, opts || {})); },
+  };
+
+  document.addEventListener("submit", function (evt) {
+    var form = evt.target;
+    if (!form || !form.getAttribute) return;
+    var msg = form.getAttribute("data-akes-confirm");
+    if (!msg || form.dataset.akesConfirmed === "1") return;
+    evt.preventDefault();
+    uiModal({
+      mode: "confirm",
+      title: form.getAttribute("data-akes-confirm-title") || (isRU() ? "Подтверждение" : "Confirm"),
+      message: msg,
+      danger: form.getAttribute("data-akes-danger") === "1",
+    }).then(function (ok) {
+      if (ok) {
+        form.dataset.akesConfirmed = "1";
+        form.submit();
+      }
+    });
+  });
+
   // Register minimal static-only PWA service worker
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(function () {});
@@ -306,21 +407,28 @@
         closeHistoryMenus(null);
         var cid = renameBtn.getAttribute("data-conv-rename");
         var curTitle = renameBtn.getAttribute("data-conv-title") || "";
-        var nextTitle = window.prompt("Новое название чата:", curTitle);
-        if (!nextTitle || !nextTitle.trim() || nextTitle.trim() === curTitle) return;
-        var body = new URLSearchParams();
-        body.set("title", nextTitle.trim());
-        body.set("csrf_token", csrfToken());
-        fetch("/conversations/" + encodeURIComponent(cid) + "/rename", {
-          method: "POST",
-          headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
-          body: body.toString(),
-          credentials: "same-origin",
-        }).then(function (r) {
-          if (!r.ok) throw new Error("HTTP " + r.status);
-          window.location.reload();
-        }).catch(function (err) {
-          alert("Не удалось переименовать: " + err.message);
+        uiModal({
+          mode: "prompt",
+          title: isRU() ? "Переименовать чат" : "Rename chat",
+          message: isRU() ? "Введите новое название:" : "Enter a new chat title:",
+          value: curTitle,
+          okText: isRU() ? "Сохранить" : "Save",
+        }).then(function (nextTitle) {
+          if (!nextTitle || !nextTitle.trim() || nextTitle.trim() === curTitle) return;
+          var body = new URLSearchParams();
+          body.set("title", nextTitle.trim());
+          body.set("csrf_token", csrfToken());
+          fetch("/conversations/" + encodeURIComponent(cid) + "/rename", {
+            method: "POST",
+            headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
+            body: body.toString(),
+            credentials: "same-origin",
+          }).then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            window.location.reload();
+          }).catch(function (err) {
+            uiToast((isRU() ? "Не удалось переименовать: " : "Rename failed: ") + err.message, "error");
+          });
         });
         return;
       }
@@ -553,7 +661,7 @@
       .catch(function (err) {
         if (err && err.name === "AbortError") return;
         if (voiceRetryBtn) voiceRetryBtn.hidden = false;
-        alert("ASR error (recording preserved for retry): " + err.message);
+        uiToast("ASR error (recording preserved for retry): " + err.message, "error");
       });
   }
 
@@ -614,7 +722,7 @@
           pendingAttachments.push(att);
           syncAttachmentUI();
         })
-        .catch(function (err) { alert("Ошибка загрузки файла: " + err.message); });
+        .catch(function (err) { uiToast((isRU() ? "Ошибка загрузки файла: " : "Upload error: ") + err.message, "error"); });
     });
   }
 
@@ -840,7 +948,7 @@
   if (voiceBtn) {
     voiceBtn.addEventListener("click", function () {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        alert("Microphone access requires HTTPS (or localhost) and browser MediaDevices support.");
+        uiToast("Microphone access requires HTTPS (or localhost) and browser MediaDevices support.", "error");
         return;
       }
       if (mediaRec && mediaRec.state === "recording") {
@@ -868,7 +976,7 @@
           if (mediaRec && mediaRec.state === "recording") mediaRec.stop();
         }, 300000);
       }).catch(function (err) {
-        alert("Microphone access denied or unavailable: " + err.message);
+        uiToast("Microphone access denied or unavailable: " + err.message, "error");
       });
     });
   }
@@ -1115,7 +1223,7 @@
         saved = select.value;
       } catch (error) {
         select.value = saved;
-        window.alert(document.documentElement.lang === "ru" ? "Не удалось сохранить настройки обработки" : error.message);
+        uiToast(isRU() ? "Не удалось сохранить настройки обработки" : error.message, "error");
       } finally {
         select.disabled = false;
       }
@@ -1142,7 +1250,7 @@
         updateToolsBadge();
         showToast((group === "web" ? "Веб-поиск " : "Доступ к хосту ") + (nextOn ? "включён" : "выключен"));
       }).catch(function (err) {
-        alert("Ошибка переключения: " + err.message);
+        uiToast((isRU() ? "Ошибка переключения: " : "Toggle error: ") + err.message, "error");
       });
     });
   });
@@ -1187,15 +1295,23 @@
       var delBtn = evt.target.closest("[data-msg-delete]");
       if (delBtn) {
         var delId = delBtn.getAttribute("data-msg-delete");
-        if (!confirm("Удалить это сообщение и все последующие?")) return;
-        fetch("/api/conversations/" + encodeURIComponent(convId) + "/messages/" + encodeURIComponent(delId) + "/delete", {
-          method: "POST",
-          headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() },
-          credentials: "same-origin",
-        }).then(function (r) {
-          if (!r.ok) throw new Error("HTTP " + r.status);
-          window.location.reload();
-        }).catch(function (err) { alert("Ошибка удаления: " + err.message); });
+        uiModal({
+          mode: "confirm",
+          title: isRU() ? "Удалить сообщение" : "Delete message",
+          message: isRU() ? "Удалить это сообщение и все последующие?" : "Delete this message and all subsequent messages?",
+          danger: true,
+          okText: isRU() ? "Удалить" : "Delete",
+        }).then(function (ok) {
+          if (!ok) return;
+          fetch("/api/conversations/" + encodeURIComponent(convId) + "/messages/" + encodeURIComponent(delId) + "/delete", {
+            method: "POST",
+            headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() },
+            credentials: "same-origin",
+          }).then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            window.location.reload();
+          }).catch(function (err) { uiToast((isRU() ? "Ошибка удаления: " : "Delete error: ") + err.message, "error"); });
+        });
         return;
       }
 
@@ -1212,7 +1328,7 @@
           window.location.reload();
         }).catch(function (err) {
           retryBtn.disabled = false;
-          alert("Ошибка повтора: " + err.message);
+          uiToast((isRU() ? "Ошибка повтора: " : "Retry error: ") + err.message, "error");
         });
         return;
       }
@@ -1267,7 +1383,7 @@
             window.location.reload();
           }).catch(function (err) {
             saveBtn.disabled = false;
-            alert("Ошибка редактирования: " + err.message);
+            uiToast((isRU() ? "Ошибка редактирования: " : "Edit error: ") + err.message, "error");
           });
         });
       }
@@ -1572,7 +1688,7 @@
         }
       }).catch(function (err) {
         if (sendBtn) sendBtn.disabled = false;
-        alert("Ошибка отправки: " + (err ? err.message : "unknown"));
+        uiToast((isRU() ? "Ошибка отправки: " : "Send error: ") + (err ? err.message : "unknown"), "error");
       });
       return;
     }

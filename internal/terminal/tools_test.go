@@ -58,3 +58,18 @@ func TestReadOnlyExecReturnsOriginalOutputAndProcessMetadata(t *testing.T) {
 		t.Fatalf("terminal_status failed: %s", status.Error)
 	}
 }
+
+func TestAllowedDiagnostics_Extended(t *testing.T) {
+	if !allowed("du", []string{"-sh", "/mnt/storage"}) {
+		t.Fatal("expected du -sh /mnt/storage to be allowed")
+	}
+	if allowed("du", []string{"-sh", "/mnt/../etc"}) {
+		t.Fatal("expected traversal path in du to be blocked")
+	}
+	if allowed("du", []string{"-sh", "/app/.env"}) {
+		t.Fatal("expected sensitive .env path in du to be blocked")
+	}
+	if allowed("systemctl", []string{"restart", "akes.service"}) {
+		t.Fatal("expected mutating systemctl restart to be blocked in read-only mode")
+	}
+}

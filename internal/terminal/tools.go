@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
 
@@ -46,7 +47,7 @@ func RegisterTools(reg *tools.Registry, workDir, mode string) error {
 		return err
 	}
 	if err := reg.Register(tools.Tool{
-		Name: "terminal_exec", Description: "Run a host command without project_id. Read-only exact allowlist: df -h|-k; uptime; uname -a; macOS: diskutil list, vm_stat, top -l 1 -n 10, ps -axo pid,comm,%cpu,%mem; Linux: lsblk, free -h|-m, ps -eo pid,comm,%cpu,%mem. Pass command and argv separately; no shell composition.", AccessLevel: domain.AccessRead, Timeout: 5 * time.Minute,
+		Name: "terminal_exec", Description: "Run a host diagnostic command without project_id. Read-only exact allowlist: df -h|-k; uptime; uname -a; macOS: diskutil list, vm_stat, top -l 1 -n 10, ps -axo pid,comm,%cpu,%mem, du -sh|-h -d 1 <path>; Linux: lsblk [-f], findmnt [-rn], free -h|-m, ps -eo pid,comm,%cpu,%mem, du -sh|-h --max-depth=1 <path>, systemctl status <unit> --no-pager. Pass command and argv separately; no shell composition.", AccessLevel: domain.AccessRead, Timeout: 5 * time.Minute,
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}, "args": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "timeout_seconds": map[string]any{"type": "integer"}}, "required": []string{"command"}, "additionalProperties": false},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			cmdName, _ := args["command"].(string)
@@ -55,8 +56,11 @@ func RegisterTools(reg *tools.Registry, workDir, mode string) error {
 			if mode == "disabled" {
 				return nil, errors.New("terminal execution is disabled")
 			}
+			if err := security.InspectExecCommand(cmdName, argv); err != nil {
+				return nil, err
+			}
 			if mode == "read-only" && !allowed(cmdName, argv) {
-				return nil, fmt.Errorf("command and arguments are not permitted in read-only mode: %s", cmdName)
+				return nil, fmt.Errorf("command %q with args %v is not permitted in read-only mode; ask the user for explicit permission or use host.disk_usage / read-only diagnostics", cmdName, argv)
 			}
 			bin, err := exec.LookPath(cmdName)
 			if err != nil {
@@ -125,8 +129,8 @@ func RegisterTools(reg *tools.Registry, workDir, mode string) error {
 			}
 			go copyOutput(stdout, "stdout: ")
 			go copyOutput(stderr, "stderr: ")
-			err = cmd.Wait()
 			wg.Wait()
+			err = cmd.Wait()
 			timedOut := errors.Is(pctx.Err(), context.DeadlineExceeded)
 			wasCanceled := errors.Is(pctx.Err(), context.Canceled)
 			cancel()
@@ -237,12 +241,51 @@ func allowed(cmd string, args []string) bool {
 	case "top":
 		return runtime.GOOS == "darwin" && joined == "-l 1 -n 10"
 	case "lsblk":
-		return runtime.GOOS != "darwin" && len(args) == 0
+		return runtime.GOOS != "darwin" && (len(args) == 0 || joined == "-f")
+	case "findmnt":
+		return runtime.GOOS != "darwin" && (len(args) == 0 || joined == "-rn")
 	case "free":
 		return runtime.GOOS != "darwin" && (joined == "-h" || joined == "-m")
+	case "du":
+		return isAllowedDU(args)
+	case "systemctl":
+		return runtime.GOOS != "darwin" && isAllowedSystemctl(args)
 	default:
 		return false
 	}
+}
+
+func isAllowedDU(args []string) bool {
+	if len(args) == 2 && args[0] == "-sh" {
+		return isCleanDiagPath(args[1])
+	}
+	if runtime.GOOS == "darwin" && len(args) == 4 && args[0] == "-h" && args[1] == "-d" && args[2] == "1" {
+		return isCleanDiagPath(args[3])
+	}
+	if runtime.GOOS != "darwin" && len(args) == 3 && args[0] == "-h" && args[1] == "--max-depth=1" {
+		return isCleanDiagPath(args[2])
+	}
+	return false
+}
+
+func isCleanDiagPath(p string) bool {
+	p = strings.TrimSpace(p)
+	if p == "" || strings.HasPrefix(p, "-") || strings.Contains(p, "..") || security.IsSensitivePath(p) {
+		return false
+	}
+	return true
+}
+
+func isAllowedSystemctl(args []string) bool {
+	joined := strings.Join(args, " ")
+	if joined == "list-units --state=failed --no-pager" || joined == "--user list-units --no-pager" {
+		return true
+	}
+	if len(args) == 3 && args[0] == "status" && args[2] == "--no-pager" {
+		u := strings.TrimSpace(args[1])
+		return u != "" && !strings.HasPrefix(u, "-")
+	}
+	return false
 }
 func getStatus(ctx context.Context, id string) (any, error) {
 	processes.RLock()

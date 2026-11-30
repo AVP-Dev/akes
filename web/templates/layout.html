@@ -70,9 +70,9 @@
                 <button type="submit" class="history-menu-item" role="menuitem">{{if .Pinned}}📌 Открепить{{else}}📌 Закрепить{{end}}</button>
               </form>
               <button type="button" class="history-menu-item" role="menuitem" data-conv-rename="{{.ID}}" data-conv-title="{{.Title}}">✏️ Переименовать</button>
-              <form method="post" action="/conversations/{{.ID}}/delete" style="margin:0" onsubmit="return confirm('Удалить этот чат?')">
+              <form method="post" action="/conversations/{{.ID}}/delete" style="margin:0" data-akes-confirm="{{if eq $.Lang "ru"}}Удалить этот чат? Это действие необратимо.{{else}}Delete this chat? This action cannot be undone.{{end}}" data-akes-confirm-title="{{if eq $.Lang "ru"}}Удаление чата{{else}}Delete chat{{end}}" data-akes-danger="1">
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <button type="submit" class="history-menu-item danger" role="menuitem">🗑 Удалить</button>
+                <button type="submit" class="history-menu-item danger" role="menuitem">🗑 {{if eq $.Lang "ru"}}Удалить{{else}}Delete{{end}}</button>
               </form>
             </div>
           </div>
@@ -107,7 +107,7 @@
           <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
           <button type="submit" class="icon-btn" style="font-size:0.75rem; font-weight:600; width:auto; padding:0 0.5rem">{{if eq .Lang "ru"}}EN{{else}}RU{{end}}</button>
         </form>
-        <form method="post" action="/logout" style="margin:0; margin-left:auto">
+        <form method="post" action="/logout" style="margin:0; margin-left:auto" data-akes-confirm="{{if eq .Lang "ru"}}Выйти из текущей сессии AKES?{{else}}Sign out of your current AKES session?{{end}}" data-akes-confirm-title="{{if eq .Lang "ru"}}Выход из системы{{else}}Sign out{{end}}">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <button type="submit" class="icon-btn" title="{{call .T "nav.logout"}}" aria-label="{{call .T "nav.logout"}}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -139,6 +139,18 @@
       {{if eq .ActiveNav "account"}}{{template "account_body" .}}{{end}}
       {{if eq .ActiveNav "admin"}}{{template "admin_body" .}}{{end}}
     </main>
+  </div>
+</div>
+<div id="akes-toast-stack" class="akes-toast-stack" aria-live="polite"></div>
+<div id="akes-ui-modal" class="akes-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="akes-modal-title">
+  <div class="akes-modal-card">
+    <h3 id="akes-modal-title" class="akes-modal-title"></h3>
+    <p id="akes-modal-msg" class="akes-modal-msg"></p>
+    <input id="akes-modal-input" class="input akes-modal-input" type="text" hidden>
+    <div class="akes-modal-actions">
+      <button type="button" id="akes-modal-cancel" class="btn btn-sm"></button>
+      <button type="button" id="akes-modal-ok" class="btn btn-primary btn-sm"></button>
+    </div>
   </div>
 </div>
 </body>
