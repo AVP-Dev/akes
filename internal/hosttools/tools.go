@@ -53,7 +53,7 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider) e
 
 	if err := reg.Register(tools.Tool{
 		Name:        "host.browse",
-		Description: "List files and subdirectories inside an allowed host directory (configured in allowed_project_roots or the user's repository directory). Sensitive files and dot-secrets are hidden.",
+		Description: "List files and subdirectories inside an allowed host directory (configured in allowed_project_roots or the user's repository directory). Sensitive files and dot-secrets are hidden. For read-only inspection of other host paths (e.g. /mnt/storage or ~/work), use terminal_exec with ls or find.",
 		AccessLevel: domain.AccessRead,
 		Timeout:     10 * time.Second,
 		Parameters: map[string]any{

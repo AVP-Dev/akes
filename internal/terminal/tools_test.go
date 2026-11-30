@@ -73,3 +73,29 @@ func TestAllowedDiagnostics_Extended(t *testing.T) {
 		t.Fatal("expected mutating systemctl restart to be blocked in read-only mode")
 	}
 }
+
+func TestAllowedLS(t *testing.T) {
+	for _, args := range [][]string{
+		nil,
+		{"-la"},
+		{"/mnt/storage/work"},
+		{"-la", "/mnt/storage/work"},
+		{"-lah", "/mnt/storage/work"},
+		{"-l", "-a", "/mnt/storage/work"},
+		{"/mnt/storage/work", "-lh"},
+	} {
+		if !allowed("ls", args) {
+			t.Fatalf("expected ls %v to be allowed", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"--all", "/mnt/storage/work"},
+		{"-la", "/app/.env"},
+		{"-la", "/mnt/../etc"},
+		{"/mnt/a", "/mnt/b"},
+	} {
+		if allowed("ls", args) {
+			t.Fatalf("expected ls %v to be blocked", args)
+		}
+	}
+}

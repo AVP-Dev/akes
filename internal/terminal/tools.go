@@ -47,7 +47,7 @@ func RegisterTools(reg *tools.Registry, workDir, mode string) error {
 		return err
 	}
 	if err := reg.Register(tools.Tool{
-		Name: "terminal_exec", Description: "Run a host diagnostic command without project_id. Read-only exact allowlist: df -h|-k; uptime; uname -a; macOS: diskutil list, vm_stat, top -l 1 -n 10, ps -axo pid,comm,%cpu,%mem, du -sh|-h -d 1 <path>; Linux: lsblk [-f], findmnt [-rn], free -h|-m, ps -eo pid,comm,%cpu,%mem, du -sh|-h --max-depth=1 <path>, systemctl status <unit> --no-pager. Pass command and argv separately; no shell composition.", AccessLevel: domain.AccessRead, Timeout: 5 * time.Minute,
+		Name: "terminal_exec", Description: "Run a host diagnostic or read-only inspection command without project_id. Read-only allowlist: ls [-l|-a|-h|-la|-lh|-lah] [<path>]; find <path> [-maxdepth N] [-name ...]; stat <path>; file <path>; df -h|-k; uptime; uname -a; macOS: diskutil list, vm_stat, top -l 1 -n 10, ps -axo pid,comm,%cpu,%mem, du -sh|-h -d 1 <path>; Linux: lsblk [-f], findmnt [-rn], free -h|-m, ps -eo pid,comm,%cpu,%mem, du -sh|-h --max-depth=1 <path>, systemctl status <unit> --no-pager. Pass command and argv separately; no shell composition.", AccessLevel: domain.AccessRead, Timeout: 5 * time.Minute,
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}, "args": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "timeout_seconds": map[string]any{"type": "integer"}}, "required": []string{"command"}, "additionalProperties": false},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			cmdName, _ := args["command"].(string)
@@ -262,16 +262,41 @@ func allowed(cmd string, args []string) bool {
 }
 
 func isAllowedLS(args []string) bool {
-	if len(args) == 0 {
-		return true
+	paths := 0
+	for _, a := range args {
+		a = strings.TrimSpace(a)
+		if a == "" {
+			return false
+		}
+		if strings.HasPrefix(a, "-") {
+			if !isSafeLSFlag(a) {
+				return false
+			}
+			continue
+		}
+		if !isCleanDiagPath(a) {
+			return false
+		}
+		paths++
+		if paths > 1 {
+			return false
+		}
 	}
-	if len(args) == 1 {
-		return isCleanDiagPath(args[0])
+	return true
+}
+
+func isSafeLSFlag(flag string) bool {
+	if len(flag) < 2 || flag[0] != '-' || strings.HasPrefix(flag, "--") {
+		return false
 	}
-	if len(args) == 2 && (args[0] == "-la" || args[0] == "-lh" || args[0] == "-l") {
-		return isCleanDiagPath(args[1])
+	for _, r := range flag[1:] {
+		switch r {
+		case 'l', 'a', 'A', 'h', '1', 'S', 't', 'r', 'd':
+		default:
+			return false
+		}
 	}
-	return false
+	return true
 }
 
 func isAllowedFind(args []string) bool {

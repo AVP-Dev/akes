@@ -230,6 +230,7 @@ func RegisterStatusTool(reg *tools.Registry, mgr *Manager, st *storage.Store, da
 				Available  bool           `json:"available"`
 				Version    string         `json:"version,omitempty"`
 				Auth       UserCLIStatus  `json:"auth"`
+				LoginHint  string         `json:"login_hint,omitempty"`
 				ConfigHint map[string]any `json:"config_hint,omitempty"`
 			}
 			out := make([]statusEntry, 0, len(all))
@@ -243,6 +244,9 @@ func RegisterStatusTool(reg *tools.Registry, mgr *Manager, st *storage.Store, da
 					Available: ag.Available,
 					Version:   ag.Version,
 					Auth:      authSt,
+				}
+				if authSt.AuthStatus == "unauthenticated" {
+					entry.LoginHint = fmt.Sprintf("Run 'akes cli-login %s' on the server (AKES isolates CLI auth per user in %s rather than global $HOME).", ag.Name, authSt.CLIHomeDir)
 				}
 				if ag.Name == "codex" {
 					entry.ConfigHint = readCodexConfigHint(authSt.CLIHomeDir)
