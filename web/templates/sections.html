@@ -609,41 +609,46 @@
   <div class="page-header">
     <div>
       <h1 class="page-title">{{call .T "memory.title"}}</h1>
-      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">Факты, правила и архитектурные решения, которые агент запоминает между диалогами.</p>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">
+        Долговременные факты и правила между диалогами. Записи «О вас / общие правила» подставляются в каждый чат автоматически, остальные — находятся по поиску. Проще всего сказать в чате: <em>«Запомни, что…»</em>.
+      </p>
     </div>
   </div>
 
   <div class="card">
-    <h2 style="margin-top:0; font-size:1.05rem">Добавить или обновить запись</h2>
+    <h2 style="margin-top:0; font-size:1.05rem">Добавить запись вручную</h2>
     <form method="post" action="/memory">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
         <div class="field">
-          <label>Область (Scope)</label>
+          <label>Тип записи</label>
           <select class="select" name="scope">
-            <option value="project">project (проект)</option>
-            <option value="user">user (пользователь)</option>
-            <option value="decision">decision (решение)</option>
-            <option value="episodic">episodic (эпизод)</option>
-            <option value="idea">idea (идея)</option>
-            <option value="experience">experience (опыт)</option>
+            <option value="user">О вас / общие правила (всегда в каждом чате)</option>
+            <option value="project">О проекте (подтягивается по поиску)</option>
+            <option value="decision">Принятое решение (стек, архитектура)</option>
+            <option value="experience">Опыт (как починили баг / настроили)</option>
+            <option value="idea">Идея / заметка</option>
+            <option value="episodic">Факт из переписки</option>
           </select>
         </div>
         <div class="field">
-          <label>Проект</label>
+          <label>Привязка к проекту (необязательно)</label>
           <select class="select" name="project_id">
-            <option value="">(глобально)</option>
+            <option value="">Для всех проектов (глобально)</option>
             {{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
           </select>
         </div>
       </div>
       <div class="grid-2">
-        <div class="field"><label>Заголовок</label><input class="input" name="title" required></div>
-        <div class="field"><label>Ключ (опционально)</label><input class="input" name="canonical_key" placeholder="например: auth.strategy"></div>
+        <div class="field"><label>Короткий заголовок</label><input class="input" name="title" placeholder="Например: Рабочая папка на сервере" required></div>
+        <div class="field">
+          <label>Ключ для обновления (необязательно)</label>
+          <input class="input" name="canonical_key" placeholder="Например: server.work_dir">
+        </div>
       </div>
-      <div class="field"><label>Содержимое</label><textarea class="textarea" name="content" required></textarea></div>
-      <div class="toolbar-row" style="justify-content:space-between">
-        <label class="checkbox-row"><input type="checkbox" name="supersede" value="1"> <span>Заменить прежнее решение с тем же ключом</span></label>
+      <div class="field"><label>Что запомнить</label><textarea class="textarea" name="content" placeholder="Например: Основные проекты лежат в /mnt/storage/work на сервере nyxos." required></textarea></div>
+      <div class="toolbar-row" style="justify-content:space-between; flex-wrap:wrap">
+        <label class="checkbox-row"><input type="checkbox" name="supersede" value="1"> <span>Перезаписать старую запись с тем же ключом</span></label>
         <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
       </div>
     </form>
