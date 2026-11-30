@@ -50,7 +50,10 @@
 
 - Live cloud LLM APIs, external ASR APIs, GitHub API (`GITHUB_TOKEN`), real mobile iOS/Android HTTPS testing, and live paid CLI agent sessions remain environment-dependent (`NOT RUN / BLOCKED` without live credentials).
 - Live Linux `bwrap` verification on target `nyxos` host pending VPN/SSH availability.
-- Terminal pending actions migrated to SQLite `terminal_pending_actions` (`migrations/017_terminal_pending_actions.sql`) with atomic execution state transitions (`executing` -> `completed`/`failed`), 15-minute universal TTL, and crash recovery.
-- Docker command classification hardened: `inspect` requires confirmation (`medium`), parameter injection (`=`) rejected, safe read-only subcommands allowed without approval.
-- Adaptive Response Rendering extended with SVG charts (`line_chart`, `bar_chart`), flow diagrams (`diagram`, `architecture`), sequences, breakdowns, and `data-plain-text` attributes for clean copy and TTS. Generic ````json` is strictly protected against auto-conversion.
-- Frontend test suite (`tests/frontend_test.js`) added with 14 automated Node.js tests, integrated into `scripts/verification-profile.tsv`, passing 8 of 8 required layers in `./scripts/verify-project.sh`.
+- **Unified Parallel Line Merge (v0.3.1-dev):**
+  - Combined `feat/chat-approvals-and-turn` and Julia 1.5 line on `master` (`f789d31`).
+  - Terminal pending actions migrated to SQLite `terminal_pending_actions` (`migrations/017_terminal_pending_actions.sql`) with atomic execution state transitions (`executing` -> `completed`/`failed`), 15-minute universal TTL, crash recovery, and Docker read-only safety hardening (`inspect` -> `medium`).
+  - Single-turn Agent Activity bundling with 3-level collapsible display and Adaptive Response Rendering (SVG charts, flow diagrams, sequences, breakdowns, `data-plain-text` export/TTS).
+  - Decision Service and Local Model Manager (`migrations/016_local_models_and_gate_evidence.sql`) unified with Julia 1.5 adapter retained in non-blocking shadow mode for experimental evaluation without compromising deterministic policy engines.
+  - Frontend test suite (`tests/frontend_test.js`, 14 tests) integrated into `scripts/verification-profile.tsv`, verified across 8 required Acceptance Gate checks (static, vet, positive, frontend, race, security, amd64 build, arm64 build).
+  - Open note retained: cross-user admin access to task gates remains recorded for future authorization review without unilateral permission model changes.
