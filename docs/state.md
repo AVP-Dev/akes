@@ -57,7 +57,16 @@
   - Julia 1.5 is deprecated due to verified semantic defects.
   - Decision models serve in an advisory capacity only.
   - Julia-2 is positioned as an optional local sidecar daemon via UDS/IPC to preserve `CGO_ENABLED=0` and single-binary packaging.
-- **Detailed Documentation:** [decision-models-evaluation.md](decision-models-evaluation.md).
+- **Detailed Documentation:** [decision-models-evaluation.md](decision-models-evaluation.md), [local-decision-service.md](local-decision-service.md).
+- **Julia 2 Decision Service Integration:**
+  - Integrated **Julia 2 INT8** (`supersoniclabs/julia-2-int8`) as primary recommended local decision model and **Julia 2 INT4** (`supersoniclabs/julia-2-int4`) as compact alternative.
+  - Retained Julia 1.5 as legacy compatibility provider; excluded from recommended models.
+  - Implemented managed child process inference via stdio line-delimited JSON (`internal/decision/julia2_runner.py`), preserving AKES single-binary `CGO_ENABLED=0` invariant without requiring CGo or external HTTP microservices.
+  - Automated full process lifecycle: lazy on-demand start, synchronized requests, crash recovery and restart, idle timeout unloading (10 min) to release memory, clean termination on shutdown.
+  - Added pre-flight system checks (`decision.CheckSystemResources`) verifying free RAM (>= 2.0 GB INT8, >= 1.5 GB INT4) and disk space without arbitrary hardcoded 16 GB limits.
+  - Maintained 100% deterministic Go enforcement for critical security boundaries (`action_risk`, Confirmation Gate, shell filter).
+  - Enforced fail-open default confidence threshold of 0.70 with per-profile overrides, ensuring low-confidence decisions never suppress memory retrieval or tools.
+  - Verified end-to-end on target Linux x86_64 host `nyx`: installation, real inference (Russian/English), simulated restart, INT8-to-INT4 switching, crash recovery, deactivation, model deletion, and operation without models. ADR-019 recorded in [docs/decisions.md](decisions.md).
 
 ## Open Platform / Live Verification Items
 

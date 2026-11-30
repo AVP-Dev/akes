@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -59,7 +60,7 @@ type Application struct {
 	Redactor        *security.Redactor
 	LLM             *llm.Manager
 	Decision        *decision.Service
-	DecisionModel   *decision.JuliaAdapter
+	DecisionModel   decision.ModelProvider
 	LocalModels     *modelmanager.Manager
 	Registry        *tools.Registry
 	Memory          *memory.Store
@@ -130,14 +131,43 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	providerhttp.ConfigureNVIDIA(cfg.LLM.NVIDIARPM, cfg.LLM.NVIDIAConcurrency)
 	llmMgr := llm.NewManager(cfg.LLM, redactor)
 	var appRef *Application
-	var decisionModel *decision.JuliaAdapter
+	var decisionModel decision.ModelProvider
 	decisionService := decision.NewService(nil, false)
 	if cfg.Decision.Enabled {
-		adapter, decisionErr := decision.NewJuliaAdapter(decision.JuliaConfig{
-			RuntimePath: cfg.Decision.RuntimePath, ModelPath: cfg.Decision.ModelPath,
-			TokenizerPath: cfg.Decision.TokenizerPath, RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion,
-			CPUThreads: cfg.Decision.CPUThreads, ModelID: cfg.Decision.ModelID, ModelVersion: cfg.Decision.ModelVersion,
-		})
+		var adapter decision.ModelProvider
+		var decisionErr error
+		if strings.Contains(strings.ToLower(cfg.Decision.ModelID), "julia-2") || strings.HasSuffix(strings.ToLower(cfg.Decision.ModelPath), ".safetensors") {
+			precision := "int8"
+			if strings.Contains(strings.ToLower(cfg.Decision.ModelID), "int4") || strings.Contains(strings.ToLower(cfg.Decision.ModelPath), "int4") {
+				precision = "int4"
+			}
+			modelDir := cfg.Decision.ModelPath
+			if strings.HasSuffix(strings.ToLower(modelDir), ".safetensors") {
+				parent := filepath.Dir(modelDir)
+				if filepath.Base(parent) == "int8" || filepath.Base(parent) == "int4" {
+					modelDir = filepath.Dir(parent)
+				} else {
+					modelDir = parent
+				}
+			}
+			adapter, decisionErr = decision.NewJulia2Adapter(decision.Julia2Config{
+				ModelDir:     modelDir,
+				Precision:    precision,
+				CPUThreads:   cfg.Decision.CPUThreads,
+				ModelID:      cfg.Decision.ModelID,
+				ModelVersion: cfg.Decision.ModelVersion,
+			})
+		} else {
+			adapter, decisionErr = decision.NewJuliaAdapter(decision.JuliaConfig{
+				RuntimePath:       cfg.Decision.RuntimePath,
+				ModelPath:         cfg.Decision.ModelPath,
+				TokenizerPath:     cfg.Decision.TokenizerPath,
+				RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion,
+				CPUThreads:        cfg.Decision.CPUThreads,
+				ModelID:           cfg.Decision.ModelID,
+				ModelVersion:      cfg.Decision.ModelVersion,
+			})
+		}
 		if decisionErr != nil {
 			logger.Warn(context.Background(), "local decision service unavailable; continuing without decision hints", "error", decisionErr.Error())
 		} else {
@@ -146,6 +176,23 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		}
 	}
 	localModels, modelManagerErr := modelmanager.New(store.DB(), filepath.Join(cfg.Storage.DataDir, "models"), func(ctx context.Context, model modelmanager.Model) error {
+		if strings.EqualFold(model.Adapter, "julia2") {
+			precision := "int8"
+			if strings.Contains(strings.ToLower(model.Format), "int4") || strings.Contains(strings.ToLower(model.ID), "int4") {
+				precision = "int4"
+			}
+			adapter, err := decision.NewJulia2Adapter(decision.Julia2Config{
+				ModelDir:     model.Path,
+				Precision:    precision,
+				CPUThreads:   cfg.Decision.CPUThreads,
+				ModelID:      model.ID,
+				ModelVersion: model.Version,
+			})
+			if err != nil {
+				return err
+			}
+			return adapter.Close()
+		}
 		runtimePath := model.RuntimePath
 		if runtimePath == "" {
 			runtimePath = cfg.Decision.RuntimePath
@@ -162,11 +209,35 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		return nil, fmt.Errorf("initialize local model manager: %w", modelManagerErr)
 	}
 	localModels.SetActivationHooks(func(ctx context.Context, model modelmanager.Model) error {
-		runtimePath := model.RuntimePath
-		if runtimePath == "" {
-			runtimePath = cfg.Decision.RuntimePath
+		var provider decision.ModelProvider
+		var err error
+		if strings.EqualFold(model.Adapter, "julia2") {
+			precision := "int8"
+			if strings.Contains(strings.ToLower(model.Format), "int4") || strings.Contains(strings.ToLower(model.ID), "int4") {
+				precision = "int4"
+			}
+			provider, err = decision.NewJulia2Adapter(decision.Julia2Config{
+				ModelDir:     model.Path,
+				Precision:    precision,
+				CPUThreads:   cfg.Decision.CPUThreads,
+				ModelID:      model.ID,
+				ModelVersion: model.Version,
+			})
+		} else {
+			runtimePath := model.RuntimePath
+			if runtimePath == "" {
+				runtimePath = cfg.Decision.RuntimePath
+			}
+			provider, err = decision.NewJuliaAdapter(decision.JuliaConfig{
+				RuntimePath:       runtimePath,
+				ModelPath:         model.ModelPath,
+				TokenizerPath:     model.TokenizerPath,
+				RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion,
+				CPUThreads:        cfg.Decision.CPUThreads,
+				ModelID:           model.ID,
+				ModelVersion:      model.Version,
+			})
 		}
-		adapter, err := decision.NewJuliaAdapter(decision.JuliaConfig{RuntimePath: runtimePath, ModelPath: model.ModelPath, TokenizerPath: model.TokenizerPath, RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion, CPUThreads: cfg.Decision.CPUThreads, ModelID: model.ID, ModelVersion: model.Version})
 		if err != nil {
 			return err
 		}
@@ -177,7 +248,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		cfg.Decision.Enabled = true
 		cfg.Decision.ModelID = model.ID
 		cfg.Decision.ModelVersion = model.Version
-		cfg.Decision.RuntimePath = runtimePath
+		cfg.Decision.RuntimePath = model.RuntimePath
 		cfg.Decision.ModelPath = model.ModelPath
 		cfg.Decision.TokenizerPath = model.TokenizerPath
 		if err := cfg.SaveRuntimeOverrides(); err != nil {
@@ -185,19 +256,19 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			if appRef != nil {
 				appRef.cfgMu.Unlock()
 			}
-			_ = adapter.Close()
+			_ = provider.Close()
 			return err
 		}
 		if appRef != nil {
 			appRef.cfgMu.Unlock()
 		}
-		old := decisionService.ReplaceProvider(adapter, true)
-		if previous, ok := old.(*decision.JuliaAdapter); ok {
+		old := decisionService.ReplaceProvider(provider, true)
+		if previous, ok := old.(io.Closer); ok && previous != nil {
 			_ = previous.Close()
 		}
-		decisionModel = adapter
+		decisionModel = provider
 		if appRef != nil {
-			appRef.DecisionModel = adapter
+			appRef.DecisionModel = provider
 		}
 		return nil
 	}, func(ctx context.Context) error {
@@ -217,7 +288,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			appRef.cfgMu.Unlock()
 		}
 		old := decisionService.ReplaceProvider(nil, false)
-		if previous, ok := old.(*decision.JuliaAdapter); ok {
+		if previous, ok := old.(io.Closer); ok && previous != nil {
 			_ = previous.Close()
 		}
 		decisionModel = nil

@@ -21,11 +21,26 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/decision"
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
-var safeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$`)
+var safeName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,100}$`)
 var safeModelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,180}$`)
+
+func isSafeArtifactPath(p string) bool {
+	clean := filepath.Clean(filepath.FromSlash(p))
+	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") || clean == "." {
+		return false
+	}
+	parts := strings.Split(clean, string(os.PathSeparator))
+	for _, part := range parts {
+		if !safeName.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
 
 func modelDirectoryName(id, version string) string {
 	return strings.NewReplacer("/", "_", "\\", "_").Replace(id) + "-" + version
@@ -127,10 +142,86 @@ func (m *Manager) SetActivationHooks(onActivate func(context.Context, Model) err
 }
 
 func (m *Manager) Catalog() []Spec {
-	return []Spec{{ID: "supersoniclabs/julia-1.5", Name: "Julia 1.5", Version: "onnx-int8-f895ef8", Revision: "onnx:f895ef8bd1f4d090cf2f8fbcb83f8385c3b20808;tokenizer:2b15c0ad9829a21d3bef81e349e17baa0c4471e8", Source: "huggingface", Purpose: "decision", Runtime: "onnxruntime", Adapter: "julia15", Format: "onnx-int8", License: "Apache-2.0", ContextWindow: 1024, Capabilities: []string{"choice", "score", "noul"}, Artifacts: []Artifact{
-		{Name: "model.onnx", URL: "https://huggingface.co/DungxND/Julia-1.5-ONNX/resolve/f895ef8bd1f4d090cf2f8fbcb83f8385c3b20808/model.onnx", Revision: "f895ef8bd1f4d090cf2f8fbcb83f8385c3b20808", SHA256: "fd04616db5ffe62ab60046177866693e425aa55b5dcc99b8cdfcbd768df1e24a", Size: 160827846},
-		{Name: "tokenizer.json", URL: "https://huggingface.co/SupersonicLabs/Julia-1.5/resolve/2b15c0ad9829a21d3bef81e349e17baa0c4471e8/tokenizer/tokenizer.json", Revision: "2b15c0ad9829a21d3bef81e349e17baa0c4471e8", SHA256: "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f", Size: 34363188},
-	}}}
+	return []Spec{
+		{
+			ID:            "supersoniclabs/julia-2-int8",
+			Name:          "Julia 2 INT8",
+			Version:       "int8-b3e610b",
+			Revision:      "b3e610b47d140cc4fcbd00d7b58b86184a13bcff",
+			Source:        "huggingface",
+			Purpose:       "decision",
+			Runtime:       "managed-python",
+			Adapter:       "julia2",
+			Format:        "safetensors-int8",
+			License:       "Apache-2.0",
+			ContextWindow: 262144,
+			Capabilities:  []string{"choice", "score", "noul"},
+			Artifacts: []Artifact{
+				{Name: "config.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/config.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "6a0dc23db9cb2607cfbebaa1661265907ed934f139215252f6f367090c7d38d5", Size: 3547},
+				{Name: "trunk/config.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/trunk/config.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "b90b86f35c8e6925ef74ee04d0e758f0a845c83a42089ad82bbaa948de9b4204", Size: 2907},
+				{Name: "tokenizer/tokenizer.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/tokenizer/tokenizer.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "fe000e3ed39ed12b8d2481d527d44f93c65d37e87645d2dcc80d1bf9d50d2927", Size: 12807196},
+				{Name: "tokenizer/vocab.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/tokenizer/vocab.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003", Size: 6722759},
+				{Name: "tokenizer/merges.txt", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/tokenizer/merges.txt", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d", Size: 3353259},
+				{Name: "tokenizer/tokenizer_config.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/tokenizer/tokenizer_config.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "e611fbccc7c29ef3b1cafb1cb7ea548d189968632901d678fd62be68c47885de", Size: 16712},
+				{Name: "int8/model.safetensors", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/int8/model.safetensors", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "de3ec1c7f496bf8d497432a91540e53c5d9c77c29ee0ebe10016900b7c714d55", Size: 1393171528},
+				{Name: "runtime/julia2/__init__.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/__init__.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "18965c609bd7d0ce28649928813afda599f472dd53a51dcc11699af5a0161a11", Size: 24683},
+				{Name: "runtime/julia2/trunk.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/trunk.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "da0de6f2ce1c74687a6d40ee00d817b0bb8b3b245d656e4ac36957425d19c78e", Size: 19452},
+				{Name: "runtime/julia2/quant.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/quant.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "a2ec438c47fba8ed6fde7da3c42e1c6f14f7dfed055ef9800a9420470c001463", Size: 8398},
+				{Name: "runtime/julia2/prompt.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/prompt.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "50e554889996373261cc7729db5a54e6b5967b7de90b1b1d45b2b2579a96bb9c", Size: 2501},
+				{Name: "runtime/julia2/kernels.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/kernels.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "3c0aa293dec9854556caf9fc4292cf46e33959a3d77f14bfcbf7035f1eef79a7", Size: 4283},
+				{Name: "runtime/julia2/vision.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/vision.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "d085e5db7ae76b3a9a2fdb7e388cafb24efbe901f996a3a6913374733160a4bc", Size: 7912},
+				{Name: "runtime/julia2/audio.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/audio.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "219125d01d781cb7c052e5bb576b1210d4dde98ae6eacd9658b3781570aca4af", Size: 15391},
+			},
+		},
+		{
+			ID:            "supersoniclabs/julia-2-int4",
+			Name:          "Julia 2 INT4",
+			Version:       "int4-b3e610b",
+			Revision:      "b3e610b47d140cc4fcbd00d7b58b86184a13bcff",
+			Source:        "huggingface",
+			Purpose:       "decision",
+			Runtime:       "managed-python",
+			Adapter:       "julia2",
+			Format:        "safetensors-int4",
+			License:       "Apache-2.0",
+			ContextWindow: 262144,
+			Capabilities:  []string{"choice", "score", "noul"},
+			Artifacts: []Artifact{
+				{Name: "config.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/config.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "6a0dc23db9cb2607cfbebaa1661265907ed934f139215252f6f367090c7d38d5", Size: 3547},
+				{Name: "trunk/config.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/trunk/config.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "b90b86f35c8e6925ef74ee04d0e758f0a845c83a42089ad82bbaa948de9b4204", Size: 2907},
+				{Name: "tokenizer/tokenizer.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/tokenizer/tokenizer.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "fe000e3ed39ed12b8d2481d527d44f93c65d37e87645d2dcc80d1bf9d50d2927", Size: 12807196},
+				{Name: "tokenizer/vocab.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/tokenizer/vocab.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003", Size: 6722759},
+				{Name: "tokenizer/merges.txt", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/tokenizer/merges.txt", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d", Size: 3353259},
+				{Name: "tokenizer/tokenizer_config.json", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/tokenizer/tokenizer_config.json", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "e611fbccc7c29ef3b1cafb1cb7ea548d189968632901d678fd62be68c47885de", Size: 16712},
+				{Name: "int4/model.safetensors", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/int4/model.safetensors", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "617b65c145e94d448a8fd3a86f755a806295c2d0b3e3408578ba1e7411bc3a5f", Size: 1158507770},
+				{Name: "runtime/julia2/__init__.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/__init__.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "18965c609bd7d0ce28649928813afda599f472dd53a51dcc11699af5a0161a11", Size: 24683},
+				{Name: "runtime/julia2/trunk.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/trunk.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "da0de6f2ce1c74687a6d40ee00d817b0bb8b3b245d656e4ac36957425d19c78e", Size: 19452},
+				{Name: "runtime/julia2/quant.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/quant.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "a2ec438c47fba8ed6fde7da3c42e1c6f14f7dfed055ef9800a9420470c001463", Size: 8398},
+				{Name: "runtime/julia2/prompt.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/prompt.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "50e554889996373261cc7729db5a54e6b5967b7de90b1b1d45b2b2579a96bb9c", Size: 2501},
+				{Name: "runtime/julia2/kernels.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/kernels.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "3c0aa293dec9854556caf9fc4292cf46e33959a3d77f14bfcbf7035f1eef79a7", Size: 4283},
+				{Name: "runtime/julia2/vision.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/vision.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "d085e5db7ae76b3a9a2fdb7e388cafb24efbe901f996a3a6913374733160a4bc", Size: 7912},
+				{Name: "runtime/julia2/audio.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/audio.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "219125d01d781cb7c052e5bb576b1210d4dde98ae6eacd9658b3781570aca4af", Size: 15391},
+			},
+		},
+		{
+			ID:            "supersoniclabs/julia-1.5",
+			Name:          "Julia 1.5 (Legacy)",
+			Version:       "onnx-int8-f895ef8",
+			Revision:      "onnx:f895ef8bd1f4d090cf2f8fbcb83f8385c3b20808;tokenizer:2b15c0ad9829a21d3bef81e349e17baa0c4471e8",
+			Source:        "huggingface",
+			Purpose:       "legacy-decision",
+			Runtime:       "onnxruntime",
+			Adapter:       "julia15",
+			Format:        "onnx-int8",
+			License:       "Apache-2.0",
+			ContextWindow: 1024,
+			Capabilities:  []string{"choice", "score", "noul"},
+			Artifacts: []Artifact{
+				{Name: "model.onnx", URL: "https://huggingface.co/DungxND/Julia-1.5-ONNX/resolve/f895ef8bd1f4d090cf2f8fbcb83f8385c3b20808/model.onnx", Revision: "f895ef8bd1f4d090cf2f8fbcb83f8385c3b20808", SHA256: "fd04616db5ffe62ab60046177866693e425aa55b5dcc99b8cdfcbd768df1e24a", Size: 160827846},
+				{Name: "tokenizer.json", URL: "https://huggingface.co/SupersonicLabs/Julia-1.5/resolve/2b15c0ad9829a21d3bef81e349e17baa0c4471e8/tokenizer/tokenizer.json", Revision: "2b15c0ad9829a21d3bef81e349e17baa0c4471e8", SHA256: "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f", Size: 34363188},
+			},
+		},
+	}
 }
 
 func (m *Manager) List(ctx context.Context) ([]Model, error) {
@@ -157,6 +248,18 @@ func (m *Manager) List(ctx context.Context) ([]Model, error) {
 func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name string, got, total int64)) (model Model, retErr error) {
 	if err := validateSpec(spec); err != nil {
 		return Model{}, err
+	}
+	if strings.EqualFold(spec.Adapter, "julia2") {
+		precision := "int8"
+		if strings.Contains(strings.ToLower(spec.Format), "int4") || strings.Contains(strings.ToLower(spec.ID), "int4") {
+			precision = "int4"
+		}
+		if err := decision.CheckSystemResources(m.root, precision); err != nil {
+			return Model{}, fmt.Errorf("system resources: %w", err)
+		}
+		if _, err := decision.FindPythonExecutable(""); err != nil {
+			return Model{}, fmt.Errorf("python environment: %w", err)
+		}
 	}
 	key := spec.ID + "@" + spec.Version
 	m.cancelMu.Lock()
@@ -194,7 +297,7 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 	var totalBytes int64
 	checks := make(map[string]string, len(spec.Artifacts))
 	for _, a := range spec.Artifacts {
-		if !safeName.MatchString(a.Name) {
+		if !isSafeArtifactPath(a.Name) {
 			return Model{}, errors.New("unsafe artifact filename")
 		}
 		if a.Size > 0 {
@@ -233,7 +336,12 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 			resp.Body.Close()
 			return Model{}, fmt.Errorf("download %s: HTTP %d", a.Name, resp.StatusCode)
 		}
-		f, err := os.OpenFile(filepath.Join(stage, a.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		dest := filepath.Join(stage, filepath.FromSlash(a.Name))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
+			resp.Body.Close()
+			return Model{}, err
+		}
+		f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			resp.Body.Close()
 			return Model{}, err
@@ -283,14 +391,20 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 	model.RuntimePath = filepath.Join(final, "libonnxruntime.so")
 	model.TokenizerPath = filepath.Join(final, "tokenizer.json")
 	for _, a := range spec.Artifacts {
-		if strings.HasSuffix(strings.ToLower(a.Name), ".onnx") {
-			model.ModelPath = filepath.Join(final, a.Name)
+		lower := strings.ToLower(a.Name)
+		if strings.HasSuffix(lower, ".onnx") {
+			model.ModelPath = filepath.Join(final, filepath.FromSlash(a.Name))
 		}
-		if strings.Contains(strings.ToLower(a.Name), "tokenizer") {
-			model.TokenizerPath = filepath.Join(final, a.Name)
+		if strings.HasSuffix(lower, ".safetensors") {
+			model.ModelPath = filepath.Join(final, filepath.FromSlash(a.Name))
+		}
+		if strings.Contains(lower, "tokenizer") && strings.HasSuffix(lower, ".json") {
+			model.TokenizerPath = filepath.Join(final, filepath.FromSlash(a.Name))
 		}
 	}
-	if _, err := os.Stat(model.RuntimePath); err != nil {
+	if strings.EqualFold(spec.Adapter, "julia2") {
+		model.RuntimePath = "python3"
+	} else if _, err := os.Stat(model.RuntimePath); err != nil {
 		runtimePath, runtimeErr := m.ensureRuntime(ctx)
 		if runtimeErr != nil {
 			_ = os.RemoveAll(final)
@@ -571,10 +685,10 @@ func (m *Manager) Import(ctx context.Context, spec Spec, dir string) (Model, err
 	checks := map[string]string{}
 	var size int64
 	for _, a := range spec.Artifacts {
-		if !safeName.MatchString(a.Name) {
+		if !isSafeArtifactPath(a.Name) {
 			return Model{}, errors.New("unsafe artifact filename")
 		}
-		src := filepath.Join(dir, a.Name)
+		src := filepath.Join(dir, filepath.FromSlash(a.Name))
 		rel, err := filepath.Rel(dir, src)
 		if err != nil || strings.HasPrefix(rel, "..") {
 			return Model{}, errors.New("artifact path escapes import directory")
@@ -587,7 +701,12 @@ func (m *Manager) Import(ctx context.Context, spec Spec, dir string) (Model, err
 		if err != nil {
 			return Model{}, err
 		}
-		out, err := os.OpenFile(filepath.Join(stage, a.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		dest := filepath.Join(stage, filepath.FromSlash(a.Name))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
+			in.Close()
+			return Model{}, err
+		}
+		out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			in.Close()
 			return Model{}, err
@@ -618,14 +737,20 @@ func (m *Manager) Import(ctx context.Context, spec Spec, dir string) (Model, err
 	}
 	x := Model{Spec: spec, Path: final, SizeBytes: size, Checksums: checks, InstallStatus: "installed", CompatibilityStatus: "unchecked", InstalledAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	for _, a := range spec.Artifacts {
-		if strings.HasSuffix(strings.ToLower(a.Name), ".onnx") {
-			x.ModelPath = filepath.Join(final, a.Name)
+		lower := strings.ToLower(a.Name)
+		if strings.HasSuffix(lower, ".onnx") {
+			x.ModelPath = filepath.Join(final, filepath.FromSlash(a.Name))
 		}
-		if strings.Contains(strings.ToLower(a.Name), "tokenizer") {
-			x.TokenizerPath = filepath.Join(final, a.Name)
+		if strings.HasSuffix(lower, ".safetensors") {
+			x.ModelPath = filepath.Join(final, filepath.FromSlash(a.Name))
+		}
+		if strings.Contains(lower, "tokenizer") && strings.HasSuffix(lower, ".json") {
+			x.TokenizerPath = filepath.Join(final, filepath.FromSlash(a.Name))
 		}
 	}
-	if _, err := os.Stat(x.RuntimePath); err != nil {
+	if strings.EqualFold(spec.Adapter, "julia2") {
+		x.RuntimePath = "python3"
+	} else if _, err := os.Stat(x.RuntimePath); err != nil {
 		runtimePath, runtimeErr := m.ensureRuntime(ctx)
 		if runtimeErr != nil {
 			_ = os.RemoveAll(final)
@@ -767,16 +892,23 @@ func validateSpec(s Spec) error {
 			return errors.New("invalid model repository ID")
 		}
 	}
+	adapter := strings.ToLower(s.Adapter)
+	if adapter == "" {
+		adapter = "julia15"
+	}
 	hasModel, hasTokenizer := false, false
 	for _, a := range s.Artifacts {
+		if !isSafeArtifactPath(a.Name) {
+			return errors.New("invalid artifact filename or path")
+		}
 		name := strings.ToLower(a.Name)
-		if !safeName.MatchString(a.Name) {
-			return errors.New("invalid artifact filename")
+		if strings.HasSuffix(name, ".so") || strings.Contains(name, ".so.") || strings.HasSuffix(name, ".dll") || strings.HasSuffix(name, ".dylib") || strings.HasSuffix(name, ".sh") {
+			return errors.New("native libraries and shell scripts are not model artifacts")
 		}
-		if strings.HasSuffix(name, ".so") || strings.Contains(name, ".so.") || strings.HasSuffix(name, ".dll") || strings.HasSuffix(name, ".dylib") || strings.HasSuffix(name, ".py") || strings.HasSuffix(name, ".sh") {
-			return errors.New("native libraries and executable scripts are not model artifacts")
+		if strings.HasSuffix(name, ".py") && (adapter != "julia2" || !strings.HasPrefix(filepath.ToSlash(name), "runtime/")) {
+			return errors.New("executable scripts are not model artifacts")
 		}
-		if strings.HasSuffix(name, ".onnx") {
+		if strings.HasSuffix(name, ".onnx") || strings.HasSuffix(name, ".safetensors") {
 			hasModel = true
 		}
 		if strings.Contains(name, "tokenizer") {
@@ -784,7 +916,7 @@ func validateSpec(s Spec) error {
 		}
 	}
 	if !hasModel || !hasTokenizer {
-		return errors.New("Julia decision model requires an ONNX file and tokenizer JSON")
+		return errors.New("decision model requires model weights and tokenizer JSON")
 	}
 	return nil
 }

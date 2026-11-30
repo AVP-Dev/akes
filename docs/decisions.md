@@ -410,3 +410,47 @@ Results confirmed that:
 (+) Security boundaries remain 100% deterministic and immune to neural hallucination.  
 (+) Out-of-the-box AKES remains zero-dependency and lightweight.  
 (+) Advanced deployments gain high-accuracy (76-82%) multilingual routing and intent detection via Julia-2 sidecar without polluting the core Go codebase.
+
+## ADR-019: Integration of Julia 2 INT8/INT4 Managed Decision Runtime
+
+**Date:** 2026-11-30  
+**Status:** Accepted  
+
+### Context
+
+Following the comparative screening in ADR-018 which demonstrated Julia 2's decisive superiority over Julia 1.5 (76.0% vs 47.0% overall accuracy, 81.8% Cyrillic accuracy, and 95.7% accuracy on decisions meeting confidence >= 0.70), AKES required an implementation strategy to integrate Julia 2 into the existing Decision Service and Local Model Manager without violating core engineering constraints:
+1. AKES must preserve `CGO_ENABLED=0` and single-binary packaging.
+2. No mandatory external microservice or daemon should be required.
+3. Python must remain an optional, managed dependency.
+4. Process lifecycle must be deterministic, preventing zombie processes or uncontrolled memory consumption.
+5. Invariable safety: critical security boundaries (`action_risk`, Confirmation Gate, command filtering) remain 100% deterministic Go.
+
+### Decision
+
+1. **Model Catalog & Selection:**
+   - **Primary Recommended:** `supersoniclabs/julia-2-int8` (INT8 safetensors, commit `b3e610b47d140cc4fcbd00d7b58b86184a13bcff`).
+   - **Compact Alternative:** `supersoniclabs/julia-2-int4` (INT4 safetensors, 1.16 GB footprint).
+   - **Legacy Compatibility:** `supersoniclabs/julia-1.5` is retained for backwards compatibility with existing user models, but marked as legacy and excluded from recommendations.
+
+2. **Managed Child Process Architecture:**
+   - Inference runs via an embedded Python runner (`internal/decision/julia2_runner.py`) communicating over `stdin`/`stdout` using line-delimited JSON (NDJSON).
+   - AKES manages the process lifecycle end-to-end:
+     - On-demand startup upon first request.
+     - Synchronized request/response flow with context timeouts.
+     - Automatic crash recovery and single-retry restarts.
+     - Idle timeout unloading (default 10 minutes) to release RAM back to the operating system when idle.
+     - Guaranteed termination on AKES shutdown (`stop` command followed by SIGKILL if unresponsive).
+
+3. **Pre-flight System Verification:**
+   - Verification of available RAM (>= 2.0 GB for INT8, >= 1.5 GB for INT4) and free disk space before installation or activation, avoiding hardcoded limits.
+   - Non-blocking detection and validation of Python environments (`torch`, `safetensors`, `tokenizers`, `numpy`).
+
+4. **Fail-Open Thresholds:**
+   - Standard threshold of 0.70 with per-profile overrides. Below-threshold responses produce `Uncertain = true` and fall back gracefully to deterministic logic or primary LLM calls without suppressing memory retrieval or tools.
+
+### Consequences
+
+(+) Full `CGO_ENABLED=0` compatibility retained; zero CGo bindings in the main binary.  
+(+) High decision quality (76.0% baseline, 95.7% thresholded) with Cyrillic support out-of-the-box.  
+(+) Idle memory footprint returns to zero when inference is inactive.  
+(+) Transparent INT8 to INT4 switching and fault-tolerant crash recovery.

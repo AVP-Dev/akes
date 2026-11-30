@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -29,8 +30,8 @@ const (
 )
 
 type Candidate struct {
-	ID          string
-	Description string
+	ID          string `json:"id"`
+	Description string `json:"description"`
 }
 
 type Request struct {
@@ -64,6 +65,11 @@ type Decision struct {
 type Provider interface {
 	Capabilities() map[Capability]bool
 	Decide(context.Context, []Request) ([]Decision, error)
+}
+
+type ModelProvider interface {
+	Provider
+	io.Closer
 }
 
 type Service struct {

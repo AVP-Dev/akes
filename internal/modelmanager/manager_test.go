@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/storage"
@@ -100,5 +101,88 @@ func TestValidateSpecRejectsTraversalAndRequiresArtifacts(t *testing.T) {
 	}
 	if validateSpec(Spec{ID: "owner/model", Version: "v1", Artifacts: []Artifact{{Name: "../model.onnx"}}}) == nil {
 		t.Fatal("invalid artifact filename should be rejected")
+	}
+}
+
+func TestJulia2CatalogAndImport(t *testing.T) {
+	root := t.TempDir()
+	store, err := storage.Open(filepath.Join(root, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	manager, err := New(store.DB(), filepath.Join(root, "models"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	catalog := manager.Catalog()
+	if len(catalog) < 2 {
+		t.Fatalf("expected at least 2 catalog items, got %d", len(catalog))
+	}
+
+	// First item must be Julia 2 INT8 (recommended)
+	if catalog[0].ID != "supersoniclabs/julia-2-int8" {
+		t.Fatalf("expected catalog[0] to be Julia 2 INT8, got %q", catalog[0].ID)
+	}
+	if catalog[0].Adapter != "julia2" {
+		t.Fatalf("expected adapter 'julia2', got %q", catalog[0].Adapter)
+	}
+
+	// Second item must be Julia 2 INT4
+	if catalog[1].ID != "supersoniclabs/julia-2-int4" {
+		t.Fatalf("expected catalog[1] to be Julia 2 INT4, got %q", catalog[1].ID)
+	}
+
+	// Validate catalog specs pass validateSpec
+	for _, spec := range catalog {
+		if err := validateSpec(spec); err != nil {
+			t.Fatalf("catalog spec %s failed validation: %v", spec.ID, err)
+		}
+	}
+
+	// Test importing Julia 2 bundle with nested paths
+	src := filepath.Join(root, "julia2_bundle")
+	if err := os.MkdirAll(filepath.Join(src, "trunk"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "tokenizer"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "int8"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rel := range []string{"config.json", "trunk/config.json", "tokenizer/tokenizer.json", "int8/model.safetensors"} {
+		path := filepath.Join(src, filepath.FromSlash(rel))
+		if err := os.WriteFile(path, []byte("data for "+rel), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	importSpec := Spec{
+		ID:      "supersoniclabs/julia-2-int8",
+		Name:    "Julia 2 INT8",
+		Version: "test-v1",
+		Adapter: "julia2",
+		Format:  "safetensors-int8",
+		Artifacts: []Artifact{
+			{Name: "config.json"},
+			{Name: "trunk/config.json"},
+			{Name: "tokenizer/tokenizer.json"},
+			{Name: "int8/model.safetensors"},
+		},
+	}
+
+	model, err := manager.Import(context.Background(), importSpec, src)
+	if err != nil {
+		t.Fatalf("Import failed: %v", err)
+	}
+	if model.RuntimePath != "python3" {
+		t.Fatalf("expected runtime_path 'python3', got %q", model.RuntimePath)
+	}
+	if !strings.HasSuffix(model.ModelPath, "model.safetensors") {
+		t.Fatalf("expected model_path to end with model.safetensors, got %q", model.ModelPath)
 	}
 }
