@@ -47,12 +47,19 @@ func RegisterTools(reg *tools.Registry, workDir, mode string) error {
 		return err
 	}
 	if err := reg.Register(tools.Tool{
-		Name: "terminal_exec", Description: "Run a host diagnostic or read-only inspection command without project_id. Read-only allowlist: ls [-l|-a|-h|-la|-lh|-lah] [<path>]; find <path> [-maxdepth N] [-name ...]; stat <path>; file <path>; df -h|-k; uptime; uname -a; macOS: diskutil list, vm_stat, top -l 1 -n 10, ps -axo pid,comm,%cpu,%mem, du -sh|-h -d 1 <path>; Linux: lsblk [-f], findmnt [-rn], free -h|-m, ps -eo pid,comm,%cpu,%mem, du -sh|-h --max-depth=1 <path>, systemctl status <unit> --no-pager. Pass command and argv separately; no shell composition.", AccessLevel: domain.AccessRead, Timeout: 5 * time.Minute,
+		Name: "terminal_exec", Description: "Run a host diagnostic or read-only inspection command without project_id. Read-only allowlist: ls [-l|-a|-h|-la|-lh|-lah] [<path>]; find <path> [-maxdepth N] [-name ...]; stat <path>; file <path>; df [-h|-k|-hT] [<path>]; uptime; uname -a; docker ps [-a|-q]; macOS: diskutil list, vm_stat, top -l 1 -n 10, ps -axo pid,comm,%cpu,%mem, du -sh|-h -d 1 <path>; Linux: lsblk [-f], findmnt [-rn], free -h|-m, ps -eo pid,comm,%cpu,%mem, du -sh|-h --max-depth=1 <path>, systemctl status <unit> --no-pager. Pass command and argv separately or as single command line; no shell composition.", AccessLevel: domain.AccessRead, Timeout: 5 * time.Minute,
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}, "args": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "timeout_seconds": map[string]any{"type": "integer"}}, "required": []string{"command"}, "additionalProperties": false},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			cmdName, _ := args["command"].(string)
 			cmdName = strings.TrimSpace(cmdName)
 			argv := stringArgs(args["args"])
+			if len(argv) == 0 && strings.Contains(cmdName, " ") {
+				parts := strings.Fields(cmdName)
+				if len(parts) > 1 {
+					cmdName = parts[0]
+					argv = parts[1:]
+				}
+			}
 			if mode == "disabled" {
 				return nil, errors.New("terminal execution is disabled")
 			}

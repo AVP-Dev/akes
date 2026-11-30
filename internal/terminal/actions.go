@@ -86,6 +86,13 @@ func (s *ActionStore) ensureSchema() {
 // ClassifyCommandRisk classifies a host command into safe, medium, high, or blocked.
 func ClassifyCommandRisk(cmd string, args []string) RiskAssessment {
 	cmd = strings.TrimSpace(cmd)
+	if len(args) == 0 && strings.Contains(cmd, " ") {
+		parts := strings.Fields(cmd)
+		if len(parts) > 1 {
+			cmd = parts[0]
+			args = parts[1:]
+		}
+	}
 	if cmd == "" || strings.ContainsAny(cmd, "/\\") {
 		return RiskAssessment{Level: "blocked", Risks: "Command must be a bare executable name without path separators."}
 	}

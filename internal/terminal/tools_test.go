@@ -112,3 +112,18 @@ func TestAllowedLS(t *testing.T) {
 		t.Fatal("expected df on .env to be blocked")
 	}
 }
+
+func TestReadOnlyExecParsesUnsplitCommand(t *testing.T) {
+	reg := testRegistry(t, "read-only")
+	res := reg.Execute(context.Background(), "terminal_exec", `{"command":"uname -a"}`)
+	if !res.OK {
+		t.Fatalf("terminal_exec failed for unsplit command: %s", res.Error)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(res.Output), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["status"] != "completed" || got["exit_code"].(float64) != 0 {
+		t.Fatalf("expected successful execution of unsplit command: %#v", got)
+	}
+}

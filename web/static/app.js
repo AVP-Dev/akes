@@ -532,13 +532,17 @@
         out += '<div class="code-wrap">' + langHtml + '<button type="button" class="btn btn-sm copy-btn" data-copy-target="' + cid + '" title="Копировать код" aria-label="Копировать код">' + ICON_COPY + '</button><pre><code id="' + cid + '">' + escapeHTML(block) + "</code></pre></div>";
       } else {
         var seg = escapeHTML(parts[i]);
-        // Render Markdown tables
-        seg = seg.replace(/(?:^|\n)(\|.+\|[ \t]*\n\|[ \t:|-]+\|[ \t]*(?:\n\|.+\|[ \t]*)*)/g, function (_, tbl) {
+
+        // Render Markdown tables (with or without boundary pipes)
+        seg = seg.replace(/(?:^|\n)((?:[ \t]*\|?[^\n|]+\|.+[ \t]*\n)[ \t]*\|?[ \t:|-]+(?:\|[ \t:|-]+)+[ \t]*(?:\n[ \t]*\|?[^\n|]+\|.+[ \t]*)*)/g, function (_, tbl) {
           var rows = tbl.trim().split("\n");
           if (rows.length < 2) return _;
           function parseCells(line) {
-            return line.replace(/^\||\|$/g, "").split("|").map(function (c) { return c.trim(); });
+            return line.replace(/^[ \t]*\||[\|][ \t]*$/g, "").split("|").map(function (c) { return c.trim(); });
           }
+          var sepCells = parseCells(rows[1]);
+          var isSep = sepCells.length > 0 && sepCells.every(function (c) { return /^[:\s|-]+$/.test(c) && c.indexOf("-") >= 0; });
+          if (!isSep) return _;
           var hdr = parseCells(rows[0]);
           var html = '<div class="md-table-wrap"><table class="md-table"><thead><tr>';
           hdr.forEach(function (h) { html += "<th>" + h + "</th>"; });
@@ -552,6 +556,44 @@
           html += "</tbody></table></div>";
           return "\n" + html;
         });
+
+        // Render unfenced adaptive blocks (e.g. metrics {"items":...} or callout {"title":...})
+        seg = seg.replace(/(?:^|\n)[ \t]*(metrics|status|status_list|callout|progress|checklist|breakdown|chart|bar_chart)\s+([{\[][\s\S]*?[}\]])(?=[ \t]*(?:\n|$))/g, function (match, kind, escapedJson) {
+          var unescaped = escapedJson.replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+          var rendered = tryRenderAdaptiveComponent(kind, unescaped.trim());
+          return rendered ? "\n" + rendered + "\n" : match;
+        });
+
+        // Render pseudo-XML callouts (<callout type="...">...</callout>)
+        seg = seg.replace(/&lt;callout(?:\s+type=&quot;([a-zA-Z0-9_-]+)&quot;)?&gt;([\s\S]*?)&lt;\/callout&gt;/gi, function (_, tag, body) {
+          var lvl = (tag || "info").toLowerCase();
+          if (lvl === "warn") lvl = "warning";
+          var icon = (lvl === "warning") ? "⚠️" : ((lvl === "error" || lvl === "danger") ? "🛑" : ((lvl === "success") ? "✓" : "ℹ️"));
+          return '<div class="adaptive-callout adaptive-callout-' + lvl + '"><div class="adaptive-callout-title">' + icon + ' [' + lvl.toUpperCase() + ']</div><div class="adaptive-callout-body">' + (body || "").trim() + '</div></div>';
+        });
+
+        // Render pseudo-XML status (<status state="...">...</status>)
+        seg = seg.replace(/&lt;status(?:\s+state=&quot;([a-zA-Z0-9_-]+)&quot;)?&gt;([\s\S]*?)&lt;\/status&gt;/gi, function (_, state, body) {
+          var st = (state || "running").toLowerCase();
+          var dotClass = (st === "running" || st === "ok" || st === "active" || st === "success") ? "status-ok" : ((st === "warning" || st === "degraded") ? "status-warn" : "status-err");
+          return '<div class="adaptive-status-grid"><div class="adaptive-status-item"><span class="adaptive-status-dot ' + dotClass + '"></span><span class="adaptive-status-name">' + (body || "").trim() + '</span><span class="adaptive-status-badge">' + st + '</span></div></div>';
+        });
+
+        // Render pseudo-XML checklist (<checklist>...</checklist>)
+        seg = seg.replace(/&lt;checklist&gt;([\s\S]*?)&lt;\/checklist&gt;/gi, function (_, body) {
+          var lines = (body || "").trim().split("\n");
+          var cHtml = '<div class="adaptive-checklist">';
+          lines.forEach(function (ln) {
+            var trimmed = ln.trim();
+            if (!trimmed) return;
+            var isDone = trimmed.indexOf("✓") === 0 || trimmed.indexOf("[x]") === 0;
+            var text = trimmed.replace(/^[○•\-\*✓]\s*|^\[[ xX]\]\s*/, "");
+            cHtml += '<div class="adaptive-check-item ' + (isDone ? "is-done" : "") + '"><span class="adaptive-check-box">' + (isDone ? "✓" : "○") + '</span><span class="adaptive-check-text">' + text + '</span></div>';
+          });
+          cHtml += '</div>';
+          return cHtml;
+        });
+
         // Render GitHub-style blockquote callouts (> [!WARNING], > [!NOTE], etc.)
         seg = seg.replace(/^&gt; \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n&gt;[ \t]*(.*))?/gm, function (_, tag, body) {
           var lvl = "info";

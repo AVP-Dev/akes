@@ -302,6 +302,40 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 14: app.js source integrity passed");
 })();
 
+// TEST 15: Markdown tables without outer boundary pipes
+(function testBorderlessMarkdownTables() {
+  const mdTable = "Service | Status | Port\n---|---|---\nredis | Up | 6379\npostgres | Up | 5432";
+  const rendered = renderMarkdownSegment(mdTable);
+  assert(rendered.includes('<table class="md-table">'), "Must render table");
+  assert(rendered.includes("<th>Service</th>") && rendered.includes("<th>Port</th>"), "Must render headers");
+  assert(rendered.includes("<td>redis</td>") && rendered.includes("<td>6379</td>"), "Must render data cells");
+  console.log("✔ Test 15: Borderless markdown tables passed");
+})();
+
+// TEST 16: Unfenced adaptive JSON components
+(function testUnfencedAdaptiveComponents() {
+  const unfenced = 'metrics {"items":[{"label":"CPU","value":"24 cores"}]}\n\ncallout {"level":"warning","title":"OOM","text":"Killed"}';
+  const rendered = renderMarkdownSegment(unfenced);
+  assert(rendered.includes('class="adaptive-metrics-grid"'), "Must render unfenced metrics");
+  assert(rendered.includes("24 cores"), "Must render value in unfenced metrics");
+  assert(rendered.includes('class="adaptive-callout adaptive-callout-warning"'), "Must render unfenced callout");
+  assert(rendered.includes("Killed"), "Must render text in unfenced callout");
+  console.log("✔ Test 16: Unfenced adaptive components passed");
+})();
+
+// TEST 17: Pseudo-XML tag fallbacks (<callout>, <status>, <checklist>)
+(function testPseudoXmlFallbacks() {
+  const xmlInput = '<callout type="warning">High memory alert</callout>\n<status state="running">Docker daemon</status>\n<checklist>\n○Check logs\n✓Done\n</checklist>';
+  const rendered = renderMarkdownSegment(xmlInput);
+  assert(rendered.includes('class="adaptive-callout adaptive-callout-warning"'), "Must convert <callout type=warning>");
+  assert(rendered.includes("High memory alert"), "Must preserve callout body");
+  assert(rendered.includes('class="adaptive-status-grid"'), "Must convert <status>");
+  assert(rendered.includes("Docker daemon"), "Must render status name");
+  assert(rendered.includes('class="adaptive-checklist"'), "Must convert <checklist>");
+  assert(rendered.includes("Check logs"), "Must render checklist text");
+  console.log("✔ Test 17: Pseudo-XML tag fallbacks passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 14 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 17 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");
