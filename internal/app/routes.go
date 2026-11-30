@@ -45,6 +45,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /api/conversations/{id}/messages/{msgId}/edit", authWrap(a.handleEditMessage))
 		mux.HandleFunc("POST /api/chat", authWrap(a.handlePostMessage))
 		mux.HandleFunc("GET /api/conversations/{id}/stream", authWrap(a.handleStreamConversation))
+		mux.HandleFunc("GET /api/conversations/{id}/debug-context", authWrap(a.handleGetPromptDiagnostic))
 		mux.HandleFunc("POST /api/conversations/{id}/stop", authWrap(a.handleStopConversation))
 		mux.HandleFunc("POST /api/conversations/{id}/steer", authWrap(a.handleSteerConversation))
 		mux.HandleFunc("GET /api/sync", authWrap(a.handleSyncState))
@@ -552,18 +553,34 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 	}
 
 	async := r.Header.Get("Accept") == "application/json" || r.FormValue("async") == "1"
+	turnCtx := r.Context()
+	if r.FormValue("diagnostics") == "1" {
+		turnCtx = conversation.WithPromptDiagnostics(turnCtx)
+	}
 	if async {
-		a.Conversation.StartTurnAsync(r.Context(), convID, text, attIDs)
+		a.Conversation.StartTurnAsync(turnCtx, convID, text, attIDs)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]any{"conversation_id": convID, "status": "running"})
 		return
 	}
 
-	if _, err := a.Conversation.RunTurn(r.Context(), convID, text, attIDs); err != nil {
+	if _, err := a.Conversation.RunTurn(turnCtx, convID, text, attIDs); err != nil {
 		a.Logger.Error(r.Context(), "conversation turn error", "conv_id", convID, "err", err)
 	}
 	http.Redirect(w, r, "/?conv="+convID, http.StatusSeeOther)
+}
+
+func (a *Application) handleGetPromptDiagnostic(w http.ResponseWriter, r *http.Request) {
+	d, err := a.Conversation.GetPromptDiagnostic(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "diagnostic context not found or expired", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(d)
 }
 
 func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Request) {

@@ -35,7 +35,7 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 	list := []tools.Tool{
 		{
 			Name:        "task.create_draft",
-			Description: "Create a structured task draft with requirements, constraints, and acceptance criteria.",
+			Description: "Create a tracked implementation task only when the user explicitly asks to create or track a task. Do not use for ordinary discussion, questions, brainstorming, or an in-chat plan. This creates a draft only; it does not approve or execute it.",
 			AccessLevel: domain.AccessPrepare,
 			Timeout:     10 * time.Second,
 			Parameters: map[string]any{
@@ -45,16 +45,17 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 					"conversation_id":     map[string]any{"type": "string"},
 					"title":               map[string]any{"type": "string"},
 					"description":         map[string]any{"type": "string"},
-					"requirements":        map[string]any{"type": "array"},
-					"constraints":         map[string]any{"type": "array"},
-					"forbidden_actions":   map[string]any{"type": "array"},
-					"acceptance_criteria": map[string]any{"type": "array"},
-					"allowed_scope":       map[string]any{"type": "array"},
-					"linked_decisions":    map[string]any{"type": "array"},
+					"requirements":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"constraints":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"forbidden_actions":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"acceptance_criteria": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"allowed_scope":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"linked_decisions":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"base_commit_sha":     map[string]any{"type": "string"},
 					"assigned_agent":      map[string]any{"type": "string"},
 				},
-				"required": []string{"title", "description"},
+				"required":             []string{"title", "description"},
+				"additionalProperties": false,
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
 				pid, _ := args["project_id"].(string)
@@ -79,7 +80,7 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 		},
 		{
 			Name:        "task.update_draft",
-			Description: "Update a draft task specification (resets any prior approval if specification changes).",
+			Description: "Update a tracked task draft when the user asks to revise that task. Do not use to continue ordinary discussion. A specification change resets prior approval.",
 			AccessLevel: domain.AccessPrepare,
 			Timeout:     10 * time.Second,
 			Parameters: map[string]any{
@@ -88,15 +89,16 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 					"task_id":             map[string]any{"type": "string"},
 					"title":               map[string]any{"type": "string"},
 					"description":         map[string]any{"type": "string"},
-					"requirements":        map[string]any{"type": "array"},
-					"constraints":         map[string]any{"type": "array"},
-					"forbidden_actions":   map[string]any{"type": "array"},
-					"acceptance_criteria": map[string]any{"type": "array"},
-					"allowed_scope":       map[string]any{"type": "array"},
-					"linked_decisions":    map[string]any{"type": "array"},
+					"requirements":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"constraints":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"forbidden_actions":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"acceptance_criteria": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"allowed_scope":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"linked_decisions":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"assigned_agent":      map[string]any{"type": "string"},
 				},
-				"required": []string{"task_id"},
+				"required":             []string{"task_id"},
+				"additionalProperties": false,
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
 				title, _ := args["title"].(string)
@@ -117,13 +119,14 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 		},
 		{
 			Name:        "task.request_approval",
-			Description: "Submit a task draft for explicit user approval before execution.",
+			Description: "Submit an explicitly requested tracked task draft for user review. Never call for a question, discussion, or in-chat plan; submitting does not grant approval or execute the task.",
 			AccessLevel: domain.AccessPrepare,
 			Timeout:     5 * time.Second,
 			Parameters: map[string]any{
-				"type":       "object",
-				"properties": map[string]any{"task_id": map[string]any{"type": "string"}},
-				"required":   []string{"task_id"},
+				"type":                 "object",
+				"properties":           map[string]any{"task_id": map[string]any{"type": "string"}},
+				"required":             []string{"task_id"},
+				"additionalProperties": false,
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
 				return svc.RequestApproval(ctx, args["task_id"].(string))

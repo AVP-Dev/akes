@@ -129,3 +129,38 @@ func TestAgentLoopToolCallAndLoopGuard(t *testing.T) {
 		t.Fatalf("expected loop guard stop message, got %q", msg2.Content)
 	}
 }
+
+func TestSystemPromptKeepsDiscussionSeparateFromTaskApproval(t *testing.T) {
+	prompt := systemPromptForLang("en")
+	for _, phrase := range []string{"Short follow-ups", "Current instructions override retrieved memory", "ordinary discussion", "Do not mention internal approval workflows"} {
+		if !strings.Contains(prompt, phrase) {
+			t.Errorf("system prompt is missing behavior rule %q", phrase)
+		}
+	}
+	if strings.Contains(prompt, "requires explicit user approval via task.create_draft") {
+		t.Fatal("system prompt still directs ordinary code discussion into task approval")
+	}
+}
+
+func TestPromptDiagnosticRedactsSecretsAndImagePayload(t *testing.T) {
+	redactor := security.NewRedactor()
+	svc := &Service{redactor: redactor, activeOwners: map[string]string{"c1": "u1"}, lastPromptDiagnostics: map[string]PromptDiagnostic{}}
+	profile := config.Default().LLM.Chat
+	profile.ModelID = "test-model"
+	profile.UseTemperature = true
+	secret := "nvapi-0123456789abcdef"
+	svc.savePromptDiagnostic("c1", profile, []llm.Message{
+		{Role: "system", Content: "api_key=" + secret},
+		{Role: "user", Parts: []llm.ContentPart{{Type: "image_url", ImageURL: &llm.ImageURL{URL: "data:image/png;base64,private-payload"}}}},
+	}, nil)
+	d := svc.lastPromptDiagnostics["c1"]
+	if d.owner != "u1" || d.Model != "test-model" || d.MaxOutputTokens != profile.MaxOutputTokens || d.Temperature == nil {
+		t.Fatalf("unexpected diagnostic metadata: %+v", d)
+	}
+	if strings.Contains(d.Messages[0].Content, secret) || !strings.Contains(d.Messages[0].Content, "[REDACTED]") {
+		t.Fatalf("diagnostic did not redact secret: %q", d.Messages[0].Content)
+	}
+	if got := d.Messages[1].Parts[0].ImageURL.URL; got != "[image omitted]" {
+		t.Fatalf("image payload was retained in diagnostic: %q", got)
+	}
+}

@@ -14,6 +14,44 @@ import (
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
+func TestOpenAIPayloadUsesConfiguredSamplingAndOnlySupportedFields(t *testing.T) {
+	profile := config.Default().LLM.Chat
+	profile.ModelID = "nvidia/nemotron-test"
+	profile.APIKey = "unit-test-key"
+	profile.MaxOutputTokens = 777
+	profile.Temperature = 0.15
+	profile.UseTemperature = true
+	profile.SupportsTools = true
+	client := NewOpenAIClient(profile, security.NewRedactor())
+	payloadBytes, err := client.buildPayload(ChatRequest{
+		Messages: []Message{{Role: "system", Content: "system"}, {Role: "user", Content: "hello"}},
+		Tools:    []ToolDefinition{{Type: "function", Function: FunctionSchema{Name: "project.list", Description: "List projects", Parameters: map[string]any{"type": "object"}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err = json.Unmarshal(payloadBytes, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["model"] != profile.ModelID || payload["max_tokens"] != float64(777) || payload["temperature"] != 0.15 || payload["tool_choice"] != "auto" {
+		t.Fatalf("unexpected configured request fields: %s", payloadBytes)
+	}
+	if _, ok := payload["top_p"]; ok {
+		t.Fatal("adapter should not send an unconfigured top_p")
+	}
+	if _, ok := payload["stop"]; ok {
+		t.Fatal("adapter should not send unconfigured stop sequences")
+	}
+	if _, ok := payload["reasoning"]; ok {
+		t.Fatal("adapter should not send an unconfigured reasoning setting")
+	}
+	msgs, ok := payload["messages"].([]any)
+	if !ok || len(msgs) != 2 || msgs[0].(map[string]any)["role"] != "system" || msgs[1].(map[string]any)["role"] != "user" {
+		t.Fatalf("unexpected message roles/order: %#v", payload["messages"])
+	}
+}
+
 func TestOpenAIStreamAndToolCalls(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {

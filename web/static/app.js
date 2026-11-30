@@ -1980,6 +1980,7 @@
     body.set("attachment_ids", attIds);
     body.set("async", "1");
     body.set("csrf_token", csrfToken());
+    if (new URLSearchParams(window.location.search).get("diagnostics") === "1") body.set("diagnostics", "1");
     var reqStartedAt = Date.now();
     if (activePostAbort) activePostAbort.abort();
     activePostAbort = new AbortController();
