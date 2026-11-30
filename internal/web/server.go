@@ -204,6 +204,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettings))
 	mux.HandleFunc("GET /onboarding", s.requireAuth(s.handleOnboarding))
 	mux.HandleFunc("GET /account", s.requireAuth(s.handleAccount))
+	mux.HandleFunc("GET /about", s.requireAuth(s.handleAbout))
 	mux.HandleFunc("POST /account/password", s.requireAuth(s.handleChangeOwnPassword))
 	mux.HandleFunc("POST /account/revoke-sessions", s.requireAuth(s.handleRevokeOwnSessions))
 	mux.HandleFunc("GET /admin", s.RequireAdmin(s.handleAdmin))
@@ -749,6 +750,10 @@ func (s *Server) handleOnboarding(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 	s.renderTemplate(w, "layout.html", s.newPageData(r, "account", "account.title"))
+}
+
+func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) {
+	s.renderTemplate(w, "layout.html", s.newPageData(r, "about", "О проекте"))
 }
 
 func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {

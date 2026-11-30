@@ -749,6 +749,7 @@
   <a href="/agents" class="{{if eq .ActiveNav "agents"}}active{{end}}">{{call .T "nav.agents"}}</a>
   <a href="/account" class="{{if eq .ActiveNav "account"}}active{{end}}">{{call .T "nav.account"}} ({{.Username}})</a>
   {{if .IsAdmin}}<a href="/admin" class="{{if eq .ActiveNav "admin"}}active{{end}}">{{call .T "nav.admin"}}</a>{{end}}
+  <a href="/about" class="{{if eq .ActiveNav "about"}}active{{end}}">{{if eq .Lang "ru"}}О проекте{{else}}About{{end}}</a>
 </div>
 </div>
 {{end}}
@@ -1090,25 +1091,30 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
     });
 }
 </script>
+</div>
+{{end}}
 
-  <div class="card" id="about-developer" style="margin-top:1rem">
-    <h2 style="margin:0 0 0.45rem; font-size:1.05rem">{{if eq .Lang "ru"}}О системе и разработчике{{else}}About AKES &amp; Developer{{end}}</h2>
-    <p class="muted" style="margin:0 0 0.65rem; font-size:0.88rem">
-      {{if eq .Lang "ru"}}AKES — персональный self-hosted AI Harness (единый бинарник на Go + SQLite) для работы с памятью, навыками, проектами и изолированными задачами.{{else}}AKES is a self-hosted Personal AI Harness (single Go binary + SQLite) for long-term memory, procedural skills, projects, and sandboxed execution.{{end}}
+{{define "about_body"}}
+{{template "settings_subnav" .}}
+<div class="page-wrap">
+  <div class="card" id="about-developer">
+    <h1 class="page-title" style="margin:0 0 0.35rem">AKES {{.Version}}</h1>
+    <p class="muted" style="margin:0 0 1rem; font-size:0.88rem">
+      {{if eq .Lang "ru"}}Персональный self-hosted AI Harness (единый бинарник на Go + SQLite) для работы с памятью, навыками, проектами и изолированными задачами.{{else}}Self-hosted, single-binary, single-database Personal AI Harness in Go + SQLite for long-term memory, skills, projects, and sandboxed tasks.{{end}}
     </p>
-    <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap">
+    <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap; padding-top:0.75rem; border-top:1px solid var(--border)">
       <div style="width:40px; height:40px; border-radius:10px; background:var(--muted); border:1px solid var(--border); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:0.85rem">AVP</div>
       <div>
         <div style="font-weight:600; font-size:0.95rem">Aliaksei Patskevich</div>
-        <div class="muted" style="font-size:0.82rem">Modern Web Architect &bull; Code, Design &amp; AI</div>
+        <div class="muted" style="font-size:0.82rem">AVPdev &middot; Software Development &amp; Automation &middot; <a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer" style="color:inherit">avpdev.com</a></div>
       </div>
     </div>
     <div class="about-links">
-      <a class="about-link-chip" href="https://avpdev.com" target="_blank" rel="noopener noreferrer">avpdev.com</a>
-      <a class="about-link-chip" href="https://github.com/AVP-Dev" target="_blank" rel="noopener noreferrer">GitHub (AVP-Dev)</a>
-      <a class="about-link-chip" href="https://t.me/AVP_Dev" target="_blank" rel="noopener noreferrer">Telegram (@AVP_Dev)</a>
-      <a class="about-link-chip" href="https://instagram.com/avpdev" target="_blank" rel="noopener noreferrer">Instagram</a>
-      <a class="about-link-chip" href="https://www.linkedin.com/in/aliaksei-alexey-patskevich-545586b8" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+      <a class="about-link-chip about-link--web" href="https://avpdev.com" target="_blank" rel="noopener noreferrer">avpdev.com</a>
+      <a class="about-link-chip about-link--github" href="https://github.com/AVP-Dev" target="_blank" rel="noopener noreferrer">GitHub (AVP-Dev)</a>
+      <a class="about-link-chip about-link--telegram" href="https://t.me/AVP_Dev" target="_blank" rel="noopener noreferrer">Telegram (@AVP_Dev)</a>
+      <a class="about-link-chip about-link--instagram" href="https://instagram.com/avpdev" target="_blank" rel="noopener noreferrer">Instagram</a>
+      <a class="about-link-chip about-link--linkedin" href="https://www.linkedin.com/in/aliaksei-alexey-patskevich-545586b8" target="_blank" rel="noopener noreferrer">LinkedIn</a>
     </div>
   </div>
 </div>
