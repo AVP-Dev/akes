@@ -716,10 +716,6 @@ func (s *Store) ProposeFromTurn(ctx context.Context, projectID, convID, userMsg,
 	if strings.TrimSpace(userMsg) == "" || strings.TrimSpace(assistantMsg) == "" {
 		return
 	}
-	// Skip trivial short turns (greetings, connection checks, one-word follow-ups).
-	if len([]rune(strings.TrimSpace(userMsg))) < 25 {
-		return
-	}
 	// Skip network calls if API key is not configured.
 	if configKeyMissing(prov) {
 		return

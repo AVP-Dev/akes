@@ -48,6 +48,7 @@ type StoredMessage struct {
 	ModelID       string         `json:"model_id,omitempty"`
 	TokenInput    int            `json:"token_input,omitempty"`
 	TokenOutput   int            `json:"token_output,omitempty"`
+	DurationMS    int64          `json:"duration_ms,omitempty"`
 	CorrelationID string         `json:"correlation_id,omitempty"`
 	CreatedAt     string         `json:"created_at"`
 }
@@ -482,9 +483,9 @@ func (s *Service) AppendMessage(ctx context.Context, m StoredMessage) (StoredMes
 		return m, err
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO messages(id, conversation_id, role, content, tool_calls_json, tool_call_id, tool_name, attachment_ids_json, model_id, token_input, token_output, correlation_id, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.Conversation, m.Role, m.Content, tcJSON, m.ToolCallID, m.ToolName, attJSON, m.ModelID, m.TokenInput, m.TokenOutput, m.CorrelationID, m.CreatedAt,
+		`INSERT INTO messages(id, conversation_id, role, content, tool_calls_json, tool_call_id, tool_name, attachment_ids_json, model_id, token_input, token_output, duration_ms, correlation_id, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.Conversation, m.Role, m.Content, tcJSON, m.ToolCallID, m.ToolName, attJSON, m.ModelID, m.TokenInput, m.TokenOutput, m.DurationMS, m.CorrelationID, m.CreatedAt,
 	)
 	if err != nil {
 		_ = tx.Rollback()
@@ -505,7 +506,7 @@ func (s *Service) ListMessages(ctx context.Context, convID string, limit int) ([
 	}
 	userID := domain.UserIDFromContext(ctx)
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT m.id, m.conversation_id, m.role, m.content, m.tool_calls_json, m.tool_call_id, m.tool_name, m.attachment_ids_json, m.model_id, m.token_input, m.token_output, m.correlation_id, m.created_at
+		`SELECT m.id, m.conversation_id, m.role, m.content, m.tool_calls_json, m.tool_call_id, m.tool_name, m.attachment_ids_json, m.model_id, m.token_input, m.token_output, m.duration_ms, m.correlation_id, m.created_at
 		 FROM messages m
 		 JOIN conversations c ON c.id = m.conversation_id
 		 WHERE m.conversation_id = ? AND c.user_id = ? ORDER BY m.rowid DESC LIMIT ?`,
@@ -519,7 +520,7 @@ func (s *Service) ListMessages(ctx context.Context, convID string, limit int) ([
 	for rows.Next() {
 		var m StoredMessage
 		var tcJSON, attJSON string
-		if err := rows.Scan(&m.ID, &m.Conversation, &m.Role, &m.Content, &tcJSON, &m.ToolCallID, &m.ToolName, &attJSON, &m.ModelID, &m.TokenInput, &m.TokenOutput, &m.CorrelationID, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.Conversation, &m.Role, &m.Content, &tcJSON, &m.ToolCallID, &m.ToolName, &attJSON, &m.ModelID, &m.TokenInput, &m.TokenOutput, &m.DurationMS, &m.CorrelationID, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(tcJSON), &m.ToolCalls)
@@ -535,7 +536,7 @@ func (s *Service) listMessagesSince(ctx context.Context, convID string, afterRow
 		limit = 200
 	}
 	userID := domain.UserIDFromContext(ctx)
-	rows, err := s.store.DB().QueryContext(ctx, `SELECT m.rowid,m.id,m.conversation_id,m.role,m.content,m.tool_calls_json,m.tool_call_id,m.tool_name,m.attachment_ids_json,m.model_id,m.token_input,m.token_output,m.correlation_id,m.created_at
+	rows, err := s.store.DB().QueryContext(ctx, `SELECT m.rowid,m.id,m.conversation_id,m.role,m.content,m.tool_calls_json,m.tool_call_id,m.tool_name,m.attachment_ids_json,m.model_id,m.token_input,m.token_output,m.duration_ms,m.correlation_id,m.created_at
 		FROM messages m JOIN conversations c ON c.id=m.conversation_id
 		WHERE m.conversation_id=? AND c.user_id=? AND m.rowid>? ORDER BY m.rowid ASC LIMIT ?`, convID, userID, afterRowID, limit)
 	if err != nil {
@@ -548,7 +549,7 @@ func (s *Service) listMessagesSince(ctx context.Context, convID string, afterRow
 		var m StoredMessage
 		var rowID int64
 		var tcJSON, attJSON string
-		if err := rows.Scan(&rowID, &m.ID, &m.Conversation, &m.Role, &m.Content, &tcJSON, &m.ToolCallID, &m.ToolName, &attJSON, &m.ModelID, &m.TokenInput, &m.TokenOutput, &m.CorrelationID, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&rowID, &m.ID, &m.Conversation, &m.Role, &m.Content, &tcJSON, &m.ToolCallID, &m.ToolName, &attJSON, &m.ModelID, &m.TokenInput, &m.TokenOutput, &m.DurationMS, &m.CorrelationID, &m.CreatedAt); err != nil {
 			return nil, afterRowID, err
 		}
 		_ = json.Unmarshal([]byte(tcJSON), &m.ToolCalls)
@@ -987,6 +988,7 @@ func (s *Service) drainSteer(convID string) []string {
 
 // RunTurn executes a full user turn through the Core Agent Loop.
 func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachmentIDs []string) (StoredMessage, error) {
+	turnStarted := time.Now()
 	conv, err := s.GetConversation(ctx, convID)
 	if err != nil {
 		return StoredMessage{}, fmt.Errorf("load conversation: %w", err)
@@ -1287,6 +1289,13 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		if strings.TrimSpace(resp.Reasoning) != "" {
 			storedContent = "<think>\n" + strings.TrimSpace(resp.Reasoning) + "\n</think>\n" + resp.Content
 		}
+		var durMS int64
+		if len(resp.ToolCalls) == 0 {
+			durMS = time.Since(turnStarted).Milliseconds()
+			if durMS <= 0 {
+				durMS = 1
+			}
+		}
 		assistantMsg, err := s.AppendMessage(runCtx, StoredMessage{
 			Conversation: convID,
 			Role:         "assistant",
@@ -1295,6 +1304,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			ModelID:      resp.Model,
 			TokenInput:   resp.Usage.PromptTokens,
 			TokenOutput:  resp.Usage.CompletionTokens,
+			DurationMS:   durMS,
 		})
 		if err != nil {
 			return finalMsg, err

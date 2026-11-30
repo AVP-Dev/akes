@@ -1045,6 +1045,10 @@
     var rem = secs % 60;
     return mins + (isRu ? "м " : "m ") + rem + (isRu ? "с" : "s");
   }
+  document.querySelectorAll(".msg-duration[data-duration-ms]").forEach(function (el) {
+    var ms = Number(el.getAttribute("data-duration-ms"));
+    if (ms > 0) el.textContent = formatDurationCompact(ms);
+  });
 
   function appendMsgActions(msgEl, role, msgId, durationMs) {
     if (!msgEl || !msgId || msgEl.querySelector(".msg-actions")) return;
