@@ -1314,7 +1314,14 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 			} else if matchedGrant != nil {
 				pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 				defer cancel()
-				text, code, runErr := store.execHostCommand(pctx, cmdName, argv)
+				var text string
+				var code int
+				var runErr error
+				if scopedFileCommands[cmdName] {
+					text, code, runErr = executeScopedFileCommand(pctx, cmdName, argv, matchedGrant.ResourceRoots, store.workDir)
+				} else {
+					text, code, runErr = store.execHostCommand(pctx, cmdName, argv)
+				}
 				if runErr != nil && code == -1 && strings.TrimSpace(text) == "" {
 					text = "exec error: " + runErr.Error()
 				}

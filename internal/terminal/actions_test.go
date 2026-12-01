@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -337,9 +338,46 @@ func TestTaskGrantBindsToExecutionScopeAndExpiresOnClose(t *testing.T) {
 	if len(store.ListActiveGrants("scope-user", "scope-conv", "", "scope-two")) != 0 {
 		t.Fatal("task grant leaked into a different execution scope")
 	}
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	if err := RegisterActionTool(reg, store, "read-only"); err != nil {
+		t.Fatal(err)
+	}
+	ctx = domain.WithExecutionScopeID(ctx, "scope-one")
+	res := reg.Execute(ctx, "terminal_request", `{"command":"touch","args":["`+filepath.Join(root, "two.txt")+`"],"reason":"create second scoped file"}`)
+	if !res.OK {
+		t.Fatalf("grouped grant tool call failed: %s", res.Error)
+	}
+	var result struct {
+		Status    string `json:"status"`
+		GrantMode string `json:"grant_mode"`
+		ExitCode  int    `json:"exit_code"`
+	}
+	if err := json.Unmarshal([]byte(res.Output), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "completed" || result.GrantMode != "task" || result.ExitCode != 0 {
+		t.Fatalf("grouped operation was not applied by task grant: %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(root, "two.txt")); err != nil {
+		t.Fatalf("granted file operation did not create its result: %v", err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	res = reg.Execute(ctx, "terminal_request", `{"command":"touch","args":["`+filepath.Join(root, "escape", "bad.txt")+`"],"reason":"try symlink escape"}`)
+	if !res.OK || !strings.Contains(res.Output, "awaiting_user_approval") {
+		t.Fatalf("symlink traversal should require a new explicit approval: %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "bad.txt")); !os.IsNotExist(err) {
+		t.Fatalf("symlink escape modified outside root: %v", err)
+	}
 	if !grant.ExpiresAt.After(time.Now()) || grant.ExpiresAt.After(time.Now().Add(5*time.Hour)) {
 		t.Fatalf("task grant has invalid default expiry: %s", grant.ExpiresAt)
 	}
+	store.SetCommandRunner(func(context.Context, string, string, []string) (string, int, error) {
+		return "", -1, errors.New("scoped file operation must not invoke the host command runner")
+	})
 	store.CloseExecutionScope("scope-one")
 	if len(store.ListActiveGrants("scope-user", "scope-conv", "", "scope-one")) != 0 {
 		t.Fatal("task grant remained active after execution scope closed")
