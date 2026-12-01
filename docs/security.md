@@ -1,4 +1,4 @@
-# AKES Security (`v0.2.2`)
+# AKES Security (`v0.4.0`)
 
 ## Access Levels
 

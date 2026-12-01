@@ -46,6 +46,7 @@ Web / Mobile PWA (HTML + Go Templates + Minimal JS + Network-First SW)
         ├── Memory (FTS5 + Core Blocks) & Versioned Skills
         ├── MCP Client (HTTP & stdio) + Web/Host/Terminal Tools
         ├── Project Manager + Git CLI + GitHub REST API
+        ├── Execution Runtime (Workspaces, SandboxRunner & Artifacts)
         ├── Task Manager, Approvals & Sandboxed Worktree Runner
         ├── Scheduler + Fail-Closed Telegram Gateway
         └── Secret Redactor & Audit Journal

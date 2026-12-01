@@ -1,4 +1,4 @@
-# AKES Architecture (`v0.2.2`)
+# AKES Architecture (`v0.4.0`)
 
 AKES is built as a modular Go monolith (`Lightweight Multi-User, Single Binary, Single Database`) following KISS, YAGNI, DRY, and strict separation of read-only exploration and side-effecting execution.
 

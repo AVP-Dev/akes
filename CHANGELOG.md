@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-01
+
+### Added
+- **Native Local Execution Runtime (`internal/execruntime`):** Local Python 3, Go, and Bash code execution directly inside the conversation Tool Loop (`workspace_create`, `file_read`, `file_write`, `code_execute`, `workspace_list`) without extra LLM calls, backed by SQLite migration `migrations/020_execution_runtime.sql` (`exec_workspaces`, `code_executions`, `execution_artifacts`).
+- **Scoped Workspaces & Artifact Delivery:** Supports `temporary` (TTL-cleaned), `conversation` (multi-turn persistent with SHA-256 disambiguated attachment staging in `inputs/`), and `project` workspaces protected by `os.Root`, `SafeJoin`, `IsSensitivePath`, and reserved `akes_exec_*`/`.akes_exec_*` filename guards. Registers generated files and serves them via user-isolated `GET /artifacts/{id}` (`CSP: default-src 'none'`, `nosniff`, attachment disposition).
+- **Capability Diagnostics & Tool Interop:** Added `GET /api/execution/capabilities`, execution runtime readiness in `akes doctor`, live Seatbelt `xcrun --find python3` resolution on macOS, and `buildWireToolMaps` wire tool-name disambiguation in `internal/llm/openai.go`.
+
+### Security & Fixes
+- **Strict Default-Deny OS Sandboxes (`F1`):** Removed `bwrap --ro-bind / /` and macOS Seatbelt `(allow default)` in `internal/security/sandbox.go`, replacing them with explicit OS/toolchain read allowlists, minimal non-secret `/etc` mounts, and empty-`$HOME` resistance.
+- **Resource Limits & Process Cleanup (`F2`):** Added Linux `systemd-run --user --scope` cgroup wrapping when available, Docker `--memory-swap` parity, and a cross-platform 100ms descendant RSS/process-count watchdog (`limits_unix.go`) with full process-tree `SIGKILL` cleanup.
+- **Tool Loop & UI Status Fixes (`F3`–`F7`):** Preserved edit → re-execute `script_path` cycles in `conversation.Service` without disabling genuine infinite-loop guards; propagated non-completed / non-zero `code_execute` failures accurately across live SSE and reloaded chat history; aligned Registry timeout with `MaxTimeoutSeconds`.
+
 ## [0.2.2] - 2026-11-30
 
 ### Added
