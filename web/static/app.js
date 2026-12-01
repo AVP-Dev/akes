@@ -1952,7 +1952,14 @@
       if (finished || accumulated) return;
       var secs = Math.max(1, Math.round((Date.now() - waitStartedAt) / 1000));
       if (thinkingText) {
-        typingLabel.textContent = (ru ? "Размышляет... (" : "Thinking... (") + secs + secUnit + ")";
+        if (thinkStartedAt && !thinkCollapsed) {
+          var tSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
+          thinkSummary.textContent = (ru ? "Размышляет... (" : "Thinking... (") + tSecs + secUnit + ")";
+        }
+        var expectedTyping = ru ? "Размышляет..." : "Thinking...";
+        if (typingLabel.textContent !== expectedTyping) {
+          typingLabel.textContent = expectedTyping;
+        }
       } else if (secs >= 15) {
         typingLabel.textContent = ru
           ? ("Модель долго отвечает (" + secs + "с) — можно остановить")
@@ -2010,7 +2017,10 @@
       } else if (ev.type === "thinking") {
         if (!thinkStartedAt) thinkStartedAt = Date.now();
         thinkEl.hidden = false;
-        typingEl.querySelector(".typing-label").textContent = ru ? "Размышляет..." : "Thinking...";
+        var expectedTyping = ru ? "Размышляет..." : "Thinking...";
+        if (typingLabel.textContent !== expectedTyping) {
+          typingLabel.textContent = expectedTyping;
+        }
         thinkingText += ev.content || "";
         thinkContent.textContent = thinkingText;
         thinkContent.scrollTop = thinkContent.scrollHeight;
