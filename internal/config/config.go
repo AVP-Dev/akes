@@ -26,7 +26,7 @@ type Config struct {
 	Telegram  TelegramGatewayConfig `yaml:"telegram"`
 }
 
-// DecisionConfig configures the optional local semantic decision runtime.
+// DecisionConfig configures the optional local and cloud semantic decision runtimes.
 type DecisionConfig struct {
 	Enabled           bool   `yaml:"enabled"`
 	ModelID           string `yaml:"model_id,omitempty"`
@@ -37,6 +37,7 @@ type DecisionConfig struct {
 	RuntimeAPIVersion uint32 `yaml:"runtime_api_version,omitempty"`
 	CPUThreads        int    `yaml:"cpu_threads,omitempty"`
 	TimeoutMillis     int    `yaml:"timeout_ms,omitempty"`
+	Mode              string `yaml:"mode,omitempty"` // local_only, cloud_only, local_first, cloud_first
 }
 
 type MCPConfig struct {
@@ -206,6 +207,10 @@ func Default() *Config {
 				TimeoutSeconds:  120,
 			},
 		},
+		Decision: DecisionConfig{
+			CPUThreads:    4,
+			TimeoutMillis: 8000,
+		},
 		ASR: ASRConfig{
 			Enabled:        false,
 			Provider:       "openai-compatible",
@@ -319,6 +324,8 @@ type RuntimeDecisionOverrides struct {
 	TokenizerPath     string `yaml:"tokenizer_path,omitempty"`
 	RuntimeAPIVersion uint32 `yaml:"runtime_api_version,omitempty"`
 	CPUThreads        int    `yaml:"cpu_threads,omitempty"`
+	TimeoutMillis     int    `yaml:"timeout_ms,omitempty"`
+	Mode              string `yaml:"mode,omitempty"`
 }
 
 func (c *Config) runtimeOverridesPath() string {
@@ -401,6 +408,12 @@ func (c *Config) loadRuntimeOverrides() {
 	if rt.Decision.CPUThreads > 0 {
 		c.Decision.CPUThreads = rt.Decision.CPUThreads
 	}
+	if rt.Decision.TimeoutMillis > 0 {
+		c.Decision.TimeoutMillis = rt.Decision.TimeoutMillis
+	}
+	if rt.Decision.Mode != "" {
+		c.Decision.Mode = rt.Decision.Mode
+	}
 	if rt.GitHubTokenEnv != "" {
 		c.GitHub.TokenEnv = rt.GitHubTokenEnv
 	}
@@ -452,6 +465,7 @@ func (c *Config) SaveRuntimeOverrides() error {
 			ModelVersion: c.Decision.ModelVersion, RuntimePath: c.Decision.RuntimePath,
 			ModelPath: c.Decision.ModelPath, TokenizerPath: c.Decision.TokenizerPath,
 			RuntimeAPIVersion: c.Decision.RuntimeAPIVersion, CPUThreads: c.Decision.CPUThreads,
+			TimeoutMillis: c.Decision.TimeoutMillis, Mode: c.Decision.Mode,
 		},
 		GitHubTokenEnv:        c.GitHub.TokenEnv,
 		DefaultExecutor:       c.Execution.DefaultExecutor,

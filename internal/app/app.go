@@ -48,42 +48,48 @@ import (
 
 // Application wires all AKES modular monolith subsystems together.
 type Application struct {
-	StartedAt       time.Time
-	cfgMu           sync.RWMutex
-	Config          *config.Config
-	Store           *storage.Store
-	Users           *users.Store
-	Vault           *security.Vault
-	Providers       *providers.Store
-	Usage           *usage.Store
-	Logger          *observability.Logger
-	Redactor        *security.Redactor
-	LLM             *llm.Manager
-	Decision        *decision.Service
-	DecisionModel   decision.ModelProvider
-	LocalModels     *modelmanager.Manager
-	Registry        *tools.Registry
-	Memory          *memory.Store
-	Git             *git.Client
-	GitHub          *github.Client
-	Projects        *projects.Service
-	Approvals       *approvals.Service
-	Tasks           *tasks.Service
-	Reviews         *review.Store
-	Critic          *review.Critic
-	Agents          *agents.Manager
-	Runner          *execution.Runner
-	Attachments     *attachments.Store
-	ASR             *speech.OpenAIASR
-	Conversation    *conversation.Service
-	Scheduler       *scheduler.Scheduler
-	Telegram        *gateway.TelegramGateway
-	TerminalActions *terminal.ActionStore
-	MCPClients      []*mcp.Client
-	Web             *web.Server
+	StartedAt          time.Time
+	cfgMu              sync.RWMutex
+	Config             *config.Config
+	Store              *storage.Store
+	Users              *users.Store
+	Vault              *security.Vault
+	Providers          *providers.Store
+	Usage              *usage.Store
+	Logger             *observability.Logger
+	Redactor           *security.Redactor
+	LLM                *llm.Manager
+	Decision           *decision.Service
+	DecisionModel      decision.ModelProvider
+	DecisionRouter     *decision.Router
+	CloudflareDecision *decision.CloudflareProvider
+	CloudflareBudget   *decision.BudgetTracker
+	LocalModels        *modelmanager.Manager
+	Registry           *tools.Registry
+	Memory             *memory.Store
+	Git                *git.Client
+	GitHub             *github.Client
+	Projects           *projects.Service
+	Approvals          *approvals.Service
+	Tasks              *tasks.Service
+	Reviews            *review.Store
+	Critic             *review.Critic
+	Agents             *agents.Manager
+	Runner             *execution.Runner
+	Attachments        *attachments.Store
+	ASR                *speech.OpenAIASR
+	Conversation       *conversation.Service
+	Scheduler          *scheduler.Scheduler
+	Telegram           *gateway.TelegramGateway
+	TerminalActions    *terminal.ActionStore
+	MCPClients         []*mcp.Client
+	Web                *web.Server
 
 	authStop    chan struct{}
 	authDone    chan struct{}
+	bgCtx       context.Context
+	bgCancel    context.CancelFunc
+	bgWG        sync.WaitGroup
 	modelsMu    sync.RWMutex
 	modelsCache map[string][]string
 }
@@ -130,9 +136,83 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 
 	providerhttp.ConfigureNVIDIA(cfg.LLM.NVIDIARPM, cfg.LLM.NVIDIAConcurrency)
 	llmMgr := llm.NewManager(cfg.LLM, redactor)
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	committed := false
+	defer func() {
+		if !committed {
+			bgCancel()
+		}
+	}()
 	var appRef *Application
 	var decisionModel decision.ModelProvider
 	decisionService := decision.NewService(nil, false)
+	cfBudget := decision.NewBudgetTracker(store.DB())
+	cfRec, cfFound, cfLoadErr := loadCloudflareDecisionRecord(context.Background(), store.DB(), vault)
+	if cfLoadErr != nil {
+		logger.Warn(context.Background(), "failed to load cloudflare decision settings", "error", cfLoadErr.Error())
+	}
+	if cfRec.APIToken != "" && redactor != nil {
+		redactor.AddSecrets(cfRec.APIToken)
+	}
+	cfProvider := decision.NewCloudflareProvider(decision.CloudflareConfig{
+		Enabled:       cfRec.Enabled,
+		AccountID:     cfRec.AccountID,
+		APIToken:      cfRec.APIToken,
+		ModelID:       cfRec.ModelID,
+		ModelSelector: cfRec.ModelSelector,
+		BaseURL:       cfRec.BaseURL,
+		Timeout:       time.Duration(cfRec.TimeoutMS) * time.Millisecond,
+		MaxConcurrent: cfRec.MaxConcurrent,
+		BudgetPolicy: decision.BudgetPolicy{
+			DailyAllowance: cfRec.DailyAllowance,
+			UsageLimitPct:  cfRec.UsageLimitPct,
+			PaidOverflow:   cfRec.PaidOverflow,
+		},
+		Tariffs:       cfRec.Tariffs,
+		BudgetTracker: cfBudget,
+		RedactFunc:    redactor.Redact,
+	})
+	routerMode := cfg.Decision.Mode
+	if cfFound && cfRec.Mode != "" {
+		routerMode = cfRec.Mode
+	}
+	if routerMode == "" {
+		routerMode = decision.ModeLocalOnly
+	}
+	decisionRouter := decision.NewRouter(nil, cfProvider, routerMode, cfRec.Primary, cfRec.Fallback, time.Duration(cfRec.TotalBudgetMS)*time.Millisecond)
+	effectiveDecisionTimeout := func() time.Duration {
+		timeoutMS := cfg.Decision.TimeoutMillis
+		if appRef != nil {
+			if cur := appRef.currentConfig().Decision.TimeoutMillis; cur > 0 {
+				timeoutMS = cur
+			}
+		}
+		d := time.Duration(timeoutMS) * time.Millisecond
+		if d <= 0 {
+			d = 8000 * time.Millisecond
+		}
+		if !decisionService.IsWarm() && d < 25*time.Second {
+			d = 25 * time.Second
+		}
+		return d
+	}
+	warmupDecisionProvider := func(provider decision.ModelProvider) {
+		pinger, ok := provider.(interface{ Ping(context.Context) error })
+		if !ok || provider == nil || appRef == nil {
+			return
+		}
+		appRef.bgWG.Add(1)
+		go func() {
+			defer appRef.bgWG.Done()
+			warmCtx, cancel := context.WithTimeout(bgCtx, decision.DefaultJulia2StartTimeout)
+			defer cancel()
+			if err := pinger.Ping(warmCtx); err != nil && bgCtx.Err() == nil {
+				logger.Warn(context.Background(), "local decision model warmup failed", "error", err.Error())
+			} else if err == nil {
+				logger.Info(context.Background(), "local decision model warmed up and ready")
+			}
+		}()
+	}
 	if cfg.Decision.Enabled {
 		var adapter decision.ModelProvider
 		var decisionErr error
@@ -173,8 +253,11 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			logger.Warn(context.Background(), "local decision service unavailable; continuing without decision hints", "error", decisionErr.Error())
 		} else {
 			decisionModel = adapter
-			decisionService.ReplaceProvider(adapter, true)
+			decisionRouter.SetLocal(adapter)
 		}
+	}
+	if decisionModel != nil || cfRec.Enabled {
+		decisionService.ReplaceProvider(decisionRouter, true)
 	}
 	localModels, modelManagerErr := modelmanager.New(store.DB(), filepath.Join(cfg.Storage.DataDir, "models"), func(ctx context.Context, model modelmanager.Model) error {
 		if strings.EqualFold(model.Adapter, "julia2") {
@@ -265,14 +348,16 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		if appRef != nil {
 			appRef.cfgMu.Unlock()
 		}
-		old := decisionService.ReplaceProvider(provider, true)
-		if previous, ok := old.(io.Closer); ok && previous != nil {
+		oldLocal := decisionRouter.SetLocal(provider)
+		if previous, ok := oldLocal.(io.Closer); ok && previous != nil {
 			_ = previous.Close()
 		}
+		decisionService.ReplaceProvider(decisionRouter, true)
 		decisionModel = provider
 		if appRef != nil {
 			appRef.DecisionModel = provider
 		}
+		warmupDecisionProvider(provider)
 		return nil
 	}, func(ctx context.Context) error {
 		if appRef != nil {
@@ -290,10 +375,12 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		if appRef != nil {
 			appRef.cfgMu.Unlock()
 		}
-		old := decisionService.ReplaceProvider(nil, false)
-		if previous, ok := old.(io.Closer); ok && previous != nil {
+		oldLocal := decisionRouter.SetLocal(nil)
+		if previous, ok := oldLocal.(io.Closer); ok && previous != nil {
 			_ = previous.Close()
 		}
+		cfEnabled := appRef != nil && appRef.CloudflareDecision != nil && appRef.CloudflareDecision.Status().State != decision.StateDisabled
+		decisionService.ReplaceProvider(decisionRouter, cfEnabled)
 		decisionModel = nil
 		if appRef != nil {
 			appRef.DecisionModel = nil
@@ -333,7 +420,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		if appRef == nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+		ctx, cancel := context.WithTimeout(ctx, effectiveDecisionTimeout())
 		defer cancel()
 		result, err := appRef.Decide(ctx, "verification_completeness", text, "critic_audit")
 		if err != nil {
@@ -349,11 +436,10 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
 	{
-		decisionTimeout := time.Duration(cfg.Decision.TimeoutMillis) * time.Millisecond
-		if decisionTimeout <= 0 {
-			decisionTimeout = 750 * time.Millisecond
-		}
 		convSvc.SetDecisionHintsHook(func(ctx context.Context, currentUserText, previousUserText string) conversation.DecisionHints {
+			if !decisionService.Enabled() {
+				return conversation.DecisionHints{}
+			}
 			state := "Current user request:\n" + currentUserText
 			if previousUserText != "" {
 				state += "\nImmediately preceding user turn:\n" + previousUserText
@@ -365,7 +451,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 					requests = append(requests, req)
 				}
 			}
-			inferCtx, cancel := context.WithTimeout(ctx, decisionTimeout)
+			inferCtx, cancel := context.WithTimeout(ctx, effectiveDecisionTimeout())
 			defer cancel()
 			decisions, inferErr := decisionService.Decide(inferCtx, requests)
 			if inferErr != nil {
@@ -378,7 +464,11 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			var webSearchRequired *bool
 			complexity := ""
 			intent := ""
+			unavailableErr := ""
 			for _, result := range decisions {
+				if result.Status == "unavailable" && result.Error != "" && unavailableErr == "" {
+					unavailableErr = result.Error
+				}
 				logger.Info(ctx, "decision recommendation", "caller", "conversation", "profile", result.Profile,
 					"profile_version", result.ProfileVersion, "model", result.ModelID, "model_version", result.ModelVersion,
 					"recommendation", result.Choice, "confidence", result.Confidence, "status", result.Status,
@@ -406,6 +496,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				}
 				fmt.Fprintf(&hints, "- %s: %s (confidence %.2f)\n", result.Profile, result.Choice, result.Confidence)
 			}
+			if unavailableErr != "" {
+				logger.Warn(ctx, "decision hint batch unavailable", "caller", "conversation", "error", unavailableErr)
+			}
 			return conversation.DecisionHints{
 				Text:              strings.TrimSpace(hints.String()),
 				MemoryRequired:    memoryRequired,
@@ -417,7 +510,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		})
 		convSvc.SetResponseVerificationHook(func(ctx context.Context, current, response string) {
 			state := "User request:\n" + truncateDecisionText(current, 1500) + "\nDraft response:\n" + truncateDecisionText(response, 3000)
-			verifyCtx, cancel := context.WithTimeout(ctx, decisionTimeout)
+			verifyCtx, cancel := context.WithTimeout(ctx, effectiveDecisionTimeout())
 			defer cancel()
 			result, err := appRef.Decide(verifyCtx, "response_verification", state, "conversation_quality")
 			if err != nil {
@@ -484,7 +577,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			if err != nil {
 				return
 			}
-			ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+			ctx, cancel := context.WithTimeout(ctx, effectiveDecisionTimeout())
 			defer cancel()
 			results, err := decisionService.Decide(ctx, []decision.Request{req})
 			if err != nil || len(results) != 1 {
@@ -593,38 +686,46 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	}
 
 	app := &Application{
-		StartedAt:     time.Now().UTC(),
-		Config:        cfg,
-		Store:         store,
-		Users:         userStore,
-		Vault:         vault,
-		Providers:     provStore,
-		Usage:         usageStore,
-		Logger:        logger,
-		Redactor:      redactor,
-		LLM:           llmMgr,
-		Decision:      decisionService,
-		DecisionModel: decisionModel,
-		LocalModels:   localModels,
-		Registry:      reg,
-		Memory:        memStore,
-		Git:           gitCli,
-		GitHub:        ghCli,
-		Projects:      projSvc,
-		Approvals:     aprSvc,
-		Tasks:         taskSvc,
-		Reviews:       revStore,
-		Critic:        critic,
-		Agents:        agentMgr,
-		Runner:        runner,
-		Attachments:   attStore,
-		ASR:           asrProv,
-		Conversation:  convSvc,
-		Web:           webSrv,
-		authStop:      make(chan struct{}),
-		authDone:      make(chan struct{}),
+		StartedAt:          time.Now().UTC(),
+		Config:             cfg,
+		Store:              store,
+		Users:              userStore,
+		Vault:              vault,
+		Providers:          provStore,
+		Usage:              usageStore,
+		Logger:             logger,
+		Redactor:           redactor,
+		LLM:                llmMgr,
+		Decision:           decisionService,
+		DecisionModel:      decisionModel,
+		DecisionRouter:     decisionRouter,
+		CloudflareDecision: cfProvider,
+		CloudflareBudget:   cfBudget,
+		LocalModels:        localModels,
+		Registry:           reg,
+		Memory:             memStore,
+		Git:                gitCli,
+		GitHub:             ghCli,
+		Projects:           projSvc,
+		Approvals:          aprSvc,
+		Tasks:              taskSvc,
+		Reviews:            revStore,
+		Critic:             critic,
+		Agents:             agentMgr,
+		Runner:             runner,
+		Attachments:        attStore,
+		ASR:                asrProv,
+		Conversation:       convSvc,
+		Web:                webSrv,
+		authStop:           make(chan struct{}),
+		authDone:           make(chan struct{}),
+		bgCtx:              bgCtx,
+		bgCancel:           bgCancel,
 	}
 	appRef = app
+	if decisionModel != nil {
+		warmupDecisionProvider(decisionModel)
+	}
 	convSvc.SetCapabilityPipeline(app.prepareCapabilities)
 	convSvc.SetAttachmentResolver(func(ctx context.Context, text string, ids []string) ([]llm.ContentPart, bool, error) {
 		if decisionService.Enabled() && strings.TrimSpace(text) != "" && len(ids) > 0 {
@@ -718,6 +819,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	_, _ = usageStore.PruneOldEvents(context.Background(), 90)
 	app.mountWebRoutes()
 	app.startAuthWatcher()
+	committed = true
 	return app, nil
 }
 
@@ -884,6 +986,10 @@ func (a *Application) Close() {
 
 	<-doneConv
 	<-doneRun
+	if a.bgCancel != nil {
+		a.bgCancel()
+	}
+	a.bgWG.Wait()
 	if a.DecisionModel != nil {
 		if err := a.DecisionModel.Close(); err != nil && a.Logger != nil {
 			a.Logger.Warn(context.Background(), "failed to close local decision model", "error", err.Error())

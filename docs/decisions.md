@@ -480,3 +480,37 @@ Following the comparative screening in ADR-018 which demonstrated Julia 2's deci
 (+) High decision quality (76.0% baseline, 95.7% thresholded) with Cyrillic support out-of-the-box.  
 (+) Idle memory footprint returns to zero when inference is inactive.  
 (+) Transparent INT8 to INT4 switching and fault-tolerant crash recovery.
+
+---
+
+## ADR-020: Cloudflare Workers AI Decision Provider & SQLite Neuron Budget
+
+**Date:** 2026-12-01  
+**Status:** Accepted
+
+### Context
+
+AKES needs an optional cloud Decision Service provider supporting Cloudflare Workers AI Decision Models (`@cf/cloudflare/clef-flash` recommended, `@cf/cloudflare/clef`, `@cf/cloudflare/clef-omni`, and compatible custom models) via the native System One API, without adding Python/external runtimes, rewriting local decision models, or risking uncontrolled paid usage.
+
+### Decision
+
+1. **Adapter & System One Batching (`internal/decision/cloudflare.go`):**
+   - Implement `decision.ModelProvider` over AKES's existing Go HTTP client targeting `POST /client/v4/accounts/{account_id}/ai/run/{model_id}`.
+   - Group requests sharing the same `State` into batches of up to 64 questions (`noul`, `choice`, `score`), always sending the separate `model` selector, supporting text and JSON object/array states, and compacting oversized text states on the AKES side before sending.
+   - Validate response structure, question IDs, allowed candidates, and probability bounds; never treat API errors as negative classifications.
+
+2. **Routing, Fallback & Sensitive Data Guard (`internal/decision/router.go`):**
+   - Introduce `decision.Router` supporting `local_only`, `cloud_only`, `local_first`, and `cloud_first` modes with configurable primary/fallback providers, total decision time budget, circuit breaker, and single-retry on transient errors.
+   - Enforce external-processing prohibition: requests marked `LocalOnly` or matching secret/credential patterns (`ContainsSensitiveData`) never leave to Cloudflare.
+
+3. **SQLite Persistence, Vault Secrets & Neuron Budget (`migrations/018_cloudflare_decision.sql`, `internal/decision/cloudflare_budget.go`):**
+   - Store Cloudflare settings and AES-256-GCM Vault-encrypted API token in `decision_cloud_config`.
+   - Track per-account daily Neuron consumption in `cloudflare_budget_daily` with atomic pre-request reservation, UTC `00:00` rollover, default 10,000 daily allowance, 80% usage limit (8,000 effective), 90% warning threshold, and `paid_overflow` disabled by default.
+   - Unknown model tariffs (`Known=false`) are rejected until explicitly configured rather than inheriting Clef Flash rates.
+
+### Consequences
+
+(+) Zero new runtime dependencies (`CGO_ENABLED=0` preserved).  
+(+) Existing user configurations remain untouched (`local_only` default until Cloudflare is explicitly enabled).  
+(+) Atomic Neuron budget enforcement and Vault-encrypted token storage across restarts.
+

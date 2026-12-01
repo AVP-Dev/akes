@@ -43,6 +43,7 @@ type Request struct {
 	Candidates     []Candidate
 	Threshold      float64
 	Caller         string
+	LocalOnly      bool
 }
 
 type Decision struct {
@@ -60,6 +61,7 @@ type Decision struct {
 	Uncertain      bool               `json:"uncertain"`
 	Truncated      bool               `json:"truncated,omitempty"`
 	Fallback       string             `json:"fallback,omitempty"`
+	Error          string             `json:"error,omitempty"`
 }
 
 type Provider interface {
@@ -89,6 +91,24 @@ func (s *Service) Enabled() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.enabled
+}
+
+// IsWarm reports whether the active provider is already loaded and ready for low-latency inference.
+func (s *Service) IsWarm() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	prov := s.provider
+	enabled := s.enabled
+	s.mu.RUnlock()
+	if !enabled || prov == nil {
+		return false
+	}
+	if w, ok := prov.(interface{ IsWarm() bool }); ok {
+		return w.IsWarm()
+	}
+	return true
 }
 
 // ReplaceProvider serializes activation with in-flight inference so old runtimes can be closed safely.
@@ -140,6 +160,7 @@ func (s *Service) Decide(ctx context.Context, reqs []Request) ([]Decision, error
 		for i, req := range reqs {
 			results[i] = uncertainResult(req, "provider unavailable")
 			results[i].Duration = time.Since(start)
+			results[i].Error = err.Error()
 		}
 		return results, nil
 	}

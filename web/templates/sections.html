@@ -946,6 +946,113 @@
         <button class="btn btn-sm" type="submit">{{if $ru}}Сохранить{{else}}Save{{end}}</button>
       </form>
     </details>
+
+    <hr style="margin:1rem 0;border:0;border-top:1px solid var(--border)">
+    <div id="cloudflare-decision-settings" data-cf-decision>
+      <div class="toolbar-row" style="justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.4rem;flex-wrap:wrap">
+        <h3 style="margin:0;font-size:0.98rem">{{if $ru}}Облачный Decision Provider (Cloudflare Workers AI · Clef){{else}}Cloud Decision Provider (Cloudflare Workers AI · Clef){{end}}</h3>
+        <span class="badge" data-cf-status-badge>{{if $ru}}Проверка…{{else}}Checking…{{end}}</span>
+      </div>
+      <p class="muted" style="margin:0 0 0.6rem;font-size:0.82rem">{{if $ru}}Рекомендуемая модель — Clef Flash. Учётные данные шифруются в Vault; конфиденциальные данные не отправляются во внешний облачный API. Для строгого бесплатного режима рекомендуется Cloudflare Workers Free.{{else}}Recommended model is Clef Flash. Credentials are encrypted in the Vault; sensitive data is never sent to external cloud APIs. Workers Free is recommended for strict free-tier usage.{{end}}</p>
+
+      <div data-cf-warning class="lm-status-banner" hidden style="margin:0 0 0.6rem;padding:0.5rem 0.7rem;border:1px solid var(--warn, #d97706);border-radius:6px;font-size:0.82rem"></div>
+      <div data-cf-error class="muted" hidden style="margin:0 0 0.5rem;font-size:0.82rem;color:var(--danger, #dc2626)"></div>
+      <div data-cf-fallback class="muted" hidden style="margin:0 0 0.5rem;font-size:0.82rem"></div>
+
+      <div class="lm-progress-box" data-cf-budget-box style="margin-bottom:0.75rem">
+        <div class="lm-progress-head">
+          <span class="lm-progress-title">{{if $ru}}Дневной бюджет Neurons{{else}}Daily Neuron Budget{{end}}</span>
+          <span class="lm-progress-metrics" data-cf-budget-metrics>—</span>
+        </div>
+        <div class="lm-progress-bar">
+          <div class="lm-progress-fill" data-cf-budget-fill style="width:0%"></div>
+        </div>
+        <div class="lm-progress-sub muted" data-cf-budget-sub style="font-size:0.78rem;margin-top:0.25rem">—</div>
+      </div>
+
+      <form data-cf-form>
+        <div class="grid-2">
+          <div class="field">
+            <label class="checkbox-row"><input type="checkbox" name="enabled" data-cf-enabled> <span>{{if $ru}}Включить Cloudflare Decision Provider{{else}}Enable Cloudflare Decision Provider{{end}}</span></label>
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Режим работы{{else}}Routing Mode{{end}}</label>
+            <select class="select" name="mode" data-cf-mode>
+              <option value="local_only">{{if $ru}}Только локальная модель (Local only){{else}}Local only{{end}}</option>
+              <option value="cloud_only">{{if $ru}}Только облако (Cloud only){{else}}Cloud only{{end}}</option>
+              <option value="local_first">{{if $ru}}Сначала локальная, затем облако (Local first){{else}}Local first{{end}}</option>
+              <option value="cloud_first">{{if $ru}}Сначала облако, затем локальная (Cloud first){{else}}Cloud first{{end}}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Основной провайдер{{else}}Primary Provider{{end}}</label>
+            <select class="select" name="primary" data-cf-primary>
+              <option value="cloud">Cloudflare (Clef)</option>
+              <option value="local">{{if $ru}}Локальный (Julia){{else}}Local (Julia){{end}}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Резервный провайдер{{else}}Fallback Provider{{end}}</label>
+            <select class="select" name="fallback" data-cf-fallback-sel>
+              <option value="local">{{if $ru}}Локальный (Julia){{else}}Local (Julia){{end}}</option>
+              <option value="cloud">Cloudflare (Clef)</option>
+              <option value="none">{{if $ru}}Без резерва (штатный fallback AKES){{else}}None (AKES default fallback){{end}}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Cloudflare Account ID</label>
+            <input class="input" type="text" name="account_id" data-cf-account-id placeholder="32-char Cloudflare Account ID">
+          </div>
+          <div class="field">
+            <label>Cloudflare API Token <span class="muted" data-cf-token-hint style="font-size:0.78rem"></span></label>
+            <input class="input" type="password" name="api_token" data-cf-token autocomplete="off" placeholder="{{if $ru}}Оставьте пустым, чтобы сохранить текущий{{else}}Leave blank to keep existing token{{end}}">
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Модель из каталога{{else}}Catalog Model{{end}}</label>
+            <select class="select" name="model_id" data-cf-model-select></select>
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Ручной Model ID (необязательно){{else}}Manual Model ID (optional){{end}}</label>
+            <input class="input" type="text" name="custom_model_add" data-cf-custom-model placeholder="@cf/cloudflare/clef-flash-v2">
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Лимит дневного бюджета (%){{else}}Daily Budget Limit (%){{end}}</label>
+            <input class="input" type="number" name="usage_limit_pct" data-cf-limit-pct min="1" max="100" step="1" value="80">
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Таймаут облачного запроса (мс){{else}}Cloud Timeout (ms){{end}}</label>
+            <input class="input" type="number" name="timeout_ms" data-cf-timeout-ms min="200" max="60000" value="5000">
+          </div>
+        </div>
+        <details style="margin-top:.5rem">
+          <summary class="muted" style="cursor:pointer;font-size:0.82rem">{{if $ru}}Метаданные и тариф модели (для совместимых/ручных моделей){{else}}Model metadata &amp; pricing (for compatible/manual models){{end}}</summary>
+          <div class="grid-2" style="margin-top:0.5rem">
+            <div class="field">
+              <label>Model Selector</label>
+              <input class="input" type="text" name="model_selector" data-cf-model-selector placeholder="clef-flash">
+            </div>
+            <div class="field">
+              <label>Context Window (tokens)</label>
+              <input class="input" type="number" name="context_window" data-cf-context-window min="512" max="1000000" placeholder="24576">
+            </div>
+            <div class="field">
+              <label>Max Questions / State</label>
+              <input class="input" type="number" name="max_questions" data-cf-max-questions min="1" max="64" placeholder="64">
+            </div>
+            <div class="field">
+              <label>Neurons / 1K Input Tokens</label>
+              <input class="input" type="number" name="neurons_per_1k_input" data-cf-neurons-in min="0" step="0.0001" placeholder="3.4545">
+            </div>
+          </div>
+        </details>
+        <div class="toolbar-row" style="gap:.5rem;margin-top:0.6rem;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Сохранить настройки Cloudflare{{else}}Save Cloudflare Settings{{end}}</button>
+          <button class="btn btn-sm" type="button" data-cf-test>{{if $ru}}Проверить соединение (Test Connection){{else}}Test Connection{{end}}</button>
+          <button class="btn btn-sm" type="button" data-cf-refresh-catalog>{{if $ru}}Обновить каталог{{else}}Refresh Catalog{{end}}</button>
+        </div>
+        <div data-cf-test-result class="muted" style="margin-top:0.45rem;font-size:0.82rem" aria-live="polite"></div>
+      </form>
+    </div>
   </div>
 
   <details class="card">

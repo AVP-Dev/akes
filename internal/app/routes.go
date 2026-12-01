@@ -106,6 +106,10 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /api/local-models/delete", a.Web.RequireAdmin(a.handleLocalModelDelete))
 		mux.HandleFunc("POST /api/local-models/settings", a.Web.RequireAdmin(a.handleLocalDecisionSettings))
 		mux.HandleFunc("POST /api/local-models/runtimes/delete", a.Web.RequireAdmin(a.handleLocalRuntimeDelete))
+		mux.HandleFunc("GET /api/decision/cloudflare", a.Web.RequireAdmin(a.handleCloudflareDecisionGet))
+		mux.HandleFunc("POST /api/decision/cloudflare/settings", a.Web.RequireAdmin(a.handleCloudflareDecisionSettings))
+		mux.HandleFunc("POST /api/decision/cloudflare/test", a.Web.RequireAdmin(a.handleCloudflareDecisionTest))
+		mux.HandleFunc("POST /api/decision/cloudflare/catalog/refresh", a.Web.RequireAdmin(a.handleCloudflareDecisionCatalogRefresh))
 
 		// Admin Panel (admin role only)
 		mux.HandleFunc("POST /admin/users", a.Web.RequireAdmin(a.handleAdminCreateUser))
@@ -823,6 +827,34 @@ func writeTermActionJSON(w http.ResponseWriter, status int, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
+func (a *Application) resolveTerminalActionInConversation(ctx context.Context, act *terminal.PendingAction, ok bool, content, status string) {
+	if act == nil || act.ConversationID == "" || a.Conversation == nil {
+		return
+	}
+	_, _ = a.Conversation.AppendMessage(ctx, conversation.StoredMessage{
+		Conversation: act.ConversationID,
+		Role:         "tool",
+		ToolName:     "terminal_request",
+		Content:      content,
+	})
+	preview := content
+	if len(preview) > 400 {
+		preview = preview[:400] + "..."
+	}
+	a.Conversation.EmitEvent(act.ConversationID, conversation.StreamEvent{
+		Type:     "tool_result",
+		Tool:     "terminal_request",
+		OK:       ok,
+		Content:  preview,
+		Duration: 10,
+		Status:   status,
+	})
+	pending := a.TerminalActions.GetPendingForConversation(domain.UserIDFromContext(ctx), act.ConversationID)
+	if len(pending) == 0 {
+		a.Conversation.ContinueTurnAsync(ctx, act.ConversationID)
+	}
+}
+
 func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http.Request) {
 	if a.TerminalActions == nil {
 		writeTermActionJSON(w, http.StatusNotFound, map[string]string{"error": "terminal actions unavailable"})
@@ -834,20 +866,8 @@ func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http
 		writeTermActionJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if act.ConversationID != "" {
-		resMsg := fmt.Sprintf("Action %s approved by user. Executed: %s (exit=%d):\n%s", act.ID, act.Command+" "+strings.Join(act.Args, " "), act.ExitCode, act.Output)
-		_, _ = a.Conversation.AppendMessage(r.Context(), conversation.StoredMessage{
-			Conversation: act.ConversationID,
-			Role:         "tool",
-			ToolName:     "terminal_request",
-			Content:      resMsg,
-		})
-		prompt := "Разрешаю выполнение команды. Продолжай."
-		if c, cErr := a.Conversation.GetConversation(r.Context(), act.ConversationID); cErr == nil && c.Language != "ru" {
-			prompt = "I authorize this command. Continue."
-		}
-		a.Conversation.StartTurnAsync(r.Context(), act.ConversationID, prompt, nil)
-	}
+	resMsg := fmt.Sprintf("Action %s approved by user. Executed: %s (exit=%d):\n%s", act.ID, act.Command+" "+strings.Join(act.Args, " "), act.ExitCode, act.Output)
+	a.resolveTerminalActionInConversation(r.Context(), act, act.ExitCode == 0, resMsg, "completed")
 	writeTermActionJSON(w, http.StatusOK, act)
 }
 
@@ -862,20 +882,8 @@ func (a *Application) handleRejectTerminalAction(w http.ResponseWriter, r *http.
 		writeTermActionJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if act.ConversationID != "" {
-		rejMsg := fmt.Sprintf("Action %s was rejected by user.", act.Command+" "+strings.Join(act.Args, " "))
-		_, _ = a.Conversation.AppendMessage(r.Context(), conversation.StoredMessage{
-			Conversation: act.ConversationID,
-			Role:         "tool",
-			ToolName:     "terminal_request",
-			Content:      rejMsg,
-		})
-		prompt := "Отклоняю выполнение команды."
-		if c, cErr := a.Conversation.GetConversation(r.Context(), act.ConversationID); cErr == nil && c.Language != "ru" {
-			prompt = "I decline this command."
-		}
-		a.Conversation.StartTurnAsync(r.Context(), act.ConversationID, prompt, nil)
-	}
+	rejMsg := fmt.Sprintf("Action %s (%s) was rejected by user.", act.ID, act.Command+" "+strings.Join(act.Args, " "))
+	a.resolveTerminalActionInConversation(r.Context(), act, false, rejMsg, "error")
 	writeTermActionJSON(w, http.StatusOK, act)
 }
 

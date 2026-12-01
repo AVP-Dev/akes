@@ -2152,6 +2152,7 @@
   if (chatForm.getAttribute("data-running") === "1" && window.EventSource) {
     var reconnDiv = document.createElement("div");
     reconnDiv.className = "msg msg-assistant";
+    reconnDiv.setAttribute("data-role", "assistant");
     reconnDiv.dataset.liveTurn = "1";
     reconnDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
     reconnDiv.querySelector(".msg-role").textContent = activeModelLabel();
@@ -2228,9 +2229,10 @@
   if (copyConvBtn && msgList) {
     copyConvBtn.addEventListener("click", function () {
       var parts = [];
-      msgList.querySelectorAll(".msg[data-role]").forEach(function (msgEl) {
+      msgList.querySelectorAll(".msg").forEach(function (msgEl) {
         if (msgEl.classList.contains("msg-intermediate") || msgEl.dataset.intermediate === "1" || msgEl.classList.contains("msg-tool")) return;
-        var role = msgEl.getAttribute("data-role") || "";
+        var role = msgEl.getAttribute("data-role") || (msgEl.classList.contains("msg-user") ? "user" : (msgEl.classList.contains("msg-assistant") ? "assistant" : ""));
+        if (!role) return;
         var bodyEl = msgEl.querySelector(".msg-body");
         if (!bodyEl) return;
         var clone = bodyEl.cloneNode(true);
@@ -2268,6 +2270,7 @@
   function startLiveAssistantReply(userCard) {
     var aDiv = document.createElement("div");
     aDiv.className = "msg msg-assistant";
+    aDiv.setAttribute("data-role", "assistant");
     aDiv.dataset.liveTurn = "1";
     aDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
     aDiv.querySelector(".msg-role").textContent = activeModelLabel();
@@ -2765,6 +2768,7 @@
     // Append user bubble immediately (no "user" header)
     var uDiv = document.createElement("div");
     uDiv.className = "msg msg-user";
+    uDiv.setAttribute("data-role", "user");
     if (pendingAttachments.length > 0) {
       var attsDiv = document.createElement("div");
       attsDiv.className = "msg-atts";
@@ -2797,6 +2801,7 @@
 
     var aDiv = document.createElement("div");
     aDiv.className = "msg msg-assistant";
+    aDiv.setAttribute("data-role", "assistant");
     aDiv.dataset.liveTurn = "1";
     aDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
     aDiv.querySelector(".msg-role").textContent = activeModelLabel();
@@ -2947,6 +2952,7 @@
 
             var div = document.createElement("div");
             div.className = "msg " + (m.role === "user" ? "msg-user" : "msg-assistant");
+            div.setAttribute("data-role", m.role);
             if (m.role === "assistant") {
               var roleEl = document.createElement("div");
               roleEl.className = "msg-role";
@@ -2971,6 +2977,7 @@
           if (data.running && (Date.now() - lastTurnFinishedAt > 3500) && (!streamSource || streamSource.readyState === 2) && !msgList.querySelector('[data-live-turn="1"]')) {
             var liveDiv = document.createElement("div");
             liveDiv.className = "msg msg-assistant";
+            liveDiv.setAttribute("data-role", "assistant");
             liveDiv.dataset.liveTurn = "1";
             liveDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
             liveDiv.querySelector(".msg-role").textContent = activeModelLabel();
@@ -3607,6 +3614,242 @@
 
     registerCleanup(stopProgressPolling);
     refreshLocalModels(false);
+    initCloudflareDecision(ru);
+  }
+
+  function initCloudflareDecision(ru) {
+    var root = document.querySelector("[data-cf-decision]");
+    if (!root) return;
+    var badge = root.querySelector("[data-cf-status-badge]");
+    var warnBox = root.querySelector("[data-cf-warning]");
+    var errBox = root.querySelector("[data-cf-error]");
+    var fbBox = root.querySelector("[data-cf-fallback]");
+    var budgetMetrics = root.querySelector("[data-cf-budget-metrics]");
+    var budgetFill = root.querySelector("[data-cf-budget-fill]");
+    var budgetSub = root.querySelector("[data-cf-budget-sub]");
+    var form = root.querySelector("[data-cf-form]");
+    var enabledEl = root.querySelector("[data-cf-enabled]");
+    var modeEl = root.querySelector("[data-cf-mode]");
+    var primaryEl = root.querySelector("[data-cf-primary]");
+    var fallbackEl = root.querySelector("[data-cf-fallback-sel]");
+    var accountEl = root.querySelector("[data-cf-account-id]");
+    var tokenEl = root.querySelector("[data-cf-token]");
+    var tokenHint = root.querySelector("[data-cf-token-hint]");
+    var modelSelect = root.querySelector("[data-cf-model-select]");
+    var customModelEl = root.querySelector("[data-cf-custom-model]");
+    var selectorEl = root.querySelector("[data-cf-model-selector]");
+    var ctxWindowEl = root.querySelector("[data-cf-context-window]");
+    var maxQEl = root.querySelector("[data-cf-max-questions]");
+    var neuronsInEl = root.querySelector("[data-cf-neurons-in]");
+    var limitPctEl = root.querySelector("[data-cf-limit-pct]");
+    var timeoutEl = root.querySelector("[data-cf-timeout-ms]");
+    var testBtn = root.querySelector("[data-cf-test]");
+    var refreshCatBtn = root.querySelector("[data-cf-refresh-catalog]");
+    var testResultEl = root.querySelector("[data-cf-test-result]");
+
+    function formatResetTimes(isoUTC) {
+      if (!isoUTC) return "00:00 UTC";
+      var d = new Date(isoUTC);
+      if (isNaN(d.getTime())) return isoUTC;
+      var utcStr = d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+      var localStr = d.toLocaleString();
+      return utcStr + " (" + (ru ? "локальное: " : "local: ") + localStr + ")";
+    }
+
+    function renderState(data) {
+      var rs = data.router_status || {};
+      var cs = rs.cloud || {};
+      var state = cs.state || (data.enabled ? "not_configured" : "disabled");
+      if (badge) {
+        badge.textContent = state;
+        badge.className = "badge " + (state === "ready" ? "badge-ok" : (state === "disabled" || state === "not_configured" ? "" : "badge-warn"));
+      }
+      if (errBox) {
+        if (cs.last_error) {
+          errBox.textContent = (ru ? "Последняя ошибка: " : "Last error: ") + cs.last_error;
+          errBox.hidden = false;
+        } else {
+          errBox.hidden = true;
+        }
+      }
+      if (fbBox) {
+        if (rs.last_fallback_reason) {
+          fbBox.textContent = (ru ? "Причина fallback: " : "Fallback reason: ") + rs.last_fallback_reason;
+          fbBox.hidden = false;
+        } else {
+          fbBox.hidden = true;
+        }
+      }
+
+      var b = data.budget_status || {};
+      var used = Number(b.used_neurons || 0);
+      var eff = Number(b.effective_budget_neurons || 8000);
+      var rem = Number(b.remaining_neurons || 0);
+      var pct = Number(b.usage_pct_of_effective || 0);
+      var estTag = b.estimated_only ? (ru ? " · Estimated" : " · Estimated") : "";
+      if (budgetMetrics) {
+        budgetMetrics.textContent = used.toFixed(1) + " / " + eff.toFixed(0) + " Neurons (" + pct.toFixed(1) + "%)" + estTag;
+      }
+      if (budgetFill) {
+        budgetFill.style.width = Math.min(100, Math.max(0, pct)) + "%";
+      }
+      if (budgetSub) {
+        budgetSub.textContent = (ru ? "Остаток: " : "Remaining: ") + rem.toFixed(1) + " Neurons · " + (ru ? "Сброс: " : "Reset: ") + formatResetTimes(b.next_reset_utc);
+      }
+      if (warnBox) {
+        if (b.budget_reached) {
+          warnBox.textContent = (ru ? "Внутренний дневной бюджет исчерпан. Облачный провайдер временно приостановлен до " : "Daily internal budget reached. Cloud provider is temporarily suspended until ") + formatResetTimes(b.next_reset_utc) + ".";
+          warnBox.hidden = false;
+        } else if (b.warning_90_pct) {
+          warnBox.textContent = (ru ? "Внимание: использовано ≥90% внутреннего дневного бюджета Cloudflare (" : "Warning: ≥90% of internal Cloudflare daily budget used (") + pct.toFixed(1) + "%).";
+          warnBox.hidden = false;
+        } else {
+          warnBox.hidden = true;
+        }
+      }
+
+      if (enabledEl) enabledEl.checked = !!data.enabled;
+      if (modeEl && data.mode) modeEl.value = data.mode;
+      if (primaryEl && data.primary) primaryEl.value = data.primary;
+      if (fallbackEl && data.fallback) fallbackEl.value = data.fallback;
+      if (accountEl) accountEl.value = data.account_id || "";
+      if (tokenHint) tokenHint.textContent = data.has_token ? (ru ? "(сохранён зашифрованно)" : "(saved encrypted)") : "";
+      if (limitPctEl && data.budget_policy) limitPctEl.value = data.budget_policy.usage_limit_pct || 80;
+      if (timeoutEl && data.timeout_ms) timeoutEl.value = data.timeout_ms;
+
+      if (modelSelect) {
+        modelSelect.innerHTML = "";
+        var catalog = data.catalog || [];
+        var activeEntry = null;
+        catalog.forEach(function (entry) {
+          var opt = document.createElement("option");
+          opt.value = entry.id;
+          var label = entry.name || entry.id;
+          if (entry.recommended) label += " (Recommended)";
+          if (!entry.tariff_known) label += ru ? " [тариф не задан]" : " [tariff unknown]";
+          opt.textContent = label;
+          if (entry.id === data.model_id) {
+            opt.selected = true;
+            activeEntry = entry;
+          }
+          modelSelect.appendChild(opt);
+        });
+        if (activeEntry) {
+          if (selectorEl) selectorEl.value = activeEntry.model_selector || "";
+          if (ctxWindowEl) ctxWindowEl.value = activeEntry.context_window || 24576;
+          if (maxQEl) maxQEl.value = activeEntry.max_questions || 64;
+          if (neuronsInEl && activeEntry.pricing) neuronsInEl.value = activeEntry.pricing.neurons_per_1k_input || "";
+        }
+      }
+    }
+
+    function loadCloudflare() {
+      fetch("/api/decision/cloudflare", { credentials: "same-origin" })
+        .then(function (r) { if (!r.ok) throw new Error("load failed"); return r.json(); })
+        .then(renderState)
+        .catch(function () {});
+    }
+
+    if (form) {
+      form.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var customAdd = customModelEl ? customModelEl.value.trim() : "";
+        var selectedModel = customAdd || (modelSelect ? modelSelect.value : "");
+        var payload = {
+          enabled: !!(enabledEl && enabledEl.checked),
+          mode: modeEl ? modeEl.value : "",
+          primary: primaryEl ? primaryEl.value : "",
+          fallback: fallbackEl ? fallbackEl.value : "",
+          account_id: accountEl ? accountEl.value.trim() : "",
+          model_id: selectedModel,
+          custom_model_add: customAdd,
+          usage_limit_pct: limitPctEl ? Number(limitPctEl.value) : 80,
+          timeout_ms: timeoutEl ? Number(timeoutEl.value) : 5000,
+        };
+        if (selectorEl && selectorEl.value.trim() !== "") {
+          payload.model_selector = selectorEl.value.trim();
+        }
+        if (selectedModel && (neuronsInEl && neuronsInEl.value !== "" || ctxWindowEl && ctxWindowEl.value !== "" || maxQEl && maxQEl.value !== "")) {
+          payload.tariff_update = {
+            model_id: selectedModel,
+            model_selector: selectorEl ? selectorEl.value.trim() : "",
+            context_window: ctxWindowEl && ctxWindowEl.value ? Number(ctxWindowEl.value) : 24576,
+            max_questions: maxQEl && maxQEl.value ? Number(maxQEl.value) : 64,
+            neurons_per_1k_input: neuronsInEl && neuronsInEl.value ? Number(neuronsInEl.value) : 0,
+          };
+        }
+        if (tokenEl && tokenEl.value.trim() !== "") {
+          payload.api_token = tokenEl.value.trim();
+        }
+        fetch("/api/decision/cloudflare/settings", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+          body: JSON.stringify(payload),
+        })
+          .then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error(t); return JSON.parse(t); }); })
+          .then(function (data) {
+            if (tokenEl) tokenEl.value = "";
+            if (customModelEl) customModelEl.value = "";
+            renderState(data);
+            uiToast(ru ? "Настройки Cloudflare Decision сохранены." : "Cloudflare Decision settings saved.", "success");
+          })
+          .catch(function (err) {
+            uiToast((err && err.message) || "Save failed", "error");
+          });
+      });
+    }
+
+    if (testBtn) {
+      testBtn.addEventListener("click", function () {
+        if (testResultEl) testResultEl.textContent = ru ? "Проверка соединения…" : "Testing connection…";
+        var payload = {
+          account_id: accountEl ? accountEl.value.trim() : "",
+          api_token: tokenEl ? tokenEl.value.trim() : "",
+          model_id: (customModelEl && customModelEl.value.trim()) || (modelSelect ? modelSelect.value : ""),
+        };
+        fetch("/api/decision/cloudflare/test", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+          body: JSON.stringify(payload),
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (res) {
+            if (res.ok) {
+              if (testResultEl) testResultEl.textContent = (ru ? "Соединение успешно (" : "Connection OK (") + res.latency_ms + " ms)";
+              uiToast(ru ? "Cloudflare подключён." : "Cloudflare connection OK.", "success");
+            } else {
+              if (testResultEl) testResultEl.textContent = (ru ? "Ошибка (" : "Error (") + res.state + "): " + (res.error || "failed");
+              uiToast(res.error || "Connection test failed", "error");
+            }
+          })
+          .catch(function (err) {
+            if (testResultEl) testResultEl.textContent = (err && err.message) || "Test failed";
+          });
+      });
+    }
+
+    if (refreshCatBtn) {
+      refreshCatBtn.addEventListener("click", function () {
+        fetch("/api/decision/cloudflare/catalog/refresh", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+          body: "{}",
+        })
+          .then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error(t); return JSON.parse(t); }); })
+          .then(function () {
+            loadCloudflare();
+            uiToast(ru ? "Каталог моделей обновлён (активная модель не изменена)." : "Catalog refreshed (active model unchanged).", "success");
+          })
+          .catch(function (err) {
+            uiToast((err && err.message) || "Catalog refresh failed", "error");
+          });
+      });
+    }
+
+    loadCloudflare();
   }
 
   function initTaskEvidence() {
