@@ -1172,6 +1172,11 @@ func (s *ActionStore) CloseExecutionScope(scopeID string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, act := range s.items {
+		if act.ExecutionScopeID == scopeID && act.Status == "pending" {
+			return
+		}
+	}
 	for _, g := range s.grants {
 		if g.ExecutionScopeID == scopeID && g.TaskID == "" && g.GrantMode == "task" && g.RevokedAt == "" {
 			g.RevokedAt = time.Now().UTC().Format(time.RFC3339Nano)

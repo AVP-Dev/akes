@@ -351,6 +351,7 @@ func TestTaskGrantBindsToExecutionScopeAndExpiresOnClose(t *testing.T) {
 		Status    string `json:"status"`
 		GrantMode string `json:"grant_mode"`
 		ExitCode  int    `json:"exit_code"`
+		ActionID  string `json:"action_id"`
 	}
 	if err := json.Unmarshal([]byte(res.Output), &result); err != nil {
 		t.Fatal(err)
@@ -371,6 +372,21 @@ func TestTaskGrantBindsToExecutionScopeAndExpiresOnClose(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "bad.txt")); !os.IsNotExist(err) {
 		t.Fatalf("symlink escape modified outside root: %v", err)
+	}
+	if result.ActionID == "" {
+		var pending struct {
+			ActionID string `json:"action_id"`
+		}
+		if err := json.Unmarshal([]byte(res.Output), &pending); err != nil {
+			t.Fatal(err)
+		}
+		result.ActionID = pending.ActionID
+	}
+	if result.ActionID == "" {
+		t.Fatalf("symlink escape did not create an approval action: %s", res.Output)
+	}
+	if _, err := store.Reject(ctx, result.ActionID); err != nil {
+		t.Fatalf("reject out-of-scope symlink action: %v", err)
 	}
 	if !grant.ExpiresAt.After(time.Now()) || grant.ExpiresAt.After(time.Now().Add(5*time.Hour)) {
 		t.Fatalf("task grant has invalid default expiry: %s", grant.ExpiresAt)
