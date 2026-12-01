@@ -345,6 +345,10 @@ func runDoctor(cfg *config.Config, cfgPath string) error {
 	if err := store.IntegrityCheck(context.Background()); err != nil {
 		return err
 	}
+	dbStatus, err := loadDoctorDBStatus(context.Background(), store)
+	if err != nil {
+		return fmt.Errorf("load database-backed runtime status: %w", err)
+	}
 	sb := security.DetectSandbox(cfg.Execution.SandboxMode)
 	gitOut, _ := exec.Command("git", "--version").Output()
 	agentMgr := agents.NewManager(store, cfg.Execution.GenericAgents)
@@ -372,10 +376,40 @@ func runDoctor(cfg *config.Config, cfgPath string) error {
 	fmt.Printf("  Git: %s\n", strings.TrimSpace(string(gitOut)))
 	fmt.Printf("  Available Agents: %v\n", availAgents)
 	fmt.Printf("  Storage Usage: %d / %d bytes\n", storage.DirSize(cfg.Storage.DataDir), cfg.Storage.MaxStorageBytes)
-	fmt.Printf("  LLM Chat: %s (%s)\n", cfg.LLM.Chat.ModelID, cfg.LLM.Chat.BaseURL)
+	chatStatus := "not configured"
+	if dbStatus.conversationProfileConfigured || (cfg.LLM.Chat.ModelID != "" && cfg.LLM.Chat.BaseURL != "") {
+		chatStatus = "configured"
+	}
+	fmt.Printf("  LLM Chat: %s\n", chatStatus)
 	fmt.Printf("  ASR Enabled: %v\n", cfg.ASR.Enabled)
-	fmt.Printf("  Auth Password Set: %v\n", cfg.Auth.PasswordHash != "")
+	fmt.Printf("  Auth Password Set: %v\n", dbStatus.activeUserPasswordSet || cfg.Auth.PasswordHash != "")
 	return nil
+}
+
+type doctorDBStatus struct {
+	conversationProfileConfigured bool
+	activeUserPasswordSet         bool
+}
+
+func loadDoctorDBStatus(ctx context.Context, store *storage.Store) (doctorDBStatus, error) {
+	var status doctorDBStatus
+	if err := store.DB().QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM role_profiles rp
+			JOIN users u ON u.id = rp.user_id
+			WHERE u.status = 'active' AND rp.role_name = 'conversation'
+			  AND (rp.connection_id <> '' OR rp.model_id <> '' OR rp.executor_name <> '')
+		)`).Scan(&status.conversationProfileConfigured); err != nil {
+		return doctorDBStatus{}, err
+	}
+	if err := store.DB().QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM users
+			WHERE status = 'active' AND trim(password_hash) <> ''
+		)`).Scan(&status.activeUserPasswordSet); err != nil {
+		return doctorDBStatus{}, err
+	}
+	return status, nil
 }
 
 func runSetPassword(cfg *config.Config, cfgPath string, args []string, fromStdin bool, stdin io.Reader) error {

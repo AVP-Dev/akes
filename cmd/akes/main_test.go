@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/security"
+	"github.com/AVP-Dev/akes/internal/storage"
 )
 
 func TestSetPasswordRejectsArgvAndSupportsStdin(t *testing.T) {
@@ -39,6 +41,36 @@ func TestSetPasswordRejectsArgvAndSupportsStdin(t *testing.T) {
 	}
 	if !security.VerifyPassword("strong-stdin-pass-99", loaded.Auth.PasswordHash) {
 		t.Fatal("saved password hash did not verify")
+	}
+}
+
+func TestDoctorReadsAuthAndConversationProfileFromSQLite(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	before, err := loadDoctorDBStatus(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.activeUserPasswordSet || before.conversationProfileConfigured {
+		t.Fatalf("fresh database unexpectedly reports runtime config: %+v", before)
+	}
+
+	now := "2026-12-01T00:00:00Z"
+	if _, err := store.DB().Exec(`INSERT INTO users(id,username,role,status,password_hash,created_at,updated_at) VALUES('u1','doctor','admin','active','hash',?,?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().Exec(`INSERT INTO role_profiles(id,user_id,scope_type,scope_id,role_name,connection_id,model_id,updated_at) VALUES('rp1','u1','user','','conversation','conn1','model-1',?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	after, err := loadDoctorDBStatus(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.activeUserPasswordSet || !after.conversationProfileConfigured {
+		t.Fatalf("doctor missed database-backed runtime config: %+v", after)
 	}
 }
 
