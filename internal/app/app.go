@@ -19,6 +19,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/decision"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/execruntime"
 	"github.com/AVP-Dev/akes/internal/execution"
 	"github.com/AVP-Dev/akes/internal/gateway"
 	"github.com/AVP-Dev/akes/internal/git"
@@ -77,6 +78,7 @@ type Application struct {
 	Critic             *review.Critic
 	Agents             *agents.Manager
 	Runner             *execution.Runner
+	ExecRuntime        *execruntime.Service
 	Attachments        *attachments.Store
 	ASR                *speech.OpenAIASR
 	Conversation       *conversation.Service
@@ -434,8 +436,31 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	attStore := attachments.NewStore(store, cfg.Storage.AttachmentsDir, cfg.Storage.MaxAttachmentBytes)
 	attStore.SetStorageQuota(cfg.Storage.DataDir, cfg.Storage.MaxStorageBytes)
 	attStore.SetUserStorageRoots(cfg.Storage.RepositoriesDir, cfg.Storage.WorkspacesDir, cfg.Storage.ArtifactsDir)
+	quotaFn := func(ctx context.Context, userID string) error {
+		c := *cfg
+		if appRef != nil {
+			c = appRef.currentConfig()
+		}
+		return store.CheckUserStorageQuota(ctx, c.Storage.AttachmentsDir, c.Storage.RepositoriesDir, c.Storage.WorkspacesDir, c.Storage.ArtifactsDir, userID)
+	}
+	execSvc, execErr := execruntime.NewService(execruntime.ServiceDeps{
+		Config:            cfg,
+		ConfigPath:        cfgPath,
+		Store:             store,
+		Projects:          projSvc,
+		Attachments:       attStore,
+		Logger:            logger,
+		Redactor:          redactor,
+		StorageQuotaCheck: quotaFn,
+	})
+	if execErr != nil {
+		_ = store.Close()
+		_ = logger.Close()
+		return nil, fmt.Errorf("initialize execution runtime: %w", execErr)
+	}
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
+	convSvc.SetExecRuntimeHook(execSvc)
 	{
 		convSvc.SetDecisionContextHook(func(ctx context.Context, in conversation.DecisionContext) conversation.DecisionHints {
 			if !decisionService.Enabled() {
@@ -730,6 +755,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		}),
 		hosttools.RegisterDiagnostics(reg, store, cfg.Storage.DataDir, filepath.Join(cfg.Storage.LogsDir, "akes.log"), cfg.Server.ListenAddr),
 		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode),
+		execruntime.RegisterTools(reg, execSvc),
 		terminal.RegisterConversationFileTools(reg, termActions, func(ctx context.Context, state string) (terminal.FileScopeDecision, error) {
 			if decisionService == nil || !decisionService.Enabled() {
 				return terminal.FileScopeDecision{Status: "unavailable", Choice: "fallback_policy"}, nil
@@ -930,6 +956,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		Critic:             critic,
 		Agents:             agentMgr,
 		Runner:             runner,
+		ExecRuntime:        execSvc,
 		Attachments:        attStore,
 		ASR:                asrProv,
 		Conversation:       convSvc,
@@ -963,9 +990,14 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		}
 		parts := []llm.ContentPart{{Type: "text", Text: text}}
 		hasImages := false
+		var fileMeta []string
 		for _, id := range ids {
 			att, err := attStore.Get(ctx, id)
-			if err != nil || att.Kind != "image" {
+			if err != nil {
+				continue
+			}
+			fileMeta = append(fileMeta, fmt.Sprintf("%s (id=%s, mime=%s, size=%d)", att.SafeName, att.ID, att.MimeType, att.SizeBytes))
+			if att.Kind != "image" {
 				continue
 			}
 			raw, err := attStore.ReadOriginal(att)
@@ -978,13 +1010,17 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				ImageURL: &llm.ImageURL{URL: "data:" + att.MimeType + ";base64," + base64.StdEncoding.EncodeToString(raw)},
 			})
 		}
+		if len(fileMeta) > 0 {
+			parts[0].Text = strings.TrimSpace(text + "\n\n[Attached files (staged into workspace inputs/ on workspace_create): " + strings.Join(fileMeta, "; ") + "]")
+		}
 		return parts, hasImages, nil
 	})
 	convSvc.SetToolFilter(func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition {
 		localOnly := capabilities.IsLocal(ctx)
 		webOn := !localOnly && app.isToolGroupEnabled(ctx, "web")
 		hostOn := !localOnly && app.isToolGroupEnabled(ctx, "host")
-		if webOn && hostOn {
+		execOn := !localOnly && app.currentConfig().Execution.CodeExecutionEnabled()
+		if webOn && hostOn && execOn {
 			return defs
 		}
 		out := make([]llm.ToolDefinition, 0, len(defs))
@@ -1001,6 +1037,12 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			}
 			if !hostOn && len(d.Function.Name) >= 5 && d.Function.Name[:5] == "host." {
 				continue
+			}
+			if !execOn {
+				switch d.Function.Name {
+				case "workspace_create", "file_read", "file_write", "code_execute", "workspace_list":
+					continue
+				}
 			}
 			out = append(out, d)
 		}
@@ -1020,10 +1062,6 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		})
 	})
 	runner.SetUsageStore(usageStore)
-	quotaFn := func(ctx context.Context, userID string) error {
-		c := app.currentConfig()
-		return store.CheckUserStorageQuota(ctx, c.Storage.AttachmentsDir, c.Storage.RepositoriesDir, c.Storage.WorkspacesDir, c.Storage.ArtifactsDir, userID)
-	}
 	projSvc.SetStorageQuotaCheck(quotaFn)
 	runner.SetStorageQuotaCheck(quotaFn)
 	llmMgr.SetRoleResolver(app.ResolveRoleSnapshot)
@@ -1133,6 +1171,9 @@ func (a *Application) Decide(ctx context.Context, profile, state, caller string)
 }
 
 func (a *Application) Start(ctx context.Context) error {
+	if a.ExecRuntime != nil {
+		a.ExecRuntime.Start(ctx)
+	}
 	if a.Scheduler != nil {
 		a.Scheduler.Start(ctx, 30*time.Second)
 	}
@@ -1224,6 +1265,9 @@ func (a *Application) startAuthWatcher() {
 }
 
 func (a *Application) Close() {
+	if a.ExecRuntime != nil {
+		a.ExecRuntime.Stop()
+	}
 	if a.Telegram != nil {
 		a.Telegram.Stop()
 	}

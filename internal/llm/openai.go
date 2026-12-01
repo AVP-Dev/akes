@@ -195,6 +195,14 @@ func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
 		}
 	}
 
+	origToWire, _ := buildWireToolMaps(req.Tools)
+	wireName := func(orig string) string {
+		if w, ok := origToWire[orig]; ok {
+			return w
+		}
+		return sanitizeToolName(orig)
+	}
+
 	wireMsgs := make([]map[string]any, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		wm := map[string]any{"role": m.Role}
@@ -207,7 +215,7 @@ func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
 			wireTCs := make([]ToolCall, len(m.ToolCalls))
 			for i, tc := range m.ToolCalls {
 				wireTCs[i] = tc
-				wireTCs[i].Function.Name = sanitizeToolName(tc.Function.Name)
+				wireTCs[i].Function.Name = wireName(tc.Function.Name)
 			}
 			wm["tool_calls"] = wireTCs
 		}
@@ -215,7 +223,7 @@ func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
 			wm["tool_call_id"] = m.ToolCallID
 		}
 		if m.Name != "" {
-			wm["name"] = sanitizeToolName(m.Name)
+			wm["name"] = wireName(m.Name)
 		}
 		wireMsgs = append(wireMsgs, wm)
 	}
@@ -239,7 +247,7 @@ func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
 		wireTools := make([]ToolDefinition, len(req.Tools))
 		for i, td := range req.Tools {
 			wireTools[i] = td
-			wireTools[i].Function.Name = sanitizeToolName(td.Function.Name)
+			wireTools[i].Function.Name = wireName(td.Function.Name)
 		}
 		payload["tools"] = wireTools
 		payload["tool_choice"] = "auto"
@@ -592,15 +600,47 @@ func sanitizeToolName(name string) string {
 	}, name)
 }
 
-func buildWireToolMap(tools []ToolDefinition) map[string]string {
-	m := make(map[string]string, len(tools))
+func buildWireToolMaps(tools []ToolDefinition) (origToWire, wireToOrig map[string]string) {
+	origToWire = make(map[string]string, len(tools))
+	wireToOrig = make(map[string]string, len(tools))
+	usedWire := make(map[string]bool, len(tools))
+
+	// First pass: preserve exact names that already match [a-zA-Z0-9_-]+.
 	for _, t := range tools {
-		wire := sanitizeToolName(t.Function.Name)
-		if wire != t.Function.Name {
-			m[wire] = t.Function.Name
+		orig := t.Function.Name
+		if sanitizeToolName(orig) == orig {
+			origToWire[orig] = orig
+			usedWire[orig] = true
 		}
 	}
-	return m
+
+	// Second pass: map dotted/special tool names without colliding with exact names.
+	for _, t := range tools {
+		orig := t.Function.Name
+		if _, done := origToWire[orig]; done {
+			continue
+		}
+		wire := sanitizeToolName(orig)
+		if usedWire[wire] {
+			alt := strings.ReplaceAll(orig, ".", "-")
+			if usedWire[alt] || sanitizeToolName(alt) != alt {
+				alt = strings.ReplaceAll(orig, ".", "__")
+			}
+			for n := 2; usedWire[alt]; n++ {
+				alt = fmt.Sprintf("%s_%d", wire, n)
+			}
+			wire = alt
+		}
+		origToWire[orig] = wire
+		wireToOrig[wire] = orig
+		usedWire[wire] = true
+	}
+	return origToWire, wireToOrig
+}
+
+func buildWireToolMap(tools []ToolDefinition) map[string]string {
+	_, wireToOrig := buildWireToolMaps(tools)
+	return wireToOrig
 }
 
 func restoreToolCallNames(calls []ToolCall, wireToOrig map[string]string) {
@@ -622,10 +662,15 @@ func recoverTextToolCalls(content string, tools []ToolDefinition, wireToOrig map
 	if strings.TrimSpace(content) == "" || len(tools) == 0 {
 		return nil, content
 	}
+	origToWire, _ := buildWireToolMaps(tools)
 	allowed := make(map[string]string, len(tools)*2)
 	for _, t := range tools {
 		allowed[t.Function.Name] = t.Function.Name
-		allowed[sanitizeToolName(t.Function.Name)] = t.Function.Name
+		if wire, ok := origToWire[t.Function.Name]; ok {
+			allowed[wire] = t.Function.Name
+		} else {
+			allowed[sanitizeToolName(t.Function.Name)] = t.Function.Name
+		}
 	}
 	matches := textToolCallRe.FindAllStringSubmatchIndex(content, 4)
 	if len(matches) == 0 {

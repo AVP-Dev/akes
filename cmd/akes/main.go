@@ -21,6 +21,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/buildinfo"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/execruntime"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/users"
@@ -380,6 +381,25 @@ func runDoctor(cfg *config.Config, cfgPath string) error {
 		}
 	}
 	fmt.Printf("  Sandbox: %q (allow_unisolated=%v)\n", sb, cfg.Execution.AllowUnisolated)
+	execCaps := execruntime.ProbeCapabilities(context.Background(), execruntime.ProbeOptions{
+		Enabled:         cfg.Execution.CodeExecutionEnabled(),
+		SandboxRequired: cfg.Sandbox.IsRequired(),
+		SandboxBackend:  cfg.Sandbox.EffectiveBackend(cfg.Execution.SandboxMode),
+		AllowUnisolated: cfg.Execution.AllowUnisolated,
+		NetworkAccess:   cfg.Execution.CodeExecutionNetworkAccess(),
+		DockerImage:     cfg.Execution.DockerSandboxImage,
+		DataDir:         cfg.Storage.DataDir,
+		ConfigPath:      cfgPath,
+	})
+	fmt.Printf("  Code Execution: enabled=%v available=%v sandbox=%s verified=%v python=%v go=%v bash=%v\n",
+		execCaps.ExecutionEnabled, execCaps.ExecutionAvailable, execCaps.SandboxBackend, execCaps.SandboxVerified,
+		execCaps.Languages[execruntime.LangPython].Available,
+		execCaps.Languages[execruntime.LangGo].Available,
+		execCaps.Languages[execruntime.LangBash].Available,
+	)
+	if execCaps.SandboxError != "" {
+		fmt.Printf("  Code Execution Sandbox Note: %s\n", execCaps.SandboxError)
+	}
 	fmt.Printf("  Git: %s\n", strings.TrimSpace(string(gitOut)))
 	fmt.Printf("  Available Agents: %v\n", availAgents)
 	fmt.Printf("  Storage Usage: %d / %d bytes\n", storage.DirSize(cfg.Storage.DataDir), cfg.Storage.MaxStorageBytes)

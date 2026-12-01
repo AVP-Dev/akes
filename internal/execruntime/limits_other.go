@@ -1,0 +1,24 @@
+//go:build !darwin && !linux
+
+package execruntime
+
+import (
+	"context"
+	"os/exec"
+)
+
+func probeSystemdCgroup(_ context.Context) bool {
+	return false
+}
+
+func wrapWithLinuxCgroup(_ string, binary string, args []string, _, _ int) (string, []string) {
+	return binary, args
+}
+
+func measureProcessTree(_ int) (int, int64) {
+	return 0, 0
+}
+
+func killProcessTree(cmd *exec.Cmd) {
+	killProcessGroup(cmd)
+}

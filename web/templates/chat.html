@@ -117,6 +117,22 @@
               </div>
             {{end}}
             <div class="msg-body" data-md="1">{{.Content}}</div>
+            {{$msgArts := index $d.MessageArtifacts .ID}}
+            {{if $msgArts}}
+              <div class="msg-atts msg-artifacts">
+                {{range $msgArts}}
+                  {{if .IsImage}}
+                    <a href="{{.DownloadURL}}" target="_blank" class="msg-att-link" title="{{.Filename}}">
+                      <img src="{{.DownloadURL}}" alt="{{.Filename}}" class="msg-att-img" loading="lazy">
+                    </a>
+                  {{end}}
+                  <a href="{{.DownloadURL}}?download=1" download="{{.SafeName}}" class="att-chip msg-artifact-chip" title="{{.Filename}} ({{.MimeType}})">
+                    <span>📎 {{.Filename}}</span>
+                    <span class="msg-artifact-meta mono">{{.SizeBytes}} B</span>
+                  </a>
+                {{end}}
+              </div>
+            {{end}}
             {{range .ToolCalls}}
               <div class="meta-chip mono mt-xs">{{.Function.Name}}</div>
             {{end}}

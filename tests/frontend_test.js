@@ -446,6 +446,25 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 24: Generated file scope approval and Decision Service diagnostics passed");
 })();
 
+// TEST 23: Local code execution status & generated artifact downloads
+(function testCodeExecutionAndArtifactsUI() {
+  const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+  assert(appJsSource.includes('toolName === "code_execute"'), "History activity renderer must format code_execute status and language");
+  assert(appJsSource.includes('ev.tool === "code_execute"'), "Live SSE renderer must format code_execute status, exit code, and language");
+  assert(appJsSource.includes("function appendArtifactChips("), "app.js must provide appendArtifactChips for generated artifacts");
+  assert(appJsSource.includes('href.indexOf("/artifacts/") === 0'), "PJAX navigation must bypass /artifacts/ download links");
+  assert(chatHtml.includes("MessageArtifacts") && chatHtml.includes("msg-artifact-chip"), "chat.html must render persisted generated artifacts as downloadable attachments");
+  console.log("✔ Test 23: Local code execution status and artifact attachment UI passed");
+})();
+
+// TEST 24: Failed/timed-out code_execute renders error status in both history and live SSE
+(function testFailedCodeExecuteStatusUI() {
+  assert(appJsSource.includes("var isExecErr = !!(execMeta && ((execMeta.status && execMeta.status !== \"completed\") || (Number.isFinite(execMeta.exit_code) && execMeta.exit_code !== 0)));"), "History grouping must evaluate isExecErr before setting status-err and ✕ icon");
+  assert(appJsSource.includes('if (stTag !== "completed" || (Number.isFinite(ev.exit_code) && ev.exit_code !== 0)) {\n            isToolOK = false;\n          }'), "Live SSE tool_result must mark non-completed or non-zero exit code_execute runs as failed");
+  assert(appJsSource.includes('rDiv.className = "tool-step " + (isToolOK ? "status-ok" : "status-err");'), "Live SSE tool_result must apply status-err / status-ok class consistently");
+  console.log("✔ Test 24: Failed/timed-out code_execute UI consistency passed");
+})();
+
 console.log("\n========================================================");
 console.log("ALL 24 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

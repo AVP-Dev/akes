@@ -547,6 +547,10 @@ textarea {
 .att-chip img { width: 24px; height: 24px; border-radius: 4px; object-fit: cover; }
 .att-chip-del { background: none; border: none; color: var(--muted-foreground); cursor: pointer; font-size: 0.95rem; line-height: 1; padding: 0 0.15rem; }
 .att-chip-del:hover { color: var(--destructive); }
+.msg-artifacts { margin-top: 0.55rem; margin-bottom: 0.2rem; }
+.msg-artifact-chip { text-decoration: none; color: var(--foreground); }
+.msg-artifact-chip:hover { border-color: var(--primary); }
+.msg-artifact-meta { color: var(--muted-foreground); font-size: 0.72rem; }
 .msg-att-img { cursor: zoom-in; }
 .att-chip img { cursor: zoom-in; }
 

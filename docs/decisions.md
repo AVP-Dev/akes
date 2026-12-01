@@ -647,3 +647,30 @@ A post-deployment trace confirmed a second failure mode: the model emitted one f
 
 (+) A direct, bounded user authorization proceeds without a duplicate card, while Go still constructs and enforces the exact task grant. Incorrect model operation lists cannot omit required file creation or widen the requested file group. Simple file requests no longer send unrelated history or full integration schemas, including in an unnecessary post-completion summary call. The complete file operation sequence no longer depends on the LLM emitting one call per item or hitting the agent-loop cap.
 (-) Automatic authorization is intentionally limited to the recognized complete temporary-directory file workflow in English and Russian; all other language or ambiguous requests keep the review card.
+
+## ADR-026: Native Local Execution Runtime, Workspaces, and Sandbox Runner
+
+**Date:** 2026-12-01
+**Status:** Accepted
+
+### Context
+
+AKES needed native local Python 3, Go, and Bash code execution directly inside the conversation Tool Loop so the primary model can write scripts, process user attachments, compile and run programs, recover from errors, and deliver generated artifacts to chat without additional LLM/API calls or a standalone microservice. At the same time, AKES already maintains `internal/execution` for `task_id`/`spec_hash`-approved CLI coding agents on project Git worktrees, `internal/terminal` for host diagnostics and scoped `file.*` workflows, and `internal/llm/openai.go` wire tool-name sanitization (`sanitizeToolName`).
+
+### Decision
+
+1. **Dedicated `internal/execruntime` subsystem wired into existing infrastructure:** Implement `Service`, `WorkspaceManager`, `SandboxRunner`, and `ArtifactManager` in `internal/execruntime`, backed by SQLite migration `migrations/020_execution_runtime.sql` (`exec_workspaces`, `code_executions`, `execution_artifacts`), `internal/tools.Registry`, `storage.Store` quotas/backups, and `conversation.Service`.
+2. **Three opaque workspace scopes:** Store workspaces under `<data_dir>/workspaces/{temporary,conversations,projects}/<user_id>/<workspace_id>`. `temporary` expires by TTL and periodic cleanup; `conversation` persists across turns and stages conversation attachments into `inputs/`; `project` verifies user ownership and `projects.Service.ValidateUserLocalPath` boundaries while keeping project Git repositories immutable and untouched by temporary cleanup.
+3. **Fail-closed live sandbox verification:** `ProbeCapabilities` executes an actual minimal sandboxed command (`bwrap`, `sandbox-exec`, or `docker`) rather than trusting `exec.LookPath` alone. When `sandbox.required` is true (default), execution refuses to run without verified isolation. Process trees use `Setpgid` + `kill(-pid, SIGKILL)` on timeout, cancellation, or workspace overflow; Go compilation enforces `GOTOOLCHAIN=local`, `GOPROXY=off`, `GOSUMDB=off` (when offline), and system `GOROOT` outside `$HOME`.
+4. **Wire tool-name collision prevention:** Update `buildWireToolMaps` in `internal/llm/openai.go` so exact `[a-zA-Z0-9_-]+` tool names (`file_read`, `file_write`) preserve their wire names and colliding dotted tools (`file.read`, `file.write`) are disambiguated cleanly without breaking existing `file.*` workflows.
+5. **Minimal UI & safe artifact serving:** Reuse `Agent Activity` SSE rendering (`tool_start`/`tool_result`/`done`) and `.msg-atts` / `.att-chip` presentation in `chat.html` and `app.js`, serving registered artifacts via authenticated `GET /artifacts/{id}` with `CSP: default-src 'none'`, `X-Content-Type-Options: nosniff`, and attachment disposition for non-raster-image files.
+
+### Consequences
+
+(+) The primary model can run Python, Go, and Bash locally with zero extra LLM calls, inspect errors, process attachments, and return downloadable artifacts. Existing G8 routing, task runner, and `file.*` workflows remain intact.
+(-) Live `bwrap` execution on Linux AMD64 and Linux ARM64 (Orange Pi) depends on host kernel user-namespace/AppArmor configuration and remains to be verified on target Linux hardware (cross-compilation and macOS `sandbox-exec` runtime verification are confirmed).
+
+**Audit Remediation Update (2026-12-01, `work3`):**
+- Replaced `bwrap --ro-bind / /` and macOS Seatbelt `(allow default)` with explicit OS/toolchain read allowlists and `(deny default)` Seatbelt isolation (eliminating empty-`$HOME` bypasses and host file/temp exposure).
+- Added Linux `systemd-run --user --scope` cgroup wrapping (when available), Docker `--memory-swap` hardening, and a cross-platform 100ms descendant RSS & process-count watchdog (`limits_unix.go`), clarifying `GOMEMLIMIT` as a soft GC hint only.
+- Fixed Tool Loop false loop-guard blocking across `file_write` + repeated `code_execute(script_path)` cycles (`conversation/service.go`), consistent failed/timed-out UI status propagation in live SSE + reloaded history (`web/static/app.js`), reserved `akes_exec_*`/`.akes_exec_*` prefix validation, `Registry` timeout alignment with `MaxTimeoutSeconds`, duplicate attachment filename disambiguation, and macOS `xcrun --find python3` shim resolution.

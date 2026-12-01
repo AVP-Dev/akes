@@ -8,7 +8,7 @@ AKES is built as a modular Go monolith (`Lightweight Multi-User, Single Binary, 
 - `internal/app/` — composition root (`Application`) wiring subsystems, background lifecycles, and HTTP routes.
 - `internal/config/` — YAML config (`akes.yaml`) loading, `AKES_*` env overrides, validation, and secret resolution.
 - `internal/domain/` — shared domain enums (`AccessLevel`, `TaskStatus`, `MemoryScope`, `MemoryStatus`), user/correlation IDs.
-- `internal/storage/` — single SQLite database (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL, FK, `busy_timeout`), versioned migrations (`migrations/001..016`), `VACUUM INTO` and `.tar.gz` backups with crash-safe restore journal, audit journal (`audit_events`).
+- `internal/storage/` — single SQLite database (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL, FK, `busy_timeout`), versioned migrations (`migrations/001..020`), `VACUUM INTO` and `.tar.gz` backups with crash-safe restore journal, audit journal (`audit_events`).
 - `internal/decision/` + `internal/modelmanager/` — shared capability-based decision API and versioned profiles, Julia 1.5 ONNX INT8 adapter, plus hash-verified local model/runtime lifecycle outside SQLite.
 - `internal/users/` — user accounts (`admin` / `user`), idempotent Single-User -> Multi-User migration, status and passphrase management.
 - `internal/providers/` + `internal/usage/` — personal provider connections (`cloud_api`, `local`, `subscription`), `role_profiles` hierarchy, usage accounting, quotas, and atomic budget reservations.
@@ -22,6 +22,7 @@ AKES is built as a modular Go monolith (`Lightweight Multi-User, Single Binary, 
 - `internal/skills/` — user-isolated, versioned procedural skills (`skills` + `skill_revisions`) with `skill.list`, `skill.view`, `skill.save`, `skill.archive`.
 - `internal/git/` + `internal/github/` + `internal/projects/` — safe Git operations, GitHub REST API client, project registry, and read-only `fs.*` tools.
 - `internal/approvals/` + `internal/tasks/` + `internal/agents/` + `internal/execution/` — task state machine, `spec_hash`-bound approvals, atomic SQLite queue, Git worktrees, CLI adapters, diff/scope verification, and evidence-backed completion gates.
+- `internal/execruntime/` — native local Code Execution Runtime (`workspace_create`, `file_read`, `file_write`, `code_execute`, `workspace_list`) supporting Python 3, Go, and Bash inside OS/container-sandboxed `temporary`, `conversation`, and `project` workspaces with fail-closed capability probes, resource limits, process-tree termination, and persistent chat artifacts (`/artifacts/{id}`). See [execution-runtime.md](execution-runtime.md).
 - `internal/mcp/` — pure-Go SSRF-safe JSON-RPC 2.0 MCP HTTP client (`AccessExecute` default for non-allowlisted tools).
 - `internal/scheduler/` — SQLite-backed recurring job scheduler (`@every`, `@hourly`, `@daily`, `HH:MM` UTC).
 - `internal/gateway/` — fail-closed Telegram Bot API gateway (`AllowedChatUsers` mapping).
