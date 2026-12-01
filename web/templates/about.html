@@ -1,0 +1,25 @@
+{{define "about_body"}}
+{{template "settings_subnav" .}}
+<div class="page-wrap">
+  <div class="card" id="about-developer">
+    <h1 class="page-title mb-xs">AKES <span class="mono">{{.Version}}</span></h1>
+    <p class="muted text-sm mb-md">
+      {{if eq .Lang "ru"}}Персональный self-hosted AI Harness (единый бинарник на Go + SQLite) для работы с памятью, навыками, проектами и изолированными задачами.{{else}}Self-hosted, single-binary, single-database Personal AI Harness in Go + SQLite for long-term memory, skills, projects, and sandboxed tasks.{{end}}
+    </p>
+    <div class="about-author-row">
+      <div class="about-avatar">AVP</div>
+      <div>
+        <div class="about-author-name">Aliaksei Patskevich</div>
+        <div class="muted text-xs">AVPdev &middot; Software Development &amp; Automation &middot; <a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer" class="link-plain">avpdev.com</a></div>
+      </div>
+    </div>
+    <div class="about-links">
+      <a class="about-link-chip about-link--web" href="https://avpdev.com" target="_blank" rel="noopener noreferrer">avpdev.com</a>
+      <a class="about-link-chip about-link--github" href="https://github.com/AVP-Dev" target="_blank" rel="noopener noreferrer">GitHub (AVP-Dev)</a>
+      <a class="about-link-chip about-link--telegram" href="https://t.me/AVP_Dev" target="_blank" rel="noopener noreferrer">Telegram (@AVP_Dev)</a>
+      <a class="about-link-chip about-link--instagram" href="https://instagram.com/avpdev" target="_blank" rel="noopener noreferrer">Instagram</a>
+      <a class="about-link-chip about-link--linkedin" href="https://www.linkedin.com/in/aliaksei-alexey-patskevich-545586b8" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+    </div>
+  </div>
+</div>
+{{end}}

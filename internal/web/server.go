@@ -67,6 +67,37 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 			}
 			return b / (1024 * 1024)
 		},
+		"dict": func(values ...any) map[string]any {
+			m := make(map[string]any, len(values)/2)
+			for i := 0; i+1 < len(values); i += 2 {
+				if k, ok := values[i].(string); ok {
+					m[k] = values[i+1]
+				}
+			}
+			return m
+		},
+		"convGroup": func(pinned bool, updatedAt string) string {
+			if pinned {
+				return "pinned"
+			}
+			t, err := time.Parse(time.RFC3339, updatedAt)
+			if err != nil {
+				t, err = time.Parse("2006-01-02 15:04:05", updatedAt)
+			}
+			if err != nil {
+				return "week"
+			}
+			now := time.Now()
+			y1, m1, d1 := now.Date()
+			y2, m2, d2 := t.In(now.Location()).Date()
+			if y1 == y2 && m1 == m2 && d1 == d2 {
+				return "today"
+			}
+			if now.Sub(t) <= 7*24*time.Hour {
+				return "week"
+			}
+			return "older"
+		},
 	}).ParseFS(webassets.FS, "templates/*.html")
 	if err != nil {
 		return nil, err

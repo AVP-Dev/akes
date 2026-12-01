@@ -1,0 +1,625 @@
+{{define "settings_subnav"}}
+<div class="page-wrap">
+<div class="subnav">
+  <a href="/settings" class="{{if eq .ActiveNav "settings"}}active{{end}}">{{call .T "nav.settings"}}</a>
+  <a href="/memory" class="{{if eq .ActiveNav "memory"}}active{{end}}">{{call .T "nav.memory"}}</a>
+  <a href="/agents" class="{{if eq .ActiveNav "agents"}}active{{end}}">{{call .T "nav.agents"}}</a>
+  <a href="/account" class="{{if eq .ActiveNav "account"}}active{{end}}">{{call .T "nav.account"}} ({{.Username}})</a>
+  {{if .IsAdmin}}<a href="/admin" class="{{if eq .ActiveNav "admin"}}active{{end}}">{{call .T "nav.admin"}}</a>{{end}}
+  <a href="/about" class="{{if eq .ActiveNav "about"}}active{{end}}">{{if eq .Lang "ru"}}О проекте{{else}}About{{end}}</a>
+</div>
+</div>
+{{end}}
+
+{{define "settings_body"}}
+{{template "settings_subnav" .}}
+{{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
+<div class="page-wrap">
+  {{if $d.Error}}<div class="alert alert-error">{{$d.Error}}</div>{{end}}
+  {{if $d.Notice}}<div class="alert alert-success">{{$d.Notice}}</div>{{end}}
+
+  <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+    <button type="button" class="settings-tab active" data-settings-tab="models" role="tab" aria-selected="true">{{if $ru}}Модели{{else}}Models{{end}}</button>
+    <button type="button" class="settings-tab" data-settings-tab="interface" role="tab" aria-selected="false">{{if $ru}}Интерфейс{{else}}Interface{{end}}</button>
+    <button type="button" class="settings-tab" data-settings-tab="system" role="tab" aria-selected="false">{{if $ru}}Папки и лимиты{{else}}Folders &amp; Limits{{end}}</button>
+  </div>
+
+  <section class="settings-panel" data-settings-panel="models">
+  <div class="page-header" id="providers">
+    <div>
+      <h1 class="page-title">{{if $ru}}Основные модели (LLM){{else}}Main Models (LLM){{end}}</h1>
+      <p class="muted page-subtitle">{{if $ru}}Подключения и выбор основной модели чата (OpenAI, NVIDIA, DeepSeek, OpenRouter или локальная Ollama).{{else}}Connections and main chat model selection (OpenAI, NVIDIA, DeepSeek, OpenRouter, or local Ollama).{{end}}</p>
+    </div>
+    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">
+      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
+      <span>{{if $ru}}Добавить{{else}}Add{{end}}</span>
+    </button>
+  </div>
+
+  <div id="akes-new-provider" class="card mb-md" hidden>
+    <form method="post" action="/providers">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Провайдер</label>
+          <select class="select" name="provider_preset" onchange="akesApplyPreset(this)">
+            {{range $d.Presets}}<option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}">{{.DisplayName}}</option>{{end}}
+          </select>
+        </div>
+        <div class="field">
+          <label>API-ключ</label>
+          <input class="input" type="password" name="api_key" placeholder="sk-... / nvapi-...">
+          <div class="muted text-xs mt-xs">Возьмите в кабинете провайдера (OpenAI, NVIDIA build.nvidia.com, OpenRouter). Для Ollama оставьте пустым.</div>
+        </div>
+      </div>
+      <details class="mb-sm">
+        <summary class="muted text-sm cursor-pointer">Дополнительные параметры подключения</summary>
+        <div class="grid-2 mt-xs">
+          <div class="field"><label>Название</label><input class="input" name="name" placeholder="Подставится автоматически"></div>
+          <div class="field"><label>Модель по умолчанию</label><input class="input" name="model_id" placeholder="Загрузится автоматически"></div>
+          <div class="field"><label>Тип подключения</label><select class="select" name="kind"><option value="cloud_api">Облачный API</option><option value="local">Локальный / LAN</option></select></div>
+          <div class="field"><label>Адрес API</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
+          <div class="field"><label>Переменная среды с ключом (вместо ввода)</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
+          <div class="field"><label class="checkbox-row"><input type="checkbox" name="use_temperature"><span>{{if $ru}}Передавать temperature (если поддерживается моделью){{else}}Send temperature (if supported by this model){{end}}</span></label><input class="input" type="number" min="0" step="0.01" name="temperature" value="0.2"></div>
+        </div>
+      </details>
+      <div class="row-between">
+        <label class="checkbox-row text-sm"><input type="checkbox" name="make_default" value="1"><span>Использовать по умолчанию</span></label>
+        <button type="submit" class="btn btn-primary btn-sm">Подключить</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="list-stack mb-lg">
+    {{range $d.Connections}}
+      <div class="card mb-0">
+        <div class="row-between row-wrap gap-sm">
+          <div class="row-wrap gap-xs">
+            <strong>{{.Name}}</strong>
+            <span class="status-pill status-{{.Status}}"><span class="status-dot" aria-hidden="true"></span>{{.Status}}</span>
+            {{if eq .ID $d.ActiveModelConnID}}<span class="status-pill status-success"><span class="status-dot" aria-hidden="true"></span>Активна в чате</span>{{end}}
+            {{if not .Enabled}}<span class="status-pill status-danger"><span class="status-dot" aria-hidden="true"></span>отключена</span>{{end}}
+          </div>
+          <div class="toolbar-row">
+            <button type="button" class="btn btn-sm" onclick="akesLoadModels('{{.ID}}', '{{.ModelID}}', '{{$.CSRFToken}}', '{{.Name}}', '{{.BaseURL}}', '{{.AuthMode}}')">{{if $ru}}Выбрать модель{{else}}Select model{{end}}</button>
+            <form method="post" action="/providers/{{.ID}}/delete" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm btn-danger">{{call $.T "common.delete"}}</button></form>
+          </div>
+        </div>
+        <div class="muted text-sm mt-xs">
+          {{if $ru}}Модель{{else}}Model{{end}}: <code class="mono">{{.ModelID}}</code>{{if .LastError}} · {{if $ru}}Ошибка{{else}}Error{{end}}: <code class="mono">{{.LastError}}</code>{{end}}
+        </div>
+        <div id="akes-models-{{.ID}}" hidden class="mt-sm"></div>
+        <details class="mt-xs">
+          <summary class="muted text-xs cursor-pointer">{{if $ru}}Настроить{{else}}Configure{{end}}</summary>
+          <div class="toolbar-row mt-xs gap-xs">
+            <form method="post" action="/providers/{{.ID}}/check" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if $ru}}Проверить соединение{{else}}Test connection{{end}}</button></form>
+            <form method="post" action="/providers/{{.ID}}/toggle" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if .Enabled}}{{if $ru}}Отключить{{else}}Disable{{end}}{{else}}{{if $ru}}Включить{{else}}Enable{{end}}{{end}}</button></form>
+          </div>
+          <form method="post" action="/providers/{{.ID}}/update" class="mt-sm">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <div class="grid-2">
+              <div class="field"><label>Название</label><input class="input" type="text" name="name" value="{{.Name}}" required></div>
+              <div class="field"><label>Адрес API (Base URL)</label><input class="input" type="text" name="base_url" value="{{.BaseURL}}" required></div>
+              <div class="field"><label>Модель</label><input class="input" type="text" name="model_id" value="{{.ModelID}}"></div>
+              <div class="field"><label>Откуда брать ключ</label><select class="select" name="auth_mode"><option value="vault_secret" {{if eq .AuthMode "vault_secret"}}selected{{end}}>Сохранён в AKES (зашифрован)</option><option value="env_ref" {{if eq .AuthMode "env_ref"}}selected{{end}}>Из переменной среды сервера (ENV)</option><option value="none" {{if eq .AuthMode "none"}}selected{{end}}>Без ключа (локальная Ollama)</option></select></div>
+              <div class="field"><label class="checkbox-row"><input type="checkbox" name="use_temperature" {{if .UseTemperature}}checked{{end}}><span>{{if $ru}}Передавать temperature (если поддерживается моделью){{else}}Send temperature (if supported by this model){{end}}</span></label><input class="input" type="number" min="0" step="0.01" name="temperature" value="{{.Temperature}}"></div>
+            </div>
+            <button type="submit" class="btn btn-sm btn-primary">Сохранить</button>
+          </form>
+          <form method="post" action="/providers/{{.ID}}/rotate" class="toolbar-row row-wrap gap-xs mt-sm pt-sm border-top">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="password" name="api_key" class="input flex-1 min-w-200" placeholder="Вставьте новый API-ключ">
+            <input type="text" name="api_key_env" class="input flex-1 min-w-180" placeholder="или имя ENV (OPENAI_API_KEY)">
+            <button type="submit" class="btn btn-sm">Обновить ключ</button>
+          </form>
+        </details>
+      </div>
+    {{else}}
+      <div class="empty-state">
+        <p class="muted mb-sm">Нет подключённых моделей.</p>
+        <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-provider').hidden=false">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
+          <span>Подключить модель</span>
+        </button>
+      </div>
+    {{end}}
+  </div>
+
+  <div class="card my-md" id="local-decision-models">
+    <div class="row-between row-wrap gap-xs mb-xs">
+      <div>
+        <h2 class="card-title m-0">{{if $ru}}Модели решений (Decision Service){{else}}Decision Models (Decision Service){{end}}</h2>
+        <div class="muted text-xs mt-xs" data-decision-summary>
+          <span>{{if $ru}}Активная{{else}}Active{{end}}: <strong data-decision-active-label>{{if $ru}}Проверка…{{else}}Checking…{{end}}</strong></span>
+          <span class="ml-sm">{{if $ru}}Резервная{{else}}Fallback{{end}}: <strong data-decision-fallback-label>—</strong></span>
+        </div>
+      </div>
+      <div class="toolbar-row gap-xs">
+        <span class="badge lm-service-badge" data-local-service-badge>{{if $ru}}Проверка…{{else}}Checking…{{end}}</span>
+        <span class="badge" data-cf-status-badge hidden></span>
+      </div>
+    </div>
+
+    <div class="field max-w-28rem my-sm">
+      <label>{{if $ru}}Режим работы{{else}}Mode{{end}}</label>
+      <select class="select" data-decision-ui-mode>
+        <option value="disabled">{{if $ru}}Отключено{{else}}Disabled{{end}}</option>
+        <option value="local_only">{{if $ru}}Локальная модель{{else}}Local model{{end}}</option>
+        <option value="cloud_only">{{if $ru}}Облачная модель (Cloudflare){{else}}Cloud model (Cloudflare){{end}}</option>
+        <option value="cloud_first">{{if $ru}}Автоматический fallback (Облако → Локальная){{else}}Automatic fallback (Cloud → Local){{end}}</option>
+      </select>
+    </div>
+
+    <div data-decision-disabled-note class="muted text-sm my-xs" hidden>
+      {{if $ru}}Decision Service отключён. AKES использует стандартную логику без моделей решений.{{else}}Decision Service is disabled. AKES uses standard deterministic and LLM defaults.{{end}}
+    </div>
+
+    <div data-decision-local-section hidden class="pt-sm border-top">
+      <div class="row-between row-wrap gap-xs mb-xs">
+        <strong class="text-sm">{{if $ru}}Локальная модель{{else}}Local Model{{end}}</strong>
+        <div class="toolbar-row row-wrap gap-xs">
+          <button class="btn btn-sm" type="button" data-local-model-refresh>{{if $ru}}Обновить{{else}}Refresh{{end}}</button>
+          <button class="btn btn-sm" type="button" data-local-model-updates>{{if $ru}}Обновления{{else}}Updates{{end}}</button>
+          <button class="btn btn-primary btn-sm" type="button" data-local-model-catalog>{{if $ru}}Скачать Julia INT8{{else}}Download Julia INT8{{end}}</button>
+          <button class="btn btn-danger btn-sm" type="button" data-local-model-cancel hidden>{{if $ru}}Отмена{{else}}Cancel{{end}}</button>
+          <button class="btn btn-sm" type="button" data-local-model-import-toggle>{{if $ru}}Импорт{{else}}Import{{end}}</button>
+          <button class="btn btn-sm" type="button" data-local-model-disable>{{if $ru}}Отключить локальную{{else}}Disable local{{end}}</button>
+        </div>
+      </div>
+      <div class="lm-progress-box" data-local-model-progress hidden>
+        <div class="lm-progress-head">
+          <span class="lm-progress-title" data-local-progress-title>{{if $ru}}Скачивание модели…{{else}}Downloading model…{{end}}</span>
+          <span class="lm-progress-metrics mono tabular-nums" data-local-progress-metrics></span>
+        </div>
+        <div class="lm-progress-bar">
+          <div class="lm-progress-fill" data-local-progress-fill></div>
+        </div>
+        <div class="lm-progress-sub muted" data-local-progress-sub></div>
+      </div>
+      <form data-local-model-import hidden class="mt-sm" enctype="multipart/form-data">
+        <div class="grid-2">
+          <div class="field"><label>{{if $ru}}ID модели{{else}}Model ID{{end}}</label><input class="input" name="model_id" value="local/julia-1.5" required></div>
+          <div class="field"><label>{{if $ru}}Версия{{else}}Version{{end}}</label><input class="input" name="version" value="onnx-int8-import-1" required></div>
+        </div>
+        <div class="field"><label>{{if $ru}}Файл ONNX и tokenizer.json{{else}}ONNX model and tokenizer.json{{end}}</label><input class="input" name="files" type="file" multiple required></div>
+        <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Проверить и импортировать{{else}}Validate and import{{end}}</button>
+      </form>
+      <div data-local-model-status class="lm-status-banner muted text-xs my-xs" aria-live="polite"></div>
+      <div data-local-model-list class="lm-model-list"></div>
+    </div>
+
+    <div id="cloudflare-decision-settings" data-cf-decision data-decision-cloud-section hidden class="pt-sm mt-sm border-top">
+      <div class="row-between row-wrap gap-xs mb-xs">
+        <strong class="text-sm">{{if $ru}}Облачная модель (Cloudflare Workers AI · Clef){{else}}Cloud Model (Cloudflare Workers AI · Clef){{end}}</strong>
+        <span class="muted text-xs">{{if $ru}}Рекомендуется Clef Flash · Workers Free{{else}}Clef Flash recommended · Workers Free{{end}}</span>
+      </div>
+
+      <div data-cf-warning class="lm-status-banner alert-warning-inline text-xs mb-sm" hidden></div>
+      <div data-cf-error class="text-danger text-xs mb-xs" hidden></div>
+      <div data-cf-fallback class="muted text-xs mb-xs" hidden></div>
+
+      <div class="lm-progress-box mb-sm" data-cf-budget-box>
+        <div class="lm-progress-head">
+          <span class="lm-progress-title">{{if $ru}}Квота Neurons (сутки){{else}}Daily Neuron Quota{{end}}</span>
+          <span class="lm-progress-metrics mono tabular-nums" data-cf-budget-metrics>—</span>
+        </div>
+        <div class="lm-progress-bar">
+          <div class="lm-progress-fill" data-cf-budget-fill></div>
+        </div>
+        <div class="lm-progress-sub muted text-xs mt-xs" data-cf-budget-sub>—</div>
+      </div>
+
+      <details class="mb-sm" data-cf-curl-box>
+        <summary class="muted text-sm cursor-pointer">{{if $ru}}Импорт из cURL (из Cloudflare Dashboard){{else}}Import from cURL (from Cloudflare Dashboard){{end}}</summary>
+        <div class="mt-xs">
+          <textarea class="input mono text-xs" rows="3" data-cf-curl-input placeholder="curl https://api.cloudflare.com/client/v4/accounts/.../ai/run/@cf/cloudflare/clef-flash -H 'Authorization: Bearer ...' -d '{&quot;model&quot;:&quot;clef-flash&quot;,...}'"></textarea>
+          <div class="toolbar-row gap-xs mt-xs">
+            <button class="btn btn-sm" type="button" data-cf-curl-import>{{if $ru}}Извлечь параметры{{else}}Extract fields{{end}}</button>
+            <span class="muted text-xs" data-cf-curl-status></span>
+          </div>
+        </div>
+      </details>
+
+      <form data-cf-form>
+        <div class="grid-2">
+          <div class="field">
+            <label>Cloudflare Account ID</label>
+            <input class="input" type="text" name="account_id" data-cf-account-id placeholder="32-char Cloudflare Account ID">
+          </div>
+          <div class="field">
+            <label>Cloudflare API Token <span class="muted text-xs" data-cf-token-hint></span></label>
+            <input class="input" type="password" name="api_token" data-cf-token autocomplete="off" placeholder="{{if $ru}}Оставьте пустым, чтобы сохранить текущий{{else}}Leave blank to keep existing token{{end}}">
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Модель решений{{else}}Decision Model{{end}}</label>
+            <select class="select" name="model_id" data-cf-model-select></select>
+          </div>
+        </div>
+        <div class="toolbar-row row-wrap gap-xs mt-xs">
+          <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Сохранить настройки Cloudflare{{else}}Save Cloudflare Settings{{end}}</button>
+          <button class="btn btn-sm" type="button" data-cf-test>{{if $ru}}Проверить соединение{{else}}Test Connection{{end}}</button>
+        </div>
+        <div data-cf-test-result class="muted text-xs mt-xs" aria-live="polite"></div>
+      </form>
+    </div>
+  </div>
+
+  <details class="card">
+    <summary class="cursor-pointer font-semibold">{{if $ru}}Расширенные настройки{{else}}Advanced Settings{{end}}</summary>
+    <div class="mt-sm">
+      <h3 class="card-subtitle mb-xs">{{if $ru}}Модели по ролям{{else}}Per-role model overrides{{end}}</h3>
+      <p class="muted text-sm mb-sm">{{if $ru}}Необязательно. По умолчанию везде используется основная модель из чата.{{else}}Optional. By default, your main chat model is used for everything.{{end}}</p>
+      <form method="post" action="/settings/roles">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="grid-2">
+          <div class="field"><label>{{if $ru}}Для чего (роль){{else}}Role{{end}}</label>
+            <select class="select" name="role_name">
+              <option value="conversation">{{if $ru}}Чат — основной диалог{{else}}Chat — main conversation{{end}}</option>
+              <option value="memory">{{if $ru}}Память — фоновый отбор фактов{{else}}Memory — background fact extraction{{end}}</option>
+              <option value="vision">{{if $ru}}Vision — анализ картинок{{else}}Vision — image analysis{{end}}</option>
+              <option value="asr">{{if $ru}}Речь — расшифровка аудио{{else}}ASR — speech transcription{{end}}</option>
+              <option value="supervisor">{{if $ru}}Супервизор — планирование задач{{else}}Supervisor — task planning{{end}}</option>
+              <option value="writer">{{if $ru}}Код — написание правок{{else}}Writer — code edits{{end}}</option>
+              <option value="critic">{{if $ru}}Ревью — проверка кода{{else}}Critic — code review{{end}}</option>
+              <option value="text_norm">{{if $ru}}Нормализация текста{{else}}Text normalization{{end}}</option>
+              <option value="executor">{{if $ru}}Исполнитель задач (встроенный или CLI){{else}}Executor (native or CLI){{end}}</option>
+            </select>
+          </div>
+          <div class="field"><label>{{if $ru}}Подключение{{else}}Connection{{end}}</label>
+            <select class="select" name="connection_id">
+              <option value="">{{if $ru}}(как в основном чате){{else}}(same as main chat){{end}}</option>
+              {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
+            </select>
+          </div>
+          <div class="field"><label>{{if $ru}}Другая модель из этого подключения (необязательно){{else}}Override model ID (optional){{end}}</label><input class="input" name="model_id" placeholder="{{if $ru}}Оставьте пустым, чтобы взять модель подключения{{else}}Leave empty to use connection model{{end}}"></div>
+          <div class="field"><label>{{if $ru}}Внешний CLI-агент (только для роли «Исполнитель»){{else}}External CLI agent (Executor role only){{end}}</label><input class="input" name="executor_name" placeholder="auto, native, codex, opencode, agy"></div>
+        </div>
+        <button type="submit" class="btn btn-sm">{{if $ru}}Сохранить роль{{else}}Save role{{end}}</button>
+      </form>
+      {{if $d.RoleProfiles}}
+        <div class="mt-sm row-wrap gap-xs">
+          {{range $d.RoleProfiles}}{{if eq .ScopeType "user"}}<span class="meta-chip mono">{{.RoleName}} → {{if .ModelID}}{{.ModelID}}{{else}}default{{end}}{{if .ExecutorName}} ({{.ExecutorName}}){{end}}</span> {{end}}{{end}}
+        </div>
+      {{end}}
+
+      <hr class="divider-hr">
+      <h3 class="card-subtitle">{{if $ru}}Дополнительные параметры Decision Service{{else}}Decision Service advanced parameters{{end}}</h3>
+
+      <div class="mb-sm">
+        <div class="muted text-xs mb-xs">{{if $ru}}Локальный runtime{{else}}Local runtime{{end}}</div>
+        <form data-local-decision-settings class="toolbar-row row-wrap gap-xs">
+          <label class="muted">{{if $ru}}Потоки CPU{{else}}CPU threads{{end}} <input class="input input-w-5" name="cpu_threads" type="number" min="1" max="64" value="2"></label>
+          <label class="muted">{{if $ru}}Таймаут (мс){{else}}Timeout ms{{end}} <input class="input input-w-7" name="timeout_ms" type="number" min="100" max="30000" value="750"></label>
+          <button class="btn btn-sm" type="submit">{{if $ru}}Сохранить{{else}}Save{{end}}</button>
+        </form>
+        <div data-local-runtime-list class="lm-runtime-list muted text-xs mt-xs"></div>
+      </div>
+
+      <div>
+        <div class="muted text-xs mb-xs">{{if $ru}}Cloudflare: таймаут, лимит бюджета, ручная модель и тарифы{{else}}Cloudflare: timeout, budget limit, manual model &amp; tariffs{{end}}</div>
+        <div class="grid-2">
+          <div class="field">
+            <label>{{if $ru}}Ручной Model ID (необязательно){{else}}Manual Model ID (optional){{end}}</label>
+            <input class="input" type="text" name="custom_model_add" data-cf-custom-model placeholder="@cf/cloudflare/clef-flash-v2">
+          </div>
+          <div class="field">
+            <label>Model Selector</label>
+            <input class="input" type="text" name="model_selector" data-cf-model-selector placeholder="clef-flash">
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Лимит дневного бюджета (%){{else}}Daily Budget Limit (%){{end}}</label>
+            <input class="input" type="number" name="usage_limit_pct" data-cf-limit-pct min="1" max="100" step="1" value="80">
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Таймаут облачного запроса (мс){{else}}Cloud Timeout (ms){{end}}</label>
+            <input class="input" type="number" name="timeout_ms" data-cf-timeout-ms min="200" max="60000" value="5000">
+          </div>
+          <div class="field">
+            <label>Context Window (tokens)</label>
+            <input class="input" type="number" name="context_window" data-cf-context-window min="512" max="1000000" placeholder="24576">
+          </div>
+          <div class="field">
+            <label>Max Questions / State</label>
+            <input class="input" type="number" name="max_questions" data-cf-max-questions min="1" max="64" placeholder="64">
+          </div>
+          <div class="field">
+            <label>Neurons / 1K Input Tokens</label>
+            <input class="input" type="number" name="neurons_per_1k_input" data-cf-neurons-in min="0" step="0.0001" placeholder="3.4545">
+          </div>
+        </div>
+        <div class="toolbar-row row-wrap gap-xs mt-xs">
+          <button class="btn btn-sm" type="button" data-cf-adv-save>{{if $ru}}Сохранить параметры Cloudflare{{else}}Save Cloudflare parameters{{end}}</button>
+          <button class="btn btn-sm" type="button" data-cf-refresh-catalog>{{if $ru}}Обновить каталог моделей{{else}}Refresh model catalog{{end}}</button>
+        </div>
+      </div>
+    </div>
+  </details>
+  </section>
+
+  <section class="settings-panel" data-settings-panel="interface" hidden>
+  <div class="card">
+    <h2 class="card-title mb-xs">{{if $ru}}Внешний вид{{else}}Appearance{{end}}</h2>
+    <p class="muted text-sm mb-md">{{if $ru}}Тема оформления и язык интерфейса.{{else}}Color theme and interface language.{{end}}</p>
+    <div class="toolbar-row row-wrap gap-md">
+      <div class="theme-segmented" role="group" aria-label="{{call .T "theme.toggle"}}">
+        <button type="button" class="theme-seg-btn" data-theme-select="dark">{{call .T "theme.dark"}}</button>
+        <button type="button" class="theme-seg-btn" data-theme-select="light">{{call .T "theme.light"}}</button>
+        <button type="button" class="theme-seg-btn" data-theme-select="auto">{{call .T "theme.auto"}}</button>
+      </div>
+      <form method="post" action="/ui/lang" data-lang-form class="form-inline">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="next" value="/settings#interface">
+        <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
+        <button type="submit" class="btn btn-sm">{{if $ru}}Язык{{else}}Language{{end}}: {{if eq .Lang "ru"}}Русский{{else}}English{{end}}</button>
+      </form>
+    </div>
+  </div>
+  {{template "capabilities_settings" .}}
+  </section>
+
+  <section class="settings-panel" data-settings-panel="system" hidden>
+  <div class="card">
+    <h2 class="card-title mb-xs">{{if $ru}}Папки на сервере{{else}}Server Folders{{end}}</h2>
+    <p class="muted text-sm mb-md">{{if $ru}}Укажите, какие папки на сервере можно добавлять в «Проекты». Для обычного общения и просмотра файлов это не требуется.{{else}}Specify which host directories can be registered in Projects. Not required for normal chat or read-only inspection.{{end}}</p>
+    <form method="post" action="/settings">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field">
+        <label>{{if $ru}}Разрешённые папки для проектов (через запятую){{else}}Allowed project roots (comma-separated){{end}}</label>
+        <input class="input" name="allowed_project_roots" value="{{$d.AllowedProjectRoots}}" placeholder="/mnt/storage/work, /home/alexios/work">
+      </div>
+
+      <details class="my-sm">
+        <summary class="muted text-sm cursor-pointer font-medium">{{if $ru}}Для администратора: голос (ASR), GitHub, песочница и CLI-агенты{{else}}Admin: voice (ASR), GitHub, sandbox &amp; CLI agents{{end}}</summary>
+        <div class="stack-md mt-sm">
+          {{if not $d.Connections}}
+          <div class="pb-sm border-bottom">
+            <h4 class="m-0 mb-xs">Резервный LLM (из конфига сервера)</h4>
+            <div class="grid-2">
+              <div class="field"><label>Base URL</label><input class="input" name="llm_base_url" value="{{$d.Config.LLM.Chat.BaseURL}}"></div>
+              <div class="field"><label>Model ID</label><input class="input" name="llm_model_id" value="{{$d.Config.LLM.Chat.ModelID}}"></div>
+              <div class="field"><label>Имя ENV-переменной с ключом ({{$d.HasLLMKey}})</label><input class="input" name="llm_api_key_env" value="{{$d.Config.LLM.Chat.APIKeyEnv}}" placeholder="OPENAI_API_KEY"></div>
+              <div class="field"><label>Лимит контекста</label><input class="input" type="number" name="llm_context_limit" value="{{$d.Config.LLM.Chat.ContextLimit}}"></div>
+              <div class="field"><label>Макс. ответ</label><input class="input" type="number" name="llm_max_output" value="{{$d.Config.LLM.Chat.MaxOutputTokens}}"></div>
+            </div>
+            <div class="toolbar-row mt-xs">
+              <label class="checkbox-row"><input type="checkbox" name="llm_supports_tools" {{if $d.Config.LLM.Chat.SupportsTools}}checked{{end}}><span>Tools</span></label>
+              <label class="checkbox-row"><input type="checkbox" name="llm_supports_vision" {{if $d.Config.LLM.Chat.SupportsVision}}checked{{end}}><span>Vision</span></label>
+              <label class="checkbox-row"><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}><span>Stream</span></label>
+            </div>
+          </div>
+          {{end}}
+
+          <div class="pb-sm border-bottom">
+            <h4 class="m-0 mb-xs">CLI-агенты, песочница и GitHub</h4>
+            <p class="muted text-xs mb-sm">Используется только в разделе «Задачи» для запуска кода. Переменные ENV задаются на сервере (в systemd / shell), здесь вводится только их имя.</p>
+            <div class="grid-2">
+              <div class="field">
+                <label>Имя ENV-переменной GitHub-токена (найден: {{$d.HasGitHubToken}})</label>
+                <input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}" placeholder="GITHUB_TOKEN">
+              </div>
+              <div class="field">
+                <label>Исполнитель задач</label>
+                <select class="select" name="default_executor">
+                  <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>Авто (рекомендуется)</option>
+                  <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>Встроенный</option>
+                  <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
+                  <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
+                  <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
+                  <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
+                  <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
+                  <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Песочница ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}не найдена{{end}})</label>
+                <select class="select" name="sandbox_mode">
+                  <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>Авто (безопасно)</option>
+                  <option value="bwrap" {{if eq $d.Config.Execution.SandboxMode "bwrap"}}selected{{end}}>bwrap</option>
+                  <option value="sandbox-exec" {{if eq $d.Config.Execution.SandboxMode "sandbox-exec"}}selected{{end}}>sandbox-exec</option>
+                  <option value="docker" {{if eq $d.Config.Execution.SandboxMode "docker"}}selected{{end}}>docker</option>
+                  <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>Выключена</option>
+                </select>
+              </div>
+              <div class="field"><label>Макс. вызовов LLM на задачу</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
+              <div class="field"><label>Макс. токенов на задачу</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
+            </div>
+            <div class="toolbar-row mt-xs gap-md">
+              <label class="checkbox-row"><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}><span>Разрешить запуск без изоляции</span></label>
+              <label class="checkbox-row"><input type="checkbox" name="allow_network_in_sandbox" {{if $d.Config.Execution.AllowNetworkInSandbox}}checked{{end}}><span>Сеть в песочнице</span></label>
+            </div>
+          </div>
+
+          <div>
+            <h4 class="m-0 mb-xs">Голосовой ввод (ASR — Whisper)</h4>
+            <p class="muted text-xs mb-sm">Нужен только для кнопки микрофона в чате (OpenAI Whisper или локальный Whisper API).</p>
+            <div class="field"><label class="checkbox-row"><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}><span>Включить распознавание речи (ключ: {{$d.HasASRKey}})</span></label></div>
+            <div class="grid-2">
+              <div class="field"><label>Адрес API речи</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}" placeholder="https://api.openai.com/v1"></div>
+              <div class="field"><label>Модель речи</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}" placeholder="whisper-1"></div>
+              <div class="field"><label>Имя ENV-переменной с ключом</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}" placeholder="OPENAI_API_KEY"></div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title mb-xs">{{if $ru}}Расходы и лимиты{{else}}Usage &amp; Budgets{{end}}</h2>
+    <p class="muted text-sm mb-md">
+      {{if $ru}}Запросы{{else}}Requests{{end}}: <code class="mono tabular-nums">{{$d.UsageSummary.Requests}}</code> · {{if $ru}}Токены{{else}}Tokens{{end}}: <code class="mono tabular-nums">{{$d.UsageSummary.TotalTokens}}</code> · {{if $ru}}Оценка{{else}}Est. cost{{end}}: <code class="mono tabular-nums">${{printf "%.4f" $d.UsageSummary.EstimatedCostUSD}}</code>
+    </p>
+    <form method="post" action="/settings/budget">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>{{if $ru}}Макс. запросов (0 = без лимита){{else}}Max requests (0 = unlimited){{end}}</label><input class="input" type="number" name="max_requests" value="{{$d.UserBudget.MaxRequests}}"></div>
+        <div class="field"><label>{{if $ru}}Макс. токенов (0 = без лимита){{else}}Max tokens (0 = unlimited){{end}}</label><input class="input" type="number" name="max_tokens" value="{{$d.UserBudget.MaxTokens}}"></div>
+        <div class="field"><label>{{if $ru}}Макс. бюджет USD (0 = без лимита){{else}}Max budget USD (0 = unlimited){{end}}</label><input class="input" type="number" step="0.01" name="max_cost_usd" value="{{$d.UserBudget.MaxCostUSD}}"></div>
+        <div class="field"><label>{{if $ru}}Предупреждение при %{{else}}Soft warning at %{{end}}</label><input class="input" type="number" name="soft_warn_pct" value="{{if $d.UserBudget.SoftWarnPct}}{{$d.UserBudget.SoftWarnPct}}{{else}}80{{end}}"></div>
+      </div>
+      <div class="field"><label class="checkbox-row"><input type="checkbox" name="block_unknown_cost" value="1" {{if $d.UserBudget.BlockUnknownCost}}checked{{end}}><span>{{if $ru}}Блокировать запросы с неизвестным тарифом{{else}}Block requests with unknown pricing{{end}}</span></label></div>
+      <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
+    </form>
+  </div>
+  </section>
+</div>
+<script>
+function akesApplyPreset(sel) {
+  var opt = sel.options[sel.selectedIndex];
+  if (!opt) return;
+  var form = sel.form;
+  if (!form) return;
+  var kind = opt.getAttribute("data-kind");
+  var url = opt.getAttribute("data-url");
+  var model = opt.getAttribute("data-model");
+  if (kind && form.kind) form.kind.value = kind;
+  if (url && form.base_url && !form.base_url.value) form.base_url.value = url;
+  if (model && form.model_id && !form.model_id.value) form.model_id.value = model;
+}
+function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
+  var box = document.getElementById("akes-models-" + id);
+  if (!box) return;
+  box.hidden = false;
+  box.textContent = "Загрузка списка моделей с /models...";
+  fetch("/api/providers/" + encodeURIComponent(id) + "/models", { credentials: "same-origin" })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      box.textContent = "";
+      var models = (data && data.models) ? data.models : [];
+      if (!models.length) {
+        box.textContent = data && data.error ? ("Не удалось загрузить модели: " + data.error) : "Провайдер вернул пустой список моделей.";
+        return;
+      }
+      var form = document.createElement("form");
+      form.method = "post";
+      form.action = "/providers/" + encodeURIComponent(id) + "/update";
+      form.className = "toolbar-row gap-xs";
+      function addHidden(k, v) {
+        var inp = document.createElement("input");
+        inp.type = "hidden"; inp.name = k; inp.value = v || "";
+        form.appendChild(inp);
+      }
+      addHidden("csrf_token", csrf);
+      addHidden("name", name);
+      addHidden("base_url", baseURL);
+      addHidden("auth_mode", authMode);
+      var sel = document.createElement("select");
+      sel.name = "model_id";
+      sel.className = "select select-model-inline";
+      models.forEach(function (m) {
+        var o = document.createElement("option");
+        o.value = m; o.textContent = m;
+        if (m === (data.current || current)) o.selected = true;
+        sel.appendChild(o);
+      });
+      var btn = document.createElement("button");
+      btn.type = "submit";
+      btn.className = "btn btn-primary btn-sm";
+      btn.textContent = "Применить модель";
+      form.appendChild(sel);
+      form.appendChild(btn);
+      box.appendChild(form);
+    })
+    .catch(function (err) {
+      box.textContent = "Ошибка загрузки: " + err.message;
+    });
+}
+</script>
+</div>
+{{end}}
+
+{{define "pipeline_preset_offer"}}
+{{$p := .Data.Pipeline}}
+{{if and $p.Eligible (not $p.LocalOnly)}}
+<form method="post" action="/settings/capabilities" class="toolbar-row" onsubmit="var b=this.querySelector('button[value=preset]');if(b){b.disabled=true;b.textContent='Активация...';}">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  {{if .Data.Step}}<input type="hidden" name="onboarding" value="1">{{end}}
+  <label>{{call .T "pipeline.connection"}}
+    <select class="select" name="connection_id">
+      {{range $p.Eligible}}<option value="{{.ID}}" {{if eq .ID $p.ConnectionID}}selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+  </label>
+  <button class="btn btn-primary btn-sm" name="action" value="preset">{{call .T "pipeline.activate"}}</button>
+  {{if $p.Preset}}<button class="btn btn-sm" name="action" value="reset_profile">{{call .T "pipeline.reset_all"}}</button>{{end}}
+  <small class="muted">{{call .T "pipeline.probe_hint"}}</small>
+</form>
+{{end}}
+{{end}}
+
+{{define "capabilities_settings"}}
+{{$p := .Data.Pipeline}}
+{{$ru := eq .Lang "ru"}}
+<section id="capabilities" class="card">
+  <div class="row-between mb-xs">
+    <div>
+      <h2 class="card-title m-0">{{if $ru}}Анализ фото, PDF и видео{{else}}Photo, PDF &amp; Video Processing{{end}}</h2>
+      <p class="muted text-sm mt-xs">
+        {{if $ru}}Автоматически распознаёт вложения перед ответом. Если выключено — вложения читает основная модель чата.{{else}}Automatically parses attachments before answering. When disabled, your main chat model handles attachments directly.{{end}}
+      </p>
+    </div>
+    {{if $p.Enabled}}
+      <span class="status-pill status-success"><span class="status-dot" aria-hidden="true"></span>{{call .T "pipeline.on"}}</span>
+    {{else}}
+      <span class="meta-chip">{{call .T "pipeline.off"}}</span>
+    {{end}}
+  </div>
+  <form method="post" action="/settings/capabilities" class="stack-xs mb-sm">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label class="checkbox-row"><input type="checkbox" name="enabled" {{if $p.Enabled}}checked{{end}}><span>{{if $ru}}Включить автоанализ вложений{{else}}Enable attachment auto-analysis{{end}}</span></label>
+    <label class="checkbox-row"><input type="checkbox" name="inherit_default" {{if not $p.DefaultOff}}checked{{end}}><span>{{call .T "pipeline.default"}}</span></label>
+    <label class="checkbox-row"><input type="checkbox" name="local_only" {{if $p.LocalOnly}}checked{{end}}><span>{{call .T "pipeline.local"}}</span></label>
+    <button class="btn btn-sm btn-primary mt-xs" name="action" value="controls">{{call .T "pipeline.save"}}</button>
+  </form>
+  {{template "pipeline_preset_offer" .}}
+  <details class="mt-sm">
+    <summary class="muted text-sm cursor-pointer font-medium">{{if $ru}}Для продвинутых: профиль ({{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}ручной{{end}}) и слоты{{else}}Advanced: profile ({{if $p.Preset}}NVIDIA Free v{{$p.Version}}{{else}}custom{{end}}) &amp; slots{{end}}</summary>
+    {{if $p.Preset}}
+    <form method="post" action="/settings/capabilities" class="mt-xs">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button class="btn btn-sm" name="action" value="custom">{{call .T "pipeline.custom"}}</button>
+    </form>
+    {{end}}
+    <div class="list-stack mt-sm">
+  {{range $p.Rows}}
+    <details>
+      <summary class="cursor-pointer">
+        <strong>{{call $.T (printf "pipeline.operation.%s" .Operation)}}</strong>
+        · {{if .Slot.Enabled}}{{call $.T "pipeline.on"}}{{else}}{{call $.T "pipeline.off"}}{{end}}
+        · {{call $.T (printf "pipeline.status.%s" .Status)}}
+        {{if .ConnectionName}} · {{.ConnectionName}}{{end}}
+        {{if .Slot.ModelID}} · <code class="mono overflow-anywhere">{{.Slot.ModelID}}</code>{{end}}
+      </summary>
+      {{$row := .}}
+      {{if .Source}}<p><a href="{{.Source}}">{{.Suggested}}</a></p>{{end}}
+      {{if ne .Status "unsupported"}}
+      <form method="post" action="/settings/capabilities">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="hidden" name="operation" value="{{.Operation}}">
+        <div class="grid-2">
+          <label class="field">{{call $.T "pipeline.connection"}}
+            <select class="select" name="connection_id">
+              <option value="">{{call $.T "pipeline.status.unassigned"}}</option>
+              {{if eq .Status "disconnected"}}<option value="{{.Slot.ConnectionID}}" selected>{{call $.T "pipeline.status.disconnected"}}</option>{{end}}
+              {{range $p.Connections}}<option value="{{.ID}}" {{if and (ne $row.Status "disconnected") (eq .ID $row.Slot.ConnectionID)}}selected{{end}}>{{.Name}}</option>{{end}}
+            </select>
+          </label>
+          <label class="field">{{call $.T "pipeline.model"}}<input class="input" name="model_id" value="{{.Slot.ModelID}}" maxlength="256"></label>
+          <label class="field">{{call $.T "pipeline.limit"}}<input class="input" name="max_output" type="number" value="{{if .Slot.MaxOutput}}{{.Slot.MaxOutput}}{{else}}1024{{end}}" min="1" max="4096"></label>
+          <label class="field">{{call $.T "pipeline.revision"}}<input class="input" name="revision" value="{{.Slot.Revision}}" maxlength="128"></label>
+        </div>
+        <div class="toolbar-row">
+          <label class="checkbox-row"><input type="checkbox" name="slot_enabled" {{if .Slot.Enabled}}checked{{end}}><span>{{call $.T "pipeline.enabled"}}</span></label>
+          <button class="btn btn-sm" name="action" value="save_slot">{{call $.T "pipeline.save"}}</button>
+          <button class="btn btn-sm" name="action" value="check_slot">{{call $.T "pipeline.check"}}</button>
+          <button class="btn btn-sm" name="action" value="reset_slot">{{call $.T "pipeline.reset"}}</button>
+        </div>
+      </form>
+      {{end}}
+    </details>
+  {{end}}
+    </div>
+  </details>
+</section>
+{{end}}

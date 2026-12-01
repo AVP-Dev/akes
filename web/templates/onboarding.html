@@ -1,0 +1,118 @@
+{{define "onboarding_body"}}
+{{$d := .Data}}
+<div class="card onboarding-card">
+  <div class="row-between gap-md mb-xs">
+    <h2 class="card-title m-0">Setup Wizard — Step {{$d.Step}} of 6</h2>
+    <form method="post" action="/onboarding/skip" class="form-inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button type="submit" class="btn btn-sm">{{call .T "onboarding.skip"}}</button>
+    </form>
+  </div>
+  <p class="muted text-sm mb-md">1. Аккаунт → 2. Подключение → 3. Модель → 4. Исполнитель → 5. Профили → 6. Готово</p>
+
+  {{if eq $d.Step 1}}
+    <p>Вы вошли как <strong>{{$d.User.Username}}</strong> (<span class="meta-chip mono">{{$d.User.Role}}</span>).</p>
+    <a href="/onboarding?step=2" class="btn btn-primary">Далее: подключить модель</a>
+  {{else if eq $d.Step 2}}
+    <form method="post" action="/providers">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="next" value="/onboarding?step=3">
+      <input type="hidden" name="make_default" value="1">
+      <div class="field">
+        <label>Провайдер (Preset)</label>
+        <select id="wiz-preset" class="select" name="provider_preset" onchange="akesApplyPreset(this)">
+          <option value="" data-kind="cloud_api" data-url="" data-model="">Свой OpenAI-совместимый API</option>
+          {{range $d.Presets}}
+            <option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}" data-model="">{{.DisplayName}}</option>
+          {{end}}
+        </select>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>Название</label><input class="input" type="text" id="wiz-name" name="name" value="My Provider" required></div>
+        <div class="field"><label>Тип</label><select class="select" id="wiz-kind" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local (Ollama / vLLM)</option></select></div>
+      </div>
+      <div class="field"><label>Base URL</label><input class="input" type="text" id="wiz-url" name="base_url" placeholder="https://api.openai.com/v1 или http://127.0.0.1:11434/v1"></div>
+      <div class="grid-2">
+        <div class="field"><label>Модель (Model ID)</label><input class="input" type="text" id="wiz-model" name="model_id" placeholder="gpt-4o-mini / llama3.1:8b"></div>
+        <div class="field"><label>API Key (для Local не нужен)</label><input class="input" type="password" name="api_key" placeholder="sk-... (шифруется в Vault)"></div>
+      </div>
+      <div class="row-between mt-md">
+        <a href="/onboarding?step=1" class="btn btn-sm">Назад</a>
+        <div class="toolbar-row">
+          <a href="/onboarding?step=3" class="btn btn-sm">Пропустить шаг</a>
+          <button type="submit" class="btn btn-primary">Сохранить и далее</button>
+        </div>
+      </div>
+    </form>
+    <script>
+      function akesApplyPreset(sel) {
+        var opt = sel.options[sel.selectedIndex];
+        if (!opt) return;
+        var url = opt.getAttribute('data-url') || '';
+        var model = opt.getAttribute('data-model') || '';
+        var kind = opt.getAttribute('data-kind') || 'cloud_api';
+        if (url) document.getElementById('wiz-url').value = url;
+        if (model) document.getElementById('wiz-model').value = model;
+        document.getElementById('wiz-kind').value = kind;
+        if (opt.value) document.getElementById('wiz-name').value = opt.text;
+      }
+    </script>
+  {{else if eq $d.Step 3}}
+    {{template "pipeline_preset_offer" .}}
+    <h3>Step 3: Select Primary Conversation Model</h3>
+    <form method="post" action="/settings/roles">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="role_name" value="conversation">
+      <input type="hidden" name="next" value="/onboarding?step=4">
+      <div class="grid-2">
+        <div class="field"><label>Connection</label><select class="select" name="connection_id">{{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}</select></div>
+        <div class="field"><label>Model Override (optional)</label><input class="input" type="text" name="model_id" placeholder="Leave blank for connection default"></div>
+      </div>
+      <div class="toolbar-row gap-sm mt-sm">
+        <a href="/onboarding?step=2" class="btn btn-sm">Back</a>
+        <button type="submit" class="btn btn-primary">Save &amp; Continue</button>
+        <a href="/onboarding?step=4" class="btn btn-sm">Next</a>
+      </div>
+    </form>
+  {{else if eq $d.Step 4}}
+    <h3>Step 4: Select Default Executor</h3>
+    <form method="post" action="/settings/roles">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="role_name" value="executor">
+      <input type="hidden" name="next" value="/onboarding?step=5">
+      <div class="field"><label>Default Executor</label><select class="select" name="executor_name"><option value="auto">auto</option><option value="native">native</option>{{range $d.Agents}}<option value="{{.Name}}">{{.Name}}{{if not .Available}} (unavailable){{end}}</option>{{end}}</select></div>
+      <div class="toolbar-row gap-sm mt-sm">
+        <a href="/onboarding?step=3" class="btn btn-sm">Back</a>
+        <button type="submit" class="btn btn-primary">Save &amp; Continue</button>
+        <a href="/onboarding?step=5" class="btn btn-sm">Next</a>
+      </div>
+    </form>
+  {{else if eq $d.Step 5}}
+    <h3>Step 5: Additional Role Profiles (Optional)</h3>
+    <p class="muted">Supervisor, Native Writer, Critic, Memory, Vision, ASR, and Text Normalization inherit your Conversation profile by default.</p>
+    <form method="post" action="/settings/roles">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="next" value="/onboarding?step=6">
+      <div class="grid-2">
+        <div class="field"><label>Role</label><select class="select" name="role_name"><option value="supervisor">supervisor</option><option value="writer">writer</option><option value="critic">critic</option><option value="memory">memory</option><option value="vision">vision</option><option value="asr">asr</option><option value="text_norm">text_norm</option></select></div>
+        <div class="field"><label>Connection</label><select class="select" name="connection_id">{{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}</select></div>
+      </div>
+      <div class="toolbar-row gap-sm mt-sm">
+        <a href="/onboarding?step=4" class="btn btn-sm">Back</a>
+        <button type="submit" class="btn btn-primary">Save Role &amp; Continue</button>
+        <a href="/onboarding?step=6" class="btn btn-sm">Next: Finish</a>
+      </div>
+    </form>
+  {{else}}
+    <h3>Step 6: Setup Complete</h3>
+    <p>Configured connections: <strong>{{len $d.Connections}}</strong> · Role profiles: <strong>{{len $d.RoleProfiles}}</strong>.</p>
+    <div class="toolbar-row gap-sm">
+      <a href="/onboarding?step=5" class="btn btn-sm">Back</a>
+      <form method="post" action="/onboarding/skip" class="form-inline">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-primary">Finish &amp; Open Chat</button>
+      </form>
+    </div>
+  {{end}}
+</div>
+{{end}}

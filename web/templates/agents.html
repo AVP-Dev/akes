@@ -1,0 +1,47 @@
+{{define "agents_body"}}
+{{template "settings_subnav" .}}
+{{$d := .Data}}
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{call .T "agents.title"}}</h1>
+      <p class="muted page-subtitle">
+        Песочница ОС/контейнера: <strong class="mono">{{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}не обнаружена (неизолированный запуск заблокирован){{end}}</strong>
+        · Исполнитель по умолчанию: <strong class="mono">{{if $d.DefaultExecutor}}{{$d.DefaultExecutor}}{{else}}auto{{end}}</strong>
+      </p>
+    </div>
+  </div>
+
+  <div class="list-stack">
+    <div class="card mb-0">
+      <div class="row-between gap-sm">
+        <div class="row-wrap gap-xs">
+          <strong>Встроенный исполнитель (Native)</strong>
+          <span class="status-pill {{if and $d.HasLLMKey $d.NativeToolsOK}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span>{{if and $d.HasLLMKey $d.NativeToolsOK}}доступен{{else}}нужен ключ LLM/инструменты{{end}}</span>
+          {{if $d.NativeModel}}<span class="meta-chip mono">{{$d.NativeModel}}</span>{{end}}
+        </div>
+      </div>
+      <div class="muted text-sm mt-xs">Встроенный цикл LLM с инструментами рабочей области и изолированным запуском команд; не требует внешних CLI-утилит.</div>
+    </div>
+    {{range $d.Agents}}
+      <div class="card mb-0">
+        <div class="row-between gap-sm">
+          <div class="row-wrap gap-xs">
+            <strong>{{.DisplayName}}</strong>
+            <span class="status-pill {{if .Available}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span>{{if .Available}}доступен{{else}}не найден{{end}}</span>
+            {{if .Version}}<span class="meta-chip mono">{{.Version}}</span>{{end}}
+          </div>
+          <form method="post" action="/agents/{{.Name}}/check" class="form-inline">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button type="submit" class="btn btn-sm">Проверить</button>
+          </form>
+        </div>
+        <div class="muted text-sm mt-xs">{{if .CommandPath}}<code class="mono">{{.CommandPath}}</code> · {{end}}{{.Capabilities.Notes}}</div>
+        <div class="muted text-xs mono mt-xs">
+          Обнаружен: {{.Matrix.Detected}} · Версия: {{.Matrix.VersionVerified}} · Возможности: {{.Matrix.CapabilitiesVerified}} · Mock: {{.Matrix.MockTested}} · Live: {{.Matrix.LiveTested}}{{if .Matrix.PlatformVerified}} ({{.Matrix.PlatformVerified}}){{end}}
+        </div>
+      </div>
+    {{end}}
+  </div>
+</div>
+{{end}}

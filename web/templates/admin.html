@@ -1,0 +1,132 @@
+{{define "admin_body"}}
+{{template "settings_subnav" .}}
+{{$d := .Data}}
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{call .T "admin.title"}}</h1>
+      <p class="muted page-subtitle">Состояние сервера, глобальные лимиты и управление учётными записями.</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="grid-2">
+      <div>
+        <h3 class="card-subtitle">Система</h3>
+        <p class="muted my-xs">Версия: <code class="mono">{{$d.Version}}</code> · Аптайм: <code class="mono tabular-nums">{{$d.Uptime}}</code></p>
+        <p class="muted my-xs">Память Go: <code class="mono tabular-nums">{{$d.MemAllocMB}} MB</code> · Горутины: <code class="mono tabular-nums">{{$d.Goroutines}}</code> · CPU: <code class="mono tabular-nums">{{$d.NumCPU}}</code></p>
+        <p class="muted my-xs">Хранилище: <code class="mono tabular-nums">{{$d.StorageMB}} MB</code> · SQLite: <code class="mono">{{$d.SQLiteStatus}}</code></p>
+      </div>
+      <div>
+        <h3 class="card-subtitle">Сводная статистика</h3>
+        <p class="muted my-xs">Пользователей: <code class="mono tabular-nums">{{$d.TotalUsers}}</code> · Активных задач: <code class="mono tabular-nums">{{$d.ActiveTasks}}</code> · В очереди: <code class="mono tabular-nums">{{$d.QueuedTasks}}</code></p>
+        <p class="muted my-xs">Всего запусков: <code class="mono tabular-nums">{{$d.TotalExecutions}}</code> · Событий аудита: <code class="mono tabular-nums">{{$d.TotalAuditEvents}}</code></p>
+        <form method="post" action="/admin/maintenance/integrity" class="mt-sm">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="btn btn-sm">Проверить целостность SQLite</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 class="card-subtitle">Глобальные лимиты и локальные endpoints</h3>
+    <form method="post" action="/admin/system/limits">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Макс. одновременных задач (глобально)</label><input class="input" type="number" name="max_concurrent_tasks" min="1" value="{{$d.MaxConcurrentTasks}}"></div>
+        <div class="field"><label>Разрешённые локальные адреса (URL / host / CIDR через запятую)</label><input class="input" type="text" name="allowed_local_endpoints" value="{{$d.AllowedLocalEndpoints}}" placeholder="http://127.0.0.1:11434, 192.168.1.0/24"></div>
+        <div class="field"><label>Текущий пароль администратора</label><input class="input" type="password" name="admin_password" required autocomplete="current-password"></div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">Сохранить лимиты</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3 class="card-subtitle">Создать пользователя</h3>
+    <form method="post" action="/admin/users">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Имя пользователя</label><input class="input" type="text" name="username" required pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}"></div>
+        <div class="field"><label>Роль</label><select class="select" name="role"><option value="user" selected>Пользователь (user)</option><option value="admin">Администратор (admin)</option></select></div>
+        <div class="field"><label>Временный пароль (от 8 символов)</label><input class="input" type="password" name="temp_password" minlength="8" required></div>
+        <div class="field"><label>Текущий пароль администратора</label><input class="input" type="password" name="admin_password" required autocomplete="current-password"></div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">Создать пользователя</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3 class="card-subtitle">Пользователи</h3>
+    <div class="list-stack">
+      {{range $d.Users}}
+        <div class="panel-item">
+          <div class="row-between gap-sm">
+            <div class="row-wrap gap-xs">
+              <strong>{{.Username}}</strong>
+              <span class="meta-chip mono">{{.Role}}</span>
+              <span class="status-pill {{if eq .Status "active"}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span>{{.Status}}</span>
+            </div>
+            <div class="muted text-xs mono tabular-nums">
+              Создан: {{.CreatedAt}} · Вход: {{if .LastLoginAt}}{{.LastLoginAt}}{{else}}—{{end}}
+            </div>
+          </div>
+
+          <details class="mt-sm">
+            <summary class="muted text-sm cursor-pointer font-medium">Управление пользователем</summary>
+            <div class="grid-2 mt-sm">
+              <div class="panel-subitem">
+                <strong class="text-sm">Доступ и сессии</strong>
+                <div class="list-stack mt-xs">
+                  {{if eq .Status "active"}}
+                  <form method="post" action="/admin/users/{{.ID}}/block" class="toolbar-row">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <input class="input flex-1 min-w-120" type="password" name="admin_password" placeholder="Пароль админа" required>
+                    <button type="submit" class="btn btn-danger btn-sm">Заблокировать</button>
+                  </form>
+                  {{else}}
+                  <form method="post" action="/admin/users/{{.ID}}/unblock" class="form-inline">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <button type="submit" class="btn btn-sm">Разблокировать</button>
+                  </form>
+                  {{end}}
+                  <form method="post" action="/admin/users/{{.ID}}/revoke-sessions" class="toolbar-row">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <input class="input flex-1 min-w-120" type="password" name="admin_password" placeholder="Пароль админа" required>
+                    <button type="submit" class="btn btn-sm">Сбросить сессии</button>
+                  </form>
+                </div>
+              </div>
+
+              <div class="panel-subitem">
+                <strong class="text-sm">Лимиты и сброс пароля</strong>
+                <div class="list-stack mt-xs">
+                  <form method="post" action="/admin/users/{{.ID}}/limits">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <div class="grid-2">
+                      <div class="field"><label>Макс. задач</label><input class="input" type="number" name="max_concurrent_tasks" min="0" value="{{.MaxConcurrentTasks}}"></div>
+                      <div class="field"><label>Квота диска (MB)</label><input class="input" type="number" name="max_storage_mb" min="0" value="{{bytesToMB .MaxStorageBytes}}"></div>
+                    </div>
+                    <div class="toolbar-row">
+                      <input class="input flex-1 min-w-120" type="password" name="admin_password" placeholder="Пароль админа" required>
+                      <button type="submit" class="btn btn-sm">Сохранить лимиты</button>
+                    </div>
+                  </form>
+                  <form method="post" action="/admin/users/{{.ID}}/reset-password">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <div class="grid-2">
+                      <div class="field"><label>Временный пароль (8+)</label><input class="input" type="password" name="temp_password" minlength="8" required></div>
+                      <div class="field"><label>Пароль админа</label><input class="input" type="password" name="admin_password" required></div>
+                    </div>
+                    <button type="submit" class="btn btn-sm">Сбросить пароль</button>
+                  </form>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+      {{end}}
+    </div>
+  </div>
+</div>
+{{end}}

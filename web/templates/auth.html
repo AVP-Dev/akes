@@ -3,13 +3,13 @@
 <html lang="{{.Lang}}" data-theme="{{if eq .Theme "light"}}light{{else}}dark{{end}}" data-theme-mode="{{.Theme}}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="{{if eq .Theme "light"}}#f8fafc{{else}}#101114{{end}}">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="{{if eq .Theme "light"}}#F9F9FC{{else}}#111416{{end}}">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="{{if eq .Theme "light"}}default{{else}}black{{end}}">
   <meta name="apple-mobile-web-app-title" content="{{.AppName}}">
-  <script>(function(){try{var r=document.documentElement,m=r.getAttribute("data-theme-mode")||localStorage.getItem("akes_theme_mode")||"dark";if(m!=="light"&&m!=="dark"&&m!=="auto")m="dark";var res=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):m;r.setAttribute("data-theme-mode",m);r.setAttribute("data-theme",res);var mc=document.querySelector('meta[name="theme-color"]');if(mc)mc.setAttribute("content",res==="dark"?"#101114":"#f8fafc");var ma=document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');if(ma)ma.setAttribute("content",res==="dark"?"black":"default");}catch(_){}})();</script>
+  <script>(function(){try{var r=document.documentElement,m=r.getAttribute("data-theme-mode")||localStorage.getItem("akes_theme_mode")||"dark";if(m!=="light"&&m!=="dark"&&m!=="auto")m="dark";var res=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):m;r.setAttribute("data-theme-mode",m);r.setAttribute("data-theme",res);var mc=document.querySelector('meta[name="theme-color"]');if(mc)mc.setAttribute("content",res==="dark"?"#111416":"#F9F9FC");var ma=document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');if(ma)ma.setAttribute("content",res==="dark"?"black":"default");}catch(_){}})();</script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="/static/icon-192.png" type="image/png">
@@ -24,16 +24,15 @@
     <div class="brand">
       <span class="brand-link">
         <svg class="brand-logo" viewBox="0 0 120 120" aria-hidden="true">
-          <rect width="120" height="120" rx="24" fill="#101114"/>
-          <g fill="none" stroke="#F1F1F1" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"><path d="M44 26 L18 60 L44 94"/><path d="M76 26 L102 60 L76 94"/></g>
-          <path d="M60 36 L78 60 L60 84 L42 60 Z" fill="#818CF8"/>
+          <rect width="120" height="120" rx="24" class="logo-bg"/>
+          <g fill="none" stroke="currentColor" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"><path d="M44 26 L18 60 L44 94"/><path d="M76 26 L102 60 L76 94"/></g>
+          <path d="M60 36 L78 60 L60 84 L42 60 Z" class="logo-accent"/>
         </svg>
         <span class="brand-title">{{.AppName}}</span>
       </span>
-      <span class="brand-version">v{{.Version}}</span>
+      <span class="brand-version mono">v{{.Version}}</span>
     </div>
-    <div class="welcome-kicker" style="margin-bottom:0.35rem">PERSONAL AI HARNESS</div>
-    <h1 style="font-size:1.25rem; margin:0 0 0.75rem">{{.PageTitle}}</h1>
+    <h1 class="auth-title">{{.PageTitle}}</h1>
     {{if .Error}}
       <div class="alert alert-error" role="alert">{{.Error}}</div>
     {{end}}
@@ -52,7 +51,7 @@
           <label for="password_confirm">{{call .T "auth.password_confirm"}}</label>
           <input id="password_confirm" name="password_confirm" class="input" type="password" minlength="8" required autocomplete="new-password">
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%">{{call .T "auth.submit_setup"}}</button>
+        <button type="submit" class="btn btn-primary btn-block">{{call .T "auth.submit_setup"}}</button>
       </form>
     {{else}}
       <form method="post" action="/login">
@@ -71,7 +70,7 @@
             <span>{{call .T "auth.remember_me"}}</span>
           </label>
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%">{{call .T "auth.submit_login"}}</button>
+        <button type="submit" class="btn btn-primary btn-block">{{call .T "auth.submit_login"}}</button>
       </form>
     {{end}}
   </div>

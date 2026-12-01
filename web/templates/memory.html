@@ -1,0 +1,95 @@
+{{define "memory_body"}}
+{{template "settings_subnav" .}}
+{{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{call .T "memory.title"}}</h1>
+      <p class="muted page-subtitle">
+        {{if $ru}}Долговременные факты и правила между диалогами. Записи «О вас / общие правила» подставляются в каждый чат автоматически, остальные — находятся по поиску. Проще всего сказать в чате: <em>«Запомни, что…»</em>.{{else}}Long-term facts and rules persisted across conversations. "About you / global rules" entries are injected into every chat automatically; others are retrieved by search. Easiest way: tell the assistant in chat <em>"Remember that…"</em>.{{end}}
+      </p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title">{{if $ru}}Добавить запись вручную{{else}}Add memory entry{{end}}</h2>
+    <form method="post" action="/memory">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field">
+          <label>{{if $ru}}Тип записи{{else}}Entry type{{end}}</label>
+          <select class="select" name="scope">
+            <option value="user">{{if $ru}}О вас / общие правила (всегда в каждом чате){{else}}About you / global rules (always in every chat){{end}}</option>
+            <option value="project">{{if $ru}}О проекте (подтягивается по поиску){{else}}Project fact (retrieved by search){{end}}</option>
+            <option value="decision">{{if $ru}}Принятое решение (стек, архитектура){{else}}Decision (stack, architecture){{end}}</option>
+            <option value="experience">{{if $ru}}Опыт (как починили баг / настроили){{else}}Experience (troubleshooting / setup){{end}}</option>
+            <option value="idea">{{if $ru}}Идея / заметка{{else}}Idea / note{{end}}</option>
+            <option value="episodic">{{if $ru}}Факт из переписки{{else}}Episodic fact{{end}}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>{{if $ru}}Привязка к проекту (необязательно){{else}}Project (optional){{end}}</label>
+          <select class="select" name="project_id">
+            <option value="">{{if $ru}}Для всех проектов (глобально){{else}}Global (all projects){{end}}</option>
+            {{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+          </select>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>{{if $ru}}Короткий заголовок{{else}}Short title{{end}}</label><input class="input" name="title" placeholder="{{if $ru}}Например: Рабочая папка на сервере{{else}}e.g. Server work directory{{end}}" required></div>
+        <div class="field">
+          <label>{{if $ru}}Ключ для обновления (необязательно){{else}}Update key (optional){{end}}</label>
+          <input class="input" name="canonical_key" placeholder="{{if $ru}}Например: server.work_dir{{else}}e.g. server.work_dir{{end}}">
+        </div>
+      </div>
+      <div class="field"><label>{{if $ru}}Что запомнить{{else}}Content{{end}}</label><textarea class="textarea" name="content" placeholder="{{if $ru}}Например: Основные проекты лежат в /mnt/storage/work на сервере nyxos.{{else}}e.g. Main projects live in /mnt/storage/work on nyxos.{{end}}" required></textarea></div>
+      <div class="row-between row-wrap gap-sm">
+        <label class="checkbox-row"><input type="checkbox" name="supersede" value="1"><span>{{if $ru}}Перезаписать старую запись с тем же ключом{{else}}Replace previous entry with the same key{{end}}</span></label>
+        <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
+      </div>
+    </form>
+  </div>
+
+  <form method="get" action="/memory" class="toolbar-row mb-md">
+    <input class="input search-input search-input-md" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}} (RU/EN)...">
+    <select class="select w-auto" name="scope">
+      <option value="">{{if $ru}}Все области{{else}}All scopes{{end}}</option>
+      <option value="user" {{if eq $d.Scope "user"}}selected{{end}}>user</option>
+      <option value="project" {{if eq $d.Scope "project"}}selected{{end}}>project</option>
+      <option value="decision" {{if eq $d.Scope "decision"}}selected{{end}}>decision</option>
+      <option value="idea" {{if eq $d.Scope "idea"}}selected{{end}}>idea</option>
+      <option value="experience" {{if eq $d.Scope "experience"}}selected{{end}}>experience</option>
+    </select>
+    <button type="submit" class="btn btn-sm">{{call .T "common.search"}}</button>
+  </form>
+
+  <div class="list-stack">
+    {{range $d.Entries}}
+      <div class="card mb-0">
+        <div class="row-between gap-sm">
+          <div class="row-wrap gap-xs min-w-0">
+            <strong>{{.Title}}</strong>
+            <span class="meta-chip mono">{{.Scope}}</span>
+            <span class="status-pill status-{{.Status}}"><span class="status-dot" aria-hidden="true"></span>{{.Status}}</span>
+            {{if .CanonicalKey}}<span class="meta-chip mono">{{.CanonicalKey}}</span>{{end}}
+          </div>
+          <div class="toolbar-row">
+            {{if eq (printf "%s" .Status) "candidate"}}
+              <form method="post" action="/memory/{{.ID}}/activate" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Подтвердить{{else}}Approve{{end}}</button></form>
+            {{end}}
+            <form method="post" action="/memory/{{.ID}}/archive" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-sm" type="submit">{{if $ru}}В архив{{else}}Archive{{end}}</button></form>
+            <form method="post" action="/memory/{{.ID}}/delete" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger btn-sm" type="submit">{{call $.T "common.delete"}}</button></form>
+          </div>
+        </div>
+        <p class="my-xs pre-wrap">{{.Content}}</p>
+        <div class="muted text-xs">{{if $ru}}Источник{{else}}Source{{end}}: <span class="mono">{{.Source}}</span> {{if .SourceReference}}(<span class="mono">{{.SourceReference}}</span>){{end}} {{if .SupersedesID}}· {{if $ru}}Заменяет{{else}}Supersedes{{end}}: <span class="mono">{{.SupersedesID}}</span>{{end}}</div>
+      </div>
+    {{else}}
+      <div class="empty-state">
+        <p class="muted m-0">{{if $ru}}Записей памяти пока нет.{{else}}No memory entries yet.{{end}}</p>
+      </div>
+    {{end}}
+  </div>
+</div>
+{{end}}

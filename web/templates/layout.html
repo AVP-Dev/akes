@@ -1,16 +1,55 @@
+{{define "conv_history_item"}}
+{{$c := .Conv}}
+{{$activeID := .ActiveID}}
+{{$csrf := .CSRFToken}}
+{{$lang := .Lang}}
+<div class="history-row {{if eq $c.ID $activeID}}active{{end}} {{if $c.Pinned}}pinned{{end}}" data-conv-row="{{$c.ID}}">
+  <a class="history-item" href="/?conv={{$c.ID}}" title="{{$c.Title}}">
+    {{if $c.Pinned}}<svg class="ico ico-xs history-pin-ico" aria-hidden="true"><use href="#ico-pin"/></svg>{{end}}
+    <span class="history-item-title">{{$c.Title}}</span>
+  </a>
+  <div class="history-menu-wrap">
+    <button type="button" class="history-menu-btn" data-conv-menu="{{$c.ID}}" aria-label="{{if eq $lang "ru"}}Действия{{else}}Actions{{end}}" aria-expanded="false">
+      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-more"/></svg>
+    </button>
+    <div class="history-menu" hidden role="menu">
+      <form method="post" action="/conversations/{{$c.ID}}/pin" class="form-inline">
+        <input type="hidden" name="csrf_token" value="{{$csrf}}">
+        <input type="hidden" name="pinned" value="{{if $c.Pinned}}0{{else}}1{{end}}">
+        <button type="submit" class="history-menu-item" role="menuitem">
+          <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-pin"/></svg>
+          <span>{{if $c.Pinned}}{{if eq $lang "ru"}}Открепить{{else}}Unpin{{end}}{{else}}{{if eq $lang "ru"}}Закрепить{{else}}Pin{{end}}{{end}}</span>
+        </button>
+      </form>
+      <button type="button" class="history-menu-item" role="menuitem" data-conv-rename="{{$c.ID}}" data-conv-title="{{$c.Title}}">
+        <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-edit"/></svg>
+        <span>{{if eq $lang "ru"}}Переименовать{{else}}Rename{{end}}</span>
+      </button>
+      <form method="post" action="/conversations/{{$c.ID}}/delete" class="form-inline" data-akes-confirm="{{if eq $lang "ru"}}Удалить этот чат? Это действие необратимо.{{else}}Delete this chat? This action cannot be undone.{{end}}" data-akes-confirm-title="{{if eq $lang "ru"}}Удаление чата{{else}}Delete chat{{end}}" data-akes-danger="1">
+        <input type="hidden" name="csrf_token" value="{{$csrf}}">
+        <button type="submit" class="history-menu-item danger" role="menuitem">
+          <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-trash"/></svg>
+          <span>{{if eq $lang "ru"}}Удалить{{else}}Delete{{end}}</span>
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+
 {{define "layout.html"}}
 <!DOCTYPE html>
 <html lang="{{.Lang}}" data-theme="{{if eq .Theme "light"}}light{{else}}dark{{end}}" data-theme-mode="{{.Theme}}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="{{if eq .Theme "light"}}#f8fafc{{else}}#101114{{end}}">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="{{if eq .Theme "light"}}#F9F9FC{{else}}#111416{{end}}">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="{{if eq .Theme "light"}}default{{else}}black{{end}}">
   <meta name="apple-mobile-web-app-title" content="{{.AppName}}">
   <meta name="csrf-token" content="{{.CSRFToken}}">
-  <script>(function(){try{var r=document.documentElement,m=r.getAttribute("data-theme-mode")||"dark";if(m!=="light"&&m!=="dark"&&m!=="auto")m="dark";localStorage.setItem("akes_theme_mode",m);var res=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):m;r.setAttribute("data-theme",res);var mc=document.querySelector('meta[name="theme-color"]');if(mc)mc.setAttribute("content",res==="dark"?"#101114":"#f8fafc");var ma=document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');if(ma)ma.setAttribute("content",res==="dark"?"black":"default");}catch(_){}})();</script>
+  <script>(function(){try{var r=document.documentElement,m=r.getAttribute("data-theme-mode")||"dark";if(m!=="light"&&m!=="dark"&&m!=="auto")m="dark";localStorage.setItem("akes_theme_mode",m);var res=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):m;r.setAttribute("data-theme",res);var mc=document.querySelector('meta[name="theme-color"]');if(mc)mc.setAttribute("content",res==="dark"?"#111416":"#F9F9FC");var ma=document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');if(ma)ma.setAttribute("content",res==="dark"?"black":"default");}catch(_){}})();</script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="/static/icon-192.png" type="image/png">
@@ -20,111 +59,129 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body>
+{{template "icon_sprite"}}
 <div class="app-shell">
   <div id="akes-sidebar-backdrop" class="sidebar-backdrop" onclick="akesCloseSidebar()" aria-hidden="true"></div>
-  <aside id="akes-sidebar" class="sidebar" aria-label="Main navigation">
+  <aside id="akes-sidebar" class="sidebar" data-sidebar-collapsed="false" aria-label="Main navigation">
     <div class="brand">
-      <a href="/" class="brand-link">
+      <a href="/" class="brand-link sidebar-collapsible">
         <svg class="brand-logo" viewBox="0 0 120 120" aria-hidden="true">
-          <rect width="120" height="120" rx="24" fill="#101114"/>
-          <g fill="none" stroke="#F1F1F1" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"><path d="M44 26 L18 60 L44 94"/><path d="M76 26 L102 60 L76 94"/></g>
-          <path d="M60 36 L78 60 L60 84 L42 60 Z" fill="#818CF8"/>
+          <rect width="120" height="120" rx="24" class="logo-bg"/>
+          <g fill="none" stroke="currentColor" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"><path d="M44 26 L18 60 L44 94"/><path d="M76 26 L102 60 L76 94"/></g>
+          <path d="M60 36 L78 60 L60 84 L42 60 Z" class="logo-accent"/>
         </svg>
         <span class="brand-title">{{.AppName}}</span>
-        <span class="brand-version">v{{.Version}}</span>
+        <span class="brand-version mono">v{{.Version}}</span>
       </a>
-      <button type="button" class="icon-btn sidebar-close-btn" onclick="akesCloseSidebar()" aria-label="Close menu">✕</button>
+      <button type="button" id="akes-sidebar-toggle" class="icon-btn sidebar-toggle-btn" aria-label="Toggle sidebar" aria-expanded="true">
+        <svg class="ico" aria-hidden="true"><use href="#ico-sidebar"/></svg>
+      </button>
+      <button type="button" class="icon-btn sidebar-close-btn" onclick="akesCloseSidebar()" aria-label="Close menu">
+        <svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg>
+      </button>
     </div>
-    <form method="post" action="/conversations" style="margin:0 0 0.35rem">
+    <form method="post" action="/conversations" class="new-chat-form">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <button type="submit" class="btn btn-sm new-chat-btn" title="{{call .T "chat.new"}}">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-        <span>{{call .T "chat.new"}}</span>
+      <button type="submit" class="btn btn-sm new-chat-btn sidebar-rail-center" title="{{call .T "chat.new"}}">
+        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-plus"/></svg>
+        <span class="sidebar-collapsible">{{call .T "chat.new"}}</span>
       </button>
     </form>
     <nav class="nav-links">
-      <a class="nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <span>{{call .T "nav.chat"}}</span>
+      <a class="nav-link sidebar-rail-center {{if eq .ActiveNav "chat"}}active{{end}}" href="/" title="{{call .T "nav.chat"}}">
+        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-chat"/></svg>
+        <span class="sidebar-collapsible">{{call .T "nav.chat"}}</span>
       </a>
-      <a class="nav-link {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-        <span>{{call .T "nav.projects"}}</span>
+      <a class="nav-link sidebar-rail-center {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects" title="{{call .T "nav.projects"}}">
+        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-folder"/></svg>
+        <span class="sidebar-collapsible">{{call .T "nav.projects"}}</span>
       </a>
-      <a class="nav-link {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-        <span>{{call .T "nav.tasks"}}</span>
+      <a class="nav-link sidebar-rail-center {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks" title="{{call .T "nav.tasks"}}">
+        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-tasks"/></svg>
+        <span class="sidebar-collapsible">{{call .T "nav.tasks"}}</span>
       </a>
     </nav>
     {{$activeConvID := ""}}
     {{if eq .ActiveNav "chat"}}{{$activeConvID = .Data.ActiveConv.ID}}{{end}}
-    <div class="sidebar-history" aria-label="Conversations">
-      {{range .SidebarConvs}}
-        <div class="history-row {{if eq .ID $activeConvID}}active{{end}} {{if .Pinned}}pinned{{end}}" data-conv-row="{{.ID}}">
-          <a class="history-item" href="/?conv={{.ID}}" title="{{.Title}}">{{if .Pinned}}<span class="history-pin-ico" title="Закреплено">📌</span> {{end}}{{.Title}}</a>
-          <div class="history-menu-wrap">
-            <button type="button" class="history-menu-btn" data-conv-menu="{{.ID}}" aria-label="Действия" aria-expanded="false">⋯</button>
-            <div class="history-menu" hidden role="menu">
-              <form method="post" action="/conversations/{{.ID}}/pin" style="margin:0">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <input type="hidden" name="pinned" value="{{if .Pinned}}0{{else}}1{{end}}">
-                <button type="submit" class="history-menu-item" role="menuitem">{{if .Pinned}}📌 Открепить{{else}}📌 Закрепить{{end}}</button>
-              </form>
-              <button type="button" class="history-menu-item" role="menuitem" data-conv-rename="{{.ID}}" data-conv-title="{{.Title}}">✏️ Переименовать</button>
-              <form method="post" action="/conversations/{{.ID}}/delete" style="margin:0" data-akes-confirm="{{if eq $.Lang "ru"}}Удалить этот чат? Это действие необратимо.{{else}}Delete this chat? This action cannot be undone.{{end}}" data-akes-confirm-title="{{if eq $.Lang "ru"}}Удаление чата{{else}}Delete chat{{end}}" data-akes-danger="1">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <button type="submit" class="history-menu-item danger" role="menuitem">🗑 {{if eq $.Lang "ru"}}Удалить{{else}}Delete{{end}}</button>
-              </form>
-            </div>
-          </div>
+    {{$hasPinned := false}}{{$hasToday := false}}{{$hasWeek := false}}{{$hasOlder := false}}
+    {{range .SidebarConvs}}
+      {{$g := convGroup .Pinned .UpdatedAt}}
+      {{if eq $g "pinned"}}{{$hasPinned = true}}{{end}}
+      {{if eq $g "today"}}{{$hasToday = true}}{{end}}
+      {{if eq $g "week"}}{{$hasWeek = true}}{{end}}
+      {{if eq $g "older"}}{{$hasOlder = true}}{{end}}
+    {{end}}
+    <div class="sidebar-history sidebar-collapsible" aria-label="Conversations">
+      {{if $hasPinned}}
+        <div class="history-group">
+          <div class="history-group-label">{{if eq .Lang "ru"}}Закреплённые{{else}}Pinned{{end}}</div>
+          {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "pinned"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
+        </div>
+      {{end}}
+      {{if $hasToday}}
+        <div class="history-group">
+          <div class="history-group-label">{{if eq .Lang "ru"}}Сегодня{{else}}Today{{end}}</div>
+          {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "today"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
+        </div>
+      {{end}}
+      {{if $hasWeek}}
+        <div class="history-group">
+          <div class="history-group-label">{{if eq .Lang "ru"}}Прошлые 7 дней{{else}}Previous 7 days{{end}}</div>
+          {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "week"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
+        </div>
+      {{end}}
+      {{if $hasOlder}}
+        <div class="history-group">
+          <div class="history-group-label">{{if eq .Lang "ru"}}Ранее{{else}}Earlier{{end}}</div>
+          {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "older"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
         </div>
       {{end}}
     </div>
     <div class="sidebar-footer">
-      <button type="button" id="akes-install-btn" class="btn btn-sm new-chat-btn" hidden data-ios-hint="{{call .T "pwa.ios_hint"}}">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span>{{call .T "pwa.install"}}</span>
+      <button type="button" id="akes-install-btn" class="btn btn-sm new-chat-btn sidebar-rail-center" hidden data-ios-hint="{{call .T "pwa.ios_hint"}}">
+        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-download"/></svg>
+        <span class="sidebar-collapsible">{{call .T "pwa.install"}}</span>
       </button>
-      <a class="nav-link {{if or (eq .ActiveNav "settings") (eq .ActiveNav "memory") (eq .ActiveNav "agents") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "onboarding")}}active{{end}}" href="/settings">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        <span>{{call .T "nav.settings"}}</span>
+      <a class="nav-link sidebar-rail-center {{if or (eq .ActiveNav "settings") (eq .ActiveNav "memory") (eq .ActiveNav "agents") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "onboarding") (eq .ActiveNav "about")}}active{{end}}" href="/settings" title="{{call .T "nav.settings"}}">
+        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-settings"/></svg>
+        <span class="sidebar-collapsible">{{call .T "nav.settings"}}</span>
       </a>
-      <div class="sidebar-utils">
-        <form method="post" action="/ui/theme" data-theme-form style="margin:0">
+      <div class="sidebar-utils sidebar-collapsible">
+        <form method="post" action="/ui/theme" data-theme-form class="form-inline">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="next" value="{{.CurrentPath}}">
           <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else if eq .Theme "light"}}auto{{else}}dark{{end}}">
           <button type="submit" class="icon-btn theme-toggle-btn" data-theme-toggle title="{{call .T "theme.toggle"}}: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else if eq .Theme "light"}}{{call .T "theme.light"}}{{else}}{{call .T "theme.auto"}}{{end}}" aria-label="{{call .T "theme.toggle"}}">
-            <svg class="theme-ico theme-ico-dark" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-            <svg class="theme-ico theme-ico-light" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-            <svg class="theme-ico theme-ico-auto" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            <svg class="ico ico-sm theme-ico theme-ico-dark" aria-hidden="true"><use href="#ico-moon"/></svg>
+            <svg class="ico ico-sm theme-ico theme-ico-light" aria-hidden="true"><use href="#ico-sun"/></svg>
+            <svg class="ico ico-sm theme-ico theme-ico-auto" aria-hidden="true"><use href="#ico-monitor"/></svg>
           </button>
         </form>
-        <form method="post" action="/ui/lang" data-lang-form style="margin:0">
+        <form method="post" action="/ui/lang" data-lang-form class="form-inline">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="next" value="{{.CurrentPath}}">
           <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
-          <button type="submit" class="icon-btn" style="font-size:0.75rem; font-weight:600; width:auto; padding:0 0.5rem">{{if eq .Lang "ru"}}EN{{else}}RU{{end}}</button>
+          <button type="submit" class="icon-btn lang-toggle-btn">{{if eq .Lang "ru"}}EN{{else}}RU{{end}}</button>
         </form>
-        <form method="post" action="/logout" style="margin:0; margin-left:auto" data-akes-confirm="{{if eq .Lang "ru"}}Выйти из текущей сессии AKES?{{else}}Sign out of your current AKES session?{{end}}" data-akes-confirm-title="{{if eq .Lang "ru"}}Выход из системы{{else}}Sign out{{end}}">
+        <form method="post" action="/logout" class="form-inline ml-auto" data-akes-confirm="{{if eq .Lang "ru"}}Выйти из текущей сессии AKES?{{else}}Sign out of your current AKES session?{{end}}" data-akes-confirm-title="{{if eq .Lang "ru"}}Выход из системы{{else}}Sign out{{end}}">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <button type="submit" class="icon-btn" title="{{call .T "nav.logout"}}" aria-label="{{call .T "nav.logout"}}">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-logout"/></svg>
           </button>
         </form>
       </div>
-      <div class="brand-credit"><a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer">AVPdev</a> · Software Development &amp; Automation</div>
+      <div class="brand-credit sidebar-collapsible"><a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer">AVPdev</a> · Software Development &amp; Automation</div>
     </div>
   </aside>
 
   <div class="main-area">
     <header class="mobile-header">
       <button type="button" class="icon-btn mobile-menu-btn" onclick="akesToggleSidebar()" aria-label="Menu">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <svg class="ico" aria-hidden="true"><use href="#ico-menu"/></svg>
       </button>
       <strong class="mobile-header-title">{{.PageTitle}}</strong>
       <a href="/" class="icon-btn" title="{{call .T "chat.new"}}" aria-label="{{call .T "chat.new"}}">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+        <svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>
       </a>
     </header>
     <main class="content">
@@ -141,6 +198,7 @@
     </main>
   </div>
 </div>
+{{template "modals_shared" .}}
 <div id="akes-toast-stack" class="akes-toast-stack" aria-live="polite"></div>
 <div id="akes-ui-modal" class="akes-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="akes-modal-title">
   <div class="akes-modal-card">

@@ -1,166 +1,85 @@
 # Design Token and Visual Theme Contract (Theme Tokens Specification)
 
-> This file proposes a set of semantic tokens for a project that needs theme switching. In an existing interface, use the established design system.
-> For components that participate in theming, bind colors to semantic tokens. This allows the palette to change through theme definitions.
+> Canonical CSS custom property contract for AKES (`web/static/app.css`), synchronized with `akes_ui_engineering_manifest.md` and `akes_design_system.md`.
+> AKES runs on Go `html/template` + vanilla CSS without a Tailwind build step. All components bind colors, radii, and typography to these semantic tokens.
 
 ---
 
-## 1. Basic Semantic Token Contract
-
-When using this example, define the values of the tokens that components rely on. The complete set for the demonstration theme follows.
+## 1. Semantic Token Contract (`web/static/app.css`)
 
 ```css
-:root {
-  /* Surfaces and background */
-  --background: 0 0% 100%;             /* Main page background */
-  --foreground: 240 10% 3.9%;           /* Main text color */
-  --card: 0 0% 100%;                   /* Background of cards and modules */
-  --card-foreground: 240 10% 3.9%;      /* Text on cards */
-  --popover: 0 0% 100%;                /* Background of dropdowns and tooltips */
-  --popover-foreground: 240 10% 3.9%;   /* Text in popovers */
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --background: #F9F9FC;
+  --surface-low: #F3F3F7;
+  --card: #EDEEF1;
+  --surface-high: #E8E8EB;
+  --input-bg: #FFFFFF;
 
-  /* Primary and accent actions */
-  --primary: 240 5.9% 10%;             /* Primary CTA button / accent */
-  --primary-foreground: 0 0% 98%;      /* Text on primary button */
-  --secondary: 240 4.8% 95.9%;         /* Secondary button / badge */
-  --secondary-foreground: 240 5.9% 10%;/* Text on secondary element */
-  --accent: 240 4.8% 95.9%;            /* Accent for interactive hover states */
-  --accent-foreground: 240 5.9% 10%;   /* Text on accent */
+  --foreground: #1A1C1E;
+  --muted-foreground: #41474E;
+  --outline: #72787F;
+  --border: #C1C7CF;
 
-  /* Muted elements and borders */
-  --muted: 240 4.8% 95.9%;             /* Muted background (tables, inputs) */
-  --muted-foreground: 240 3.8% 46.1%;  /* Secondary muted text / placeholder */
-  --border: 240 5.9% 90%;              /* Card borders and dividers */
-  --input: 240 5.9% 90%;               /* Input field borders */
-  --ring: 240 5.9% 10%;                /* Focus ring (:focus-visible) */
+  --primary: #0F4669;
+  --primary-foreground: #FFFFFF;
+  --secondary: #506070;
+  --secondary-foreground: #FFFFFF;
 
-  /* Destructive actions */
-  --destructive: 0 84.2% 60.2%;        /* Errors, deletion, dangerous actions */
-  --destructive-foreground: 0 0% 98%;  /* Text on destructive button */
+  --success: #15803D;
+  --warning: #B45309;
+  --destructive: #BA1A1A;
+  --destructive-foreground: #FFFFFF;
 
-  /* Corner radii */
-  --radius: 0.5rem;                    /* Base corner radius for buttons and cards */
+  /* Derived soft tints — never hardcode rgba(59, 130, 246, ...) */
+  --primary-soft: color-mix(in srgb, var(--primary) 12%, transparent);
+  --success-soft: color-mix(in srgb, var(--success) 12%, transparent);
+  --warning-soft: color-mix(in srgb, var(--warning) 12%, transparent);
+  --destructive-soft: color-mix(in srgb, var(--destructive) 12%, transparent);
+
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  --font-display: "Wix Madefor Display", system-ui, -apple-system, sans-serif;
+  --font-sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-/* Dark theme (Dark Minimalist by default) */
 .dark, [data-theme="dark"] {
-  --background: 240 10% 3.9%;
-  --foreground: 0 0% 98%;
-  --card: 240 10% 5.5%;
-  --card-foreground: 0 0% 98%;
-  --popover: 240 10% 5.5%;
-  --popover-foreground: 0 0% 98%;
-  --primary: 0 0% 98%;
-  --primary-foreground: 240 5.9% 10%;
-  --secondary: 240 3.7% 15.9%;
-  --secondary-foreground: 0 0% 98%;
-  --accent: 240 3.7% 15.9%;
-  --accent-foreground: 0 0% 98%;
-  --muted: 240 3.7% 15.9%;
-  --muted-foreground: 240 5% 64.9%;
-  --border: 240 3.7% 15.9%;
-  --input: 240 3.7% 15.9%;
-  --ring: 240 4.9% 83.9%;
-  --destructive: 0 62.8% 30.6%;
-  --destructive-foreground: 0 0% 98%;
+  color-scheme: dark;
+  --background: #111416;
+  --surface-low: #1A1C1E;
+  --card: #1E2022;
+  --surface-high: #282A2D;
+  --input-bg: #0C0E11;
+
+  --foreground: #E2E2E5;
+  --muted-foreground: #C1C7CF;
+  --outline: #8B9198;
+  --border: #41474E;
+
+  --primary: #9ECBF5;
+  --primary-foreground: #003351;
+  --secondary: #B7C8DA;
+  --secondary-foreground: #223240;
+
+  --success: #22C55E;
+  --warning: #F0BE75;
+  --destructive: #FFB4AB;
+  --destructive-foreground: #690005;
 }
 ```
 
 ---
 
-## 2. How to Add New Themes (Zero Component Edits)
+## 2. UI Implementation Invariants
 
-To add a new theme (for example, `Nord`, `Cyberpunk`, or `Corporate Blue`), simply declare a new selector in the project's theme CSS file:
-
-```css
-/* Example: Nordic palette (Nord Theme) */
-[data-theme="nord"] {
-  --background: 220 16% 22%;
-  --foreground: 218 27% 94%;
-  --card: 222 16% 28%;
-  --card-foreground: 218 27% 94%;
-  --popover: 222 16% 28%;
-  --popover-foreground: 218 27% 94%;
-  --primary: 193 43% 67%;
-  --primary-foreground: 220 16% 22%;
-  --secondary: 213 32% 52%;
-  --secondary-foreground: 218 27% 94%;
-  --accent: 193 43% 67%;
-  --accent-foreground: 220 16% 22%;
-  --muted: 220 17% 32%;
-  --muted-foreground: 219 14% 71%;
-  --border: 220 17% 32%;
-  --input: 220 17% 32%;
-  --ring: 193 43% 67%;
-  --destructive: 354 42% 54%;
-  --destructive-foreground: 0 0% 98%;
-  --radius: 0.375rem;
-}
-```
-
-**Components remain unchanged.** Switch the theme by changing the attribute:
-```html
-<html data-theme="nord">
-```
-
----
-
-## 3. Mapping to Tailwind CSS / Frameworks
-
-Choose the mapping appropriate to the installed Tailwind major version. The following examples map the same semantic HSL channels declared above.
-
-### Tailwind v3 (configuration file)
-
-```typescript
-// Inside theme.extend in tailwind.config.ts:
-colors: {
-  background: "hsl(var(--background) / <alpha-value>)",
-  foreground: "hsl(var(--foreground) / <alpha-value>)",
-  card: {
-    DEFAULT: "hsl(var(--card) / <alpha-value>)",
-    foreground: "hsl(var(--card-foreground) / <alpha-value>)",
-  },
-  primary: {
-    DEFAULT: "hsl(var(--primary) / <alpha-value>)",
-    foreground: "hsl(var(--primary-foreground) / <alpha-value>)",
-  },
-  muted: {
-    DEFAULT: "hsl(var(--muted) / <alpha-value>)",
-    foreground: "hsl(var(--muted-foreground) / <alpha-value>)",
-  },
-  border: "hsl(var(--border) / <alpha-value>)",
-  ring: "hsl(var(--ring) / <alpha-value>)",
-}
-```
-
-### Tailwind v4 (CSS-first configuration)
-
-```css
-@import "tailwindcss";
-
-@theme inline {
-  --color-background: hsl(var(--background));
-  --color-foreground: hsl(var(--foreground));
-  --color-card: hsl(var(--card));
-  --color-card-foreground: hsl(var(--card-foreground));
-  --color-primary: hsl(var(--primary));
-  --color-primary-foreground: hsl(var(--primary-foreground));
-  --color-muted: hsl(var(--muted));
-  --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-border: hsl(var(--border));
-  --color-ring: hsl(var(--ring));
-}
-```
-
-These are partial examples; map every semantic token the project's components consume. See the official [v3 color configuration](https://v3.tailwindcss.com/docs/customizing-colors) and [v4 theme variables](https://tailwindcss.com/docs/theme) documentation.
-
----
-
-## 4. UI Implementation Invariants for the AI Agent
-
-1. ❌ **Prohibited:** `<div className="bg-[#121212] text-gray-400">`
-2. ✅ **Required:** `<div className="bg-card text-muted-foreground border border-border">`
-3. ❌ **Prohibited:** `<button className="bg-blue-600 hover:bg-blue-700">`
-4. ✅ **Required:** `<button className="bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring">`
-5. ❌ **Prohibited:** A clickable `div` with a click listener.
-6. ✅ **Required:** A semantic `<button>` with the explicit type `type="button"`.
+1. **Zero hardcoded colors** in component rules — always use semantic variables and `--*-soft` (`color-mix()`).
+2. **No inline `style="..."`** in HTML templates — use reusable utility classes (`.stack-sm`, `.stack-md`, `.row-between`, `.text-sm`, `.mono`, `.tabular-nums`).
+3. **No nested `.card` inside `.card`** — use `.panel-item` / `.panel-subitem` for grouped sub-containers.
+4. **Status vs. Metadata:** Status pills (`.status-pill`) carry semantic color + dot; metadata chips (`.meta-chip`) use neutral `--surface-low` background and `--font-mono` with `tabular-nums`.
+5. **No OS emojis as UI icons:** All icons come from the `<symbol>` sprite in `web/templates/icons.html`.
+6. **Accessible controls:** Every `<button>` has an explicit `type`, every icon-only button has `aria-label`, and every checkbox uses `.checkbox-row`.

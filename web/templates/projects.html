@@ -1,0 +1,111 @@
+{{define "projects_body"}}
+{{$d := .Data}}
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{call .T "nav.projects"}}</h1>
+      <p class="muted page-subtitle">Подключите GitHub-репозиторий или локальную папку для работы с кодом.</p>
+    </div>
+    <div class="toolbar-row">
+      <form method="get" action="/projects" class="toolbar-row form-inline">
+        <input class="input search-input search-input-sm" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}}...">
+      </form>
+      <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-project'); el.hidden=!el.hidden">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
+        <span>{{call .T "projects.add"}}</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="akes-new-project" class="card mb-md" hidden>
+    <div class="grid-2">
+      <div>
+        <h3 class="card-subtitle">GitHub</h3>
+        <form method="post" action="/projects/github">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <div class="field"><label>Репозиторий (owner/repo)</label><input class="input" name="owner_repo" placeholder="octocat/hello-world" required></div>
+          <button type="submit" class="btn btn-primary btn-sm">{{call .T "projects.add"}}</button>
+        </form>
+      </div>
+      <div>
+        <h3 class="card-subtitle">Локальная папка / черновик</h3>
+        <form method="post" action="/projects">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <div class="field">
+            <label>Путь на сервере</label>
+            <div class="toolbar-row gap-xs nowrap">
+              <input id="akes-project-path" class="input" name="local_path" placeholder="/path/to/repo (или выберите папку)">
+              <button type="button" id="akes-browse-dir-btn" class="btn btn-sm shrink-0">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-folder"/></svg>
+                <span>Выбрать папку</span>
+              </button>
+            </div>
+          </div>
+          <div class="field"><label>Название</label><input id="akes-project-name" class="input" name="name" placeholder="my-app" required></div>
+          <div class="field"><label>Описание</label><input class="input" name="description"></div>
+          <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="list-stack">
+    {{range $d.Projects}}
+      {{$p := .Project}}
+      <div class="card mb-0">
+        <div class="row-between gap-sm">
+          <div class="min-w-0 row-wrap gap-xs">
+            <strong>{{$p.Name}}</strong>
+            <span class="status-pill status-{{$p.LastSyncStatus}}"><span class="status-dot" aria-hidden="true"></span>{{$p.LastSyncStatus}}</span>
+            <span class="meta-chip mono">{{$p.DefaultBranch}}</span>
+            {{if $p.PreferredAgent}}<span class="meta-chip mono">{{$p.PreferredAgent}}</span>{{end}}
+            {{if $p.GitHubFullName}}<span class="meta-chip mono">{{$p.GitHubFullName}}</span>{{end}}
+          </div>
+          <div class="toolbar-row gap-xs">
+            <form method="post" action="/conversations" class="form-inline">
+              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+              <input type="hidden" name="project_id" value="{{$p.ID}}">
+              <input type="hidden" name="title" value="{{$p.Name}}">
+              <button type="submit" class="btn btn-primary btn-sm">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg>
+                <span>Открыть в чате</span>
+              </button>
+            </form>
+            <form method="post" action="/projects/{{$p.ID}}/sync" class="form-inline">
+              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+              <button type="submit" class="btn btn-sm">Sync</button>
+            </form>
+          </div>
+        </div>
+        {{if or $p.LocalPath $p.LastSyncSHA}}
+          <div class="muted text-sm mt-xs mono">{{$p.LocalPath}} {{if $p.LastSyncSHA}}· <code>{{$p.LastSyncSHA}}</code>{{end}}</div>
+        {{end}}
+        <details class="mt-sm">
+          <summary class="muted text-xs cursor-pointer">Параметры исполнителя и проверок</summary>
+          <form method="post" action="/projects/{{$p.ID}}/config" class="mt-sm">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <div class="field">
+              <label>Исполнитель по умолчанию</label>
+              <select class="select" name="preferred_agent">
+                <option value="" {{if eq $p.PreferredAgent ""}}selected{{end}}>Auto</option>
+                <option value="native" {{if eq $p.PreferredAgent "native"}}selected{{end}}>native</option>
+                {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $p.PreferredAgent}}selected{{end}}>{{.Name}}</option>{{end}}
+              </select>
+            </div>
+            <div class="field"><label>Checks JSON</label><textarea class="textarea" name="checks_json" rows="2">{{.ChecksJSON}}</textarea></div>
+            <button type="submit" class="btn btn-sm">{{call $.T "common.save"}}</button>
+          </form>
+        </details>
+      </div>
+    {{else}}
+      <div class="empty-state">
+        <p class="muted mb-sm">Пока нет подключённых проектов.</p>
+        <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-project').hidden=false">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
+          <span>{{call .T "projects.add"}}</span>
+        </button>
+      </div>
+    {{end}}
+  </div>
+</div>
+{{end}}

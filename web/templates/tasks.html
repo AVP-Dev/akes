@@ -1,0 +1,169 @@
+{{define "tasks_body"}}
+{{$d := .Data}}
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <div class="toolbar-row gap-sm">
+        <h1 class="page-title">{{call .T "nav.tasks"}}</h1>
+        <span class="status-pill {{if $d.SandboxDetected}}status-success{{else}}status-warning{{end}}">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="mono">Sandbox: {{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}off{{end}}</span>
+        </span>
+      </div>
+      <p class="muted page-subtitle">Фоновые задачи по изменению кода в изолированных worktree-ветках.</p>
+    </div>
+    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-task'); el.hidden=!el.hidden">
+      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
+      <span>Новая задача</span>
+    </button>
+  </div>
+
+  <div id="akes-new-task" class="card mb-md" hidden>
+    <form method="post" action="/tasks">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Название</label><input class="input" name="title" placeholder="Например: Добавить экспорт в CSV" required></div>
+        <div class="field">
+          <label>Проект</label>
+          <select class="select" name="project_id">
+            <option value="">Без проекта</option>
+            {{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+          </select>
+        </div>
+      </div>
+      <div class="field"><label>Что нужно сделать</label><textarea class="textarea" name="description" rows="3" placeholder="Опишите задачу, контекст и ожидаемый результат..." required></textarea></div>
+      <details class="mb-sm">
+        <summary class="muted text-sm cursor-pointer">Дополнительные параметры (исполнитель, scope, спецификация)</summary>
+        <div class="grid-2 mt-sm">
+          <div class="field">
+            <label>Исполнитель</label>
+            <select class="select" name="assigned_agent">
+              <option value="">Auto</option>
+              <option value="native">Native LLM</option>
+              {{range $d.Agents}}<option value="{{.Name}}">{{.DisplayName}} {{if .Available}}(ok){{else}}(missing){{end}}</option>{{end}}
+            </select>
+          </div>
+          <div class="field"><label>Макс. итераций исправления</label><input class="input" type="number" name="max_corrections" min="0" max="10" value="3"></div>
+        </div>
+        <div class="field"><label>Allowed Scope (префиксы путей, по одному на строку)</label><textarea class="textarea" name="allowed_scope" rows="2" placeholder="internal/auth"></textarea></div>
+        <div class="grid-2">
+          <div class="field"><label>Requirements</label><textarea class="textarea" name="requirements" rows="2"></textarea></div>
+          <div class="field"><label>Acceptance Criteria</label><textarea class="textarea" name="acceptance_criteria" rows="2"></textarea></div>
+          <div class="field"><label>Constraints</label><textarea class="textarea" name="constraints" rows="2"></textarea></div>
+          <div class="field"><label>Forbidden Actions</label><textarea class="textarea" name="forbidden_actions" rows="2"></textarea></div>
+        </div>
+        <div class="field"><label>Linked Decisions</label><textarea class="textarea" name="linked_decisions" rows="2"></textarea></div>
+      </details>
+      <button type="submit" class="btn btn-primary btn-sm">Создать задачу</button>
+    </form>
+  </div>
+
+  <div class="list-stack">
+    {{range $d.Tasks}}
+      <div class="card mb-0">
+        {{$task := .Task}}
+        <div class="row-between gap-sm">
+          <div class="row-wrap gap-xs min-w-0">
+            <span class="status-pill status-{{.Task.Status}}"><span class="status-dot" aria-hidden="true"></span>{{.Task.Status}}</span>
+            <strong>{{.Task.Title}}</strong>
+            {{if .Task.AssignedAgent}}<span class="meta-chip mono">{{.Task.AssignedAgent}}</span>{{end}}
+            {{if .Task.BranchName}}<span class="meta-chip mono">{{.Task.BranchName}}</span>{{end}}
+            {{if .Task.LatestRevisionID}}<span class="meta-chip mono tabular-nums" title="{{.Task.LatestRevisionID}}">rev:{{printf "%.14s" .Task.LatestRevisionID}}</span>{{end}}
+          </div>
+          <div class="toolbar-row">
+            {{if or (eq (printf "%s" .Task.Status) "awaiting_approval") (eq (printf "%s" .Task.Status) "draft")}}
+              <form method="post" action="/tasks/{{.Task.ID}}/approve" class="toolbar-row">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                {{if not $d.SandboxDetected}}
+                  <label class="checkbox-row text-xs"><input type="checkbox" name="allow_unisolated" value="1"><span>Allow unisolated</span></label>
+                {{end}}
+                <button type="submit" class="btn btn-primary btn-sm">{{call $.T "common.approve"}} &amp; Run</button>
+              </form>
+            {{end}}
+            {{if or (eq (printf "%s" .Task.Status) "running") (eq (printf "%s" .Task.Status) "queued") (eq (printf "%s" .Task.Status) "awaiting_approval")}}
+              <form method="post" action="/tasks/{{.Task.ID}}/cancel" class="form-inline">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-danger btn-sm">{{call $.T "common.cancel"}}</button>
+              </form>
+            {{end}}
+            {{if eq (printf "%s" .Task.Status) "completed"}}
+              <form method="post" action="/tasks/{{.Task.ID}}/publish" class="toolbar-row">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <label class="checkbox-row text-xs"><input type="checkbox" name="create_pr" value="1"><span>Create PR</span></label>
+                <button type="submit" class="btn btn-sm">Commit &amp; Push</button>
+              </form>
+            {{end}}
+            {{if or (eq (printf "%s" .Task.Status) "blocked") (eq (printf "%s" .Task.Status) "failed") (eq (printf "%s" .Task.Status) "interrupted") (eq (printf "%s" .Task.Status) "cancelled")}}
+              {{if and (eq (printf "%s" .Task.Status) "blocked") .Task.LatestRevisionID}}
+                <form method="post" action="/tasks/{{.Task.ID}}/retry-review" class="form-inline">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <button type="submit" class="btn btn-primary btn-sm">Retry Review</button>
+                </form>
+              {{end}}
+              <form method="post" action="/tasks/{{.Task.ID}}/reopen" class="form-inline">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-sm">Reopen</button>
+              </form>
+              <form method="post" action="/tasks/{{.Task.ID}}/switch-executor" class="toolbar-row">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                {{$taskAgent := .Task.AssignedAgent}}
+                <select class="pill-select" name="assigned_agent">
+                  <option value="native" {{if eq $taskAgent "native"}}selected{{end}}>Native LLM</option>
+                  {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $taskAgent}}selected{{end}}>{{.DisplayName}}</option>{{end}}
+                </select>
+                <button type="submit" class="btn btn-sm">Switch</button>
+              </form>
+            {{end}}
+          </div>
+        </div>
+        <p class="muted my-xs">{{.Task.Description}}</p>
+        {{if .Task.AcceptanceCriteria}}
+          <details class="my-xs">
+            <summary class="cursor-pointer">Acceptance Gate: <strong>{{.AcceptanceGate.Status}}</strong> · Verification Gate: <strong>{{.VerificationGate.Status}}</strong></summary>
+            <div class="mt-xs">
+              {{range .AcceptanceGate.Criteria}}
+                <div class="row-between border-top py-xs gap-sm">
+                  <span><strong>{{.CriterionID}}</strong> {{.Criterion}} — {{.Status}}</span>
+                  {{if ne .Status "passed"}}
+                    <form data-task-evidence data-task-id="{{$task.ID}}" data-criterion-id="{{.CriterionID}}" class="toolbar-row gap-xs">
+                      <input class="input input-evidence" name="artifact" placeholder="workspace relative evidence file" required>
+                      <select class="select" name="status"><option value="passed">Passed</option><option value="failed">Failed</option></select>
+                      <button class="btn btn-sm" type="submit">Record</button>
+                    </form>
+                  {{end}}
+                </div>
+              {{end}}
+              {{if .AcceptanceGate.Missing}}<p class="muted text-xs">Missing current evidence: {{range .AcceptanceGate.Missing}}{{.}} {{end}}</p>{{end}}
+            </div>
+          </details>
+        {{end}}
+        <div class="muted text-xs mono tabular-nums mb-xs">
+          Итерации: {{.Task.CorrectionCount}}/{{.Task.MaxCorrections}} · LLM: {{.Task.LLMCallsUsed}} · Токены: {{.Task.TokensUsed}}{{if .Task.TokensUnknown}} (+CLI){{end}} · {{.Task.ElapsedSeconds}}s
+        </div>
+        {{if .LatestReview}}
+          <div class="muted text-xs mb-xs">
+            Review: <strong>{{.LatestReview.Decision}}</strong> (<span class="mono">{{.LatestReview.ReviewerModel}}</span>) — {{.LatestReview.Summary}}
+          </div>
+        {{end}}
+        {{if .Task.Summary}}<div class="alert alert-success">{{.Task.Summary}}</div>{{end}}
+        {{if .Task.PRURL}}<p><a href="{{.Task.PRURL}}" target="_blank" rel="noopener">PR: {{.Task.PRURL}}</a></p>{{end}}
+        {{if .Executions}}
+          <div class="toolbar-row">
+            <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/diff" target="_blank">Diff</a>
+            <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/log" target="_blank">Log</a>
+            <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/review" target="_blank">Review</a>
+          </div>
+        {{end}}
+      </div>
+    {{else}}
+      <div class="empty-state">
+        <p class="muted mb-sm">Задач пока нет. Создайте задачу вручную или попросите агента в чате.</p>
+        <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-task').hidden=false">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
+          <span>Новая задача</span>
+        </button>
+      </div>
+    {{end}}
+  </div>
+</div>
+{{end}}

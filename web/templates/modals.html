@@ -1,0 +1,73 @@
+{{define "modals_shared"}}
+<div id="akes-img-modal" class="img-modal" hidden aria-hidden="true">
+  <div class="img-modal-backdrop" data-modal-close="1"></div>
+  <div class="img-modal-dialog" role="dialog" aria-modal="true" aria-label="Image viewer">
+    <div class="img-modal-bar">
+      <div class="toolbar-row gap-xs">
+        <button type="button" id="akes-img-edit-toggle" class="btn btn-sm">
+          <svg class="ico" aria-hidden="true"><use href="#ico-edit"/></svg>
+          <span>Выделить / Редактировать</span>
+        </button>
+        <div id="akes-img-tools" class="toolbar-row gap-xs" hidden>
+          <button type="button" class="btn btn-sm img-tool-btn active" data-draw-tool="pen">Кисть</button>
+          <button type="button" class="btn btn-sm img-tool-btn" data-draw-tool="rect">Рамка</button>
+          <button type="button" class="btn btn-sm img-tool-btn" data-draw-tool="arrow">Стрелка</button>
+          <span class="img-color-row">
+            <button type="button" class="img-color img-color-red active" data-draw-color="#ef4444" aria-label="Красный"></button>
+            <button type="button" class="img-color img-color-amber" data-draw-color="#f59e0b" aria-label="Жёлтый"></button>
+            <button type="button" class="img-color img-color-green" data-draw-color="#22c55e" aria-label="Зелёный"></button>
+            <button type="button" class="img-color img-color-blue" data-draw-color="#3b82f6" aria-label="Синий"></button>
+          </span>
+          <button type="button" id="akes-img-undo" class="btn btn-sm">
+            <svg class="ico" aria-hidden="true"><use href="#ico-undo"/></svg>
+            <span>Отменить</span>
+          </button>
+          <button type="button" id="akes-img-clear" class="btn btn-sm">Очистить</button>
+        </div>
+      </div>
+      <div class="toolbar-row gap-xs">
+        <button type="button" id="akes-img-attach" class="btn btn-primary btn-sm" hidden>Прикрепить в чат</button>
+        <a id="akes-img-download" href="#" download class="btn btn-sm">Скачать</a>
+        <button type="button" class="icon-btn" data-modal-close="1" aria-label="Закрыть">
+          <svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="img-modal-stage">
+      <img id="akes-img-preview" alt="Изображение">
+      <canvas id="akes-img-canvas" hidden></canvas>
+    </div>
+  </div>
+</div>
+
+<div id="akes-dir-modal" class="img-modal" hidden aria-hidden="true">
+  <div class="img-modal-backdrop" data-dir-close="1"></div>
+  <div class="dir-modal-dialog" role="dialog" aria-modal="true" aria-label="Выбор папки проекта">
+    <div class="dir-modal-head">
+      <strong class="row-gap-xs">
+        <svg class="ico" aria-hidden="true"><use href="#ico-folder"/></svg>
+        <span>Выберите папку проекта</span>
+      </strong>
+      <button type="button" class="icon-btn" data-dir-close="1" aria-label="Закрыть">
+        <svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg>
+      </button>
+    </div>
+    <div id="akes-dir-roots" class="dir-roots"></div>
+    <div class="dir-pathbar">
+      <button type="button" id="akes-dir-up" class="btn btn-sm" title="Вверх">
+        <svg class="ico" aria-hidden="true"><use href="#ico-send"/></svg>
+        <span>Вверх</span>
+      </button>
+      <code id="akes-dir-current" class="dir-current-path">/</code>
+    </div>
+    <div id="akes-dir-list" class="dir-list"></div>
+    <div class="dir-modal-foot">
+      <span id="akes-dir-status" class="muted text-sm"></span>
+      <div class="toolbar-row gap-xs ml-auto">
+        <button type="button" class="btn btn-sm" data-dir-close="1">{{call .T "common.cancel"}}</button>
+        <button type="button" id="akes-dir-select-current" class="btn btn-primary btn-sm">Выбрать эту папку</button>
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}

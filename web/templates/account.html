@@ -1,0 +1,37 @@
+{{define "account_body"}}
+{{template "settings_subnav" .}}
+<div class="page-wrap">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">{{call .T "account.title"}}</h1>
+      <p class="muted page-subtitle">
+        Пользователь: <strong>{{.Username}}</strong> (<code class="mono">{{.UserID}}</code>)
+        {{if .IsAdmin}} · <span class="status-pill status-success"><span class="status-dot" aria-hidden="true"></span>Администратор</span>{{else}} · <span class="meta-chip">Пользователь</span>{{end}}
+      </p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title">Смена пароля</h2>
+    <form method="post" action="/account/password">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>Текущий пароль</label><input class="input" type="password" name="current_password" required autocomplete="current-password"></div>
+        <div class="field"><label>Новый пароль (минимум 8 символов)</label><input class="input" type="password" name="new_password" minlength="8" required autocomplete="new-password"></div>
+        <div class="field"><label>Подтвердите новый пароль</label><input class="input" type="password" name="confirm_password" minlength="8" required autocomplete="new-password"></div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm mt-xs">Обновить пароль</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title mb-xs">Активные сессии</h2>
+    <p class="muted text-sm mb-md">Завершить все остальные сессии на других устройствах (потребуется текущий пароль).</p>
+    <form method="post" action="/account/revoke-sessions">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field field-narrow"><label>Текущий пароль</label><input class="input" type="password" name="current_password" required autocomplete="current-password"></div>
+      <button type="submit" class="btn btn-sm">Завершить другие сессии</button>
+    </form>
+  </div>
+</div>
+{{end}}

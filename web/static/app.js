@@ -161,6 +161,34 @@
     });
   })();
 
+  (function initDesktopSidebarCollapse() {
+    var sb = document.getElementById("akes-sidebar");
+    if (!sb) return;
+    function applyCollapsed(collapsed) {
+      sb.setAttribute("data-sidebar-collapsed", collapsed ? "true" : "false");
+      var btn = document.getElementById("akes-sidebar-toggle");
+      if (btn) {
+        btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        btn.setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
+      }
+    }
+    var saved = false;
+    try {
+      saved = localStorage.getItem("akes_sidebar_collapsed") === "true";
+    } catch (_) {}
+    applyCollapsed(saved);
+
+    document.addEventListener("click", function (evt) {
+      var toggle = evt.target.closest("#akes-sidebar-toggle");
+      if (!toggle) return;
+      var next = sb.getAttribute("data-sidebar-collapsed") !== "true";
+      applyCollapsed(next);
+      try {
+        localStorage.setItem("akes_sidebar_collapsed", next ? "true" : "false");
+      } catch (_) {}
+    });
+  })();
+
   (function initPWAInstall() {
     var installBtn = document.getElementById("akes-install-btn");
     if (!installBtn) return;
@@ -2488,8 +2516,10 @@
     if (!connSel || !modelSel) return;
     var nameEl = btn.querySelector(".gemini-model-name");
     var curModel = modelSel.value || "";
+    var connOpt = connSel.options && connSel.selectedIndex >= 0 ? connSel.options[connSel.selectedIndex] : null;
+    var connName = connOpt ? (connOpt.textContent || "").trim() : "";
     if (nameEl) nameEl.textContent = shortModelLabel(curModel);
-    btn.title = curModel || "Выбрать модель";
+    btn.title = curModel ? (connName ? connName + " · " + curModel : curModel) : "Выбрать модель";
 
     var wrap = btn.closest(".popover-wrap");
     if (!wrap) return;

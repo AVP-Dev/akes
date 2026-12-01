@@ -1,0 +1,338 @@
+{{define "chat_body"}}
+{{$d := .Data}}
+<div class="chat-main">
+  {{if $d.ShowOnboarding}}
+    <div class="setup-pill">
+      <span>{{call .T "onboarding.desc"}}</span>
+      <div class="toolbar-row gap-xs">
+        <a href="/onboarding?step=2" class="btn btn-primary btn-sm">{{call .T "onboarding.launch"}}</a>
+        <form method="post" action="/onboarding/skip" class="form-inline">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="icon-btn" title="{{call .T "onboarding.skip"}}" aria-label="{{call .T "onboarding.skip"}}">
+            <svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg>
+          </button>
+        </form>
+      </div>
+    </div>
+  {{end}}
+
+  {{if $d.ActiveConv.ID}}
+    <div class="chat-topbar">
+      <div class="chat-topbar-left">
+        <strong class="chat-title">{{$d.ActiveConv.Title}}</strong>
+        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" class="form-inline">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <select name="project_id" class="pill-select" onchange="this.form.submit()" aria-label="Project">
+            <option value="">{{call $.T "chat.no_project"}}</option>
+            {{range $d.Projects}}
+              <option value="{{.ID}}" {{if eq .ID $d.ActiveConv.ProjectID}}selected{{end}}>{{.Name}}</option>
+            {{end}}
+          </select>
+        </form>
+        {{if $d.ActiveConv.ProjectID}}
+        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/executor" class="form-inline">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <select name="executor_name" class="pill-select" onchange="this.form.submit()" aria-label="Executor">
+            <option value="auto" {{if eq $d.ActiveExecutor "auto"}}selected{{end}}>Exec: auto</option>
+            <option value="native" {{if eq $d.ActiveExecutor "native"}}selected{{end}}>Exec: native</option>
+            {{range $d.Agents}}
+              <option value="{{.Name}}" {{if eq .Name $d.ActiveExecutor}}selected{{end}}>{{.Name}}{{if not .Available}} (off){{end}}</option>
+            {{end}}
+          </select>
+        </form>
+        {{end}}
+        <div class="popover-wrap model-picker topbar-model-picker" id="akes-model-switch-wrap">
+          <select id="akes-chat-conn" name="connection_id" hidden aria-hidden="true" data-active-model="{{$d.ActiveModelID}}" data-conv-id="{{$d.ActiveConv.ID}}">
+            {{if not $d.Connections}}<option value="">Нет подключений</option>{{end}}
+            {{range $d.Connections}}
+              {{if .Enabled}}
+              <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
+              {{end}}
+            {{end}}
+          </select>
+          <select id="akes-chat-model" name="model_id" hidden aria-hidden="true">
+            {{if $d.ActiveModels}}
+              {{range $d.ActiveModels}}
+                <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
+              {{end}}
+            {{else if $d.ActiveModelID}}
+              <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
+            {{else}}
+              <option value="">Выбрать модель...</option>
+            {{end}}
+          </select>
+          <button type="button" id="akes-chat-model-btn" class="gemini-model-btn" data-gemini-picker="akes-chat-conn|akes-chat-model" aria-expanded="false" title="{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{end}}">
+            <span class="gemini-model-name">{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{else}}Модель{{end}}</span>
+            <span id="akes-model-status" class="muted text-xs" hidden></span>
+            <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-chevron-down"/></svg>
+          </button>
+          <div class="composer-popover model-popover model-popover-top" hidden>
+            <div class="model-popover-head">
+              <select class="pill-select model-popover-conn" aria-label="Provider"></select>
+              <input type="search" class="input model-search" placeholder="{{call $.T "chat.model_search"}}">
+            </div>
+            <div class="model-list" role="listbox"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="chat-topbar-right">
+        {{if $d.TotalTokens}}<span class="meta-chip mono tabular-nums" title="Использовано токенов в диалоге">{{$d.TotalTokens}} tok</span>{{end}}
+        <button type="button" id="akes-copy-conv-btn" class="pill-select export-pill" title="Скопировать весь диалог">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
+          <span>Копировать</span>
+        </button>
+        <a href="/api/conversations/{{$d.ActiveConv.ID}}/export?format=md" class="pill-select export-pill" download title="Выгрузить диалог в Markdown">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
+          <span>Экспорт</span>
+        </a>
+      </div>
+    </div>
+
+    {{if $d.RelatedTasks}}
+      <div class="chat-related-tasks">
+        {{range $d.RelatedTasks}}
+          <a href="/tasks" class="meta-chip mono">{{.Title}} · {{.Status}}</a>
+        {{end}}
+      </div>
+    {{end}}
+
+    <div id="akes-messages" class="chat-messages">
+      {{range $d.Messages}}
+        {{if eq .Role "tool"}}
+          <div class="msg msg-tool" data-tool="{{.ToolName}}" data-call-id="{{.ToolCallID}}">
+            <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-terminal"/></svg>
+            <strong>{{.ToolName}}</strong>: {{.Content}}
+          </div>
+        {{else}}
+          <div class="msg msg-{{.Role}}{{if .ToolCalls}} msg-intermediate{{end}}" data-msg-id="{{.ID}}" data-role="{{.Role}}"{{if .ToolCalls}} data-intermediate="1" hidden{{end}}>
+            {{if ne .Role "user"}}<div class="msg-role">{{if .ModelID}}{{.ModelID}}{{else}}AKES{{end}}</div>{{end}}
+            {{if .AttachmentIDs}}
+              <div class="msg-atts">
+                {{range .AttachmentIDs}}
+                  <a href="/attachments/{{.}}" target="_blank" class="msg-att-link">
+                    <img src="/attachments/{{.}}" alt="Вложение" class="msg-att-img" loading="lazy" onerror="this.outerHTML='<span class=\'meta-chip\'>Вложение</span>'">
+                  </a>
+                {{end}}
+              </div>
+            {{end}}
+            <div class="msg-body" data-md="1">{{.Content}}</div>
+            {{range .ToolCalls}}
+              <div class="meta-chip mono mt-xs">{{.Function.Name}}</div>
+            {{end}}
+            <div class="msg-actions">
+              {{if eq .Role "user"}}
+                <button type="button" class="msg-act-btn" data-msg-edit="{{.ID}}" title="Редактировать" aria-label="Редактировать">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-edit"/></svg>
+                </button>
+                <button type="button" class="msg-act-btn" data-msg-retry="{{.ID}}" title="Повторить запрос" aria-label="Повторить запрос">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-refresh"/></svg>
+                </button>
+                <button type="button" class="msg-act-btn" data-msg-copy="{{.ID}}" title="Копировать" aria-label="Копировать">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
+                </button>
+              {{else}}
+                <button type="button" class="msg-act-btn" data-msg-retry="{{.ID}}" title="Перегенерировать ответ" aria-label="Перегенерировать ответ">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-refresh"/></svg>
+                </button>
+                <button type="button" class="msg-act-btn" data-msg-copy="{{.ID}}" title="Копировать" aria-label="Копировать">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
+                </button>
+              {{end}}
+              <button type="button" class="msg-act-btn msg-act-del" data-msg-delete="{{.ID}}" title="Откатить (удалить отсюда)" aria-label="Откатить">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-trash"/></svg>
+              </button>
+              {{if and (eq .Role "assistant") (gt .DurationMS 0)}}
+                <span class="msg-duration mono tabular-nums" data-duration-ms="{{.DurationMS}}"></span>
+              {{end}}
+            </div>
+          </div>
+        {{end}}
+      {{else}}
+        <p class="muted chat-empty-msg">{{call $.T "chat.empty"}}</p>
+      {{end}}
+      {{range $d.PendingActions}}
+        <div class="card approval-card" data-action-id="{{.ID}}">
+          <div class="approval-header">
+            <span class="status-pill status-warning">
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-shield"/></svg>
+              <span>Требуется подтверждение</span>
+            </span>
+            <span class="muted text-sm mono">риск: {{.Risk}}</span>
+          </div>
+          <div class="approval-cmd"><pre><code>{{.Command}}{{range .Args}} {{.}}{{end}}</code></pre></div>
+          {{if .Reason}}<div class="approval-reason text-sm mt-xs"><strong>Причина:</strong> {{.Reason}}</div>{{end}}
+          {{if .Risks}}<div class="approval-risks muted text-xs mt-xs">{{.Risks}}</div>{{end}}
+          <div class="toolbar-row approval-actions-row gap-sm mt-sm">
+            <button type="button" class="btn btn-primary btn-sm approval-btn-ok" data-action-id="{{.ID}}">Разрешить и выполнить</button>
+            <button type="button" class="btn btn-sm approval-btn-no" data-action-id="{{.ID}}">Отклонить</button>
+          </div>
+        </div>
+      {{end}}
+    </div>
+
+    <form id="akes-chat-form" class="composer" method="post" action="/api/conversations/{{$d.ActiveConv.ID}}/messages" data-conv-id="{{$d.ActiveConv.ID}}" data-running="{{if $d.IsRunning}}1{{else}}0{{end}}">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" id="akes-attachment-ids" name="attachment_ids" value="">
+      <div id="akes-attachment-badges" class="toolbar-row"></div>
+      <div class="composer-box">
+        <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call $.T "chat.placeholder"}}" rows="1"></textarea>
+        <div class="composer-actions">
+          <div class="composer-left">
+            <div class="popover-wrap" id="akes-tools-wrap">
+              <button type="button" id="akes-tools-btn" class="tool-toggle composer-plus-btn" aria-expanded="false" aria-controls="akes-tools-menu" title="{{call $.T "chat.tools"}}" aria-label="{{call $.T "chat.tools"}}">
+                <svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>
+                <span id="akes-tools-badge" class="tools-badge" hidden>0</span>
+              </button>
+              <div id="akes-tools-menu" class="composer-popover" hidden role="menu">
+                <label class="popover-item popover-attach-item" title="{{call $.T "chat.attach"}}">
+                  <span class="popover-item-label">
+                    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-attach"/></svg>
+                    <span>{{call $.T "chat.attach"}}</span>
+                  </span>
+                  <input id="akes-file-input" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/tiff,image/heic,image/heif,image/avif,audio/wav,audio/x-wav,audio/mpeg,audio/ogg,audio/webm,audio/mp4,audio/flac,audio/aac,audio/aiff,audio/amr,video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,video/3gpp,.bmp,.tif,.tiff,.heic,.heif,.avif,.mp3,.wav,.ogg,.opus,.webm,.m4a,.flac,.aac,.aiff,.aif,.amr,.mp4,.m4v,.mov,.mkv,.avi,.3gp,.pdf,.doc,.docx,.docm,.dotx,.dotm,.xls,.xlsx,.xlsm,.xltx,.xltm,.ppt,.pptx,.pptm,.potx,.potm,.odt,.ods,.odp,.rtf,.pages,.numbers,.key,.zip,.epub,.csv,.tsv,.xml,.txt,.md,.markdown,.rst,.adoc,.tex,.go,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.vue,.svelte,.rs,.java,.kt,.swift,.cs,.php,.rb,.c,.cpp,.cc,.h,.hpp,.json,.jsonl,.ndjson,.yaml,.yml,.toml,.ini,.conf,.cfg,.env,.properties,.eml,.ics,.vcf,.bib,.sql,.sh,.zsh,.bash,.ps1,.bat,.css,.scss,.less,.html,.htm,.proto,.graphql,.gql,.tf,.hcl,.log,.diff,.patch" hidden>
+                </label>
+                <div class="popover-divider"></div>
+                <button type="button" class="popover-item {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
+                  <span class="popover-item-label">
+                    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
+                    <span>{{call $.T "pipeline.web"}}</span>
+                  </span>
+                  <span class="popover-switch"></span>
+                </button>
+                <button type="button" class="popover-item {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту просмотр разрешённых папок хоста">
+                  <span class="popover-item-label">
+                    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
+                    <span>{{call $.T "chat.host"}}</span>
+                  </span>
+                  <span class="popover-switch"></span>
+                </button>
+                <div class="popover-divider"></div>
+                <label class="popover-select-row">
+                  <span class="popover-item-label">
+                    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-terminal"/></svg>
+                    <span>{{call $.T "pipeline.title_short"}}</span>
+                  </span>
+                  <select class="pill-select" data-pipeline-mode="/conversations/{{$d.ActiveConv.ID}}/pipeline" aria-label="{{call $.T "pipeline.title_short"}}">
+                    <option value="inherit" {{if eq $d.ActiveConv.PipelineMode "inherit"}}selected{{end}}>{{call $.T "pipeline.inherit"}}</option>
+                    <option value="on" {{if eq $d.ActiveConv.PipelineMode "on"}}selected{{end}}>{{call $.T "pipeline.on"}}</option>
+                    <option value="off" {{if eq $d.ActiveConv.PipelineMode "off"}}selected{{end}}>{{call $.T "pipeline.off"}}</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="composer-right">
+            <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
+            <button id="akes-voice-btn" type="button" class="icon-btn composer-icon-btn" title="{{call $.T "chat.voice"}}" aria-label="{{call $.T "chat.voice"}}">
+              <svg class="ico" aria-hidden="true"><use href="#ico-mic"/></svg>
+            </button>
+            <button id="akes-stop-btn" type="button" class="stop-circle-btn" title="{{call $.T "chat.stop"}}" aria-label="{{call $.T "chat.stop"}}" {{if not $d.IsRunning}}hidden{{end}}>
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-stop"/></svg>
+            </button>
+            <button id="akes-send-btn" type="submit" class="send-btn" title="{{call $.T "chat.send"}}" aria-label="{{call $.T "chat.send"}}" {{if $d.IsRunning}}hidden{{end}}>
+              <svg class="ico" aria-hidden="true"><use href="#ico-send"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </form>
+  {{else}}
+    <div class="chat-welcome">
+      <svg class="welcome-logo" viewBox="0 0 120 120" aria-hidden="true">
+        <rect width="120" height="120" rx="24" class="logo-bg"/>
+        <g fill="none" stroke="currentColor" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"><path d="M44 26 L18 60 L44 94"/><path d="M76 26 L102 60 L76 94"/></g>
+        <path d="M60 36 L78 60 L60 84 L42 60 Z" class="logo-accent"/>
+      </svg>
+      <h1>{{.AppName}}</h1>
+      <p class="muted text-center m-0">{{call .T "chat.empty"}}</p>
+      <form id="akes-chat-form" class="composer composer-welcome" method="post" action="/api/chat" data-conv-id="">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" id="akes-attachment-ids" name="attachment_ids" value="">
+        <div id="akes-attachment-badges" class="toolbar-row"></div>
+        <div class="composer-box">
+          <textarea id="akes-chat-input" name="content" class="textarea" placeholder="{{call .T "chat.placeholder"}}" rows="2" required></textarea>
+          <div class="composer-actions">
+            <div class="composer-left">
+              <div class="popover-wrap" id="akes-tools-wrap">
+                <button type="button" id="akes-tools-btn" class="tool-toggle composer-plus-btn" aria-expanded="false" aria-controls="akes-tools-menu" title="{{call .T "chat.tools"}}" aria-label="{{call .T "chat.tools"}}">
+                  <svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>
+                  <span id="akes-tools-badge" class="tools-badge" hidden>0</span>
+                </button>
+                <div id="akes-tools-menu" class="composer-popover" hidden role="menu">
+                  <label class="popover-item popover-attach-item" title="{{call .T "chat.attach"}}">
+                    <span class="popover-item-label">
+                      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-attach"/></svg>
+                      <span>{{call .T "chat.attach"}}</span>
+                    </span>
+                    <input id="akes-file-input" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/tiff,image/heic,image/heif,image/avif,audio/wav,audio/x-wav,audio/mpeg,audio/ogg,audio/webm,audio/mp4,audio/flac,audio/aac,audio/aiff,audio/amr,video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,video/3gpp,.bmp,.tif,.tiff,.heic,.heif,.avif,.mp3,.wav,.ogg,.opus,.webm,.m4a,.flac,.aac,.aiff,.aif,.amr,.mp4,.m4v,.mov,.mkv,.avi,.3gp,.pdf,.doc,.docx,.docm,.dotx,.dotm,.xls,.xlsx,.xlsm,.xltx,.xltm,.ppt,.pptx,.pptm,.potx,.potm,.odt,.ods,.odp,.rtf,.pages,.numbers,.key,.zip,.epub,.csv,.tsv,.xml,.txt,.md,.markdown,.rst,.adoc,.tex,.go,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.vue,.svelte,.rs,.java,.kt,.swift,.cs,.php,.rb,.c,.cpp,.cc,.h,.hpp,.json,.jsonl,.ndjson,.yaml,.yml,.toml,.ini,.conf,.cfg,.env,.properties,.eml,.ics,.vcf,.bib,.sql,.sh,.zsh,.bash,.ps1,.bat,.css,.scss,.less,.html,.htm,.proto,.graphql,.gql,.tf,.hcl,.log,.diff,.patch" hidden>
+                  </label>
+                  <div class="popover-divider"></div>
+                  <button type="button" class="popover-item {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
+                    <span class="popover-item-label">
+                      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
+                      <span>{{call $.T "pipeline.web"}}</span>
+                    </span>
+                    <span class="popover-switch"></span>
+                  </button>
+                  <button type="button" class="popover-item {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту просмотр разрешённых папок хоста">
+                    <span class="popover-item-label">
+                      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
+                      <span>{{call $.T "chat.host"}}</span>
+                    </span>
+                    <span class="popover-switch"></span>
+                  </button>
+                </div>
+              </div>
+              <select id="akes-welcome-project" name="project_id" class="pill-select" aria-label="Project">
+                <option value="">{{call .T "chat.no_project"}}</option>
+                {{range $d.Projects}}
+                  <option value="{{.ID}}">{{.Name}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="composer-right">
+              {{if $d.Connections}}
+              <div class="popover-wrap model-picker">
+                <select id="akes-welcome-conn" name="connection_id" hidden aria-hidden="true" data-active-model="{{$d.ActiveModelID}}">
+                  {{range $d.Connections}}
+                    {{if .Enabled}}
+                    <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
+                    {{end}}
+                  {{end}}
+                </select>
+                <select id="akes-welcome-model" name="model_id" hidden aria-hidden="true">
+                  {{if $d.ActiveModels}}
+                    {{range $d.ActiveModels}}
+                      <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
+                    {{end}}
+                  {{else if $d.ActiveModelID}}
+                    <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
+                  {{else}}
+                    <option value="">Загрузка моделей...</option>
+                  {{end}}
+                </select>
+                <button type="button" id="akes-welcome-model-btn" class="gemini-model-btn" data-gemini-picker="akes-welcome-conn|akes-welcome-model" aria-expanded="false" title="{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{end}}">
+                  <span class="gemini-model-name">{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{else}}Модель{{end}}</span>
+                  <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-chevron-down"/></svg>
+                </button>
+                <div class="composer-popover model-popover" hidden>
+                  <div class="model-popover-head">
+                    <select class="pill-select model-popover-conn" aria-label="Provider"></select>
+                    <input type="search" class="input model-search" placeholder="{{call $.T "chat.model_search"}}">
+                  </div>
+                  <div class="model-list" role="listbox"></div>
+                </div>
+              </div>
+              {{end}}
+              <button id="akes-send-btn" type="submit" class="send-btn" title="{{call .T "chat.send"}}" aria-label="{{call .T "chat.send"}}">
+                <svg class="ico" aria-hidden="true"><use href="#ico-send"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </form>
+    </div>
+  {{end}}
+</div>
+{{end}}

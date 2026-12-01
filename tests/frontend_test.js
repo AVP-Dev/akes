@@ -341,8 +341,8 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
   assert(cssSource.includes(".msg-intermediate { display: none !important; }"), "app.css must hide intermediate messages");
 
-  const sectionsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/sections.html"), "utf-8");
-  assert(sectionsHtml.includes('style="display:none"'), "sections.html must set display:none for tool-calling intermediate messages");
+  const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+  assert(chatHtml.includes("msg-intermediate") && chatHtml.includes('data-intermediate="1" hidden'), "chat.html must hide tool-calling intermediate messages");
 
   assert(appJsSource.includes("lastTurnFinishedAt"), "app.js must track lastTurnFinishedAt to debounce sync");
   assert(appJsSource.includes("insertBefore(det, firstTarget)"), "app.js must insert collapsible activity before removing targets");
