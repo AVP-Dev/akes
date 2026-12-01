@@ -17,6 +17,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/capabilities"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/execruntime"
 	"github.com/AVP-Dev/akes/internal/github"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/memory"
@@ -55,9 +56,11 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /api/terminal/actions/{id}/approve", authWrap(a.handleApproveTerminalAction))
 		mux.HandleFunc("POST /api/terminal/actions/{id}/reject", authWrap(a.handleRejectTerminalAction))
 
-		// Attachments & Speech ASR
+		// Attachments, Generated Artifacts & Speech ASR
 		mux.HandleFunc("POST /api/attachments", authWrap(a.handleUploadAttachment))
 		mux.HandleFunc("GET /attachments/{id}", authWrap(a.handleServeAttachment))
+		mux.HandleFunc("GET /artifacts/{id}", authWrap(a.handleServeArtifact))
+		mux.HandleFunc("GET /api/execution/capabilities", authWrap(a.handleExecutionCapabilities))
 		mux.HandleFunc("POST /api/speech/transcribe", authWrap(a.handleTranscribe))
 
 		// Projects
@@ -193,10 +196,21 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		if a.TerminalActions != nil && activeConv.ID != "" {
 			pendingActions = a.TerminalActions.GetPendingForConversation(domain.UserIDFromContext(ctx), activeConv.ID)
 		}
+		messageArtifacts := make(map[string][]execruntime.Artifact)
+		if a.ExecRuntime != nil && activeConv.ID != "" {
+			if arts, aErr := a.ExecRuntime.ListConversationArtifacts(ctx, activeConv.ID); aErr == nil {
+				for _, art := range arts {
+					if art.MessageID != "" {
+						messageArtifacts[art.MessageID] = append(messageArtifacts[art.MessageID], art)
+					}
+				}
+			}
+		}
 		return map[string]any{
 			"Conversations":     convs,
 			"ActiveConv":        activeConv,
 			"Messages":          msgs,
+			"MessageArtifacts":  messageArtifacts,
 			"PendingActions":    pendingActions,
 			"TotalTokens":       formatTokenCount(totalTokens),
 			"Projects":          projs,
@@ -1009,6 +1023,48 @@ func (a *Application) handleServeAttachment(w http.ResponseWriter, r *http.Reque
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", att.SafeName))
 	}
 	http.ServeFile(w, r, att.StoragePath)
+}
+
+func (a *Application) handleServeArtifact(w http.ResponseWriter, r *http.Request) {
+	if a.ExecRuntime == nil {
+		http.NotFound(w, r)
+		return
+	}
+	art, err := a.ExecRuntime.GetArtifact(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	artifactsDir := a.currentConfig().Storage.ArtifactsDir
+	if absRoot, err := filepath.Abs(artifactsDir); err == nil {
+		if realRoot, rErr := filepath.EvalSymlinks(absRoot); rErr == nil {
+			absRoot = realRoot
+		}
+		absPath, pErr := filepath.Abs(art.StoragePath)
+		if pErr != nil || !strings.HasPrefix(absPath, absRoot+string(filepath.Separator)) {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", art.MimeType)
+	if !art.IsImage || r.URL.Query().Get("download") == "1" {
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", art.SafeName))
+	}
+	http.ServeFile(w, r, art.StoragePath)
+}
+
+func (a *Application) handleExecutionCapabilities(w http.ResponseWriter, r *http.Request) {
+	if a.ExecRuntime == nil {
+		http.Error(w, "execution runtime unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	report := a.ExecRuntime.ProbeCapabilities(r.Context())
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(report)
 }
 
 func (a *Application) handleTranscribe(w http.ResponseWriter, r *http.Request) {

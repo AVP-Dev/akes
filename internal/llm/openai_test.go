@@ -309,3 +309,30 @@ func TestOpenAIClientSurfacesHTTP400BodyRedacted(t *testing.T) {
 		t.Fatalf("expected API key to be redacted from error, got: %v", err)
 	}
 }
+
+func TestBuildWireToolMapsAvoidsDottedAndUnderscoreCollision(t *testing.T) {
+	tools := []ToolDefinition{
+		{Type: "function", Function: FunctionSchema{Name: "file.write"}},
+		{Type: "function", Function: FunctionSchema{Name: "file_write"}},
+		{Type: "function", Function: FunctionSchema{Name: "memory.search"}},
+	}
+	origToWire, wireToOrig := buildWireToolMaps(tools)
+	if origToWire["file_write"] != "file_write" {
+		t.Fatalf("exact underscore tool must keep its wire name, got %q", origToWire["file_write"])
+	}
+	if origToWire["file.write"] == "file_write" || origToWire["file.write"] == "" {
+		t.Fatalf("dotted tool must be disambiguated when colliding with exact underscore tool, got %q", origToWire["file.write"])
+	}
+	if origToWire["memory.search"] != "memory_search" {
+		t.Fatalf("non-colliding dotted tool must keep underscore mapping, got %q", origToWire["memory.search"])
+	}
+	calls := []ToolCall{
+		{ID: "1", Function: FunctionCall{Name: origToWire["file_write"]}},
+		{ID: "2", Function: FunctionCall{Name: origToWire["file.write"]}},
+		{ID: "3", Function: FunctionCall{Name: origToWire["memory.search"]}},
+	}
+	restoreToolCallNames(calls, wireToOrig)
+	if calls[0].Function.Name != "file_write" || calls[1].Function.Name != "file.write" || calls[2].Function.Name != "memory.search" {
+		t.Fatalf("unexpected restored tool names: %+v", calls)
+	}
+}

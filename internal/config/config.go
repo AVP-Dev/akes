@@ -21,9 +21,36 @@ type Config struct {
 	ASR       ASRConfig             `yaml:"asr"`
 	GitHub    GitHubConfig          `yaml:"github"`
 	Execution ExecutionConfig       `yaml:"execution"`
+	Sandbox   SandboxConfig         `yaml:"sandbox"`
 	UI        UIConfig              `yaml:"ui"`
 	MCP       MCPConfig             `yaml:"mcp"`
 	Telegram  TelegramGatewayConfig `yaml:"telegram"`
+}
+
+// SandboxConfig configures fail-closed OS/container sandbox defaults for local code execution.
+type SandboxConfig struct {
+	Required *bool  `yaml:"required,omitempty"`
+	Backend  string `yaml:"backend,omitempty"` // "auto", "bwrap", "sandbox-exec", "docker", "none"
+}
+
+// IsRequired returns whether OS/container sandboxing is mandatory (default true).
+func (s SandboxConfig) IsRequired() bool {
+	if s.Required == nil {
+		return true
+	}
+	return *s.Required
+}
+
+// EffectiveBackend returns the configured sandbox backend, falling back to execution.sandbox_mode.
+func (s SandboxConfig) EffectiveBackend(executionSandboxMode string) string {
+	b := strings.ToLower(strings.TrimSpace(s.Backend))
+	if b != "" && b != "auto" {
+		return b
+	}
+	if m := strings.ToLower(strings.TrimSpace(executionSandboxMode)); m != "" {
+		return m
+	}
+	return "auto"
 }
 
 // DecisionConfig configures the optional local and cloud semantic decision runtimes.
@@ -149,25 +176,66 @@ type GitHubConfig struct {
 }
 
 type ExecutionConfig struct {
-	MaxConcurrentTasks     int               `yaml:"max_concurrent_tasks"`
-	TaskTimeoutSeconds     int               `yaml:"task_timeout_seconds"`
-	MaxAgentLoopIterations int               `yaml:"max_agent_loop_iterations"`
-	LoopTimeoutSeconds     int               `yaml:"loop_timeout_seconds"`
-	DefaultExecutor        string            `yaml:"default_executor"` // "auto", "native", or CLI adapter name
-	MaxNativeIterations    int               `yaml:"max_native_iterations"`
-	DefaultMaxCorrections  int               `yaml:"default_max_corrections"`
-	MaxLLMCallsPerTask     int               `yaml:"max_llm_calls_per_task"`
-	MaxTokensPerTask       int               `yaml:"max_tokens_per_task"`
-	SandboxMode            string            `yaml:"sandbox_mode"`         // "auto", "bwrap", "sandbox-exec", "docker", "none"
-	TerminalAccessMode     string            `yaml:"terminal_access_mode"` // "disabled", "read-only" (default), "full-access"
-	AllowUnisolated        bool              `yaml:"allow_unisolated"`
-	AllowNetworkInSandbox  bool              `yaml:"allow_network_in_sandbox"`
-	DockerSandboxImage     string            `yaml:"docker_sandbox_image"`
-	MaxMemoryMB            int               `yaml:"max_memory_mb"`
-	AllowedEnvVars         []string          `yaml:"allowed_env_vars"`
-	AllowedLocalEndpoints  []string          `yaml:"allowed_local_endpoints,omitempty"`
-	AllowedProjectRoots    []string          `yaml:"allowed_project_roots,omitempty"`
-	GenericAgents          map[string]string `yaml:"generic_agents,omitempty"`
+	Enabled                    *bool             `yaml:"enabled,omitempty"`
+	DefaultTimeoutSeconds      int               `yaml:"default_timeout_seconds"`
+	MaxTimeoutSeconds          int               `yaml:"max_timeout_seconds"`
+	CodeMaxMemoryMB            int               `yaml:"code_max_memory_mb,omitempty"`
+	MaxProcesses               int               `yaml:"max_processes"`
+	MaxOutputBytes             int               `yaml:"max_output_bytes"`
+	MaxWorkspaceBytes          int64             `yaml:"max_workspace_bytes"`
+	MaxArtifactBytes           int64             `yaml:"max_artifact_bytes"`
+	NetworkAccess              *bool             `yaml:"network_access,omitempty"`
+	TemporaryWorkspaceTTLHours int               `yaml:"temporary_workspace_ttl_hours"`
+	CleanupIntervalMinutes     int               `yaml:"cleanup_interval_minutes"`
+	MaxConcurrentTasks         int               `yaml:"max_concurrent_tasks"`
+	TaskTimeoutSeconds         int               `yaml:"task_timeout_seconds"`
+	MaxAgentLoopIterations     int               `yaml:"max_agent_loop_iterations"`
+	LoopTimeoutSeconds         int               `yaml:"loop_timeout_seconds"`
+	DefaultExecutor            string            `yaml:"default_executor"` // "auto", "native", or CLI adapter name
+	MaxNativeIterations        int               `yaml:"max_native_iterations"`
+	DefaultMaxCorrections      int               `yaml:"default_max_corrections"`
+	MaxLLMCallsPerTask         int               `yaml:"max_llm_calls_per_task"`
+	MaxTokensPerTask           int               `yaml:"max_tokens_per_task"`
+	SandboxMode                string            `yaml:"sandbox_mode"`         // "auto", "bwrap", "sandbox-exec", "docker", "none"
+	TerminalAccessMode         string            `yaml:"terminal_access_mode"` // "disabled", "read-only" (default), "full-access"
+	AllowUnisolated            bool              `yaml:"allow_unisolated"`
+	AllowNetworkInSandbox      bool              `yaml:"allow_network_in_sandbox"`
+	DockerSandboxImage         string            `yaml:"docker_sandbox_image"`
+	MaxMemoryMB                int               `yaml:"max_memory_mb"`
+	AllowedEnvVars             []string          `yaml:"allowed_env_vars"`
+	AllowedLocalEndpoints      []string          `yaml:"allowed_local_endpoints,omitempty"`
+	AllowedProjectRoots        []string          `yaml:"allowed_project_roots,omitempty"`
+	GenericAgents              map[string]string `yaml:"generic_agents,omitempty"`
+}
+
+// CodeExecutionEnabled reports whether native local code execution is enabled (default true).
+func (e ExecutionConfig) CodeExecutionEnabled() bool {
+	if e.Enabled == nil {
+		return true
+	}
+	return *e.Enabled
+}
+
+// CodeExecutionNetworkAccess reports whether sandboxed code execution may access the network (default false).
+func (e ExecutionConfig) CodeExecutionNetworkAccess() bool {
+	if e.NetworkAccess != nil {
+		return *e.NetworkAccess
+	}
+	return e.AllowNetworkInSandbox
+}
+
+// CodeExecutionMaxMemoryMB returns the memory limit in MiB for sandboxed code execution.
+func (e ExecutionConfig) CodeExecutionMaxMemoryMB() int {
+	if e.CodeMaxMemoryMB > 0 && e.CodeMaxMemoryMB != 512 {
+		return e.CodeMaxMemoryMB
+	}
+	if e.MaxMemoryMB > 0 && e.MaxMemoryMB != 2048 {
+		return e.MaxMemoryMB
+	}
+	if e.CodeMaxMemoryMB > 0 {
+		return e.CodeMaxMemoryMB
+	}
+	return 512
 }
 
 type UIConfig struct {
@@ -178,6 +246,8 @@ type UIConfig struct {
 
 // Default returns a safe, ready-to-customize configuration.
 func Default() *Config {
+	boolTrue := true
+	boolFalse := false
 	return &Config{
 		Server: ServerConfig{
 			ListenAddr:   "127.0.0.1:8080",
@@ -226,20 +296,35 @@ func Default() *Config {
 			DefaultVisibility: "private",
 		},
 		Execution: ExecutionConfig{
-			MaxConcurrentTasks:     1,
-			TaskTimeoutSeconds:     900,
-			MaxAgentLoopIterations: 15,
-			LoopTimeoutSeconds:     180,
-			DefaultExecutor:        "auto",
-			MaxNativeIterations:    20,
-			DefaultMaxCorrections:  3,
-			SandboxMode:            "auto",
-			TerminalAccessMode:     "read-only",
-			AllowUnisolated:        false,
-			AllowNetworkInSandbox:  false,
-			DockerSandboxImage:     "alpine:3.20",
-			MaxMemoryMB:            2048,
-			AllowedEnvVars:         []string{"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR"},
+			Enabled:                    &boolTrue,
+			DefaultTimeoutSeconds:      30,
+			MaxTimeoutSeconds:          300,
+			CodeMaxMemoryMB:            512,
+			MaxProcesses:               32,
+			MaxOutputBytes:             1048576,
+			MaxWorkspaceBytes:          104857600,
+			MaxArtifactBytes:           26214400,
+			NetworkAccess:              &boolFalse,
+			TemporaryWorkspaceTTLHours: 24,
+			CleanupIntervalMinutes:     30,
+			MaxConcurrentTasks:         1,
+			TaskTimeoutSeconds:         900,
+			MaxAgentLoopIterations:     15,
+			LoopTimeoutSeconds:         180,
+			DefaultExecutor:            "auto",
+			MaxNativeIterations:        20,
+			DefaultMaxCorrections:      3,
+			SandboxMode:                "auto",
+			TerminalAccessMode:         "read-only",
+			AllowUnisolated:            false,
+			AllowNetworkInSandbox:      false,
+			DockerSandboxImage:         "alpine:3.20",
+			MaxMemoryMB:                2048,
+			AllowedEnvVars:             []string{"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR"},
+		},
+		Sandbox: SandboxConfig{
+			Required: &boolTrue,
+			Backend:  "auto",
 		},
 		UI: UIConfig{
 			AppName:         "AKES",
@@ -514,6 +599,19 @@ func (c *Config) applyEnvOverrides() {
 			c.Execution.AllowUnisolated = b
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("AKES_EXECUTION_ENABLED")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Execution.Enabled = &b
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_SANDBOX_BACKEND")); v != "" {
+		c.Sandbox.Backend = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_SANDBOX_REQUIRED")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Sandbox.Required = &b
+		}
+	}
 }
 
 // ResolveStoragePaths fills empty subpaths relative to DataDir and cleans paths.
@@ -603,10 +701,45 @@ func (c *Config) Validate() error {
 	if c.Execution.TaskTimeoutSeconds <= 0 {
 		c.Execution.TaskTimeoutSeconds = 900
 	}
+	if c.Execution.DefaultTimeoutSeconds <= 0 {
+		c.Execution.DefaultTimeoutSeconds = 30
+	}
+	if c.Execution.MaxTimeoutSeconds <= 0 {
+		c.Execution.MaxTimeoutSeconds = 300
+	}
+	if c.Execution.DefaultTimeoutSeconds > c.Execution.MaxTimeoutSeconds {
+		c.Execution.DefaultTimeoutSeconds = c.Execution.MaxTimeoutSeconds
+	}
+	if c.Execution.MaxProcesses <= 0 {
+		c.Execution.MaxProcesses = 32
+	}
+	if c.Execution.MaxOutputBytes <= 0 {
+		c.Execution.MaxOutputBytes = 1048576
+	}
+	if c.Execution.MaxWorkspaceBytes <= 0 {
+		c.Execution.MaxWorkspaceBytes = 104857600
+	}
+	if c.Execution.MaxArtifactBytes <= 0 {
+		c.Execution.MaxArtifactBytes = c.Storage.MaxAttachmentBytes
+	}
+	if c.Execution.TemporaryWorkspaceTTLHours <= 0 {
+		c.Execution.TemporaryWorkspaceTTLHours = 24
+	}
+	if c.Execution.CleanupIntervalMinutes <= 0 {
+		c.Execution.CleanupIntervalMinutes = 30
+	}
 	switch c.Execution.SandboxMode {
 	case "auto", "bwrap", "sandbox-exec", "docker", "none":
 	default:
 		return fmt.Errorf("invalid execution.sandbox_mode: %s", c.Execution.SandboxMode)
+	}
+	if c.Sandbox.Backend == "" {
+		c.Sandbox.Backend = "auto"
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Sandbox.Backend)) {
+	case "auto", "bwrap", "sandbox-exec", "docker", "none":
+	default:
+		return fmt.Errorf("invalid sandbox.backend: %s", c.Sandbox.Backend)
 	}
 	switch c.UI.DefaultLanguage {
 	case "ru", "en":

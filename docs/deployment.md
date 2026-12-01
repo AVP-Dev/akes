@@ -23,7 +23,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now akes
 ```
 
-> Note: `deploy/akes.service` sets `ProtectSystem=strict`, `ProtectHome=true`, and `NoNewPrivileges=true`. Ensure `bwrap` and any CLI binaries are accessible in `/usr/local/bin` or `/opt/akes`. When using `/setup` via the web UI, ensure `/opt/akes/akes.yaml` is writable or pre-configure the password via `akes set-password`.
+> Note: `deploy/akes.service` sets `ProtectSystem=strict`, `ProtectHome=true`, and `NoNewPrivileges=true`. Ensure `bwrap`, `python3`, `bash`, optional `go` (under `/usr/local/go/bin`), and any CLI binaries are accessible outside `$HOME`. When using `/setup` via the web UI, ensure `/opt/akes/akes.yaml` is writable or pre-configure the password via `akes set-password`. For Execution Runtime details and Orange Pi ARM64 notes, see [execution-runtime.md](execution-runtime.md).
 
 ## Private Access (WireGuard + HTTPS Reverse Proxy)
 

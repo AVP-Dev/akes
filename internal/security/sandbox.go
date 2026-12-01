@@ -34,9 +34,11 @@ type SandboxSpec struct {
 	ExecID            string
 	AllowNetwork      bool
 	MaxMemoryMB       int
+	MaxProcesses      int
 	DockerImage       string
 	AllowedEnvVars    []string
 	ExtraEnv          map[string]string
+	ExtraRWPaths      []string // Optional additional read-write host paths (e.g. isolated per-user Go build cache)
 	UserCLIHome       string   // Per-user isolated CLI HOME directory (never shared with host $HOME or other users)
 	AllowedHomePaths  []string // Explicit relative subpaths under UserCLIHome (or real $HOME when UserCLIHome is empty)
 }
@@ -193,6 +195,12 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 			}
 		}
 		args = append(args, "--bind", realWS, realWS, "--chdir", absWorkDir)
+		for _, extra := range spec.ExtraRWPaths {
+			if strings.TrimSpace(extra) != "" {
+				realExtra := resolveRealPath(extra)
+				args = append(args, "--bind", realExtra, realExtra)
+			}
+		}
 		if !spec.AllowNetwork {
 			args = append(args, "--unshare-net")
 		}
@@ -229,7 +237,13 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		realTmp := resolveRealPath(sbTmpDir)
 		realSBHome := resolveRealPath(sbHomeDir)
 		allowedAuth := sanitizeHomeSubpaths(spec.AllowedHomePaths)
-		profilePath, err := writeSeatbeltProfile(realWS, realTmp, realSBHome, spec.DataDir, spec.ConfigPath, spec.UserCLIHome, spec.AllowNetwork, allowedAuth)
+		var extraRW []string
+		for _, extra := range spec.ExtraRWPaths {
+			if strings.TrimSpace(extra) != "" {
+				extraRW = append(extraRW, resolveRealPath(extra))
+			}
+		}
+		profilePath, err := writeSeatbeltProfile(realWS, realTmp, realSBHome, spec.DataDir, spec.ConfigPath, spec.UserCLIHome, spec.AllowNetwork, allowedAuth, extraRW)
 		if err != nil {
 			_ = os.RemoveAll(sbRoot)
 			return nil, fmt.Errorf("create seatbelt profile: %w", err)
@@ -278,17 +292,27 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		if relWorkDir != "" && relWorkDir != "." {
 			containerWorkDir = "/workspace/" + relWorkDir
 		}
+		pidsLimit := 256
+		if spec.MaxProcesses > 0 {
+			pidsLimit = spec.MaxProcesses
+		}
 		args := []string{
 			"run", "--rm", "-i",
 			"--cap-drop=ALL",
 			"--security-opt=no-new-privileges",
-			"--pids-limit=256",
+			fmt.Sprintf("--pids-limit=%d", pidsLimit),
 			"-e", "HOME=/tmp",
 			"-e", "XDG_CONFIG_HOME=/tmp/.config",
 			"-e", "XDG_DATA_HOME=/tmp/.local/share",
 			"-e", "XDG_CACHE_HOME=/tmp/.cache",
 			"-v", realWS + ":/workspace",
 			"-w", containerWorkDir,
+		}
+		for _, extra := range spec.ExtraRWPaths {
+			if strings.TrimSpace(extra) != "" {
+				realExtra := resolveRealPath(extra)
+				args = append(args, "-v", realExtra+":"+realExtra)
+			}
 		}
 		if spec.UserCLIHome != "" {
 			authBase := resolveRealPath(spec.UserCLIHome)
@@ -398,7 +422,7 @@ func replaceOrAddEnv(env []string, key, value string) []string {
 	return append(out, prefix+value)
 }
 
-func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath, userCLIHome string, allowNetwork bool, allowedHomePaths []string) (string, error) {
+func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath, userCLIHome string, allowNetwork bool, allowedHomePaths, extraRWPaths []string) (string, error) {
 	esc := func(p string) string {
 		return strings.ReplaceAll(p, `"`, `\"`)
 	}
@@ -439,6 +463,9 @@ func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath, u
 		realCfg := resolveRealPath(configPath)
 		fmt.Fprintf(&denyRules, "(deny file-read* (literal \"%s\"))\n", esc(realCfg))
 		fmt.Fprintf(&denyRules, "(deny file-write* (literal \"%s\"))\n", esc(realCfg))
+	}
+	for _, extra := range extraRWPaths {
+		fmt.Fprintf(&allowRules, "(allow file-read* file-write* (subpath \"%s\"))\n", esc(extra))
 	}
 	profile := fmt.Sprintf(`(version 1)
 (allow default)

@@ -52,6 +52,16 @@ github:
   default_visibility: "private"
 
 execution:
+  enabled: true
+  default_timeout_seconds: 30
+  max_timeout_seconds: 300
+  code_max_memory_mb: 512
+  max_processes: 32
+  max_output_bytes: 1048576
+  max_workspace_bytes: 104857600
+  network_access: false
+  temporary_workspace_ttl_hours: 24
+  cleanup_interval_minutes: 30
   max_concurrent_tasks: 1
   task_timeout_seconds: 900
   max_agent_loop_iterations: 15
@@ -71,6 +81,10 @@ execution:
     - "TMPDIR"
   # Optional admin-approved local/LAN inference endpoints (e.g. "http://127.0.0.1:11434", "192.168.1.0/24")
   allowed_local_endpoints: []
+
+sandbox:
+  required: true
+  backend: "auto"
 
 ui:
   app_name: "AKES"

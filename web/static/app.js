@@ -1021,7 +1021,24 @@
 
           var desc = document.createElement("span");
           desc.className = "activity-op-desc";
-          desc.textContent = preview.length > 90 ? preview.slice(0, 90) + "…" : preview;
+          if (toolName === "code_execute" && preview.indexOf("{") === 0) {
+            try {
+              var execMeta = JSON.parse(preview);
+              var langLabel = execMeta.language ? "[" + execMeta.language + "] " : "";
+              var stLabel = execMeta.status || (isErr ? "failed" : "completed");
+              var exitLabel = Number.isFinite(execMeta.exit_code) ? " · exit=" + execMeta.exit_code : "";
+              var durLabel = Number.isFinite(execMeta.duration_ms) ? " · " + execMeta.duration_ms + " ms" : "";
+              var errHint = execMeta.error ? " — " + execMeta.error : (execMeta.stderr ? " — " + String(execMeta.stderr).split("\n")[0] : "");
+              var artHint = Array.isArray(execMeta.generated_artifacts) && execMeta.generated_artifacts.length > 0
+                ? " · " + execMeta.generated_artifacts.length + (isRU() ? " артеф." : " artifact(s)")
+                : "";
+              desc.textContent = langLabel + stLabel + exitLabel + durLabel + artHint + errHint;
+            } catch (_) {
+              desc.textContent = preview.length > 90 ? preview.slice(0, 90) + "…" : preview;
+            }
+          } else {
+            desc.textContent = preview.length > 90 ? preview.slice(0, 90) + "…" : preview;
+          }
 
           row.appendChild(icon);
           row.appendChild(name);
@@ -2342,7 +2359,19 @@
         var resText = (ev.content || ev.error || "").replace(/\s+/g, " ").trim();
         if (resText.length > 160) resText = resText.slice(0, 160) + "…";
         var durStr = Number.isFinite(ev.duration_ms) ? " · " + ev.duration_ms + " " + msUnit : "";
-        rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
+        if (ev.tool === "code_execute") {
+          var langTag = ev.language ? "[" + ev.language + "] " : "";
+          var stTag = ev.status || (ev.ok ? "completed" : "failed");
+          var exitTag = Number.isFinite(ev.exit_code) ? " · exit=" + ev.exit_code : "";
+          var artTag = Array.isArray(ev.artifacts) && ev.artifacts.length > 0 ? " · " + ev.artifacts.length + (ru ? " артеф." : " artifact(s)") : "";
+          var errTag = ev.error ? " — " + ev.error : "";
+          rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + " " + langTag + stTag + exitTag + durStr + artTag + errTag;
+        } else {
+          rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
+        }
+        if (Array.isArray(ev.artifacts) && ev.artifacts.length > 0) {
+          appendArtifactChips(aDiv, aBody, ev.artifacts);
+        }
         if (!pendingRow) toolListEl.appendChild(rDiv);
         toolSummary.textContent = stepsLabel + " (" + toolCount + ")";
         scrollMsgListIfPinned();
@@ -2370,6 +2399,9 @@
           return;
         }
         if (ev.content && !accumulated) aBody.innerHTML = renderSafeMarkdown(ev.content);
+        if (Array.isArray(ev.artifacts) && ev.artifacts.length > 0) {
+          appendArtifactChips(aDiv, aBody, ev.artifacts);
+        }
         if (!accumulated && !ev.content && !aBody.textContent.trim()) {
           aDiv.remove();
           streamSource.close();
@@ -2416,6 +2448,57 @@
   function activeModelLabel() {
     var m = document.getElementById("akes-chat-model");
     return (m && m.value) ? m.value : "AKES";
+  }
+
+  function appendArtifactChips(msgEl, bodyEl, artifacts) {
+    if (!msgEl || !Array.isArray(artifacts) || artifacts.length === 0) return;
+    var strip = msgEl.querySelector(".msg-artifacts");
+    if (!strip) {
+      strip = document.createElement("div");
+      strip.className = "msg-atts msg-artifacts";
+      if (bodyEl && bodyEl.parentNode === msgEl) {
+        if (bodyEl.nextSibling) {
+          msgEl.insertBefore(strip, bodyEl.nextSibling);
+        } else {
+          msgEl.appendChild(strip);
+        }
+      } else {
+        msgEl.appendChild(strip);
+      }
+    }
+    artifacts.forEach(function (art) {
+      if (!art || !art.artifact_id) return;
+      if (strip.querySelector('[data-artifact-id="' + CSS.escape(art.artifact_id) + '"]')) return;
+      var url = art.download_url || ("/artifacts/" + encodeURIComponent(art.artifact_id));
+      if (art.is_image) {
+        var imgLink = document.createElement("a");
+        imgLink.href = url;
+        imgLink.target = "_blank";
+        imgLink.className = "msg-att-link";
+        imgLink.title = art.filename || "artifact";
+        var img = document.createElement("img");
+        img.src = url;
+        img.alt = art.filename || "artifact";
+        img.className = "msg-att-img";
+        img.loading = "lazy";
+        imgLink.appendChild(img);
+        strip.appendChild(imgLink);
+      }
+      var chip = document.createElement("a");
+      chip.href = url + "?download=1";
+      chip.setAttribute("download", art.safe_name || art.filename || "artifact");
+      chip.className = "att-chip msg-artifact-chip";
+      chip.dataset.artifactId = art.artifact_id;
+      chip.title = (art.filename || "") + (art.mime_type ? " (" + art.mime_type + ")" : "");
+      var nameSpan = document.createElement("span");
+      nameSpan.textContent = "📎 " + (art.filename || art.safe_name || "artifact");
+      var metaSpan = document.createElement("span");
+      metaSpan.className = "msg-artifact-meta mono";
+      metaSpan.textContent = Number.isFinite(art.size_bytes) ? (art.size_bytes + " B") : "";
+      chip.appendChild(nameSpan);
+      chip.appendChild(metaSpan);
+      strip.appendChild(chip);
+    });
   }
 
   if (chatForm.getAttribute("data-running") === "1" && window.EventSource) {
@@ -4615,7 +4698,7 @@
       if (lnk.hasAttribute("download") || (lnk.getAttribute("target") && lnk.getAttribute("target") !== "_self")) return;
       var href = lnk.getAttribute("href") || "";
       if (!href || href.charAt(0) === "#" || href.indexOf("javascript:") === 0 || href.indexOf("mailto:") === 0) return;
-      if (href.indexOf("/attachments/") === 0 || href.indexOf("/api/") === 0) return;
+      if (href.indexOf("/attachments/") === 0 || href.indexOf("/artifacts/") === 0 || href.indexOf("/api/") === 0) return;
       var url;
       try { url = new URL(lnk.href, window.location.origin); } catch (_) { return; }
       if (url.origin !== window.location.origin) return;

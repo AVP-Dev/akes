@@ -426,6 +426,17 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 22: Generated file scope approval and Decision Service diagnostics passed");
 })();
 
+// TEST 23: Local code execution status & generated artifact downloads
+(function testCodeExecutionAndArtifactsUI() {
+  const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+  assert(appJsSource.includes('toolName === "code_execute"'), "History activity renderer must format code_execute status and language");
+  assert(appJsSource.includes('ev.tool === "code_execute"'), "Live SSE renderer must format code_execute status, exit code, and language");
+  assert(appJsSource.includes("function appendArtifactChips("), "app.js must provide appendArtifactChips for generated artifacts");
+  assert(appJsSource.includes('href.indexOf("/artifacts/") === 0'), "PJAX navigation must bypass /artifacts/ download links");
+  assert(chatHtml.includes("MessageArtifacts") && chatHtml.includes("msg-artifact-chip"), "chat.html must render persisted generated artifacts as downloadable attachments");
+  console.log("✔ Test 23: Local code execution status and artifact attachment UI passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 22 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 23 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

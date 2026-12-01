@@ -16,6 +16,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/config"
 	contextbuilder "github.com/AVP-Dev/akes/internal/context"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/execruntime"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/providerhttp"
@@ -98,18 +99,27 @@ type DecisionDiagnostics struct {
 
 // StreamEvent is emitted over SSE to connected clients.
 type StreamEvent struct {
-	Type         string               `json:"type"` // "user_saved", "thinking", "delta", "tool_start", "tool_result", "done", "error", "idle", "approval_required", "activity_step", "decision_diag"
-	Content      string               `json:"content,omitempty"`
-	MsgID        string               `json:"msg_id,omitempty"`
-	Tool         string               `json:"tool,omitempty"`
-	Args         string               `json:"args,omitempty"`
-	OK           bool                 `json:"ok,omitempty"`
-	Error        string               `json:"error,omitempty"`
-	Duration     int64                `json:"duration_ms,omitempty"`
-	Status       string               `json:"status,omitempty"`
-	RawPayload   string               `json:"raw_payload,omitempty"`
-	Approval     *ActionApproval      `json:"approval,omitempty"`
-	DecisionDiag *DecisionDiagnostics `json:"decision_diag,omitempty"`
+	Type         string                 `json:"type"` // "user_saved", "thinking", "delta", "tool_start", "tool_result", "done", "error", "idle", "approval_required", "activity_step", "decision_diag"
+	Content      string                 `json:"content,omitempty"`
+	MsgID        string                 `json:"msg_id,omitempty"`
+	Tool         string                 `json:"tool,omitempty"`
+	Args         string                 `json:"args,omitempty"`
+	OK           bool                   `json:"ok,omitempty"`
+	Error        string                 `json:"error,omitempty"`
+	Duration     int64                  `json:"duration_ms,omitempty"`
+	Status       string                 `json:"status,omitempty"`
+	Language     string                 `json:"language,omitempty"`
+	ExitCode     *int                   `json:"exit_code,omitempty"`
+	Artifacts    []execruntime.Artifact `json:"artifacts,omitempty"`
+	RawPayload   string                 `json:"raw_payload,omitempty"`
+	Approval     *ActionApproval        `json:"approval,omitempty"`
+	DecisionDiag *DecisionDiagnostics   `json:"decision_diag,omitempty"`
+}
+
+// ExecRuntimeHook links generated code execution artifacts and workspace cleanup to conversations.
+type ExecRuntimeHook interface {
+	BindMessageArtifacts(ctx context.Context, convID, messageID string, artifactIDs []string) error
+	DeleteConversationResources(ctx context.Context, convID string) error
 }
 
 // TerminalActionStore manages approval-gated host actions.
@@ -253,6 +263,7 @@ type Service struct {
 	attResolver      func(ctx context.Context, text string, attachmentIDs []string) ([]llm.ContentPart, bool, error)
 	toolFilter       func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition
 	termActions      TerminalActionStore
+	execHook         ExecRuntimeHook
 	decisionHints    DecisionHintsHook
 	decisionContext  DecisionContextHook
 	decisionStage    DecisionStageHook
@@ -506,9 +517,14 @@ func (s *Service) SetAttachmentResolver(fn func(ctx context.Context, text string
 	s.attResolver = fn
 }
 
-// CreateConversation creates and persists a new conversation.
+// SetCapabilityPipeline attaches the G8 specialized capabilities pipeline to conversation turns.
 func (s *Service) SetCapabilityPipeline(fn func(context.Context, Conversation, func(string)) (context.Context, *capabilities.Turn, error)) {
 	s.preparePipeline = fn
+}
+
+// SetExecRuntimeHook attaches the local Execution Runtime service for artifact binding and cleanup.
+func (s *Service) SetExecRuntimeHook(h ExecRuntimeHook) {
+	s.execHook = h
 }
 
 func (s *Service) CreateConversation(ctx context.Context, projectID, title, language string) (Conversation, error) {
@@ -682,7 +698,13 @@ func (s *Service) DeleteConversation(ctx context.Context, convID string) error {
 	_, _ = tx.ExecContext(ctx, `DELETE FROM messages WHERE conversation_id = ?`, convID)
 	_, _ = tx.ExecContext(ctx, `DELETE FROM conversation_summaries WHERE conversation_id = ?`, convID)
 	_, _ = tx.ExecContext(ctx, `DELETE FROM role_profiles WHERE user_id = ? AND scope_type = 'conversation' AND scope_id = ?`, userID, convID)
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if s.execHook != nil {
+		_ = s.execHook.DeleteConversationResources(ctx, convID)
+	}
+	return nil
 }
 
 // AppendMessage persists a message and bumps conversation updated_at.
@@ -1293,6 +1315,8 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 	runCtx = domain.WithExecutionScopeID(runCtx, scopeID)
+	artifactCollector := &execruntime.TurnArtifactCollector{}
+	runCtx = execruntime.WithTurnArtifactCollector(runCtx, artifactCollector)
 	if s.termActions != nil {
 		defer s.termActions.CloseExecutionScope(scopeID)
 	}
@@ -1477,11 +1501,15 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 
-	// Direct multimodal fallback: when the Capabilities pipeline is not enabled,
-	// pass attached images directly to any vision-capable chat model.
-	if (pipeline == nil || !pipeline.Enabled) && len(attachmentIDs) > 0 && s.attResolver != nil && provider.Profile().SupportsVision {
-		if parts, imgs, rErr := s.attResolver(runCtx, userText, attachmentIDs); rErr == nil && imgs && len(parts) > 0 {
-			lastMsgParts = parts
+	// Direct multimodal fallback & non-image attachment metadata: when the Capabilities pipeline is not enabled,
+	// pass attached images to vision-capable chat models and surface file metadata so workspace tools can process uploads.
+	if (pipeline == nil || !pipeline.Enabled) && len(attachmentIDs) > 0 && s.attResolver != nil {
+		if parts, imgs, rErr := s.attResolver(runCtx, userText, attachmentIDs); rErr == nil && len(parts) > 0 {
+			if provider.Profile().SupportsVision && imgs {
+				lastMsgParts = parts
+			} else if parts[0].Type == "text" && parts[0].Text != "" && parts[0].Text != userText {
+				lastMsgParts = []llm.ContentPart{{Type: "text", Text: parts[0].Text}}
+			}
 		}
 	}
 
@@ -1836,7 +1864,15 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				emitRun(StreamEvent{Type: "approval_required", Approval: appr})
 			}
 			pendingApprovals = nil
-			emitRun(StreamEvent{Type: "done", Content: resp.Content, MsgID: assistantMsg.ID})
+			turnArtifacts := artifactCollector.List()
+			if len(turnArtifacts) > 0 && s.execHook != nil {
+				artIDs := make([]string, 0, len(turnArtifacts))
+				for _, art := range turnArtifacts {
+					artIDs = append(artIDs, art.ID)
+				}
+				_ = s.execHook.BindMessageArtifacts(runCtx, convID, assistantMsg.ID, artIDs)
+			}
+			emitRun(StreamEvent{Type: "done", Content: resp.Content, MsgID: assistantMsg.ID, Artifacts: turnArtifacts})
 			dedicatedMemory := s.hasDedicatedMemoryRole(runCtx, conv, resolved)
 			if dedicatedMemory && !simpleFileWorkflow {
 				s.scheduleSummaryBatch(ctx, convID)
@@ -1933,6 +1969,21 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 					approval = &parsed
 				}
 			}
+			var execArtifacts []execruntime.Artifact
+			var execLang string
+			var execExitCode *int
+			if tc.Function.Name == "code_execute" && res.OK {
+				var parsedExec execruntime.ExecuteResult
+				if jErr := json.Unmarshal([]byte(outContent), &parsedExec); jErr == nil && parsedExec.ExecutionID != "" {
+					execArtifacts = parsedExec.GeneratedArtifacts
+					execLang = string(parsedExec.Language)
+					code := parsedExec.ExitCode
+					execExitCode = &code
+					if parsedExec.Status != "" {
+						status = string(parsedExec.Status)
+					}
+				}
+			}
 			emitRun(StreamEvent{
 				Type:       "tool_result",
 				Tool:       tc.Function.Name,
@@ -1940,6 +1991,9 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				Content:    truncatePreview(outContent, 400),
 				RawPayload: outContent,
 				Approval:   approval,
+				Language:   execLang,
+				ExitCode:   execExitCode,
+				Artifacts:  execArtifacts,
 				Error:      res.Error,
 				Duration:   res.Duration,
 				Status:     status,
@@ -2447,7 +2501,8 @@ Priorities: Answer the latest user request directly. Short follow-ups refer to t
 8. Inspect only through read-only tools supplied for this turn. For terminal tools, command is only the executable name and args contains argv exactly once; never repeat arguments in both fields. Prefer typed tools over terminal commands whenever available.
 9. For a direct code implementation request, use the task workflow. Follow server-side approval flows.
 10. Treat attached images as evidence. Describe what is visible.
-11. Present answers with crisp, ChatGPT-grade visual hierarchy: start with a clear summary or direct answer, organize sections with ## / ### headings, use bullet/numbered lists for steps and takeaways, use valid Markdown tables (| Col 1 | Col 2 |\n|---|---|) for structured comparisons, use > [!NOTE]/[!WARNING]/[!TIP] callouts for key alerts, and use fenced blocks (metrics, status_list, chart, bar_chart, breakdown, diagram, progress, checklist with valid JSON) when presenting quantitative dashboards, trends, or architecture. Never output pseudo-XML (<callout>, <status>) and never invent metrics.`
+11. For computation, data analysis, scripting, or generating files/charts/reports, use the local Execution Runtime (workspace_create, file_write, file_read, workspace_list, code_execute) with Python 3, Go, or Bash. Inspect stdout, stderr, and exit codes to fix errors directly; never claim execution results or generated artifacts unless code_execute confirmed them.
+12. Present answers with crisp, ChatGPT-grade visual hierarchy: start with a clear summary or direct answer, organize sections with ## / ### headings, use bullet/numbered lists for steps and takeaways, use valid Markdown tables (| Col 1 | Col 2 |\n|---|---|) for structured comparisons, use > [!NOTE]/[!WARNING]/[!TIP] callouts for key alerts, and use fenced blocks (metrics, status_list, chart, bar_chart, breakdown, diagram, progress, checklist with valid JSON) when presenting quantitative dashboards, trends, or architecture. Never output pseudo-XML (<callout>, <status>) and never invent metrics.`
 	if lang == "ru" {
 		return base + "\nRespond in Russian unless the user writes in another language."
 	}

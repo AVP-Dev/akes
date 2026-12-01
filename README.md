@@ -14,7 +14,8 @@ Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn stee
 
 ## Key Capabilities
 
-- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..014`). Zero external database required at runtime.
+- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..020`). Zero external database required at runtime.
+- **Native Sandboxed Execution Runtime (`internal/execruntime`):** Local Python 3, Go, and Bash execution inside isolated `temporary`, `conversation`, and `project` workspaces (`workspace_create`, `file_read`, `file_write`, `code_execute`, `workspace_list`) with fail-closed OS/container sandboxing (`bwrap`, `sandbox-exec`, `docker`), resource limits, and downloadable chat artifacts (`/artifacts/{id}`). See [docs/execution-runtime.md](docs/execution-runtime.md).
 - **Agent Loop, Steering & Cross-Device Live Sync (`internal/conversation`):**
   - Server-controlled loop with dynamic token budgeting (`internal/context`), SSE streaming with replay, stall watchdog, and **mid-turn steering** (`/api/conversations/{id}/steer`).
   - Seamless DOM updates (edit, retry, delete, rename without page reloads), collapsed-by-default thinking & agent step accordions, persisted response duration (`duration_ms`), Markdown/JSON export, and **`/api/sync`** for real-time multi-device/tab sync.
@@ -56,7 +57,7 @@ Web / Mobile PWA (HTML + Go Templates + Minimal JS + Network-First SW)
 
 - Go `1.26+` (to build from source)
 - `git` CLI on host
-- For sandboxed CLI agent execution: `bwrap` (Linux Bubblewrap), `sandbox-exec` (macOS), or `docker`
+- For sandboxed CLI agent & local code execution: `bwrap` (Linux Bubblewrap), `sandbox-exec` (macOS), or `docker`, plus `python3`, `go`, and `bash` for the Execution Runtime
 - Optional: Node.js (`npx`) for `stdio` MCP servers like `@playwright/mcp`
 
 ## Quick Start
@@ -94,7 +95,7 @@ On first start without users, AKES writes a single-use bootstrap token (`0600`, 
 
 ## Documentation
 
-Technical documentation under `docs/`: [architecture.md](docs/architecture.md), [memory.md](docs/memory.md), [security.md](docs/security.md), [providers.md](docs/providers.md), [agents.md](docs/agents.md), [capabilities-pipeline.md](docs/capabilities-pipeline.md), [deployment.md](docs/deployment.md), [development.md](docs/development.md), [state.md](docs/state.md).
+Technical documentation under `docs/`: [architecture.md](docs/architecture.md), [execution-runtime.md](docs/execution-runtime.md), [memory.md](docs/memory.md), [security.md](docs/security.md), [providers.md](docs/providers.md), [agents.md](docs/agents.md), [capabilities-pipeline.md](docs/capabilities-pipeline.md), [deployment.md](docs/deployment.md), [development.md](docs/development.md), [state.md](docs/state.md).
 
 ---
 
