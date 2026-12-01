@@ -17,7 +17,9 @@ import (
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providers"
+	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/terminal"
 )
 
@@ -353,5 +355,133 @@ func TestHandleApproveTerminalAction_ScopedGrantAndContinuing(t *testing.T) {
 	}
 	if blocked, grant, _ := termStore.EvaluatePolicyAndGrants(u.ID, "conv_grant", "docker", []string{"rm", "old-api"}); blocked || grant == nil {
 		t.Fatalf("expected session grant to allow docker rm old-api, got blocked=%v grant=%+v", blocked, grant)
+	}
+}
+
+func TestChatWelcomeUnifiedTopbarEmptyDraftExclusionAndFolderButton(t *testing.T) {
+	app := newTestApp(t)
+	pass := "correct-horse-battery-staple-15"
+	hash, err := security.HashPassword(pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", hash, "ru", "dark")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+
+	projDir := filepath.Join(app.Config.Storage.DataDir, "repositories", u.ID, "demo-proj")
+	proj, err := app.Projects.Register(ctx, projects.RegisterInput{
+		Name:         "Demo Project",
+		LocalPath:    projDir,
+		InitLocalDir: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := app.Web.Handler()
+
+	// Authenticate session via /login.
+	loginForm := url.Values{"username": {"admin"}, "password": {pass}}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(loginForm.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rrLogin := httptest.NewRecorder()
+	h.ServeHTTP(rrLogin, reqLogin)
+	if rrLogin.Code != http.StatusSeeOther {
+		t.Fatalf("login failed: %d %s", rrLogin.Code, rrLogin.Body.String())
+	}
+	cookies := rrLogin.Result().Cookies()
+
+	doGet := func(target string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	// 1. Repeated empty draft creation reuses the same draft ID and stays hidden from sidebar & /api/sync.
+	draft1, err := app.Conversation.GetOrCreateEmptyDraft(ctx, "", "", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft2, err := app.Conversation.GetOrCreateEmptyDraft(ctx, "", "", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft1.ID != draft2.ID {
+		t.Fatalf("expected repeated empty draft request to reuse %q, got %q", draft1.ID, draft2.ID)
+	}
+	sidebarConvs, err := app.Conversation.ListSidebarConversations(ctx, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sidebarConvs) != 0 {
+		t.Fatalf("expected 0 sidebar conversations for empty drafts, got %+v", sidebarConvs)
+	}
+	rrSync := doGet("/api/sync")
+	if rrSync.Code != http.StatusOK || strings.Contains(rrSync.Body.String(), draft1.ID) {
+		t.Fatalf("expected empty draft %q absent from /api/sync, got %s", draft1.ID, rrSync.Body.String())
+	}
+
+	// 2. Render empty welcome page (/): unified topbar + compact folder button (no "Без проекта" button text) + clean composer.
+	rrWelcome := doGet("/")
+	if rrWelcome.Code != http.StatusOK {
+		t.Fatalf("GET / expected 200, got %d", rrWelcome.Code)
+	}
+	welcomeHTML := rrWelcome.Body.String()
+	for _, needle := range []string{
+		`class="chat-topbar"`,
+		`id="akes-project-btn"`,
+		`class="project-trigger-btn"`,
+		`#ico-folder`,
+		`class="composer composer-welcome"`,
+		`id="akes-voice-btn"`,
+	} {
+		if !strings.Contains(welcomeHTML, needle) {
+			t.Fatalf("welcome HTML missing %q", needle)
+		}
+	}
+	if strings.Contains(welcomeHTML, `class="project-trigger-btn has-project"`) {
+		t.Fatalf("welcome HTML should not mark project trigger active when no project is selected")
+	}
+	// Composer footer must not embed inline project select or welcome model button anymore.
+	welcomeIdx := strings.Index(welcomeHTML, `class="composer composer-welcome"`)
+	if welcomeIdx < 0 {
+		t.Fatal("missing .composer-welcome")
+	}
+	composerSlice := welcomeHTML[welcomeIdx:]
+	if strings.Contains(composerSlice, `id="akes-welcome-project"`) || strings.Contains(composerSlice, `id="akes-welcome-model-btn"`) {
+		t.Fatalf("welcome composer must not contain project or model selectors inside input card: %s", composerSlice)
+	}
+
+	// 3. Persist one message in draft -> appears in sidebar; bind project -> folder button shows accent + project name.
+	if _, err := app.Conversation.AppendMessage(ctx, conversation.StoredMessage{
+		Conversation: draft1.ID,
+		Role:         "user",
+		Content:      "Привет",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Conversation.UpdateConversationProject(ctx, draft1.ID, proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	rrActive := doGet("/?conv=" + draft1.ID)
+	if rrActive.Code != http.StatusOK {
+		t.Fatalf("GET /?conv expected 200, got %d", rrActive.Code)
+	}
+	activeHTML := rrActive.Body.String()
+	for _, needle := range []string{
+		`data-conv-row="` + draft1.ID + `"`,
+		`class="project-trigger-btn has-project"`,
+		`<span class="project-trigger-name">Demo Project</span>`,
+	} {
+		if !strings.Contains(activeHTML, needle) {
+			t.Fatalf("active HTML missing %q", needle)
+		}
 	}
 }

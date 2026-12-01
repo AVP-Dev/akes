@@ -131,12 +131,12 @@ func (a *Application) mountWebRoutes() {
 func (a *Application) loadPageData(ctx context.Context, section string, r *http.Request) any {
 	switch section {
 	case "sidebar_convs":
-		convs, _ := a.Conversation.ListConversations(ctx, "", 30)
+		convs, _ := a.Conversation.ListSidebarConversations(ctx, 30)
 		return convs
 	case "admin":
 		return a.loadAdminPageData(ctx)
 	case "chat":
-		convs, _ := a.Conversation.ListConversations(ctx, "", 30)
+		convs, _ := a.Conversation.ListSidebarConversations(ctx, 30)
 		projs, _ := a.Projects.List(ctx, "")
 		convID := strings.TrimSpace(r.URL.Query().Get("conv"))
 		var activeConv conversation.Conversation
@@ -413,7 +413,7 @@ func (a *Application) handleCreateConversation(w http.ResponseWriter, r *http.Re
 	if c, err := r.Cookie("akes_lang"); err == nil && (c.Value == "ru" || c.Value == "en") {
 		lang = c.Value
 	}
-	conv, err := a.Conversation.CreateConversation(r.Context(), pid, title, lang)
+	conv, err := a.Conversation.GetOrCreateEmptyDraft(r.Context(), pid, title, lang)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -740,7 +740,7 @@ func (a *Application) handleSteerConversation(w http.ResponseWriter, r *http.Req
 
 func (a *Application) handleSyncState(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	convs, err := a.Conversation.ListConversations(ctx, "", 30)
+	convs, err := a.Conversation.ListSidebarConversations(ctx, 30)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -2799,11 +2799,86 @@
     document.querySelectorAll(".composer-popover").forEach(function (pop) {
       if (pop === except) return;
       pop.hidden = true;
+      pop.style.top = "";
       var wrap = pop.closest(".popover-wrap");
       var trig = wrap ? wrap.querySelector("[aria-expanded]") : null;
       if (trig) trig.setAttribute("aria-expanded", "false");
     });
   }
+
+  function positionTopbarPopover(trig, pop) {
+    if (!trig || !pop) return;
+    if (window.innerWidth <= 820) {
+      var rect = trig.getBoundingClientRect();
+      pop.style.top = Math.max(52, Math.round(rect.bottom + 6)) + "px";
+    } else {
+      pop.style.top = "";
+    }
+  }
+
+  (function initProjectPicker() {
+    var wrap = document.getElementById("akes-project-wrap");
+    var btn = document.getElementById("akes-project-btn");
+    var pop = wrap ? wrap.querySelector(".project-popover") : null;
+    if (!wrap || !btn || !pop) return;
+    var projSel = document.getElementById("akes-project-select") || document.getElementById("akes-welcome-project");
+    var projForm = document.getElementById("akes-project-form");
+    var emptyLabel = btn.getAttribute("data-empty-label") || (isRU() ? "Выбрать проект" : "Select project");
+
+    function updateProjectButton(projId, projLabel) {
+      var nameSpan = btn.querySelector(".project-trigger-name");
+      if (projId && projLabel) {
+        btn.classList.add("has-project");
+        btn.title = projLabel;
+        btn.setAttribute("aria-label", projLabel);
+        if (!nameSpan) {
+          nameSpan = document.createElement("span");
+          nameSpan.className = "project-trigger-name";
+          btn.appendChild(nameSpan);
+        }
+        nameSpan.textContent = projLabel;
+      } else {
+        btn.classList.remove("has-project");
+        btn.title = emptyLabel;
+        btn.setAttribute("aria-label", emptyLabel);
+        if (nameSpan) nameSpan.remove();
+      }
+      pop.querySelectorAll("[data-project-opt]").forEach(function (optBtn) {
+        var isActive = (optBtn.getAttribute("data-project-opt") || "") === (projId || "");
+        optBtn.classList.toggle("active", isActive);
+        optBtn.setAttribute("aria-selected", isActive ? "true" : "false");
+        var spans = optBtn.querySelectorAll("span");
+        if (isActive && spans.length < 2) {
+          var chk = document.createElement("span");
+          chk.textContent = "✓";
+          optBtn.appendChild(chk);
+        } else if (!isActive && spans.length > 1) {
+          spans[spans.length - 1].remove();
+        }
+      });
+    }
+
+    btn.addEventListener("click", function (evt) {
+      evt.stopPropagation();
+      var willOpen = pop.hidden;
+      closeAllPopovers(willOpen ? pop : null);
+      pop.hidden = !willOpen;
+      btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      if (willOpen) positionTopbarPopover(btn, pop);
+    });
+
+    pop.querySelectorAll("[data-project-opt]").forEach(function (optBtn) {
+      optBtn.addEventListener("click", function (evt) {
+        evt.stopPropagation();
+        var pid = optBtn.getAttribute("data-project-opt") || "";
+        var label = optBtn.getAttribute("data-project-label") || "";
+        if (projSel) projSel.value = pid;
+        updateProjectButton(pid, label);
+        closeAllPopovers(null);
+        if (projForm) projForm.submit();
+      });
+    });
+  })();
 
   (function initToolsPopover() {
     var btn = document.getElementById("akes-tools-btn");
@@ -2923,6 +2998,7 @@
       btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
       if (willOpen) {
         syncGeminiPickerUI(btn);
+        positionTopbarPopover(btn, pop);
         if (searchEl && modelSel && modelSel.options.length > 6) {
           searchEl.hidden = false;
           searchEl.value = "";
@@ -4744,18 +4820,11 @@
         return;
       }
 
-      // Background New Chat button
+      // New Chat button opens clean welcome draft screen lazily (without creating empty DB rows)
       if (action === "/conversations" && (form.method || "").toLowerCase() === "post") {
         evt.preventDefault();
-        var cBody = new URLSearchParams(new FormData(form));
-        fetch("/conversations", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
-          body: cBody.toString(),
-        }).then(function (r) {
-          navigateTo(r.url || "/", { syncSidebar: true });
-        }).catch(function () { form.submit(); });
+        if (typeof window.akesCloseSidebar === "function") window.akesCloseSidebar();
+        navigateTo("/", { syncSidebar: true });
         return;
       }
 

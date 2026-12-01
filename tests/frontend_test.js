@@ -465,6 +465,28 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 26: Failed/timed-out code_execute UI consistency passed");
 })();
 
+// TEST 27: Unified topbar, compact folder project trigger, centered welcome, mobile fixed popovers, and lazy new chat
+(function testWelcomeTopbarAndFolderButtonUI() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+  const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+
+  assert(cssSource.includes(".project-trigger-btn:not(.has-project)") && cssSource.includes("width: 32px;"), "Unselected project trigger must render as a compact 32x32 icon button");
+  assert(cssSource.includes(".project-trigger-btn.has-project") && cssSource.includes("var(--primary-soft)") && cssSource.includes(".project-trigger-name") && cssSource.includes("max-width: 130px"), "Selected project trigger must highlight cleanly and ellipsis-truncate at 130px");
+  assert(cssSource.includes(".project-popover-top,\n  .model-popover-top {\n    position: fixed;") && cssSource.includes("z-index: 120;"), "Mobile project and model popovers must use position: fixed above header and chips");
+  const welcomeRule = cssSource.match(/\.chat-welcome\s*\{[^}]*\}/);
+  assert(welcomeRule && /justify-content:\s*center/.test(welcomeRule[0]) && /padding:[^;]*6vh/.test(welcomeRule[0]), ".chat-welcome must be vertically centered with padding-bottom: 6vh");
+
+  const topbarIdx = chatHtml.indexOf('<div class="chat-topbar">');
+  const messagesIdx = chatHtml.indexOf('<div id="akes-messages"');
+  const welcomeIdx = chatHtml.indexOf('<div class="chat-welcome">');
+  assert(topbarIdx > 0 && messagesIdx > topbarIdx && welcomeIdx > messagesIdx, "Unified .chat-topbar must render above both active chat and welcome screen");
+  const composerWelcome = chatHtml.slice(chatHtml.indexOf('class="composer composer-welcome"'));
+  assert(!composerWelcome.includes('id="akes-welcome-project"') && !composerWelcome.includes('id="akes-welcome-model-btn"') && composerWelcome.includes('id="akes-voice-btn"'), "Welcome composer must match active composer (+ left, mic and send right)");
+  assert(appJsSource.includes('initProjectPicker()') && appJsSource.includes('positionTopbarPopover('), "app.js must wire project folder popover and mobile fixed positioning");
+  assert(appJsSource.includes('navigateTo("/", { syncSidebar: true })') && !appJsSource.includes('fetch("/conversations", {'), "Sidebar New chat must open / lazily without posting /conversations");
+  console.log("✔ Test 27: Unified welcome, folder trigger, mobile fixed popovers, and lazy new chat passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 26 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 27 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

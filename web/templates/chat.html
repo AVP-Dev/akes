@@ -16,31 +16,72 @@
     </div>
   {{end}}
 
-  {{if $d.ActiveConv.ID}}
-    <div class="chat-topbar">
-      <div class="chat-topbar-left">
+  {{$activeProjID := $d.ActiveConv.ProjectID}}
+  {{$activeProjName := ""}}
+  {{if $activeProjID}}
+    {{range $d.Projects}}
+      {{if eq .ID $activeProjID}}{{$activeProjName = .Name}}{{end}}
+    {{end}}
+  {{end}}
+
+  <div class="chat-topbar">
+    <div class="chat-topbar-left">
+      {{if $d.ActiveConv.ID}}
         <strong class="chat-title">{{$d.ActiveConv.Title}}</strong>
-        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" class="form-inline">
-          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-          <select name="project_id" class="pill-select" onchange="this.form.submit()" aria-label="Project">
+      {{end}}
+      <div class="popover-wrap project-picker" id="akes-project-wrap">
+        {{if $d.ActiveConv.ID}}
+          <form id="akes-project-form" method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" class="form-inline">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <select id="akes-project-select" name="project_id" hidden aria-hidden="true">
+              <option value="">{{call $.T "chat.no_project"}}</option>
+              {{range $d.Projects}}
+                <option value="{{.ID}}" {{if eq .ID $activeProjID}}selected{{end}}>{{.Name}}</option>
+              {{end}}
+            </select>
+          </form>
+        {{else}}
+          <select id="akes-welcome-project" name="project_id" hidden aria-hidden="true">
             <option value="">{{call $.T "chat.no_project"}}</option>
             {{range $d.Projects}}
-              <option value="{{.ID}}" {{if eq .ID $d.ActiveConv.ProjectID}}selected{{end}}>{{.Name}}</option>
+              <option value="{{.ID}}">{{.Name}}</option>
             {{end}}
           </select>
-        </form>
-        {{if $d.ActiveConv.ProjectID}}
-        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/executor" class="form-inline">
-          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-          <select name="executor_name" class="pill-select" onchange="this.form.submit()" aria-label="Executor">
-            <option value="auto" {{if eq $d.ActiveExecutor "auto"}}selected{{end}}>Exec: auto</option>
-            <option value="native" {{if eq $d.ActiveExecutor "native"}}selected{{end}}>Exec: native</option>
-            {{range $d.Agents}}
-              <option value="{{.Name}}" {{if eq .Name $d.ActiveExecutor}}selected{{end}}>{{.Name}}{{if not .Available}} (off){{end}}</option>
-            {{end}}
-          </select>
-        </form>
         {{end}}
+        <button type="button" id="akes-project-btn" class="project-trigger-btn{{if $activeProjName}} has-project{{end}}" aria-expanded="false" aria-haspopup="listbox" data-empty-label="{{call $.T "chat.select_project"}}" title="{{if $activeProjName}}{{$activeProjName}}{{else}}{{call $.T "chat.select_project"}}{{end}}" aria-label="{{if $activeProjName}}{{$activeProjName}}{{else}}{{call $.T "chat.select_project"}}{{end}}">
+          <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-folder"/></svg>
+          {{if $activeProjName}}<span class="project-trigger-name">{{$activeProjName}}</span>{{end}}
+        </button>
+        <div class="composer-popover project-popover project-popover-top" hidden role="listbox" aria-label="{{call $.T "chat.project"}}">
+          <div class="model-list">
+            <button type="button" class="model-opt{{if not $activeProjID}} active{{end}}" data-project-opt="" data-project-label="" role="option" aria-selected="{{if not $activeProjID}}true{{else}}false{{end}}">
+              <span class="model-opt-label">{{call $.T "chat.no_project"}}</span>
+              {{if not $activeProjID}}<span>✓</span>{{end}}
+            </button>
+            {{range $d.Projects}}
+              <button type="button" class="model-opt{{if eq .ID $activeProjID}} active{{end}}" data-project-opt="{{.ID}}" data-project-label="{{.Name}}" role="option" aria-selected="{{if eq .ID $activeProjID}}true{{else}}false{{end}}">
+                <span class="model-opt-label">{{.Name}}</span>
+                {{if eq .ID $activeProjID}}<span>✓</span>{{end}}
+              </button>
+            {{end}}
+          </div>
+        </div>
+      </div>
+
+      {{if and $d.ActiveConv.ID $d.ActiveConv.ProjectID}}
+      <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/executor" class="form-inline">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <select name="executor_name" class="pill-select" onchange="this.form.submit()" aria-label="Executor">
+          <option value="auto" {{if eq $d.ActiveExecutor "auto"}}selected{{end}}>Exec: auto</option>
+          <option value="native" {{if eq $d.ActiveExecutor "native"}}selected{{end}}>Exec: native</option>
+          {{range $d.Agents}}
+            <option value="{{.Name}}" {{if eq .Name $d.ActiveExecutor}}selected{{end}}>{{.Name}}{{if not .Available}} (off){{end}}</option>
+          {{end}}
+        </select>
+      </form>
+      {{end}}
+
+      {{if $d.ActiveConv.ID}}
         <div class="popover-wrap model-picker topbar-model-picker" id="akes-model-switch-wrap">
           <select id="akes-chat-conn" name="connection_id" hidden aria-hidden="true" data-active-model="{{$d.ActiveModelID}}" data-conv-id="{{$d.ActiveConv.ID}}">
             {{if not $d.Connections}}<option value="">Нет подключений</option>{{end}}
@@ -74,20 +115,57 @@
             <div class="model-list" role="listbox"></div>
           </div>
         </div>
-      </div>
-
-      <div class="chat-topbar-right">
-        {{if $d.TotalTokens}}<span class="meta-chip mono tabular-nums chat-tok-chip" title="Использовано токенов в диалоге">{{$d.TotalTokens}} tok</span>{{end}}
-        <button type="button" id="akes-copy-conv-btn" class="pill-select export-pill hide-mobile" title="Скопировать весь диалог">
-          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
-          <span>Копировать</span>
-        </button>
-        <a href="/api/conversations/{{$d.ActiveConv.ID}}/export?format=md" class="pill-select export-pill hide-mobile" download title="Выгрузить диалог в Markdown">
-          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
-          <span>Экспорт</span>
-        </a>
-      </div>
+      {{else if $d.Connections}}
+        <div class="popover-wrap model-picker topbar-model-picker" id="akes-model-switch-wrap">
+          <select id="akes-welcome-conn" name="connection_id" hidden aria-hidden="true" data-active-model="{{$d.ActiveModelID}}">
+            {{range $d.Connections}}
+              {{if .Enabled}}
+              <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
+              {{end}}
+            {{end}}
+          </select>
+          <select id="akes-welcome-model" name="model_id" hidden aria-hidden="true">
+            {{if $d.ActiveModels}}
+              {{range $d.ActiveModels}}
+                <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
+              {{end}}
+            {{else if $d.ActiveModelID}}
+              <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
+            {{else}}
+              <option value="">Загрузка моделей...</option>
+            {{end}}
+          </select>
+          <button type="button" id="akes-welcome-model-btn" class="gemini-model-btn" data-gemini-picker="akes-welcome-conn|akes-welcome-model" aria-expanded="false" title="{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{end}}">
+            <span class="gemini-model-name">{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{else}}Модель{{end}}</span>
+            <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-chevron-down"/></svg>
+          </button>
+          <div class="composer-popover model-popover model-popover-top" hidden>
+            <div class="model-popover-head">
+              <select class="pill-select model-popover-conn" aria-label="Provider"></select>
+              <input type="search" class="input model-search" placeholder="{{call $.T "chat.model_search"}}">
+            </div>
+            <div class="model-list" role="listbox"></div>
+          </div>
+        </div>
+      {{end}}
     </div>
+
+    {{if $d.ActiveConv.ID}}
+    <div class="chat-topbar-right">
+      {{if $d.TotalTokens}}<span class="meta-chip mono tabular-nums chat-tok-chip" title="Использовано токенов в диалоге">{{$d.TotalTokens}} tok</span>{{end}}
+      <button type="button" id="akes-copy-conv-btn" class="pill-select export-pill hide-mobile" title="Скопировать весь диалог">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
+        <span>Копировать</span>
+      </button>
+      <a href="/api/conversations/{{$d.ActiveConv.ID}}/export?format=md" class="pill-select export-pill hide-mobile" download title="Выгрузить диалог в Markdown">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
+        <span>Экспорт</span>
+      </a>
+    </div>
+    {{end}}
+  </div>
+
+  {{if $d.ActiveConv.ID}}
 
     {{if $d.RelatedTasks}}
       <div class="chat-related-tasks">
@@ -332,47 +410,12 @@
                   </button>
                 </div>
               </div>
-              <select id="akes-welcome-project" name="project_id" class="pill-select" aria-label="Project">
-                <option value="">{{call .T "chat.no_project"}}</option>
-                {{range $d.Projects}}
-                  <option value="{{.ID}}">{{.Name}}</option>
-                {{end}}
-              </select>
             </div>
             <div class="composer-right">
-              {{if $d.Connections}}
-              <div class="popover-wrap model-picker">
-                <select id="akes-welcome-conn" name="connection_id" hidden aria-hidden="true" data-active-model="{{$d.ActiveModelID}}">
-                  {{range $d.Connections}}
-                    {{if .Enabled}}
-                    <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
-                    {{end}}
-                  {{end}}
-                </select>
-                <select id="akes-welcome-model" name="model_id" hidden aria-hidden="true">
-                  {{if $d.ActiveModels}}
-                    {{range $d.ActiveModels}}
-                      <option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>
-                    {{end}}
-                  {{else if $d.ActiveModelID}}
-                    <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
-                  {{else}}
-                    <option value="">Загрузка моделей...</option>
-                  {{end}}
-                </select>
-                <button type="button" id="akes-welcome-model-btn" class="gemini-model-btn" data-gemini-picker="akes-welcome-conn|akes-welcome-model" aria-expanded="false" title="{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{end}}">
-                  <span class="gemini-model-name">{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{else}}Модель{{end}}</span>
-                  <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-chevron-down"/></svg>
-                </button>
-                <div class="composer-popover model-popover" hidden>
-                  <div class="model-popover-head">
-                    <select class="pill-select model-popover-conn" aria-label="Provider"></select>
-                    <input type="search" class="input model-search" placeholder="{{call $.T "chat.model_search"}}">
-                  </div>
-                  <div class="model-list" role="listbox"></div>
-                </div>
-              </div>
-              {{end}}
+              <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
+              <button id="akes-voice-btn" type="button" class="icon-btn composer-icon-btn" title="{{call .T "chat.voice"}}" aria-label="{{call .T "chat.voice"}}">
+                <svg class="ico" aria-hidden="true"><use href="#ico-mic"/></svg>
+              </button>
               <button id="akes-send-btn" type="submit" class="send-btn" title="{{call .T "chat.send"}}" aria-label="{{call .T "chat.send"}}">
                 <svg class="ico" aria-hidden="true"><use href="#ico-send"/></svg>
               </button>

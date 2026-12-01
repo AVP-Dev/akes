@@ -2,7 +2,7 @@
 
 # AKES — Personal AI Harness
 
-**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.4.0`)**
+**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.4.1`)**
 
 Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn steering · Local Execution Runtime · Sandboxed CLI agents · Mobile PWA
 

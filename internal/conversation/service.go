@@ -555,6 +555,63 @@ func (s *Service) CreateConversation(ctx context.Context, projectID, title, lang
 	return conv, err
 }
 
+// GetOrCreateEmptyDraft returns the most recent empty non-pinned draft matching projectID,
+// or creates a new conversation if none exists. When title is explicitly supplied, a new
+// conversation is created directly.
+func (s *Service) GetOrCreateEmptyDraft(ctx context.Context, projectID, title, language string) (Conversation, error) {
+	cleanProj := strings.TrimSpace(projectID)
+	if strings.TrimSpace(title) == "" {
+		userID := domain.UserIDFromContext(ctx)
+		var c Conversation
+		var pinnedInt int
+		err := s.store.DB().QueryRowContext(ctx, `
+			SELECT c.id, COALESCE(c.project_id, ''), c.title, c.language, c.created_at, c.updated_at, c.pipeline_mode, COALESCE(c.pinned, 0)
+			FROM conversations c
+			WHERE c.user_id = ?
+			  AND COALESCE(c.project_id, '') = ?
+			  AND COALESCE(c.pinned, 0) = 0
+			  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)
+			ORDER BY c.updated_at DESC
+			LIMIT 1`, userID, cleanProj).Scan(&c.ID, &c.ProjectID, &c.Title, &c.Language, &c.CreatedAt, &c.UpdatedAt, &c.PipelineMode, &pinnedInt)
+		if err == nil {
+			c.Pinned = pinnedInt != 0
+			return c, nil
+		}
+	}
+	return s.CreateConversation(ctx, cleanProj, title, language)
+}
+
+// ListSidebarConversations returns recent conversations that contain at least one message,
+// preventing empty "New conversation" drafts from cluttering sidebar history.
+func (s *Service) ListSidebarConversations(ctx context.Context, limit int) ([]Conversation, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	userID := domain.UserIDFromContext(ctx)
+	rows, err := s.store.DB().QueryContext(ctx, `
+		SELECT c.id, COALESCE(c.project_id, ''), c.title, c.language, c.created_at, c.updated_at, COALESCE(c.pinned, 0)
+		FROM conversations c
+		WHERE c.user_id = ?
+		  AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)
+		ORDER BY c.pinned DESC, c.updated_at DESC
+		LIMIT ?`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Conversation
+	for rows.Next() {
+		var c Conversation
+		var pinnedInt int
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Language, &c.CreatedAt, &c.UpdatedAt, &pinnedInt); err != nil {
+			return nil, err
+		}
+		c.Pinned = pinnedInt != 0
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // ListConversations returns recent conversations optionally filtered by projectID.
 func (s *Service) ListConversations(ctx context.Context, projectID string, limit int) ([]Conversation, error) {
 	if limit <= 0 {

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-01
+
+### Fixed & Improved (Chat UI, Mobile PWA & Sidebar)
+- **No Empty Draft Clutter in Sidebar:** Clicking `+ Новый диалог` / `New chat` opens `/` lazily without creating empty `New conversation` rows; `ListSidebarConversations` and `/api/sync` omit 0-message drafts, and `GetOrCreateEmptyDraft` reuses the latest empty non-pinned draft on direct form submissions.
+- **Unified Topbar & Clean Welcome Composer:** `.chat-topbar` (project folder popover + model picker) now renders consistently in the same position across both empty welcome and active chat views, while `.composer-welcome` keeps only `+` (left) and mic/send (right) matching the active composer.
+- **Compact Folder Project Trigger & Mobile Fixed Popovers:** Replaced the text `"Без проекта"` `<select>` with a `32px`-high folder popover (`#akes-project-btn`, `32x32px` icon button when unset, accent highlight + 130px ellipsis label when active). On mobile (`<= 820px`), both `.project-popover-top` and `.model-popover-top` open with `position: fixed` (`z-index: 120`) positioned below the trigger button so they are never clipped or overlapped.
+- **Vertical Centering of Welcome Screen:** Centered `.chat-welcome` vertically inside `.chat-main` (`flex: 1`, `justify-content: center`, `padding-bottom: 6vh`) across desktop and mobile viewports.
+
 ## [0.4.0] - 2026-12-01
 
 ### Added
