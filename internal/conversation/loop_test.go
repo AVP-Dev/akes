@@ -901,3 +901,93 @@ func TestScriptOrFileRequestRetainsToolsDespiteToolRequiredFalse(t *testing.T) {
 		t.Fatalf("expected system prompt to mention truncated=true and inputs/ guidance, got: %s", seenSystem)
 	}
 }
+
+func TestWebSearchRequiredRetainsOnlyWebToolsDespiteToolRequiredFalse(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reg := tools.NewRegistry(32*1024, nil, security.NewRedactor(), store)
+	for _, name := range []string{"web.search", "web.fetch", "project.ping"} {
+		name := name
+		if err := reg.Register(tools.Tool{Name: name, Description: name, AccessLevel: domain.AccessRead, Parameters: map[string]any{"type": "object"}, Handler: func(context.Context, map[string]any) (any, error) { return "ok", nil }}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := config.Default().LLM.Chat
+	profile.SupportsTools = true
+	var gotTools []llm.ToolDefinition
+	var gotSystem string
+	mock := &mockLLM{profile: profile, handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		gotTools = req.Tools
+		for _, msg := range req.Messages {
+			if msg.Role == "system" {
+				gotSystem = msg.Content
+			}
+		}
+		return llm.ChatResponse{Model: "mock", Content: "Verified."}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, reg, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+	noTools, webRequired := false, true
+	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
+		return DecisionHints{ToolRequired: &noTools, WebSearchRequired: &webRequired}
+	})
+	conv, err := svc.CreateConversation(context.Background(), "", "Web search test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTurn(context.Background(), conv.ID, "Какие актуальные новости сегодня?", nil); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if len(gotTools) != 2 || gotTools[0].Function.Name == "project.ping" || gotTools[1].Function.Name == "project.ping" {
+		t.Fatalf("expected only web tools when web search is required, got %+v", gotTools)
+	}
+	if !strings.Contains(gotSystem, "use web.search") {
+		t.Fatalf("expected explicit web search instruction in system prompt, got %q", gotSystem)
+	}
+}
+
+func TestEmptyModelResponseProducesVisibleFallback(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	profile := config.Default().LLM.Chat
+	mock := &mockLLM{profile: profile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "mock"}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+	conv, err := svc.CreateConversation(context.Background(), "", "Empty response test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawDelta bool
+	stream, unsubscribe := svc.Subscribe(conv.ID)
+	defer unsubscribe()
+	final, err := svc.RunTurn(context.Background(), conv.ID, "Как подключить локальную модель?", nil)
+	if err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	for {
+		select {
+		case event := <-stream:
+			if event.Type == "delta" && strings.Contains(event.Content, "завершила запрос без текста") {
+				sawDelta = true
+			}
+		default:
+			goto streamDrained
+		}
+	}
+streamDrained:
+	if !strings.Contains(final.Content, "завершила запрос без текста") || !sawDelta {
+		t.Fatalf("expected visible fallback in persisted response and stream, got final=%q delta=%v", final.Content, sawDelta)
+	}
+}

@@ -2314,11 +2314,11 @@
         var stages = document.documentElement.lang === "ru" ? {
           vision: "Анализ изображения…", video_frame: "Анализ кадра…", document: "Обработка документа…",
           asr: "Распознавание речи…", rate_limit: "Ожидание лимита API…", answer: "Формирование ответа…",
-          steer: "Применяет корректировку…"
+          routing: "Выбор маршрута ответа…", steer: "Применяет корректировку…"
         } : {
           vision: "Analyzing image…", video_frame: "Analyzing video frame…", document: "Processing document…",
           asr: "Transcribing audio…", rate_limit: "Waiting for API quota…", answer: "Generating response…",
-          steer: "Applying steering…"
+          routing: "Selecting response route…", steer: "Applying steering…"
         };
         if (stages[ev.tool]) typingLabel.textContent = stages[ev.tool];
       } else if (ev.type === "activity_step") {
@@ -2432,6 +2432,16 @@
           finished = true;
           streamSource.close();
           window.location.reload();
+        } else {
+          finished = true;
+          delete aDiv.dataset.liveTurn;
+          aDiv.dataset.interruptedLive = "1";
+          aBody.textContent = ru
+            ? "Поток подключился после завершения запроса. Восстанавливаю сохранённый ответ…"
+            : "The stream connected after the request ended. Restoring the saved response…";
+          streamSource.close();
+          cleanupUI();
+          syncCrossDevice();
         }
       } else if (ev.type === "error") {
         finished = true;
@@ -2447,18 +2457,25 @@
       streamSource.close();
       cleanupUI();
       lastTurnFinishedAt = 0;
-      if (!accumulated && !thinkingText) {
-        if (reloadOnIdle) {
-          window.location.reload();
-        } else {
-          aDiv.dataset.interruptedLive = "1";
-          aBody.textContent = navigator.onLine === false
-            ? (ru ? "Нет сети — ожидание переподключения..." : "Offline — waiting to reconnect...")
-            : (ru ? "Соединение прервано — переподключение..." : "Connection interrupted — reconnecting...");
-          if (navigator.onLine !== false && document.visibilityState === "visible") {
-            setTimeout(syncCrossDevice, 1200);
-          }
-        }
+      if (reloadOnIdle) {
+        window.location.reload();
+        return;
+      }
+      aDiv.dataset.interruptedLive = "1";
+      var interruptedText = navigator.onLine === false
+        ? (ru ? "Поток ответа прерван: нет сети. Проверяю, завершился ли запрос…" : "Response stream interrupted: offline. Checking whether the request finished…")
+        : (ru ? "Поток ответа прерван. Проверяю, завершился ли запрос…" : "Response stream interrupted. Checking whether the request finished…");
+      if (accumulated) {
+        aBody.innerHTML = renderSafeMarkdown(accumulated);
+        var status = document.createElement("div");
+        status.className = "muted";
+        status.textContent = interruptedText;
+        aBody.appendChild(status);
+      } else {
+        aBody.textContent = interruptedText;
+      }
+      if (navigator.onLine !== false && document.visibilityState === "visible") {
+        setTimeout(syncCrossDevice, 1200);
       }
     };
   }

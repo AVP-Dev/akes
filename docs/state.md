@@ -1,5 +1,11 @@
 # State Ledger — AKES
 
+- **Conversation Empty-Response and Web-Search Reliability (2026-12-02):**
+  - If a model completes without visible text, `internal/conversation/service.go` now stores and streams a localized retry/model-switch message instead of completing the turn with a blank bubble.
+  - When the Decision Service marks current web information as required, retain `web.search`/`web.fetch` despite a negative general tool hint, pass an explicit search instruction, and tell the model not to claim verification if no web tool is available. Added regression coverage in `internal/conversation/loop_test.go` for required web search with `tool_required=false` and for blank model output.
+  - Stream recovery: the client now shows a visible state when SSE drops even after reasoning/partial text, and asks cross-device sync to reconnect to a running turn or restore the persisted final response. A routing progress event makes Decision Service startup visible. The 25-second first-use timeout applies only while the configured router is not warm; an inference error falls back to the primary model and does not itself terminate the turn.
+  - Verification is pending one final focused run after the latest stream-recovery change. An earlier full-gate attempt was stopped at the user's request to avoid broad/repeated testing; an initial sandboxed attempt also hit local cache, listener, Docker, and sandbox-runtime restrictions.
+
 ## Current Release: v0.4.1 — Unified Chat Welcome UX, Folder Popover & Lazy Drafts
 
 - **Mobile Popover Portal & Cross-Device Real-Time Sync (2026-12-01):**

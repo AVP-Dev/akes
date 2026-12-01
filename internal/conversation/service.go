@@ -1613,6 +1613,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	}
 	decisionHints := DecisionHints{}
 	if (s.decisionContext != nil || s.decisionHints != nil) && queryText != "" {
+		progress("routing")
 		previousUser := ""
 		var recentBuf strings.Builder
 		if !simpleFileWorkflow {
@@ -1661,16 +1662,47 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		if decisionHints.Diagnostics != nil {
 			emitRun(StreamEvent{Type: "decision_diag", DecisionDiag: decisionHints.Diagnostics})
 		}
+		webSearchAvailable := false
+		for _, tool := range toolDefs {
+			if tool.Function.Name == "web.search" && allowedTools["web.search"] {
+				webSearchAvailable = true
+				break
+			}
+		}
+		if decisionHints.WebSearchRequired != nil && *decisionHints.WebSearchRequired {
+			if webSearchAvailable {
+				decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nweb_search_required: true — use web.search to verify current facts before answering.")
+			} else {
+				decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nweb_search_required: true, but web search is unavailable for this model or turn; do not imply that current facts were verified.")
+			}
+		}
 		// Self-contained file tasks, attachment conversations, and explicit script/file inspection requests
 		// always keep their tools even if an advisory tool_required classification returns false.
 		if decisionHints.ToolRequired != nil && !*decisionHints.ToolRequired {
-			hasAttachments := len(attachmentIDs) > 0 || (pipeline != nil && len(pipeline.Allowed) > 0)
-			if simpleFileWorkflow || hasAttachments || (s.termActions != nil && s.termActions.HasActiveFileScope(runCtx)) || looksLikeScriptOrFileRequest(queryText) {
-				decisionHints.Text = withoutDecisionHint(decisionHints.Text, "tool_required")
-				decisionHints.ToolRequired = nil
+			if decisionHints.WebSearchRequired != nil && *decisionHints.WebSearchRequired && webSearchAvailable {
+				// A current-information request must retain web tools even when the
+				// advisory tool classifier says the model can answer without tools.
+				kept := toolDefs[:0]
+				for _, tool := range toolDefs {
+					if tool.Function.Name == "web.search" || tool.Function.Name == "web.fetch" {
+						kept = append(kept, tool)
+					}
+				}
+				toolDefs = kept
+				for name := range allowedTools {
+					if name != "web.search" && name != "web.fetch" {
+						delete(allowedTools, name)
+					}
+				}
 			} else {
-				toolDefs = nil
-				clear(allowedTools)
+				hasAttachments := len(attachmentIDs) > 0 || (pipeline != nil && len(pipeline.Allowed) > 0)
+				if simpleFileWorkflow || hasAttachments || (s.termActions != nil && s.termActions.HasActiveFileScope(runCtx)) || looksLikeScriptOrFileRequest(queryText) {
+					decisionHints.Text = withoutDecisionHint(decisionHints.Text, "tool_required")
+					decisionHints.ToolRequired = nil
+				} else {
+					toolDefs = nil
+					clear(allowedTools)
+				}
 			}
 		}
 		if decisionHints.RoutedTool != "" {
@@ -1874,6 +1906,13 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 
 		storedContent := resp.Content
+		if len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) == "" {
+			storedContent = "Модель завершила запрос без текста. Попробуйте повторить запрос или выбрать другую модель."
+			if conv.Language == "en" {
+				storedContent = "The model finished without a text response. Try again or choose another model."
+			}
+			emitRun(StreamEvent{Type: "delta", Content: storedContent})
+		}
 		if strings.TrimSpace(resp.Reasoning) != "" {
 			storedContent = "<think>\n" + strings.TrimSpace(resp.Reasoning) + "\n</think>\n" + resp.Content
 		}
