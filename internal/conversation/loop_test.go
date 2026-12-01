@@ -198,7 +198,7 @@ func TestFileTaskEndToEndConversationPipelineUsesExplicitTaskGrant(t *testing.T)
 	if err != nil {
 		t.Fatalf("get bounded prompt diagnostic: %v", err)
 	}
-		if promptDiag.EstimatedTokens >= 10000 || len(promptDiag.Tools) > 7 {
+	if promptDiag.EstimatedTokens >= 10000 || len(promptDiag.Tools) > 7 {
 		t.Fatalf("simple file workflow did not reduce prompt scope: estimated_tokens=%d tools=%d", promptDiag.EstimatedTokens, len(promptDiag.Tools))
 	}
 	if llmCalls.Load() != 6 || guardCalls.Load() != 1 || decisionCalls.Load() != 1 || stageCalls.Load() != 5 {
