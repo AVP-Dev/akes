@@ -124,6 +124,7 @@ html, body {
   font-family: var(--font-sans);
   line-height: 1.5;
   overflow-x: clip;
+  overscroll-behavior-x: none;
   overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
@@ -337,11 +338,18 @@ a:hover { text-decoration: underline; }
 }
 
 .sidebar-backdrop {
-  display: none;
+  display: block;
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--backdrop-scrim);
   z-index: 35;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+.sidebar-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
 }
 .sidebar-close-btn { display: none; }
 body.sidebar-open { overflow: hidden; }
@@ -367,6 +375,16 @@ body.sidebar-open { overflow: hidden; }
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.98rem;
+}
+.mobile-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+.mobile-hdr-btn {
+  width: 36px;
+  height: 36px;
 }
 
 .card {
@@ -837,9 +855,11 @@ textarea {
   background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 .md-table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
-.md-table th, .md-table td {
+.md-table th, .md-table td,
+.msg-body table th, .msg-body table td {
   border-bottom: 1px solid var(--border); padding: 0.6rem 0.9rem;
   text-align: left; vertical-align: top;
+  white-space: nowrap; word-break: normal;
 }
 .md-table th {
   background: var(--muted); font-size: 0.8rem; font-weight: 650;
@@ -1113,7 +1133,7 @@ html.keyboard-open .chat-welcome > p.muted {
     height: var(--app-vh, 100dvh);
     width: min(290px, 84vw);
     transform: translateX(-105%);
-    transition: transform 0.22s ease;
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
     z-index: 40;
     padding-top: max(0.75rem, env(safe-area-inset-top));
     padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
@@ -1121,7 +1141,7 @@ html.keyboard-open .chat-welcome > p.muted {
     box-shadow: 4px 0 24px rgba(0, 0, 0, 0.35);
   }
   .sidebar.open { transform: translateX(0); }
-  .sidebar-backdrop.open { display: block; }
+  .sidebar-backdrop.open { opacity: 1; pointer-events: auto; }
   .sidebar-close-btn { display: inline-flex; }
   .mobile-header {
     display: flex;
@@ -1975,33 +1995,54 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
   right: auto;
 }
 @media (max-width: 820px) {
-  .chat-topbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.35rem;
+  .hide-mobile { display: none !important; }
+  .msg-body table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
-  .chat-topbar-left,
-  .chat-topbar-right {
+  .chat-topbar {
+    flex-direction: row;
     flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    gap: 0.35rem;
   }
-  .chat-topbar-left::-webkit-scrollbar,
-  .chat-topbar-right::-webkit-scrollbar { display: none; }
+  .chat-topbar::-webkit-scrollbar { display: none; }
+  .chat-topbar-left,
+  .chat-topbar-right {
+    display: contents;
+  }
+  .chat-topbar .pill-select,
+  .topbar-model-picker .gemini-model-btn,
+  .chat-tok-chip {
+    height: 32px;
+    min-height: 32px;
+    font-size: 12.5px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+  }
   .topbar-model-picker .gemini-model-btn {
     max-width: 165px;
-    height: 28px;
-    font-size: 0.78rem;
+  }
+  .chat-tok-chip {
+    border-color: transparent;
+    background: var(--surface-low);
+    padding: 0 0.5rem;
   }
   .model-popover-top {
     position: fixed;
-    left: 0.75rem;
-    right: 0.75rem;
-    top: auto;
+    left: 12px;
+    right: 12px;
+    top: calc(env(safe-area-inset-top) + 58px);
+    bottom: auto;
     width: auto;
-    max-width: calc(100vw - 1.5rem);
+    max-width: none;
+    max-height: 62dvh;
+    z-index: 120;
   }
 }
 

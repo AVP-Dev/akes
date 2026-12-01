@@ -135,6 +135,10 @@
     document.body.classList.toggle("sidebar-open", open);
   }
 
+  window.akesOpenSidebar = function () {
+    setSidebarOpen(true);
+  };
+
   window.akesCloseSidebar = function () {
     setSidebarOpen(false);
   };
@@ -150,6 +154,61 @@
       setSidebarOpen(false);
     }
   });
+
+  document.addEventListener("click", function (evt) {
+    var mobCopy = evt.target.closest("[data-mobile-copy-conv]");
+    if (mobCopy) {
+      var desktopCopy = document.getElementById("akes-copy-conv-btn");
+      if (desktopCopy) desktopCopy.click();
+    }
+  });
+
+  (function initMobileSidebarSwipe() {
+    var startX = 0;
+    var startY = 0;
+    var ignoreSwipe = true;
+
+    function shouldIgnoreTouch(target) {
+      if (!target || !target.closest) return true;
+      if (target.closest("table, pre, .chat-topbar, input, textarea, select, [contenteditable]")) return true;
+      var el = target;
+      while (el && el !== document.body) {
+        if (el.classList && (el.classList.contains("main-area") || el.classList.contains("sidebar") || el.classList.contains("sidebar-backdrop"))) break;
+        if (el.scrollWidth > el.clientWidth + 4) {
+          var ov = window.getComputedStyle(el).overflowX;
+          if (ov === "auto" || ov === "scroll") return true;
+        }
+        el = el.parentElement;
+      }
+      return false;
+    }
+
+    document.addEventListener("touchstart", function (evt) {
+      if (window.innerWidth > 820 || !evt.touches || evt.touches.length !== 1) {
+        ignoreSwipe = true;
+        return;
+      }
+      var t = evt.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      ignoreSwipe = shouldIgnoreTouch(evt.target);
+    }, { passive: true });
+
+    document.addEventListener("touchend", function (evt) {
+      if (ignoreSwipe || window.innerWidth > 820 || !evt.changedTouches || evt.changedTouches.length !== 1) return;
+      var t = evt.changedTouches[0];
+      var dx = t.clientX - startX;
+      var dy = t.clientY - startY;
+      if (Math.abs(dx) <= Math.abs(dy) * 1.6) return;
+      var sb = document.getElementById("akes-sidebar");
+      var isOpen = sb && sb.classList.contains("open");
+      if (!isOpen && dx > 56) {
+        window.akesOpenSidebar();
+      } else if (isOpen && dx < -56) {
+        window.akesCloseSidebar();
+      }
+    }, { passive: true });
+  })();
 
   (function initMobileSidebarAutoClose() {
     var sb = document.getElementById("akes-sidebar");
@@ -1370,7 +1429,29 @@
   var lastAudioBlob = null;
   var lastAudioName = "voice.webm";
 
-  if (msgList) msgList.scrollTop = msgList.scrollHeight;
+  var userScrolledUp = false;
+  function isMsgListNearBottom(threshold) {
+    if (!msgList) return true;
+    return (msgList.scrollHeight - msgList.scrollTop - msgList.clientHeight) < (threshold || 80);
+  }
+  function scrollMsgListIfPinned() {
+    if (!msgList || userScrolledUp) return;
+    if (isMsgListNearBottom(160)) {
+      msgList.scrollTop = msgList.scrollHeight;
+    } else {
+      userScrolledUp = true;
+    }
+  }
+  function resetMsgListPin() {
+    userScrolledUp = false;
+    if (msgList) msgList.scrollTop = msgList.scrollHeight;
+  }
+  if (msgList) {
+    msgList.scrollTop = msgList.scrollHeight;
+    msgList.addEventListener("scroll", function () {
+      userScrolledUp = !isMsgListNearBottom(80);
+    }, { passive: true });
+  }
 
   function pickAudioMimeType() {
     if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return "";
@@ -1965,7 +2046,7 @@
         contDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
         contDiv.querySelector(".msg-role").textContent = activeModelLabel();
         msgList.appendChild(contDiv);
-        msgList.scrollTop = msgList.scrollHeight;
+        scrollMsgListIfPinned();
         attachStream(contDiv, contDiv.querySelector(".msg-body"), false);
       }
     }).catch(function (err) {
@@ -2111,10 +2192,12 @@
         }
         thinkingText += ev.content || "";
         thinkContent.textContent = thinkingText;
-        thinkContent.scrollTop = thinkContent.scrollHeight;
+        if (thinkContent.scrollHeight - thinkContent.scrollTop - thinkContent.clientHeight < 60) {
+          thinkContent.scrollTop = thinkContent.scrollHeight;
+        }
         var secs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
         thinkSummary.textContent = (ru ? "Размышляет... (" : "Thinking... (") + secs + secUnit + ")";
-        msgList.scrollTop = msgList.scrollHeight;
+        scrollMsgListIfPinned();
       } else if (ev.type === "delta") {
         if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
         if (thinkingText && !thinkCollapsed) {
@@ -2126,7 +2209,7 @@
         aBody.classList.add("streaming-cursor");
         accumulated += ev.content || "";
         aBody.innerHTML = renderSafeMarkdown(accumulated);
-        msgList.scrollTop = msgList.scrollHeight;
+        scrollMsgListIfPinned();
       } else if (ev.type === "replace") {
         accumulated = ev.content || "";
         aBody.innerHTML = accumulated ? renderSafeMarkdown(accumulated) : "";
@@ -2148,7 +2231,7 @@
         pDiv.className = "tool-step tool-plan-step";
         pDiv.textContent = "💡 " + (ev.content || "");
         toolListEl.appendChild(pDiv);
-        msgList.scrollTop = msgList.scrollHeight;
+        scrollMsgListIfPinned();
       } else if (ev.type === "approval_required") {
         toolAcc.hidden = false;
         var appr = ev.approval;
@@ -2158,7 +2241,7 @@
         if (appr) {
           var card = createApprovalCard(appr);
           if (card) aBody.parentNode.appendChild(card);
-          msgList.scrollTop = msgList.scrollHeight;
+          scrollMsgListIfPinned();
         }
       } else if (ev.type === "tool_start") {
         toolAcc.hidden = false;
@@ -2173,7 +2256,7 @@
         if (argsShort.length > 120) argsShort = argsShort.slice(0, 120) + "…";
         tDiv.textContent = "◌ " + ev.tool + (argsShort ? " · " + argsShort : "");
         toolListEl.appendChild(tDiv);
-        msgList.scrollTop = msgList.scrollHeight;
+        scrollMsgListIfPinned();
       } else if (ev.type === "tool_result") {
         toolAcc.hidden = false;
         var pendingRow = null;
@@ -2190,14 +2273,14 @@
         rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
         if (!pendingRow) toolListEl.appendChild(rDiv);
         toolSummary.textContent = stepsLabel + " (" + toolCount + ")";
-        msgList.scrollTop = msgList.scrollHeight;
+        scrollMsgListIfPinned();
       } else if (ev.type === "tool_output") {
         toolAcc.hidden = false;
         var oDiv = document.createElement("div");
         oDiv.className = "tool-step tool-output";
         oDiv.textContent = ev.tool + (ru ? " · вывод: " : " · output: ") + (ev.content || "");
         toolListEl.appendChild(oDiv);
-        msgList.scrollTop = msgList.scrollHeight;
+        scrollMsgListIfPinned();
       } else if (ev.type === "done") {
         finished = true;
         lastTurnFinishedAt = Date.now();
@@ -2390,7 +2473,7 @@
     aDiv.querySelector(".msg-role").textContent = activeModelLabel();
     msgList.appendChild(aDiv);
     var aBody = aDiv.querySelector(".msg-body");
-    msgList.scrollTop = msgList.scrollHeight;
+    resetMsgListPin();
     sendBtn.disabled = true;
     sendBtn.hidden = true;
     if (stopBtn) stopBtn.hidden = false;
@@ -2577,14 +2660,20 @@
     if (!evt.target.closest(".popover-wrap")) {
       closeAllPopovers(null);
     }
+    if (!evt.target.closest(".history-menu-wrap")) {
+      document.querySelectorAll(".history-menu:not([hidden])").forEach(function (m) { m.hidden = true; });
+      document.querySelectorAll("[data-conv-menu][aria-expanded='true']").forEach(function (b) { b.setAttribute("aria-expanded", "false"); });
+    }
   }
   function onPopoverDocKey(evt) {
     if (evt.key === "Escape") closeAllPopovers(null);
   }
   document.addEventListener("click", onPopoverDocClick);
+  document.addEventListener("touchstart", onPopoverDocClick, { passive: true });
   document.addEventListener("keydown", onPopoverDocKey);
   registerCleanup(function () {
     document.removeEventListener("click", onPopoverDocClick);
+    document.removeEventListener("touchstart", onPopoverDocClick);
     document.removeEventListener("keydown", onPopoverDocKey);
   });
 
@@ -2925,7 +3014,7 @@
     var aBody = aDiv.querySelector(".msg-body");
     var pendingTyping = createTypingIndicator("Отправка...");
     aDiv.insertBefore(pendingTyping, aBody);
-    msgList.scrollTop = msgList.scrollHeight;
+    resetMsgListPin();
 
     sendBtn.disabled = true;
     sendBtn.hidden = true;
@@ -4392,6 +4481,9 @@
           var curMobTitle = document.querySelector(".mobile-header-title");
           var nextMobTitle = doc.querySelector(".mobile-header-title");
           if (curMobTitle && nextMobTitle) curMobTitle.textContent = nextMobTitle.textContent;
+          var curMobActs = document.querySelector(".mobile-header-actions");
+          var nextMobActs = doc.querySelector(".mobile-header-actions");
+          if (curMobActs && nextMobActs) curMobActs.innerHTML = nextMobActs.innerHTML;
 
           var finalWithHash = res.finalUrl;
           if (target.hash && finalWithHash.indexOf("#") === -1) finalWithHash += target.hash;

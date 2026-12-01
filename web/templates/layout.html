@@ -180,9 +180,19 @@
         <svg class="ico" aria-hidden="true"><use href="#ico-menu"/></svg>
       </button>
       <strong class="mobile-header-title">{{.PageTitle}}</strong>
-      <a href="/" class="icon-btn" title="{{call .T "chat.new"}}" aria-label="{{call .T "chat.new"}}">
-        <svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>
-      </a>
+      <div class="mobile-header-actions">
+        {{if and (eq .ActiveNav "chat") .Data.ActiveConv.ID}}
+          <button type="button" class="icon-btn mobile-hdr-btn" data-mobile-copy-conv title="{{if eq .Lang "ru"}}Скопировать весь диалог{{else}}Copy conversation{{end}}" aria-label="{{if eq .Lang "ru"}}Скопировать весь диалог{{else}}Copy conversation{{end}}">
+            <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
+          </button>
+          <a href="/api/conversations/{{.Data.ActiveConv.ID}}/export?format=md" class="icon-btn mobile-hdr-btn" download title="{{if eq .Lang "ru"}}Выгрузить диалог в Markdown{{else}}Export Markdown{{end}}" aria-label="{{if eq .Lang "ru"}}Экспорт{{else}}Export{{end}}">
+            <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
+          </a>
+        {{end}}
+        <a href="/" class="icon-btn mobile-hdr-btn" title="{{call .T "chat.new"}}" aria-label="{{call .T "chat.new"}}">
+          <svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>
+        </a>
+      </div>
     </header>
     <main class="content">
       {{if eq .ActiveNav "chat"}}{{template "chat_body" .}}{{end}}

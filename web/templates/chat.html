@@ -77,12 +77,12 @@
       </div>
 
       <div class="chat-topbar-right">
-        {{if $d.TotalTokens}}<span class="meta-chip mono tabular-nums" title="Использовано токенов в диалоге">{{$d.TotalTokens}} tok</span>{{end}}
-        <button type="button" id="akes-copy-conv-btn" class="pill-select export-pill" title="Скопировать весь диалог">
+        {{if $d.TotalTokens}}<span class="meta-chip mono tabular-nums chat-tok-chip" title="Использовано токенов в диалоге">{{$d.TotalTokens}} tok</span>{{end}}
+        <button type="button" id="akes-copy-conv-btn" class="pill-select export-pill hide-mobile" title="Скопировать весь диалог">
           <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
           <span>Копировать</span>
         </button>
-        <a href="/api/conversations/{{$d.ActiveConv.ID}}/export?format=md" class="pill-select export-pill" download title="Выгрузить диалог в Markdown">
+        <a href="/api/conversations/{{$d.ActiveConv.ID}}/export?format=md" class="pill-select export-pill hide-mobile" download title="Выгрузить диалог в Markdown">
           <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
           <span>Экспорт</span>
         </a>
