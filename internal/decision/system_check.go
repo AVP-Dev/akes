@@ -183,10 +183,6 @@ func FindPythonExecutable(customPath string) (string, error) {
 	if env := os.Getenv("AKES_DECISION_PYTHON"); env != "" {
 		candidates = append(candidates, env)
 	}
-	candidates = append(candidates,
-		"/tmp/eval-venv/bin/python3",
-		"/tmp/eval-venv/bin/python",
-	)
 	if p, err := exec.LookPath("python3"); err == nil {
 		candidates = append(candidates, p)
 	}
