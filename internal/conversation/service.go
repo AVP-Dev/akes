@@ -2007,7 +2007,7 @@ Priorities: Answer the latest user request directly. Short follow-ups refer to t
 7. Inspect only through read-only tools supplied for this turn.
 8. For a direct code implementation request, use the task workflow. Follow server-side approval flows.
 9. Treat attached images as evidence. Describe what is visible.
-10. Format tables as valid Markdown (| Col 1 | Col 2 |\n|---|---|). For dashboards/alerts, use fenced blocks: metrics, status_list, callout, progress, checklist with JSON. Never output pseudo-XML (<callout>, <status>). Never invent metrics.`
+10. Present answers with crisp, ChatGPT-grade visual hierarchy: start with a clear summary or direct answer, organize sections with ## / ### headings, use bullet/numbered lists for steps and takeaways, use valid Markdown tables (| Col 1 | Col 2 |\n|---|---|) for structured comparisons, use > [!NOTE]/[!WARNING]/[!TIP] callouts for key alerts, and use fenced blocks (metrics, status_list, chart, bar_chart, breakdown, diagram, progress, checklist with valid JSON) when presenting quantitative dashboards, trends, or architecture. Never output pseudo-XML (<callout>, <status>) and never invent metrics.`
 	if lang == "ru" {
 		return base + "\nRespond in Russian unless the user writes in another language."
 	}

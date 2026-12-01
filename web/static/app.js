@@ -361,34 +361,53 @@
       });
       if (maxVal <= 0) maxVal = 100;
 
-      var svgW = 400;
-      var svgH = 140;
-      var padLeft = 35;
-      var padBottom = 25;
-      var padTop = 15;
-      var padRight = 15;
+      function formatAxisVal(v) {
+        if (v >= 1000000) return (v / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+        if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+        return String(Math.round(v * 10) / 10);
+      }
+
+      var svgW = 440;
+      var svgH = 160;
+      var padLeft = 42;
+      var padBottom = 26;
+      var padTop = 14;
+      var padRight = 16;
       var plotW = svgW - padLeft - padRight;
       var plotH = svgH - padTop - padBottom;
+      var gradPrefix = "cg_" + Math.random().toString(36).slice(2, 7) + "_";
 
-      var svg = '<svg class="adaptive-chart-svg" viewBox="0 0 ' + svgW + ' ' + svgH + '">';
+      var defs = "<defs>";
+      series.forEach(function (s, si) {
+        var color = s.color || colors[si % colors.length];
+        defs += '<linearGradient id="' + gradPrefix + si + '" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="' + color + '" stop-opacity="0.26"/>' +
+          '<stop offset="100%" stop-color="' + color + '" stop-opacity="0.01"/>' +
+          "</linearGradient>";
+      });
+      defs += "</defs>";
+
+      var svg = '<svg class="adaptive-chart-svg" viewBox="0 0 ' + svgW + ' ' + svgH + '">' + defs;
       // Gridlines
       for (var gi = 0; gi <= 4; gi++) {
         var gy = padTop + (plotH * gi) / 4;
-        var gVal = Math.round(maxVal - (maxVal * gi) / 4);
-        svg += '<line x1="' + padLeft + '" y1="' + gy + '" x2="' + (svgW - padRight) + '" y2="' + gy + '" stroke="var(--border)" stroke-dasharray="2,2" />';
-        svg += '<text x="' + (padLeft - 5) + '" y="' + (gy + 3) + '" font-size="9" fill="var(--muted-foreground)" text-anchor="end">' + gVal + '</text>';
+        var gVal = maxVal - (maxVal * gi) / 4;
+        svg += '<line x1="' + padLeft + '" y1="' + gy + '" x2="' + (svgW - padRight) + '" y2="' + gy + '" stroke="var(--border)" stroke-dasharray="2,3" />';
+        svg += '<text x="' + (padLeft - 6) + '" y="' + (gy + 3) + '" font-size="9" fill="var(--muted-foreground)" text-anchor="end">' + formatAxisVal(gVal) + '</text>';
       }
 
       var numPts = labels.length;
-      var stepX = plotW / Math.max(1, numPts - 1);
+      var isBar = type === "bar_chart" || obj.kind === "bar";
+      var stepX = numPts > 1 ? (plotW / (numPts - 1)) : 0;
 
       // X-axis labels
       labels.forEach(function (lbl, li) {
-        var lx = padLeft + li * stepX;
+        var lx = isBar
+          ? (padLeft + (plotW / numPts) * (li + 0.5))
+          : (numPts > 1 ? (padLeft + li * stepX) : (padLeft + plotW / 2));
         svg += '<text x="' + lx + '" y="' + (svgH - 8) + '" font-size="9" fill="var(--muted-foreground)" text-anchor="middle">' + escapeHTML(String(lbl)) + '</text>';
       });
 
-      var isBar = type === "bar_chart" || obj.kind === "bar";
       var legendHtml = '<div class="adaptive-chart-legend">';
       var chPlain = [obj.title || "График"];
 
@@ -398,31 +417,35 @@
         legendHtml += '<div class="adaptive-chart-legend-item"><span class="adaptive-chart-chip" style="background:' + color + '"></span><span>' + sName + '</span></div>';
 
         var pts = [];
+        var coordPts = [];
         (s.data || []).forEach(function (val, di) {
-          var vx = padLeft + di * stepX;
+          var vx = numPts > 1 ? (padLeft + di * stepX) : (padLeft + plotW / 2);
           var vy = padTop + plotH - (Math.max(0, Number(val)) / maxVal) * plotH;
           pts.push(vx + "," + vy);
+          coordPts.push({ x: vx, y: vy, val: val });
           chPlain.push(sName + " (" + labels[di] + "): " + val + (s.unit || ""));
         });
 
         if (isBar) {
-          var barW = Math.max(4, (plotW / numPts) * 0.45);
-          var offset = (si - (series.length - 1) / 2) * (barW + 2);
+          var slotW = plotW / Math.max(1, numPts);
+          var barW = Math.max(6, Math.min(34, (slotW * 0.68) / Math.max(1, series.length)));
+          var totalGroupW = series.length * barW + Math.max(0, series.length - 1) * 3;
           (s.data || []).forEach(function (val, di) {
-            var bx = padLeft + di * (plotW / (numPts - 1 || 1)) - barW / 2 + offset;
+            var centerX = padLeft + slotW * (di + 0.5);
+            var bx = centerX - totalGroupW / 2 + si * (barW + 3);
             var bH = (Math.max(0, Number(val)) / maxVal) * plotH;
             var by = padTop + plotH - bH;
-            svg += '<rect x="' + bx + '" y="' + by + '" width="' + barW + '" height="' + bH + '" fill="' + color + '" rx="2" />';
+            svg += '<rect x="' + bx + '" y="' + by + '" width="' + barW + '" height="' + bH + '" fill="' + color + '" rx="4"><title>' + sName + ' (' + labels[di] + '): ' + val + '</title></rect>';
           });
         } else {
-          // Line and points
-          if (pts.length > 1) {
-            svg += '<polyline fill="none" stroke="' + color + '" stroke-width="2" points="' + pts.join(" ") + '" stroke-linecap="round" stroke-linejoin="round" />';
+          if (coordPts.length > 1) {
+            var baseLine = padTop + plotH;
+            var areaPts = coordPts[0].x + "," + baseLine + " " + pts.join(" ") + " " + coordPts[coordPts.length - 1].x + "," + baseLine;
+            svg += '<polygon points="' + areaPts + '" fill="url(#' + gradPrefix + si + ')" />';
+            svg += '<polyline fill="none" stroke="' + color + '" stroke-width="2.2" points="' + pts.join(" ") + '" stroke-linecap="round" stroke-linejoin="round" />';
           }
-          (s.data || []).forEach(function (val, di) {
-            var cx = padLeft + di * stepX;
-            var cy = padTop + plotH - (Math.max(0, Number(val)) / maxVal) * plotH;
-            svg += '<circle cx="' + cx + '" cy="' + cy + '" r="3" fill="' + color + '" /><title>' + sName + ' (' + labels[di] + '): ' + val + '</title>';
+          coordPts.forEach(function (pt, di) {
+            svg += '<circle cx="' + pt.x + '" cy="' + pt.y + '" r="3.4" fill="' + color + '" stroke="var(--card)" stroke-width="1.2"><title>' + sName + ' (' + labels[di] + '): ' + pt.val + '</title></circle>';
           });
         }
       });
@@ -515,11 +538,94 @@
 
   function renderMarkdownSegment(text) {
     if (!text) return "";
+
+    function highlightCode(lang, raw) {
+      var l = (lang || "").toLowerCase();
+      var kwMap = {
+        "true": 1, "false": 1, "null": 1, "nil": 1, "None": 1, "True": 1, "False": 1,
+        "const": 1, "let": 1, "var": 1, "function": 1, "return": 1, "if": 1, "else": 1,
+        "for": 1, "while": 1, "switch": 1, "case": 1, "break": 1, "continue": 1,
+        "import": 1, "from": 1, "export": 1, "default": 1, "class": 1, "struct": 1,
+        "type": 1, "func": 1, "package": 1, "defer": 1, "go": 1, "select": 1,
+        "def": 1, "async": 1, "await": 1, "try": 1, "except": 1, "finally": 1,
+        "SELECT": 1, "FROM": 1, "WHERE": 1, "INSERT": 1, "UPDATE": 1, "DELETE": 1,
+        "JOIN": 1, "ORDER": 1, "GROUP": 1, "BY": 1, "LIMIT": 1, "CREATE": 1, "TABLE": 1
+      };
+      var tokenRe = /(https?:\/\/[^\s"'<>]+)|(\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+      var res = "";
+      var last = 0;
+      var m;
+      while ((m = tokenRe.exec(raw)) !== null) {
+        if (m.index > last) {
+          res += escapeHTML(raw.slice(last, m.index));
+        }
+        if (m[1]) {
+          res += escapeHTML(m[1]);
+        } else if (m[2]) {
+          if (l === "json") {
+            res += escapeHTML(m[2]);
+          } else {
+            res += '<span class="tok-cmt">' + escapeHTML(m[2]) + "</span>";
+          }
+        } else if (m[3]) {
+          var after = raw.slice(tokenRe.lastIndex);
+          if ((l === "json" || l === "yaml" || l === "yml") && /^[ \t]*:/.test(after)) {
+            res += '<span class="tok-key">' + escapeHTML(m[3]) + "</span>";
+          } else {
+            res += '<span class="tok-str">' + escapeHTML(m[3]) + "</span>";
+          }
+        } else if (m[4]) {
+          res += '<span class="tok-num">' + escapeHTML(m[4]) + "</span>";
+        } else if (m[5]) {
+          if (kwMap[m[5]]) {
+            res += '<span class="tok-kw">' + escapeHTML(m[5]) + "</span>";
+          } else {
+            res += escapeHTML(m[5]);
+          }
+        }
+        last = tokenRe.lastIndex;
+      }
+      if (last < raw.length) {
+        res += escapeHTML(raw.slice(last));
+      }
+      return res;
+    }
+
+    function inlineFormat(s) {
+      if (!s) return "";
+      var codeSlots = [];
+      s = s.replace(/`([^`\n]+)`/g, function (_, inner) {
+        var idx = codeSlots.length;
+        codeSlots.push("<code>" + inner + "</code>");
+        return "\x00ICODE" + idx + "\x00";
+      });
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, function (_, label, url) {
+        var idx = codeSlots.length;
+        codeSlots.push('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + "</a>");
+        return "\x00ICODE" + idx + "\x00";
+      });
+      s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>");
+      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+      s = s.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+      s = s.replace(/(^|[\s(>])(https?:\/\/[^\s<)]+)/g, function (all, pre, url) {
+        var cleanUrl = url.replace(/[.,;:!?]+$/, "");
+        var trail = url.slice(cleanUrl.length);
+        return pre + '<a href="' + cleanUrl + '" target="_blank" rel="noopener noreferrer">' + cleanUrl + "</a>" + trail;
+      });
+      s = s.replace(/\x00ICODE(\d+)\x00/g, function (_, idx) {
+        return codeSlots[Number(idx)] || "";
+      });
+      return s;
+    }
+
     var parts = text.split(/```/);
     var out = "";
+    var copyLabel = isRU() ? "Копировать" : "Copy";
+    var copyTitle = isRU() ? "Копировать код" : "Copy code";
     for (var i = 0; i < parts.length; i++) {
       if (i % 2 === 1) {
-        var langMatch = parts[i].match(/^([a-zA-Z0-9_+-]*)\n/);
+        var langMatch = parts[i].match(/^([a-zA-Z0-9_+.-]*)\r?\n/);
         var lang = (langMatch ? langMatch[1] : "").toLowerCase();
         var block = langMatch ? parts[i].slice(langMatch[0].length) : parts[i];
         var adaptiveHtml = tryRenderAdaptiveComponent(lang, block.trim());
@@ -528,58 +634,79 @@
           continue;
         }
         var cid = "code_" + Math.random().toString(36).slice(2, 9);
-        var langHtml = lang ? '<span class="code-lang">' + escapeHTML(lang) + "</span>" : "";
-        out += '<div class="code-wrap">' + langHtml + '<button type="button" class="btn btn-sm copy-btn" data-copy-target="' + cid + '" title="Копировать код" aria-label="Копировать код">' + ICON_COPY + '</button><pre><code id="' + cid + '">' + escapeHTML(block) + "</code></pre></div>";
+        var langDisplay = lang || "text";
+        out += '<div class="code-wrap"><div class="code-header"><span class="code-lang">' + escapeHTML(langDisplay) + '</span>' +
+          '<button type="button" class="copy-btn" data-copy-target="' + cid + '" title="' + copyTitle + '" aria-label="' + copyTitle + '">' +
+          ICON_COPY + '<span>' + copyLabel + "</span></button></div>" +
+          '<pre><code id="' + cid + '">' + highlightCode(lang, block) + "</code></pre></div>";
       } else {
         var seg = escapeHTML(parts[i]);
+        var blockSlots = [];
+        function putBlock(html) {
+          var idx = blockSlots.length;
+          blockSlots.push(html);
+          return "\n\x00BLK" + idx + "\x00\n";
+        }
 
-        // Render Markdown tables (with or without boundary pipes)
-        seg = seg.replace(/(?:^|\n)((?:[ \t]*\|?[^\n|]+\|.+[ \t]*\n)[ \t]*\|?[ \t:|-]+(?:\|[ \t:|-]+)+[ \t]*(?:\n[ \t]*\|?[^\n|]+\|.+[ \t]*)*)/g, function (_, tbl) {
+        // Extract Markdown tables (with or without outer pipes)
+        seg = seg.replace(/(?:^|\n)((?:[ \t]*\|?[^\n|]+\|.+[ \t]*\n)[ \t]*\|?[ \t:|-]+(?:\|[ \t:|-]+)+[ \t]*(?:\n[ \t]*\|?[^\n|]+\|.+[ \t]*)*)/g, function (fullMatch, tbl) {
           var rows = tbl.trim().split("\n");
-          if (rows.length < 2) return _;
+          if (rows.length < 2) return fullMatch;
           function parseCells(line) {
             return line.replace(/^[ \t]*\||[\|][ \t]*$/g, "").split("|").map(function (c) { return c.trim(); });
           }
           var sepCells = parseCells(rows[1]);
           var isSep = sepCells.length > 0 && sepCells.every(function (c) { return /^[:\s|-]+$/.test(c) && c.indexOf("-") >= 0; });
-          if (!isSep) return _;
+          if (!isSep) return fullMatch;
+          var aligns = sepCells.map(function (c) {
+            var t = c.replace(/\s+/g, "");
+            if (t.charAt(0) === ":" && t.charAt(t.length - 1) === ":") return "center";
+            if (t.charAt(t.length - 1) === ":") return "right";
+            return "";
+          });
           var hdr = parseCells(rows[0]);
           var html = '<div class="md-table-wrap"><table class="md-table"><thead><tr>';
-          hdr.forEach(function (h) { html += "<th>" + h + "</th>"; });
+          hdr.forEach(function (h, hi) {
+            var al = aligns[hi] ? ' style="text-align:' + aligns[hi] + '"' : "";
+            html += "<th" + al + ">" + inlineFormat(h) + "</th>";
+          });
           html += "</tr></thead><tbody>";
           for (var r = 2; r < rows.length; r++) {
             var cells = parseCells(rows[r]);
             html += "<tr>";
-            cells.forEach(function (c) { html += "<td>" + c + "</td>"; });
+            cells.forEach(function (c, ci) {
+              var al = aligns[ci] ? ' style="text-align:' + aligns[ci] + '"' : "";
+              html += "<td" + al + ">" + inlineFormat(c) + "</td>";
+            });
             html += "</tr>";
           }
           html += "</tbody></table></div>";
-          return "\n" + html;
+          return putBlock(html);
         });
 
-        // Render unfenced adaptive blocks (e.g. metrics {"items":...} or callout {"title":...})
-        seg = seg.replace(/(?:^|\n)[ \t]*(metrics|status|status_list|callout|progress|checklist|breakdown|chart|bar_chart)\s+([{\[][\s\S]*?[}\]])(?=[ \t]*(?:\n|$))/g, function (match, kind, escapedJson) {
-          var unescaped = escapedJson.replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+        // Extract unfenced adaptive blocks (e.g. metrics {"items":...} or callout {"title":...})
+        seg = seg.replace(/(?:^|\n)[ \t]*(metrics|status|status_list|callout|progress|checklist|breakdown|chart|bar_chart|line_chart|diagram|sequence)\s+([{\[][\s\S]*?[}\]])(?=[ \t]*(?:\n|$))/g, function (match, kind, escapedJson) {
+          var unescaped = escapedJson.replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
           var rendered = tryRenderAdaptiveComponent(kind, unescaped.trim());
-          return rendered ? "\n" + rendered + "\n" : match;
+          return rendered ? putBlock(rendered) : match;
         });
 
-        // Render pseudo-XML callouts (<callout type="...">...</callout>)
+        // Extract pseudo-XML callouts (<callout type="...">...</callout>)
         seg = seg.replace(/&lt;callout(?:\s+type=&quot;([a-zA-Z0-9_-]+)&quot;)?&gt;([\s\S]*?)&lt;\/callout&gt;/gi, function (_, tag, body) {
           var lvl = (tag || "info").toLowerCase();
           if (lvl === "warn") lvl = "warning";
           var icon = (lvl === "warning") ? "⚠️" : ((lvl === "error" || lvl === "danger") ? "🛑" : ((lvl === "success") ? "✓" : "ℹ️"));
-          return '<div class="adaptive-callout adaptive-callout-' + lvl + '"><div class="adaptive-callout-title">' + icon + ' [' + lvl.toUpperCase() + ']</div><div class="adaptive-callout-body">' + (body || "").trim() + '</div></div>';
+          return putBlock('<div class="adaptive-callout adaptive-callout-' + lvl + '"><div class="adaptive-callout-title">' + icon + " [" + lvl.toUpperCase() + ']</div><div class="adaptive-callout-body">' + inlineFormat((body || "").trim()) + "</div></div>");
         });
 
-        // Render pseudo-XML status (<status state="...">...</status>)
+        // Extract pseudo-XML status (<status state="...">...</status>)
         seg = seg.replace(/&lt;status(?:\s+state=&quot;([a-zA-Z0-9_-]+)&quot;)?&gt;([\s\S]*?)&lt;\/status&gt;/gi, function (_, state, body) {
           var st = (state || "running").toLowerCase();
           var dotClass = (st === "running" || st === "ok" || st === "active" || st === "success") ? "status-ok" : ((st === "warning" || st === "degraded") ? "status-warn" : "status-err");
-          return '<div class="adaptive-status-grid"><div class="adaptive-status-item"><span class="adaptive-status-dot ' + dotClass + '"></span><span class="adaptive-status-name">' + (body || "").trim() + '</span><span class="adaptive-status-badge">' + st + '</span></div></div>';
+          return putBlock('<div class="adaptive-status-grid"><div class="adaptive-status-item"><span class="adaptive-status-dot ' + dotClass + '"></span><span class="adaptive-status-name">' + inlineFormat((body || "").trim()) + '</span><span class="adaptive-status-badge">' + st + "</span></div></div>");
         });
 
-        // Render pseudo-XML checklist (<checklist>...</checklist>)
+        // Extract pseudo-XML checklist (<checklist>...</checklist>)
         seg = seg.replace(/&lt;checklist&gt;([\s\S]*?)&lt;\/checklist&gt;/gi, function (_, body) {
           var lines = (body || "").trim().split("\n");
           var cHtml = '<div class="adaptive-checklist">';
@@ -587,35 +714,133 @@
             var trimmed = ln.trim();
             if (!trimmed) return;
             var isDone = trimmed.indexOf("✓") === 0 || trimmed.indexOf("[x]") === 0;
-            var text = trimmed.replace(/^[○•\-\*✓]\s*|^\[[ xX]\]\s*/, "");
-            cHtml += '<div class="adaptive-check-item ' + (isDone ? "is-done" : "") + '"><span class="adaptive-check-box">' + (isDone ? "✓" : "○") + '</span><span class="adaptive-check-text">' + text + '</span></div>';
+            var textItem = trimmed.replace(/^[○•\-\*✓]\s*|^\[[ xX]\]\s*/, "");
+            cHtml += '<div class="adaptive-check-item ' + (isDone ? "is-done" : "") + '"><span class="adaptive-check-box">' + (isDone ? "✓" : "○") + '</span><span class="adaptive-check-text">' + inlineFormat(textItem) + "</span></div>";
           });
-          cHtml += '</div>';
-          return cHtml;
+          cHtml += "</div>";
+          return putBlock(cHtml);
         });
 
-        // Render GitHub-style blockquote callouts (> [!WARNING], > [!NOTE], etc.)
-        seg = seg.replace(/^&gt; \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n&gt;[ \t]*(.*))?/gm, function (_, tag, body) {
-          var lvl = "info";
-          if (tag === "WARNING" || tag === "CAUTION") lvl = "warning";
-          if (tag === "TIP" || tag === "IMPORTANT") lvl = "success";
-          return '<div class="adaptive-callout adaptive-callout-' + lvl + '"><div class="adaptive-callout-title">[' + tag + ']</div><div class="adaptive-callout-body">' + (body || "") + '</div></div>';
-        });
-        // Render markdown task list items
-        seg = seg.replace(/^[ \t]*- \[([ xX])\] (.+)$/gm, function (_, chk, txt) {
-          var isDone = chk === "x" || chk === "X";
-          return '<div class="adaptive-check-item ' + (isDone ? "is-done" : "") + '"><span class="adaptive-check-box">' + (isDone ? "✓" : "○") + '</span><span class="adaptive-check-text">' + txt + '</span></div>';
-        });
-        seg = seg.replace(/^---$/gm, '<hr class="md-hr">');
-        seg = seg.replace(/^### (.+)$/gm, "<h4>$1</h4>");
-        seg = seg.replace(/^## (.+)$/gm, "<h3>$1</h3>");
-        seg = seg.replace(/^# (.+)$/gm, "<h3>$1</h3>");
-        seg = seg.replace(/^&gt; (.+)$/gm, "<blockquote>$1</blockquote>");
-        seg = seg.replace(/`([^`]+)`/g, "<code>$1</code>");
-        seg = seg.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-        seg = seg.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
-        seg = seg.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-        out += seg;
+        // Block-level line parser for paragraphs, headings, lists, blockquotes, and callouts
+        var srcLines = seg.split(/\r?\n/);
+        var segOut = "";
+        var paraBuf = [];
+        var listType = "";
+        var listItems = [];
+
+        function flushPara() {
+          if (!paraBuf.length) return;
+          segOut += "<p>" + paraBuf.map(inlineFormat).join("<br>") + "</p>";
+          paraBuf = [];
+        }
+        function flushList() {
+          if (!listItems.length) return;
+          var tag = listType === "ol" ? "ol" : "ul";
+          segOut += "<" + tag + ">" + listItems.map(function (it) { return "<li>" + inlineFormat(it) + "</li>"; }).join("") + "</" + tag + ">";
+          listType = "";
+          listItems = [];
+        }
+
+        for (var li = 0; li < srcLines.length; li++) {
+          var line = srcLines[li];
+          var trimmedLine = line.trim();
+
+          if (!trimmedLine) {
+            flushPara();
+            flushList();
+            continue;
+          }
+
+          var blkMatch = trimmedLine.match(/^\x00BLK(\d+)\x00$/);
+          if (blkMatch) {
+            flushPara();
+            flushList();
+            segOut += blockSlots[Number(blkMatch[1])] || "";
+            continue;
+          }
+
+          if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmedLine)) {
+            flushPara();
+            flushList();
+            segOut += '<hr class="md-hr">';
+            continue;
+          }
+
+          var hMatch = line.match(/^(#{1,4})\s+(.+)$/);
+          if (hMatch) {
+            flushPara();
+            flushList();
+            var hLvl = hMatch[1].length;
+            var hTag = hLvl === 1 ? "h2" : (hLvl === 2 ? "h3" : (hLvl === 3 ? "h4" : "h5"));
+            segOut += "<" + hTag + ">" + inlineFormat(hMatch[2]) + "</" + hTag + ">";
+            continue;
+          }
+
+          // GitHub callout (> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]) + consecutive > lines
+          var coMatch = line.match(/^&gt;\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/);
+          if (coMatch) {
+            flushPara();
+            flushList();
+            var coTag = coMatch[1];
+            var coLvl = "info";
+            var coIcon = "ℹ️";
+            if (coTag === "WARNING" || coTag === "CAUTION") { coLvl = "warning"; coIcon = "⚠️"; }
+            if (coTag === "TIP" || coTag === "IMPORTANT") { coLvl = "success"; coIcon = "💡"; }
+            var coLines = [];
+            if (coMatch[2]) coLines.push(coMatch[2]);
+            while (li + 1 < srcLines.length && /^&gt;/.test(srcLines[li + 1])) {
+              li++;
+              coLines.push(srcLines[li].replace(/^&gt;\s?/, ""));
+            }
+            segOut += '<div class="adaptive-callout adaptive-callout-' + coLvl + '"><div class="adaptive-callout-title">' + coIcon + " " + coTag + '</div><div class="adaptive-callout-body">' + coLines.map(inlineFormat).join("<br>") + "</div></div>";
+            continue;
+          }
+
+          if (/^&gt;/.test(line)) {
+            flushPara();
+            flushList();
+            var bqLines = [line.replace(/^&gt;\s?/, "")];
+            while (li + 1 < srcLines.length && /^&gt;/.test(srcLines[li + 1])) {
+              li++;
+              bqLines.push(srcLines[li].replace(/^&gt;\s?/, ""));
+            }
+            segOut += "<blockquote><p>" + bqLines.map(inlineFormat).join("<br>") + "</p></blockquote>";
+            continue;
+          }
+
+          var taskMatch = line.match(/^[ \t]*[-*]\s+\[([ xX])\]\s+(.+)$/);
+          if (taskMatch) {
+            flushPara();
+            flushList();
+            var tDone = taskMatch[1] === "x" || taskMatch[1] === "X";
+            segOut += '<div class="adaptive-check-item ' + (tDone ? "is-done" : "") + '"><span class="adaptive-check-box">' + (tDone ? "✓" : "○") + '</span><span class="adaptive-check-text">' + inlineFormat(taskMatch[2]) + "</span></div>";
+            continue;
+          }
+
+          var ulMatch = line.match(/^[ \t]*[-*•]\s+(.+)$/);
+          if (ulMatch) {
+            flushPara();
+            if (listType && listType !== "ul") flushList();
+            listType = "ul";
+            listItems.push(ulMatch[1]);
+            continue;
+          }
+
+          var olMatch = line.match(/^[ \t]*\d+\.\s+(.+)$/);
+          if (olMatch) {
+            flushPara();
+            if (listType && listType !== "ol") flushList();
+            listType = "ol";
+            listItems.push(olMatch[1]);
+            continue;
+          }
+
+          flushList();
+          paraBuf.push(line);
+        }
+        flushPara();
+        flushList();
+        out += segOut;
       }
     }
     return out;
@@ -800,13 +1025,17 @@
       if (btn) {
         btn.classList.add("is-copied");
         var prevHTML = btn.innerHTML;
-        btn.innerHTML = ICON_CHECK;
+        if (btn.classList.contains("copy-btn")) {
+          btn.innerHTML = ICON_CHECK + "<span>" + (isRU() ? "Скопировано" : "Copied") + "</span>";
+        } else {
+          btn.innerHTML = ICON_CHECK;
+        }
         setTimeout(function () {
           btn.classList.remove("is-copied");
           btn.innerHTML = prevHTML;
         }, 1300);
       }
-      showToast("Скопировано в буфер обмена");
+      showToast(isRU() ? "Скопировано в буфер обмена" : "Copied to clipboard");
     }
     if (navigator.clipboard && window.isSecureContext) {
       navigator.clipboard.writeText(text).then(markDone).catch(fallbackCopy);
@@ -1055,6 +1284,7 @@
   })();
 
   // Chat streaming, attachments, and voice recording
+  (function initChatSection() {
   var chatForm = document.getElementById("akes-chat-form");
   if (!chatForm) return;
 
@@ -1980,14 +2210,12 @@
     var cur = inclusive ? card : card.nextElementSibling;
     while (cur) {
       var next = cur.nextElementSibling;
-      if (cur.classList && cur.classList.contains("msg")) {
-        cur.remove();
-      }
+      cur.remove();
       cur = next;
     }
   }
 
-  function startLiveAssistantReply() {
+  function startLiveAssistantReply(userCard) {
     var aDiv = document.createElement("div");
     aDiv.className = "msg msg-assistant";
     aDiv.dataset.liveTurn = "1";
@@ -1999,7 +2227,7 @@
     sendBtn.disabled = true;
     sendBtn.hidden = true;
     if (stopBtn) stopBtn.hidden = false;
-    attachStream(aDiv, aBody, false, null, Date.now());
+    attachStream(aDiv, aBody, false, userCard || null, Date.now());
   }
 
   if (msgList && convId) {
@@ -2052,6 +2280,7 @@
         }).then(function (r) {
           if (!r.ok) throw new Error("HTTP " + r.status);
           var isAssistant = retryCard && retryCard.classList.contains("msg-assistant");
+          var targetUserCard = isAssistant ? null : retryCard;
           if (!isAssistant && retryCard) {
             retryCard.removeAttribute("data-msg-id");
             retryCard.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
@@ -2061,10 +2290,11 @@
             if (prevUser) {
               prevUser.removeAttribute("data-msg-id");
               prevUser.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
+              targetUserCard = prevUser;
             }
           }
           removeMessagesFrom(retryCard, isAssistant);
-          startLiveAssistantReply();
+          startLiveAssistantReply(targetUserCard);
         }).catch(function (err) {
           retryBtn.disabled = false;
           uiToast((isRU() ? "Ошибка повтора: " : "Retry error: ") + err.message, "error");
@@ -2125,7 +2355,7 @@
             card.removeAttribute("data-msg-id");
             card.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
             removeMessagesFrom(card, false);
-            startLiveAssistantReply();
+            startLiveAssistantReply(card);
           }).catch(function (err) {
             saveBtn.disabled = false;
             uiToast((isRU() ? "Ошибка редактирования: " : "Edit error: ") + err.message, "error");
@@ -2696,59 +2926,643 @@
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") syncCrossDevice();
   });
+  })(); // end initChatSection
 
-  var localModelList = document.querySelector("[data-local-model-list]");
-  if (localModelList) {
+  // Local Decision Models Manager (Settings -> Models)
+  (function initLocalModelsManager() {
+    var localModelList = document.querySelector("[data-local-model-list]");
+    if (!localModelList) return;
+
+    var ru = isRU();
     var localStatus = document.querySelector("[data-local-model-status]");
-    var csrfMeta = document.querySelector('meta[name="csrf-token"]');
-    var csrfToken = csrfMeta ? csrfMeta.content : "";
+    var serviceBadge = document.querySelector("[data-local-service-badge]");
+    var progressBox = document.querySelector("[data-local-model-progress]");
+    var progressTitle = document.querySelector("[data-local-progress-title]");
+    var progressMetrics = document.querySelector("[data-local-progress-metrics]");
+    var progressBar = progressBox ? progressBox.querySelector(".lm-progress-bar") : null;
+    var progressFill = document.querySelector("[data-local-progress-fill]");
+    var progressSub = document.querySelector("[data-local-progress-sub]");
     var localImport = document.querySelector("[data-local-model-import]");
-    function localPost(url, body, isForm) {
-      return fetch(url, { method: "POST", credentials: "same-origin", headers: Object.assign({ "X-CSRF-Token": csrfToken }, isForm ? {} : { "Content-Type": "application/json" }), body: body });
-    }
-    function refreshLocalModels() {
-      fetch("/api/local-models", { credentials: "same-origin" }).then(function (r) { if (!r.ok) throw new Error("Request failed"); return r.json(); }).then(function (data) {
-        var resourceForm=document.querySelector("[data-local-decision-settings]");if(resourceForm){resourceForm.elements.cpu_threads.value=data.cpu_threads||2;resourceForm.elements.timeout_ms.value=data.timeout_ms||750;}
-        localModelList.replaceChildren();
-        (data.models || []).forEach(function (model) {
-          var row = document.createElement("div"); row.className = "toolbar-row"; row.style.cssText = "justify-content:space-between;border-top:1px solid var(--border);padding:.55rem 0;gap:.5rem;flex-wrap:wrap";
-          var label = document.createElement("span"); label.textContent = model.name + " · " + model.version + " · " + model.compatibility_status + (model.active ? " · active" : ""); row.appendChild(label);
-          var actions = document.createElement("span"); actions.className = "toolbar-row";
-          if (!model.active && model.compatibility_status === "compatible") { var activate=document.createElement("button");activate.type="button";activate.className="btn btn-sm";activate.textContent="Activate";activate.onclick=function(){localPost("/api/local-models/activate",JSON.stringify({id:model.id,version:model.version})).then(refreshLocalModels).catch(function(){localStatus.textContent="Activation failed";});};actions.appendChild(activate); }
-          if (!model.active) { var del=document.createElement("button");del.type="button";del.className="btn btn-sm";del.textContent="Delete";del.onclick=function(){localPost("/api/local-models/delete",JSON.stringify({id:model.id,version:model.version})).then(refreshLocalModels).catch(function(){localStatus.textContent="Delete failed";});};actions.appendChild(del); }
-          row.appendChild(actions);localModelList.appendChild(row);
-        });
-        if (!data.models || !data.models.length) localModelList.textContent="No local models installed.";
-        var runtimeList=document.querySelector("[data-local-runtime-list]");runtimeList.replaceChildren();(data.runtimes||[]).forEach(function(runtime){var row=document.createElement("div");row.className="toolbar-row";row.style.cssText="justify-content:space-between;gap:.4rem";var label=document.createElement("span");label.textContent="ONNX Runtime "+runtime.version+" · "+runtime.platform+" · "+runtime.size_bytes+" bytes";row.appendChild(label);var remove=document.createElement("button");remove.type="button";remove.className="btn btn-sm";remove.textContent="Remove";remove.onclick=function(){localPost("/api/local-models/runtimes/delete",JSON.stringify({version:runtime.version,platform:runtime.platform})).then(function(r){if(!r.ok)throw new Error();refreshLocalModels();}).catch(function(){localStatus.textContent="Runtime is still in use or could not be removed.";});};row.appendChild(remove);runtimeList.appendChild(row);});
-        var runtimes=(data.runtimes||[]).map(function(runtime){return runtime.version+" "+runtime.platform;}).join(", ");localStatus.textContent="Decision Service: " + (data.decision_enabled ? "ready" : "disabled") + (runtimes ? " · ONNX Runtime: "+runtimes : "");
-      }).catch(function(){localStatus.textContent="Local model manager is unavailable.";});
-    }
-    document.querySelector("[data-local-model-refresh]").addEventListener("click",refreshLocalModels);
-    document.querySelector("[data-local-model-updates]").addEventListener("click",function(){localStatus.textContent="Checking the built-in model catalog…";fetch("/api/local-models/updates",{credentials:"same-origin"}).then(function(r){if(!r.ok)throw new Error();return r.json();}).then(function(data){var updates=data.updates||[];localStatus.textContent=updates.length?updates.map(function(model){return "Update available: "+model.name+" "+model.version;}).join(" · "):"All catalog models are up to date.";}).catch(function(){localStatus.textContent="Could not check model updates.";});});
-    document.querySelector("[data-local-model-import-toggle]").addEventListener("click",function(){localImport.hidden=!localImport.hidden;});
-    document.querySelector("[data-local-model-disable]").addEventListener("click",function(){localPost("/api/local-models/deactivate","{}").then(function(r){if(!r.ok)throw new Error();refreshLocalModels();}).catch(function(){localStatus.textContent="Could not deactivate while requests are running.";});});
-    var cancelDownload=document.querySelector("[data-local-model-cancel]"),pendingModel=null,progressTimer=null;
-    cancelDownload.addEventListener("click",function(){if(!pendingModel)return;localPost("/api/local-models/cancel",JSON.stringify(pendingModel)).then(function(){localStatus.textContent="Cancelling model download…";}).catch(function(){localStatus.textContent="Could not cancel download.";});});
-    document.querySelector("[data-local-model-catalog]").addEventListener("click",function(){
-      localStatus.textContent="Downloading Julia INT8 artifacts…";
-      fetch("/api/local-models/catalog",{credentials:"same-origin"}).then(function(r){if(!r.ok)throw new Error();return r.json();}).then(function(specs){if(!specs.length)throw new Error();var spec=specs[0];pendingModel={id:spec.ID,version:spec.Version};cancelDownload.hidden=false;if(progressTimer)clearInterval(progressTimer);progressTimer=setInterval(function(){fetch("/api/local-models/progress?id="+encodeURIComponent(pendingModel.id)+"&version="+encodeURIComponent(pendingModel.version),{credentials:"same-origin"}).then(function(r){return r.json();}).then(function(p){if(p.status)localStatus.textContent="Download: "+p.status+" · "+p.artifact+" · "+p.bytes+" / "+p.total+" bytes";if(p.status==="complete"||p.status==="failed"||p.status==="cancelled"){clearInterval(progressTimer);cancelDownload.hidden=true;pendingModel=null;}});},700);return localPost("/api/local-models/install",JSON.stringify(spec)).then(function(r){if(!r.ok)throw new Error("Install failed");return r.json();});}).then(function(){localStatus.textContent="Julia model and verified runtime installed.";refreshLocalModels();}).catch(function(){localStatus.textContent="Download or compatibility validation failed.";}).finally(function(){if(progressTimer)clearInterval(progressTimer);cancelDownload.hidden=true;pendingModel=null;});
-    });
-    localImport.addEventListener("submit",function(ev){
-      ev.preventDefault();var files=localImport.querySelector('[name="files"]').files;if(!files.length)return;
-      var form=new FormData();var artifacts=[];Array.prototype.forEach.call(files,function(file){artifacts.push({Name:file.name,URL:"",SHA256:"",Size:file.size});form.append("files",file,file.name);});
-      var spec={ID:localImport.querySelector('[name="model_id"]').value,Name:"Imported decision model",Version:localImport.querySelector('[name="version"]').value,Revision:"local",Source:"local",Purpose:"decision",Runtime:"onnxruntime",Adapter:"julia15",Format:"onnx",License:"",ContextWindow:1024,Capabilities:["choice","score","noul"],Artifacts:artifacts};form.append("spec",JSON.stringify(spec));localStatus.textContent="Validating model and obtaining the pinned runtime if needed…";
-      localPost("/api/local-models/import",form,true).then(function(r){return r.text().then(function(t){if(!r.ok)throw new Error(t);return t;});}).then(function(){localStatus.textContent="Model imported and compatibility checked.";localImport.reset();refreshLocalModels();}).catch(function(e){localStatus.textContent=e.message||"Import failed.";});
-    });
-    document.querySelector("[data-local-decision-settings]").addEventListener("submit",function(ev){ev.preventDefault();var form=ev.currentTarget;localPost("/api/local-models/settings",JSON.stringify({cpu_threads:Number(form.elements.cpu_threads.value),timeout_ms:Number(form.elements.timeout_ms.value)})).then(function(r){if(!r.ok)throw new Error("Deactivate the service before changing runtime settings.");localStatus.textContent="Decision Service resource settings saved.";}).catch(function(error){localStatus.textContent=error.message;});});
-    refreshLocalModels();
-  }
+    var cancelDownload = document.querySelector("[data-local-model-cancel]");
+    var runtimeList = document.querySelector("[data-local-runtime-list]");
+    var refreshBtn = document.querySelector("[data-local-model-refresh]");
+    var updatesBtn = document.querySelector("[data-local-model-updates]");
+    var catalogBtn = document.querySelector("[data-local-model-catalog]");
+    var importToggleBtn = document.querySelector("[data-local-model-import-toggle]");
+    var disableBtn = document.querySelector("[data-local-model-disable]");
+    var settingsForm = document.querySelector("[data-local-decision-settings]");
 
-  document.querySelectorAll("[data-task-evidence]").forEach(function (form) {
-    form.addEventListener("submit", function (event) {
-      event.preventDefault(); var csrf=document.querySelector('meta[name="csrf-token"]');
-      fetch("/tasks/"+encodeURIComponent(form.dataset.taskId)+"/evidence",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf?csrf.content:""},body:JSON.stringify({criterion_id:form.dataset.criterionId,artifact:form.elements.artifact.value,status:form.elements.status.value})})
-        .then(function(response){if(!response.ok)return response.text().then(function(message){throw new Error(message);});location.reload();})
-        .catch(function(error){var note=document.createElement("span");note.className="muted";note.textContent=error.message||"Evidence could not be recorded";form.appendChild(note);});
+    var pendingModel = null;
+    var progressTimer = null;
+    var lastCatalog = [];
+
+    function formatBytes(n) {
+      var v = Number(n || 0);
+      if (!Number.isFinite(v) || v <= 0) return ru ? "0 Б" : "0 B";
+      var units = ru ? ["Б", "КБ", "МБ", "ГБ"] : ["B", "KB", "MB", "GB"];
+      var idx = 0;
+      while (v >= 1024 && idx < units.length - 1) {
+        v /= 1024;
+        idx++;
+      }
+      return (idx >= 2 ? v.toFixed(v >= 100 ? 0 : 1) : Math.round(v)) + " " + units[idx];
+    }
+
+    function specTotalSize(spec) {
+      if (!spec || !Array.isArray(spec.Artifacts)) return 0;
+      return spec.Artifacts.reduce(function (acc, a) { return acc + Number(a.size || a.Size || 0); }, 0);
+    }
+
+    function setBanner(msg, kind) {
+      if (!localStatus) return;
+      localStatus.textContent = msg || "";
+      localStatus.classList.remove("is-error", "is-success");
+      if (kind === "error") localStatus.classList.add("is-error");
+      if (kind === "success") localStatus.classList.add("is-success");
+    }
+
+    function localPost(url, body, isForm) {
+      return fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: Object.assign({ "X-CSRF-Token": csrfToken() }, isForm ? {} : { "Content-Type": "application/json" }),
+        body: body,
+      });
+    }
+
+    function stageTitle(p) {
+      var st = p.stage || p.status || "";
+      if (st === "checking_resources") return ru ? "Проверка системных ресурсов (ОЗУ и диск)…" : "Checking system resources…";
+      if (st === "python_runtime") return ru ? "Установка Python-окружения (torch, safetensors, tokenizers)…" : "Setting up Python runtime (torch, safetensors, tokenizers)…";
+      if (st === "verifying") return ru ? "Проверка контрольных сумм и совместимости модели…" : "Verifying checksums and model compatibility…";
+      if (st === "downloading") return ru ? "Скачивание файлов модели…" : "Downloading model artifacts…";
+      if (st === "complete") return ru ? "Модель установлена и готова к активации" : "Model installed and ready";
+      if (st === "cancelled") return ru ? "Загрузка отменена" : "Download cancelled";
+      if (st === "failed") return ru ? "Ошибка загрузки или проверки" : "Download or verification failed";
+      return ru ? "Подготовка…" : "Preparing…";
+    }
+
+    function hideProgressBox() {
+      if (progressBox) progressBox.hidden = true;
+      if (cancelDownload) cancelDownload.hidden = true;
+      if (catalogBtn) catalogBtn.disabled = false;
+    }
+
+    function renderProgress(p) {
+      if (!progressBox || !p || !p.status) return;
+      progressBox.hidden = false;
+      if (cancelDownload) cancelDownload.hidden = false;
+      if (catalogBtn) catalogBtn.disabled = true;
+
+      if (progressTitle) progressTitle.textContent = (p.id ? p.id + " · " : "") + stageTitle(p);
+
+      var curGot = Number(p.all_bytes || p.bytes || 0);
+      var curTotal = Number(p.all_total || p.total || 0);
+      var hasPct = p.stage === "downloading" && curTotal > 0;
+      var pct = hasPct ? Math.max(1, Math.min(100, Math.round((curGot / curTotal) * 100))) : 0;
+
+      if (progressBar) {
+        progressBar.classList.toggle("is-indeterminate", !hasPct);
+      }
+      if (progressFill) {
+        progressFill.style.width = hasPct ? (pct + "%") : "40%";
+      }
+      if (progressMetrics) {
+        if (hasPct) {
+          progressMetrics.textContent = formatBytes(curGot) + " / " + formatBytes(curTotal) + " (" + pct + "%)";
+        } else if (curGot > 0) {
+          progressMetrics.textContent = formatBytes(curGot);
+        } else {
+          progressMetrics.textContent = ru ? "выполняется…" : "in progress…";
+        }
+      }
+      if (progressSub) {
+        var fileInfo = p.artifact || "";
+        if (p.artifact_index && p.artifact_count) {
+          fileInfo = (ru ? "Файл " : "File ") + p.artifact_index + "/" + p.artifact_count + ": " + fileInfo;
+        }
+        progressSub.textContent = fileInfo;
+      }
+      if (serviceBadge) {
+        serviceBadge.textContent = ru ? ("Скачивание" + (hasPct ? " · " + pct + "%" : "…")) : ("Downloading" + (hasPct ? " · " + pct + "%" : "…"));
+        serviceBadge.classList.remove("is-ready");
+        serviceBadge.classList.add("is-downloading");
+      }
+    }
+
+    function stopProgressPolling() {
+      if (progressTimer) {
+        clearInterval(progressTimer);
+        progressTimer = null;
+      }
+    }
+
+    function pollProgress(id, version) {
+      pendingModel = { id: id, version: version };
+      stopProgressPolling();
+      function tick() {
+        if (!pendingModel) return;
+        fetch("/api/local-models/progress?id=" + encodeURIComponent(pendingModel.id) + "&version=" + encodeURIComponent(pendingModel.version), { credentials: "same-origin" })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (p) {
+            if (!p || !p.status) return;
+            if (p.status === "downloading" || p.status === "preparing") {
+              renderProgress(p);
+              return;
+            }
+            stopProgressPolling();
+            hideProgressBox();
+            var completedId = pendingModel ? pendingModel.id : id;
+            pendingModel = null;
+            if (p.status === "complete") {
+              var okMsg = (ru ? "Модель установлена: " : "Model installed: ") + completedId;
+              setBanner(okMsg, "success");
+              uiToast(okMsg, "success");
+              refreshLocalModels();
+            } else if (p.status === "cancelled") {
+              var canMsg = ru ? "Загрузка модели отменена." : "Model download cancelled.";
+              setBanner(canMsg);
+              uiToast(canMsg, "info");
+              refreshLocalModels();
+            } else if (p.status === "failed") {
+              var errMsg = (ru ? "Ошибка установки: " : "Install failed: ") + (p.error || (ru ? "проверьте диагностику сервера" : "check server diagnostics"));
+              setBanner(errMsg, "error");
+              uiToast(errMsg, "error");
+              refreshLocalModels();
+            }
+          })
+          .catch(function () {});
+      }
+      tick();
+      progressTimer = setInterval(tick, 650);
+    }
+
+    function startInstall(spec) {
+      if (!spec || !spec.ID) return;
+      if (pendingModel) {
+        uiToast(ru ? "Уже идёт загрузка модели" : "A model download is already in progress", "info");
+        return;
+      }
+      setBanner(ru ? ("Запуск загрузки " + spec.Name + "…") : ("Starting download of " + spec.Name + "…"));
+      renderProgress({
+        id: spec.ID,
+        version: spec.Version,
+        status: "downloading",
+        stage: "checking_resources",
+        artifact: spec.Name,
+        all_total: specTotalSize(spec),
+      });
+      localPost("/api/local-models/install?async=1", JSON.stringify(spec))
+        .then(function (r) {
+          if (!r.ok) return r.text().then(function (t) { throw new Error(t || ("HTTP " + r.status)); });
+          return r.json();
+        })
+        .then(function () {
+          uiToast(ru ? ("Фоновая загрузка запущена: " + spec.Name) : ("Background download started: " + spec.Name), "info");
+          pollProgress(spec.ID, spec.Version);
+          refreshLocalModels();
+        })
+        .catch(function (err) {
+          hideProgressBox();
+          pendingModel = null;
+          var msg = (ru ? "Не удалось начать загрузку: " : "Could not start download: ") + (err ? err.message : "error");
+          setBanner(msg, "error");
+          uiToast(msg, "error");
+        });
+    }
+
+    function renderModelCards(data) {
+      var installed = Array.isArray(data.models) ? data.models : [];
+      var catalog = Array.isArray(data.catalog) && data.catalog.length ? data.catalog : lastCatalog;
+      if (catalog.length) lastCatalog = catalog;
+      var activeDownloads = Array.isArray(data.downloads) ? data.downloads : [];
+
+      var installedMap = {};
+      installed.forEach(function (m) { installedMap[m.ID + "@" + m.Version] = m; });
+      var downloadMap = {};
+      activeDownloads.forEach(function (d) { downloadMap[d.id + "@" + d.version] = d; });
+
+      var activeModel = null;
+      installed.forEach(function (m) { if (m.Active) activeModel = m; });
+
+      if (serviceBadge) {
+        serviceBadge.classList.remove("is-ready", "is-downloading");
+        if (activeDownloads.length) {
+          serviceBadge.textContent = ru ? "Скачивание…" : "Downloading…";
+          serviceBadge.classList.add("is-downloading");
+        } else if (data.decision_enabled && activeModel) {
+          serviceBadge.textContent = (ru ? "● Активна: " : "● Active: ") + activeModel.Name;
+          serviceBadge.classList.add("is-ready");
+        } else if (data.decision_enabled) {
+          serviceBadge.textContent = ru ? "● Готов" : "● Ready";
+          serviceBadge.classList.add("is-ready");
+        } else {
+          serviceBadge.textContent = ru ? "○ Отключён" : "○ Disabled";
+        }
+      }
+      if (disableBtn) {
+        disableBtn.disabled = !data.decision_enabled;
+      }
+
+      if (activeDownloads.length && !pendingModel) {
+        var d0 = activeDownloads[0];
+        renderProgress(d0);
+        pollProgress(d0.id, d0.version);
+      }
+
+      var merged = [];
+      var seen = {};
+      installed.forEach(function (m) {
+        var key = m.ID + "@" + m.Version;
+        seen[key] = true;
+        merged.push({ kind: "installed", model: m, spec: null, dl: downloadMap[key] || null });
+      });
+      catalog.forEach(function (spec) {
+        var key = spec.ID + "@" + spec.Version;
+        if (!seen[key]) {
+          seen[key] = true;
+          merged.push({ kind: "catalog", model: null, spec: spec, dl: downloadMap[key] || null });
+        }
+      });
+
+      localModelList.replaceChildren();
+      if (!merged.length) {
+        var emptyEl = document.createElement("div");
+        emptyEl.className = "muted";
+        emptyEl.textContent = ru ? "Нет доступных локальных моделей." : "No local models available.";
+        localModelList.appendChild(emptyEl);
+        return;
+      }
+
+      merged.forEach(function (entry) {
+        var m = entry.model;
+        var spec = entry.spec;
+        var dl = entry.dl;
+        var isInstalled = !!m;
+        var isActive = !!(m && m.Active);
+        var isDownloading = !!dl || (pendingModel && ((m && pendingModel.id === m.ID && pendingModel.version === m.Version) || (spec && pendingModel.id === spec.ID && pendingModel.version === spec.Version)));
+
+        var card = document.createElement("div");
+        card.className = "lm-model-card" + (isActive ? " is-active" : "");
+
+        var info = document.createElement("div");
+        info.className = "lm-model-info";
+
+        var titleRow = document.createElement("div");
+        titleRow.className = "lm-model-title-row";
+        var nameSpan = document.createElement("span");
+        nameSpan.className = "lm-model-name";
+        nameSpan.textContent = isInstalled ? m.Name : spec.Name;
+        titleRow.appendChild(nameSpan);
+
+        var stBadge = document.createElement("span");
+        if (isActive) {
+          stBadge.className = "badge lm-badge-active";
+          stBadge.textContent = ru ? "● Активна" : "● Active";
+        } else if (isDownloading) {
+          stBadge.className = "badge lm-badge-downloading";
+          stBadge.textContent = ru ? "↓ Скачивается…" : "↓ Downloading…";
+        } else if (isInstalled) {
+          stBadge.className = "badge lm-badge-installed";
+          stBadge.textContent = ru ? "✓ Скачана" : "✓ Downloaded";
+        } else {
+          stBadge.className = "badge lm-badge-missing";
+          stBadge.textContent = ru ? "○ Не скачана" : "○ Not downloaded";
+        }
+        titleRow.appendChild(stBadge);
+
+        var compatStatus = isInstalled ? (m.CompatibilityStatus || m.compatibility_status || "") : "";
+        if (isInstalled && compatStatus) {
+          var compat = document.createElement("span");
+          compat.className = "badge " + (compatStatus === "compatible" ? "badge-ok" : "badge-warn");
+          compat.textContent = compatStatus === "compatible"
+            ? (ru ? "Совместима" : "Compatible")
+            : compatStatus;
+          titleRow.appendChild(compat);
+        }
+
+        info.appendChild(titleRow);
+
+        var idStr = isInstalled ? m.ID : spec.ID;
+        var verStr = isInstalled ? m.Version : spec.Version;
+        var fmtStr = isInstalled ? m.Format : spec.Format;
+        var sizeVal = isInstalled ? m.SizeBytes : specTotalSize(spec);
+        var meta = document.createElement("div");
+        meta.className = "lm-model-meta";
+        meta.textContent = idStr + " · " + verStr + (fmtStr ? " · " + fmtStr : "") + (sizeVal > 0 ? " · " + formatBytes(sizeVal) : "");
+        info.appendChild(meta);
+
+        card.appendChild(info);
+
+        var actions = document.createElement("div");
+        actions.className = "lm-model-actions";
+
+        if (isDownloading) {
+          var cBtn = document.createElement("button");
+          cBtn.type = "button";
+          cBtn.className = "btn btn-danger btn-sm";
+          cBtn.textContent = ru ? "Отменить" : "Cancel";
+          cBtn.onclick = function () {
+            localPost("/api/local-models/cancel", JSON.stringify({ id: idStr, version: verStr }))
+              .then(function () { setBanner(ru ? "Отмена загрузки…" : "Cancelling download…"); })
+              .catch(function () { uiToast(ru ? "Не удалось отменить" : "Cancel failed", "error"); });
+          };
+          actions.appendChild(cBtn);
+        } else if (!isInstalled && spec) {
+          var dlBtn = document.createElement("button");
+          dlBtn.type = "button";
+          dlBtn.className = "btn btn-primary btn-sm";
+          dlBtn.textContent = ru ? "Скачать" : "Download";
+          dlBtn.onclick = function () { startInstall(spec); };
+          actions.appendChild(dlBtn);
+        } else if (isInstalled) {
+          var mCompat = m.CompatibilityStatus || m.compatibility_status || "";
+          if (!isActive && mCompat === "compatible") {
+            var actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "btn btn-primary btn-sm";
+            actBtn.textContent = ru ? "Активировать" : "Activate";
+            actBtn.onclick = function () {
+              actBtn.disabled = true;
+              setBanner(ru ? ("Активация " + m.Name + "…") : ("Activating " + m.Name + "…"));
+              localPost("/api/local-models/activate", JSON.stringify({ id: m.ID, version: m.Version }))
+                .then(function (r) { if (!r.ok) return r.text().then(function (t) { throw new Error(t); }); })
+                .then(function () {
+                  uiToast(ru ? ("Модель активирована: " + m.Name) : ("Activated: " + m.Name), "success");
+                  setBanner(ru ? ("Активна модель: " + m.Name) : ("Active model: " + m.Name), "success");
+                  refreshLocalModels();
+                })
+                .catch(function (err) {
+                  actBtn.disabled = false;
+                  var msg = (ru ? "Ошибка активации: " : "Activation failed: ") + (err ? err.message : "");
+                  setBanner(msg, "error");
+                  uiToast(msg, "error");
+                });
+            };
+            actions.appendChild(actBtn);
+          }
+          if (isActive) {
+            var offBtn = document.createElement("button");
+            offBtn.type = "button";
+            offBtn.className = "btn btn-sm";
+            offBtn.textContent = ru ? "Отключить" : "Disable";
+            offBtn.onclick = function () {
+              localPost("/api/local-models/deactivate", "{}")
+                .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); })
+                .then(function () {
+                  uiToast(ru ? "Сервис отключён" : "Service disabled", "info");
+                  setBanner(ru ? "Decision Service отключён." : "Decision Service disabled.");
+                  refreshLocalModels();
+                })
+                .catch(function () {
+                  uiToast(ru ? "Не удалось отключить пока идут запросы" : "Cannot disable while requests are running", "error");
+                });
+            };
+            actions.appendChild(offBtn);
+          }
+          if (!isActive) {
+            var delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "btn btn-sm";
+            delBtn.textContent = ru ? "Удалить" : "Delete";
+            delBtn.onclick = function () {
+              uiModal({
+                mode: "confirm",
+                title: ru ? "Удалить модель" : "Delete model",
+                message: (ru ? "Удалить скачанную модель " : "Delete downloaded model ") + m.Name + "?",
+                danger: true,
+                okText: ru ? "Удалить" : "Delete",
+              }).then(function (ok) {
+                if (!ok) return;
+                localPost("/api/local-models/delete", JSON.stringify({ id: m.ID, version: m.Version }))
+                  .then(function (r) { if (!r.ok) return r.text().then(function (t) { throw new Error(t); }); })
+                  .then(function () {
+                    uiToast(ru ? "Модель удалена" : "Model deleted", "success");
+                    setBanner(ru ? ("Модель удалена: " + m.Name) : ("Deleted: " + m.Name));
+                    refreshLocalModels();
+                  })
+                  .catch(function (err) {
+                    var msg = (ru ? "Ошибка удаления: " : "Delete failed: ") + (err ? err.message : "");
+                    setBanner(msg, "error");
+                    uiToast(msg, "error");
+                  });
+              });
+            };
+            actions.appendChild(delBtn);
+          }
+        }
+
+        card.appendChild(actions);
+        localModelList.appendChild(card);
+      });
+    }
+
+    function refreshLocalModels(showToastOnDone) {
+      if (refreshBtn) refreshBtn.disabled = true;
+      fetch("/api/local-models", { credentials: "same-origin" })
+        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(function (data) {
+          if (settingsForm) {
+            settingsForm.elements.cpu_threads.value = data.cpu_threads || 2;
+            settingsForm.elements.timeout_ms.value = data.timeout_ms || 750;
+          }
+          renderModelCards(data);
+          if (runtimeList) {
+            runtimeList.replaceChildren();
+            (data.runtimes || []).forEach(function (runtime) {
+              var row = document.createElement("div");
+              row.className = "toolbar-row";
+              row.style.cssText = "justify-content:space-between;gap:.4rem;padding:.25rem 0";
+              var label = document.createElement("span");
+              label.textContent = "ONNX Runtime " + runtime.version + " · " + runtime.platform + " · " + formatBytes(runtime.size_bytes);
+              row.appendChild(label);
+              var remove = document.createElement("button");
+              remove.type = "button";
+              remove.className = "btn btn-sm";
+              remove.textContent = ru ? "Удалить" : "Remove";
+              remove.onclick = function () {
+                localPost("/api/local-models/runtimes/delete", JSON.stringify({ version: runtime.version, platform: runtime.platform }))
+                  .then(function (r) { if (!r.ok) throw new Error(); refreshLocalModels(); })
+                  .catch(function () {
+                    var msg = ru ? "Runtime используется или не может быть удалён." : "Runtime is in use or could not be removed.";
+                    setBanner(msg, "error");
+                    uiToast(msg, "error");
+                  });
+              };
+              row.appendChild(remove);
+              runtimeList.appendChild(row);
+            });
+          }
+          if (showToastOnDone) {
+            uiToast(ru ? "Список моделей обновлён" : "Model list refreshed", "success");
+          }
+        })
+        .catch(function (err) {
+          setBanner((ru ? "Не удалось загрузить список моделей: " : "Local model manager unavailable: ") + (err ? err.message : ""), "error");
+        })
+        .finally(function () {
+          if (refreshBtn) refreshBtn.disabled = false;
+        });
+    }
+
+    if (refreshBtn) refreshBtn.addEventListener("click", function () { refreshLocalModels(true); });
+    if (updatesBtn) {
+      updatesBtn.addEventListener("click", function () {
+        setBanner(ru ? "Проверка каталога моделей…" : "Checking built-in model catalog…");
+        fetch("/api/local-models/updates", { credentials: "same-origin" })
+          .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+          .then(function (data) {
+            var updates = data.updates || [];
+            var msg = updates.length
+              ? (ru ? "Доступны для скачивания/обновления: " : "Available models/updates: ") + updates.map(function (m) { return m.Name + " (" + m.Version + ")"; }).join(", ")
+              : (ru ? "Все модели из каталога уже скачаны и актуальны." : "All catalog models are installed and up to date.");
+            setBanner(msg, "success");
+            uiToast(msg, "info");
+          })
+          .catch(function () {
+            var msg = ru ? "Не удалось проверить обновления." : "Could not check model updates.";
+            setBanner(msg, "error");
+            uiToast(msg, "error");
+          });
+      });
+    }
+    if (importToggleBtn && localImport) {
+      importToggleBtn.addEventListener("click", function () { localImport.hidden = !localImport.hidden; });
+    }
+    if (disableBtn) {
+      disableBtn.addEventListener("click", function () {
+        localPost("/api/local-models/deactivate", "{}")
+          .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); refreshLocalModels(); })
+          .then(function () {
+            var msg = ru ? "Сервис локальных моделей отключён." : "Local Decision Service disabled.";
+            setBanner(msg);
+            uiToast(msg, "info");
+          })
+          .catch(function () {
+            var msg = ru ? "Невозможно отключить пока выполняются запросы." : "Could not deactivate while requests are running.";
+            setBanner(msg, "error");
+            uiToast(msg, "error");
+          });
+      });
+    }
+    if (cancelDownload) {
+      cancelDownload.addEventListener("click", function () {
+        if (!pendingModel) return;
+        localPost("/api/local-models/cancel", JSON.stringify(pendingModel))
+          .then(function () { setBanner(ru ? "Отмена загрузки модели…" : "Cancelling model download…"); })
+          .catch(function () { uiToast(ru ? "Не удалось отменить загрузку" : "Could not cancel download", "error"); });
+      });
+    }
+    if (catalogBtn) {
+      catalogBtn.addEventListener("click", function () {
+        setBanner(ru ? "Получение данных о модели Julia 2 INT8…" : "Fetching Julia 2 INT8 catalog entry…");
+        fetch("/api/local-models/catalog", { credentials: "same-origin" })
+          .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+          .then(function (specs) {
+            if (!specs || !specs.length) throw new Error("Catalog is empty");
+            startInstall(specs[0]);
+          })
+          .catch(function (err) {
+            var msg = (ru ? "Ошибка каталога: " : "Catalog error: ") + (err ? err.message : "");
+            setBanner(msg, "error");
+            uiToast(msg, "error");
+          });
+      });
+    }
+    if (localImport) {
+      localImport.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var files = localImport.querySelector('[name="files"]').files;
+        if (!files.length) return;
+        var form = new FormData();
+        var artifacts = [];
+        Array.prototype.forEach.call(files, function (file) {
+          artifacts.push({ Name: file.name, URL: "", SHA256: "", Size: file.size });
+          form.append("files", file, file.name);
+        });
+        var spec = {
+          ID: localImport.querySelector('[name="model_id"]').value,
+          Name: "Imported decision model",
+          Version: localImport.querySelector('[name="version"]').value,
+          Revision: "local",
+          Source: "local",
+          Purpose: "decision",
+          Runtime: "onnxruntime",
+          Adapter: "julia15",
+          Format: "onnx",
+          License: "",
+          ContextWindow: 1024,
+          Capabilities: ["choice", "score", "noul"],
+          Artifacts: artifacts,
+        };
+        form.append("spec", JSON.stringify(spec));
+        setBanner(ru ? "Импорт и проверка модели…" : "Validating and importing model…");
+        localPost("/api/local-models/import", form, true)
+          .then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error(t); return t; }); })
+          .then(function () {
+            var msg = ru ? "Модель импортирована и проверена." : "Model imported and compatibility checked.";
+            setBanner(msg, "success");
+            uiToast(msg, "success");
+            localImport.reset();
+            localImport.hidden = true;
+            refreshLocalModels();
+          })
+          .catch(function (e) {
+            var msg = (e && e.message) ? e.message : (ru ? "Ошибка импорта." : "Import failed.");
+            setBanner(msg, "error");
+            uiToast(msg, "error");
+          });
+      });
+    }
+    if (settingsForm) {
+      settingsForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var form = ev.currentTarget;
+        localPost("/api/local-models/settings", JSON.stringify({
+          cpu_threads: Number(form.elements.cpu_threads.value),
+          timeout_ms: Number(form.elements.timeout_ms.value),
+        }))
+          .then(function (r) {
+            if (!r.ok) throw new Error(ru ? "Отключите сервис перед изменением параметров." : "Deactivate the service before changing runtime settings.");
+            var msg = ru ? "Настройки ресурсов Decision Service сохранены." : "Decision Service resource settings saved.";
+            setBanner(msg, "success");
+            uiToast(msg, "success");
+          })
+          .catch(function (error) {
+            setBanner(error.message, "error");
+            uiToast(error.message, "error");
+          });
+      });
+    }
+
+    refreshLocalModels(false);
+  })();
+
+  (function initTaskEvidence() {
+    document.querySelectorAll("[data-task-evidence]").forEach(function (form) {
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        fetch("/tasks/" + encodeURIComponent(form.dataset.taskId) + "/evidence", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+          body: JSON.stringify({
+            criterion_id: form.dataset.criterionId,
+            artifact: form.elements.artifact.value,
+            status: form.elements.status.value,
+          }),
+        })
+          .then(function (response) {
+            if (!response.ok) return response.text().then(function (message) { throw new Error(message); });
+            location.reload();
+          })
+          .catch(function (error) {
+            var note = document.createElement("span");
+            note.className = "muted";
+            note.textContent = error.message || "Evidence could not be recorded";
+            form.appendChild(note);
+          });
+      });
     });
-  });
+  })();
 })();

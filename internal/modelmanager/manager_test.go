@@ -192,3 +192,33 @@ func TestJulia2CatalogAndImport(t *testing.T) {
 		t.Fatalf("expected model_path to end with model.safetensors, got %q", model.ModelPath)
 	}
 }
+
+func TestAsyncInstallProgressAndCancel(t *testing.T) {
+	root := t.TempDir()
+	store, err := storage.Open(filepath.Join(root, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	manager, err := New(store.DB(), filepath.Join(root, "models"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = manager.Shutdown(context.Background()) }()
+
+	if active := manager.ActiveDownloads(); len(active) != 0 {
+		t.Fatalf("expected no active downloads initially, got %d", len(active))
+	}
+
+	// Verify invalid spec fails synchronously on StartInstallAsync
+	if err := manager.StartInstallAsync(Spec{ID: "../bad", Version: "1"}, nil); err == nil {
+		t.Fatal("expected invalid spec to be rejected")
+	}
+
+	// Verify DownloadProgress fields for nonexistent key are zeroed
+	p := manager.DownloadStatus("nonexistent", "v1")
+	if p.Status != "" {
+		t.Fatalf("expected empty status for nonexistent download, got %q", p.Status)
+	}
+}

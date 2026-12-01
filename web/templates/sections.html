@@ -905,15 +905,28 @@
   </div>
 
   <div class="card" id="local-decision-models" style="margin:1rem 0">
-    <h2 style="margin:0 0 0.25rem;font-size:1.05rem">{{if $ru}}Локальные модели решений{{else}}Local Decision Models{{end}}</h2>
-    <p class="muted" style="margin:0 0 0.75rem;font-size:0.84rem">{{if $ru}}Одна активная модель используется всеми подсистемами. ONNX Runtime скачивается и проверяется самим AKES; загруженный код из репозитория модели не запускается.{{else}}One active model is shared by all subsystems. AKES downloads and verifies ONNX Runtime itself; model repository code is never run.{{end}}</p>
+    <div class="toolbar-row" style="justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.3rem;flex-wrap:wrap">
+      <h2 style="margin:0;font-size:1.05rem">{{if $ru}}Локальные модели решений{{else}}Local Decision Models{{end}}</h2>
+      <span class="badge lm-service-badge" data-local-service-badge>{{if $ru}}Проверка…{{else}}Checking…{{end}}</span>
+    </div>
+    <p class="muted" style="margin:0 0 0.75rem;font-size:0.84rem">{{if $ru}}Одна активная модель используется всеми подсистемами. Runtime и веса скачиваются и проверяются самим AKES; произвольный код из репозитория модели не запускается.{{else}}One active model is shared by all subsystems. AKES downloads and verifies runtimes and weights itself; untrusted repository code is never executed.{{end}}</p>
     <div class="toolbar-row" style="gap:.5rem;flex-wrap:wrap">
       <button class="btn btn-sm" type="button" data-local-model-refresh>{{if $ru}}Обновить список{{else}}Refresh list{{end}}</button>
       <button class="btn btn-sm" type="button" data-local-model-updates>{{if $ru}}Проверить обновления{{else}}Check updates{{end}}</button>
-      <button class="btn btn-sm" type="button" data-local-model-catalog>{{if $ru}}Скачать Julia INT8{{else}}Download Julia INT8{{end}}</button>
-      <button class="btn btn-sm" type="button" data-local-model-cancel hidden>{{if $ru}}Отменить загрузку{{else}}Cancel download{{end}}</button>
+      <button class="btn btn-primary btn-sm" type="button" data-local-model-catalog>{{if $ru}}Скачать Julia INT8{{else}}Download Julia INT8{{end}}</button>
+      <button class="btn btn-danger btn-sm" type="button" data-local-model-cancel hidden>{{if $ru}}Отменить загрузку{{else}}Cancel download{{end}}</button>
       <button class="btn btn-sm" type="button" data-local-model-import-toggle>{{if $ru}}Импорт модели{{else}}Import model{{end}}</button>
       <button class="btn btn-sm" type="button" data-local-model-disable>{{if $ru}}Отключить сервис{{else}}Disable service{{end}}</button>
+    </div>
+    <div class="lm-progress-box" data-local-model-progress hidden>
+      <div class="lm-progress-head">
+        <span class="lm-progress-title" data-local-progress-title>{{if $ru}}Скачивание модели…{{else}}Downloading model…{{end}}</span>
+        <span class="lm-progress-metrics" data-local-progress-metrics></span>
+      </div>
+      <div class="lm-progress-bar">
+        <div class="lm-progress-fill" data-local-progress-fill style="width:0%"></div>
+      </div>
+      <div class="lm-progress-sub muted" data-local-progress-sub></div>
     </div>
     <form data-local-model-import hidden style="margin-top:.8rem" enctype="multipart/form-data">
       <div class="grid-2">
@@ -923,14 +936,14 @@
       <div class="field"><label>{{if $ru}}Файл ONNX и tokenizer.json{{else}}ONNX model and tokenizer.json{{end}}</label><input class="input" name="files" type="file" multiple required></div>
       <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Проверить и импортировать{{else}}Validate and import{{end}}</button>
     </form>
-    <div data-local-model-status class="muted" style="margin:.65rem 0;font-size:.82rem" aria-live="polite"></div>
-    <div data-local-model-list></div>
-    <div data-local-runtime-list class="muted" style="margin-top:.35rem;font-size:.8rem"></div>
-    <details style="margin-top:.7rem"><summary class="muted" style="cursor:pointer">{{if $ru}}Расширенные настройки Decision Service{{else}}Advanced Decision Service settings{{end}}</summary>
+    <div data-local-model-status class="lm-status-banner muted" style="margin:.65rem 0;font-size:.82rem" aria-live="polite"></div>
+    <div data-local-model-list class="lm-model-list"></div>
+    <div data-local-runtime-list class="lm-runtime-list muted" style="margin-top:.55rem;font-size:.8rem"></div>
+    <details style="margin-top:.75rem"><summary class="muted" style="cursor:pointer">{{if $ru}}Расширенные настройки Decision Service{{else}}Advanced Decision Service settings{{end}}</summary>
       <form data-local-decision-settings class="toolbar-row" style="gap:.5rem;margin-top:.55rem;flex-wrap:wrap">
-        <label class="muted">CPU threads <input class="input" name="cpu_threads" type="number" min="1" max="64" value="2" style="width:5rem"></label>
-        <label class="muted">Timeout ms <input class="input" name="timeout_ms" type="number" min="100" max="30000" value="750" style="width:7rem"></label>
-        <button class="btn btn-sm" type="submit">Save</button>
+        <label class="muted">{{if $ru}}Потоки CPU{{else}}CPU threads{{end}} <input class="input" name="cpu_threads" type="number" min="1" max="64" value="2" style="width:5rem"></label>
+        <label class="muted">{{if $ru}}Таймаут (мс){{else}}Timeout ms{{end}} <input class="input" name="timeout_ms" type="number" min="100" max="30000" value="750" style="width:7rem"></label>
+        <button class="btn btn-sm" type="submit">{{if $ru}}Сохранить{{else}}Save{{end}}</button>
       </form>
     </details>
   </div>

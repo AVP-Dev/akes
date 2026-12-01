@@ -40,8 +40,22 @@ func (a *Application) handleLocalModelList(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "runtime list unavailable", http.StatusInternalServerError)
 		return
 	}
+	downloads := a.LocalModels.ActiveDownloads()
+	for i := range downloads {
+		if downloads[i].Error != "" && a.Redactor != nil {
+			downloads[i].Error = a.Redactor.Redact(downloads[i].Error)
+		}
+	}
 	cfg := a.currentConfig()
-	writeJSON(w, http.StatusOK, map[string]any{"models": models, "runtimes": runtimes, "decision_enabled": a.Decision != nil && a.Decision.Enabled(), "cpu_threads": cfg.Decision.CPUThreads, "timeout_ms": cfg.Decision.TimeoutMillis})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models":           models,
+		"runtimes":         runtimes,
+		"catalog":          a.LocalModels.Catalog(),
+		"downloads":        downloads,
+		"decision_enabled": a.Decision != nil && a.Decision.Enabled(),
+		"cpu_threads":      cfg.Decision.CPUThreads,
+		"timeout_ms":       cfg.Decision.TimeoutMillis,
+	})
 }
 func (a *Application) handleLocalRuntimeList(w http.ResponseWriter, r *http.Request) {
 	runtimes, err := a.LocalModels.Runtimes(r.Context())
@@ -67,7 +81,11 @@ func (a *Application) handleLocalRuntimeDelete(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 func (a *Application) handleLocalModelProgress(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.LocalModels.DownloadStatus(r.URL.Query().Get("id"), r.URL.Query().Get("version")))
+	p := a.LocalModels.DownloadStatus(r.URL.Query().Get("id"), r.URL.Query().Get("version"))
+	if p.Error != "" && a.Redactor != nil {
+		p.Error = a.Redactor.Redact(p.Error)
+	}
+	writeJSON(w, http.StatusOK, p)
 }
 func (a *Application) handleLocalModelInstall(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
@@ -81,6 +99,18 @@ func (a *Application) handleLocalModelInstall(w http.ResponseWriter, r *http.Req
 		http.Error(w, "invalid model specification", http.StatusBadRequest)
 		return
 	}
+	if r.URL.Query().Get("async") == "1" {
+		if err := a.LocalModels.StartInstallAsync(spec, nil); err != nil {
+			msg := err.Error()
+			if a.Redactor != nil {
+				msg = a.Redactor.Redact(msg)
+			}
+			http.Error(w, msg, http.StatusConflict)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"status": "downloading", "id": spec.ID, "version": spec.Version})
+		return
+	}
 	model, err := a.LocalModels.Install(r.Context(), spec, func(name string, got, total int64) {
 		a.Logger.Info(r.Context(), "local model download progress", "model", spec.ID, "version", spec.Version, "artifact", name, "bytes", got, "total_bytes", total)
 	})
@@ -89,7 +119,11 @@ func (a *Application) handleLocalModelInstall(w http.ResponseWriter, r *http.Req
 		if errors.Is(err, context.Canceled) {
 			status = http.StatusRequestTimeout
 		}
-		http.Error(w, "model installation failed; check server diagnostics", status)
+		msg := err.Error()
+		if a.Redactor != nil {
+			msg = a.Redactor.Redact(msg)
+		}
+		http.Error(w, msg, status)
 		return
 	}
 	writeJSON(w, http.StatusCreated, model)

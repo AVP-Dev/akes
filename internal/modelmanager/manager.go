@@ -85,16 +85,24 @@ type Manager struct {
 	cancelMu       sync.Mutex
 	cancels        map[string]context.CancelFunc
 	progress       map[string]DownloadProgress
+	bgCtx          context.Context
+	bgCancel       context.CancelFunc
+	bgWG           sync.WaitGroup
 }
 
 type DownloadProgress struct {
-	ID       string `json:"id"`
-	Version  string `json:"version"`
-	Artifact string `json:"artifact,omitempty"`
-	Bytes    int64  `json:"bytes"`
-	Total    int64  `json:"total,omitempty"`
-	Status   string `json:"status"`
-	Error    string `json:"error,omitempty"`
+	ID            string `json:"id"`
+	Version       string `json:"version"`
+	Artifact      string `json:"artifact,omitempty"`
+	Bytes         int64  `json:"bytes"`
+	Total         int64  `json:"total,omitempty"`
+	AllBytes      int64  `json:"all_bytes,omitempty"`
+	AllTotal      int64  `json:"all_total,omitempty"`
+	ArtifactIndex int    `json:"artifact_index,omitempty"`
+	ArtifactCount int    `json:"artifact_count,omitempty"`
+	Stage         string `json:"stage,omitempty"`
+	Status        string `json:"status"`
+	Error         string `json:"error,omitempty"`
 }
 type Runtime struct {
 	Version     string `json:"version"`
@@ -134,7 +142,26 @@ func New(db *sql.DB, root string, validate func(context.Context, Model) error) (
 	}
 	var id, version string
 	_ = db.QueryRow(`SELECT id, version FROM local_models WHERE active=1 LIMIT 1`).Scan(&id, &version)
-	return &Manager{db: db, root: root, client: security.NewSafeHTTPClient(security.OutboundPolicy{Timeout: 30 * time.Minute}), validate: validate, activeID: id, activeVersion: version, cancels: make(map[string]context.CancelFunc), progress: make(map[string]DownloadProgress)}, nil
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	return &Manager{db: db, root: root, client: security.NewSafeHTTPClient(security.OutboundPolicy{Timeout: 30 * time.Minute}), validate: validate, activeID: id, activeVersion: version, cancels: make(map[string]context.CancelFunc), progress: make(map[string]DownloadProgress), bgCtx: bgCtx, bgCancel: bgCancel}, nil
+}
+
+// Shutdown cancels any in-flight background model installations and waits up to ctx.Done().
+func (m *Manager) Shutdown(ctx context.Context) error {
+	if m.bgCancel != nil {
+		m.bgCancel()
+	}
+	done := make(chan struct{})
+	go func() {
+		m.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (m *Manager) SetActivationHooks(onActivate func(context.Context, Model) error, onDeactivate func(context.Context) error) {
@@ -245,40 +272,61 @@ func (m *Manager) List(ctx context.Context) ([]Model, error) {
 	return out, rows.Err()
 }
 
-func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name string, got, total int64)) (model Model, retErr error) {
+// StartInstallAsync validates spec and starts Install in a background goroutine tied to Manager's lifecycle.
+func (m *Manager) StartInstallAsync(spec Spec, progress func(name string, got, total int64)) error {
 	if err := validateSpec(spec); err != nil {
-		return Model{}, err
+		return err
 	}
-	pyPath := "python3"
-	if strings.EqualFold(spec.Adapter, "julia2") {
-		precision := "int8"
-		if strings.Contains(strings.ToLower(spec.Format), "int4") || strings.Contains(strings.ToLower(spec.ID), "int4") {
-			precision = "int4"
-		}
-		if err := decision.CheckSystemResources(m.root, precision); err != nil {
-			return Model{}, fmt.Errorf("system resources: %w", err)
-		}
-		managedVenv := filepath.Join(m.root, "runtimes", "julia2-venv")
-		detected, err := decision.FindPythonExecutable(filepath.Join(managedVenv, "bin", "python3"))
-		if err != nil {
-			detected, err = decision.EnsurePythonRuntime(ctx, managedVenv)
-			if err != nil {
-				return Model{}, fmt.Errorf("bootstrap python runtime: %w", err)
-			}
-		}
-		pyPath = detected
+	if _, err := os.Stat(filepath.Join(m.root, modelDirectoryName(spec.ID, spec.Version))); err == nil {
+		return errors.New("model version directory already exists")
 	}
 	key := spec.ID + "@" + spec.Version
 	m.cancelMu.Lock()
 	if _, exists := m.cancels[key]; exists {
 		m.cancelMu.Unlock()
-		return Model{}, errors.New("download already in progress")
+		return errors.New("download already in progress")
 	}
-	m.progress[key] = DownloadProgress{ID: spec.ID, Version: spec.Version, Status: "downloading"}
 	m.cancelMu.Unlock()
+
+	m.bgWG.Add(1)
+	go func() {
+		defer m.bgWG.Done()
+		_, _ = m.Install(m.bgCtx, spec, progress)
+	}()
+	return nil
+}
+
+func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name string, got, total int64)) (model Model, retErr error) {
+	if err := validateSpec(spec); err != nil {
+		return Model{}, err
+	}
+	var totalBytes int64
+	for _, a := range spec.Artifacts {
+		if !isSafeArtifactPath(a.Name) {
+			return Model{}, errors.New("unsafe artifact filename")
+		}
+		if a.Size > 0 {
+			totalBytes += a.Size
+		}
+	}
+	key := spec.ID + "@" + spec.Version
 	ctx, cancel := context.WithCancel(ctx)
 	m.cancelMu.Lock()
+	if _, exists := m.cancels[key]; exists {
+		m.cancelMu.Unlock()
+		cancel()
+		return Model{}, errors.New("download already in progress")
+	}
 	m.cancels[key] = cancel
+	m.progress[key] = DownloadProgress{
+		ID:            spec.ID,
+		Version:       spec.Version,
+		Artifact:      "Checking system resources",
+		AllTotal:      totalBytes,
+		ArtifactCount: len(spec.Artifacts),
+		Stage:         "checking_resources",
+		Status:        "downloading",
+	}
 	m.cancelMu.Unlock()
 	defer func() {
 		cancel()
@@ -296,21 +344,32 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 	if _, err := os.Stat(filepath.Join(m.root, modelDirectoryName(spec.ID, spec.Version))); err == nil {
 		return Model{}, errors.New("model version directory already exists")
 	}
+	pyPath := "python3"
+	if strings.EqualFold(spec.Adapter, "julia2") {
+		precision := "int8"
+		if strings.Contains(strings.ToLower(spec.Format), "int4") || strings.Contains(strings.ToLower(spec.ID), "int4") {
+			precision = "int4"
+		}
+		if err := decision.CheckSystemResources(m.root, precision); err != nil {
+			return Model{}, fmt.Errorf("system resources: %w", err)
+		}
+		managedVenv := filepath.Join(m.root, "runtimes", "julia2-venv")
+		detected, err := decision.FindPythonExecutable(filepath.Join(managedVenv, "bin", "python3"))
+		if err != nil {
+			m.updateStage(key, "python_runtime", "Python runtime (torch, safetensors, tokenizers)")
+			detected, err = decision.EnsurePythonRuntime(ctx, managedVenv)
+			if err != nil {
+				return Model{}, fmt.Errorf("bootstrap python runtime: %w", err)
+			}
+		}
+		pyPath = detected
+	}
 	stage, err := os.MkdirTemp(m.root, ".install-")
 	if err != nil {
 		return Model{}, err
 	}
 	defer os.RemoveAll(stage)
-	var totalBytes int64
 	checks := make(map[string]string, len(spec.Artifacts))
-	for _, a := range spec.Artifacts {
-		if !isSafeArtifactPath(a.Name) {
-			return Model{}, errors.New("unsafe artifact filename")
-		}
-		if a.Size > 0 {
-			totalBytes += a.Size
-		}
-	}
 	if totalBytes > 0 {
 		free, err := availableBytes(m.root)
 		if err != nil {
@@ -321,7 +380,7 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 		}
 	}
 	var installedSize int64
-	for _, a := range spec.Artifacts {
+	for idx, a := range spec.Artifacts {
 		if len(a.SHA256) != 64 {
 			return Model{}, fmt.Errorf("artifact %s requires SHA-256", a.Name)
 		}
@@ -358,10 +417,18 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 		if a.Size > 0 {
 			limit = a.Size + 1
 		}
+		doneSoFar := installedSize
+		artifactIdx := idx + 1
+		artifactCnt := len(spec.Artifacts)
 		reader := &progressReader{r: resp.Body, name: a.Name, total: resp.ContentLength, onProgress: func(name string, got, total int64) {
 			m.cancelMu.Lock()
 			p := m.progress[key]
+			p.Stage = "downloading"
 			p.Artifact, p.Bytes, p.Total = name, got, total
+			p.AllBytes = doneSoFar + got
+			p.AllTotal = totalBytes
+			p.ArtifactIndex = artifactIdx
+			p.ArtifactCount = artifactCnt
 			m.progress[key] = p
 			m.cancelMu.Unlock()
 			if progress != nil {
@@ -390,6 +457,7 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 		checks[a.Name] = sum
 		installedSize += n
 	}
+	m.updateStage(key, "verifying", "Verifying runtime and compatibility")
 	final := filepath.Join(m.root, modelDirectoryName(spec.ID, spec.Version))
 	if err := os.Rename(stage, final); err != nil {
 		return Model{}, err
@@ -467,13 +535,41 @@ func (m *Manager) DownloadStatus(id, version string) DownloadProgress {
 	defer m.cancelMu.Unlock()
 	return m.progress[id+"@"+version]
 }
+
+// ActiveDownloads returns all currently active model downloads.
+func (m *Manager) ActiveDownloads() []DownloadProgress {
+	m.cancelMu.Lock()
+	defer m.cancelMu.Unlock()
+	out := make([]DownloadProgress, 0, len(m.cancels))
+	for key := range m.cancels {
+		if p, ok := m.progress[key]; ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (m *Manager) updateStage(key, stage, artifact string) {
+	m.cancelMu.Lock()
+	defer m.cancelMu.Unlock()
+	p := m.progress[key]
+	p.Stage = stage
+	p.Artifact = artifact
+	m.progress[key] = p
+}
+
 func (m *Manager) setProgress(key, status string, err error) {
 	m.cancelMu.Lock()
 	defer m.cancelMu.Unlock()
 	p := m.progress[key]
 	p.Status = status
+	p.Stage = status
 	if err != nil {
-		p.Error = "installation failed; inspect server diagnostics"
+		msg := strings.TrimSpace(err.Error())
+		if len(msg) > 220 {
+			msg = msg[:220] + "…"
+		}
+		p.Error = msg
 	}
 	m.progress[key] = p
 }

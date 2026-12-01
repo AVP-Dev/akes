@@ -349,6 +349,57 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 18: Intermediate message and thinking bubble isolation passed");
 })();
 
+// TEST 19: ChatGPT-style Markdown lists, headings, code headers, highlighting, and table inline formatting
+(function testChatGPTStyleFormatting() {
+  const md = [
+    "# Overview",
+    "## Details",
+    "First paragraph with **bold**, `inline_code`, and [link](https://example.com).",
+    "",
+    "- Item one",
+    "- Item two with *emphasis*",
+    "",
+    "1. Step one",
+    "2. Step two",
+    "",
+    "> Quote line 1",
+    "> Quote line 2",
+    "",
+    "```go",
+    "// comment",
+    "func hello() { return }",
+    "```",
+    "",
+    "| Service | State |",
+    "|---|---|",
+    "| `nginx` | **Up** |"
+  ].join("\n");
+
+  const rendered = renderMarkdownSegment(md);
+  assert(rendered.includes("<h2>Overview</h2>"), "Must render H1 as H2");
+  assert(rendered.includes("<h3>Details</h3>"), "Must render H2 as H3");
+  assert(rendered.includes("<p>First paragraph"), "Must wrap paragraphs in <p>");
+  assert(rendered.includes("<ul><li>Item one</li><li>Item two with <em>emphasis</em></li></ul>"), "Must render unordered list");
+  assert(rendered.includes("<ol><li>Step one</li><li>Step two</li></ol>"), "Must render ordered list");
+  assert(rendered.includes("<blockquote><p>Quote line 1<br>Quote line 2</p></blockquote>"), "Must group consecutive blockquote lines");
+  assert(rendered.includes('class="code-header"') && rendered.includes('class="code-lang">go</span>'), "Code block must have dedicated header bar");
+  assert(rendered.includes('class="tok-cmt"') && rendered.includes('class="tok-kw"'), "Code block must include safe syntax highlighting");
+  assert(rendered.includes("<td><code>nginx</code></td>") && rendered.includes("<td><strong>Up</strong></td>"), "Table cells must format inline markdown");
+  assert(!rendered.includes("<a href=\"https://example.com\" target=\"_blank\" rel=\"noopener noreferrer\"><a"), "Links must never double-wrap");
+  console.log("✔ Test 19: ChatGPT-style Markdown, code headers, highlighting, and lists passed");
+})();
+
+// TEST 20: Local Decision Models manager execution on /settings (not blocked by !chatForm)
+(function testLocalModelsInitialization() {
+  assert(appJsSource.includes("function initChatSection()"), "Chat code must be scoped inside initChatSection so !chatForm does not skip /settings");
+  assert(appJsSource.includes("function initLocalModelsManager()"), "Local models manager must be in its own initLocalModelsManager scope");
+  assert(appJsSource.includes("/api/local-models/install?async=1"), "Local models install must trigger background async download");
+  assert(appJsSource.includes("data.downloads"), "Local models refresh must reconnect to active background downloads");
+  assert(appJsSource.includes("m.CompatibilityStatus || m.compatibility_status"), "Must support Go JSON capitalized CompatibilityStatus");
+  assert(appJsSource.includes("a.size || a.Size"), "Must compute catalog artifact sizes from lowercase size tag");
+  console.log("✔ Test 20: Local Decision Models initialization and progress reconnect passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 18 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 20 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");
