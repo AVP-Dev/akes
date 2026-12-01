@@ -16,6 +16,7 @@ console.log("=== AKES Frontend Automated Test Suite ===");
 
 const appJsPath = path.join(__dirname, "../web/static/app.js");
 const appJsSource = fs.readFileSync(appJsPath, "utf-8");
+const appCssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
 
 function buildSandbox() {
   const sandbox = {
@@ -320,7 +321,15 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 16: Ordered list continuity passed");
 })();
 
-// TEST 17: Unfenced adaptive JSON components
+// TEST 17: Chat composer stays pinned while the chat page scrolls
+(function testChatPagePinnedControls() {
+  const composerRule = appCssSource.match(/\.composer\s*\{[^}]*\}/);
+  assert(composerRule && /position:\s*sticky/.test(composerRule[0]) && /bottom:\s*0/.test(composerRule[0]), "Chat composer must stay pinned to the bottom of the chat page");
+  assert(appCssSource.includes("--chat-header-offset") && appCssSource.includes("padding-top: calc(max(0.75rem, env(safe-area-inset-top)) + 0.25rem)"), "Chat header top edge must align with the sidebar logo");
+  console.log("✔ Test 17: Chat page pinned controls passed");
+})();
+
+// TEST 18: Unfenced adaptive JSON components
 (function testUnfencedAdaptiveComponents() {
   const unfenced = 'metrics {"items":[{"label":"CPU","value":"24 cores"}]}\n\ncallout {"level":"warning","title":"OOM","text":"Killed"}';
   const rendered = renderMarkdownSegment(unfenced);
@@ -328,10 +337,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(rendered.includes("24 cores"), "Must render value in unfenced metrics");
   assert(rendered.includes('class="adaptive-callout adaptive-callout-warning"'), "Must render unfenced callout");
   assert(rendered.includes("Killed"), "Must render text in unfenced callout");
-  console.log("✔ Test 17: Unfenced adaptive components passed");
+  console.log("✔ Test 18: Unfenced adaptive components passed");
 })();
 
-// TEST 18: Pseudo-XML tag fallbacks (<callout>, <status>, <checklist>)
+// TEST 19: Pseudo-XML tag fallbacks (<callout>, <status>, <checklist>)
 (function testPseudoXmlFallbacks() {
   const xmlInput = '<callout type="warning">High memory alert</callout>\n<status state="running">Docker daemon</status>\n<checklist>\n○Check logs\n✓Done\n</checklist>';
   const rendered = renderMarkdownSegment(xmlInput);
@@ -341,10 +350,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(rendered.includes("Docker daemon"), "Must render status name");
   assert(rendered.includes('class="adaptive-checklist"'), "Must convert <checklist>");
   assert(rendered.includes("Check logs"), "Must render checklist text");
-  console.log("✔ Test 18: Pseudo-XML tag fallbacks passed");
+  console.log("✔ Test 19: Pseudo-XML tag fallbacks passed");
 })();
 
-// TEST 19: Intermediate message and thinking bubble isolation
+// TEST 20: Intermediate message and thinking bubble isolation
 (function testIntermediateIsolation() {
   const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
   assert(cssSource.includes(".msg-intermediate { display: none !important; }"), "app.css must hide intermediate messages");
@@ -354,10 +363,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
 
   assert(appJsSource.includes("lastTurnFinishedAt"), "app.js must track lastTurnFinishedAt to debounce sync");
   assert(appJsSource.includes("insertBefore(det, firstTarget)"), "app.js must insert collapsible activity before removing targets");
-  console.log("✔ Test 19: Intermediate message and thinking bubble isolation passed");
+  console.log("✔ Test 20: Intermediate message and thinking bubble isolation passed");
 })();
 
-// TEST 20: ChatGPT-style Markdown lists, headings, code headers, highlighting, and table inline formatting
+// TEST 21: ChatGPT-style Markdown lists, headings, code headers, highlighting, and table inline formatting
 (function testChatGPTStyleFormatting() {
   const md = [
     "# Overview",
@@ -394,10 +403,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(rendered.includes('class="tok-cmt"') && rendered.includes('class="tok-kw"'), "Code block must include safe syntax highlighting");
   assert(rendered.includes("<td><code>nginx</code></td>") && rendered.includes("<td><strong>Up</strong></td>"), "Table cells must format inline markdown");
   assert(!rendered.includes("<a href=\"https://example.com\" target=\"_blank\" rel=\"noopener noreferrer\"><a"), "Links must never double-wrap");
-  console.log("✔ Test 20: ChatGPT-style Markdown, code headers, highlighting, and lists passed");
+  console.log("✔ Test 21: ChatGPT-style Markdown, code headers, highlighting, and lists passed");
 })();
 
-// TEST 21: Local Decision Models manager execution on /settings (not blocked by !chatForm)
+// TEST 22: Local Decision Models manager execution on /settings (not blocked by !chatForm)
 (function testLocalModelsInitialization() {
   assert(appJsSource.includes("function initChatSection()"), "Chat code must be scoped inside initChatSection so !chatForm does not skip /settings");
   assert(appJsSource.includes("function initLocalModelsManager()"), "Local models manager must be in its own initLocalModelsManager scope");
@@ -405,10 +414,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(appJsSource.includes("data.downloads"), "Local models refresh must reconnect to active background downloads");
   assert(appJsSource.includes("m.CompatibilityStatus || m.compatibility_status"), "Must support Go JSON capitalized CompatibilityStatus");
   assert(appJsSource.includes("a.size || a.Size"), "Must compute catalog artifact sizes from lowercase size tag");
-  console.log("✔ Test 21: Local Decision Models initialization and progress reconnect passed");
+  console.log("✔ Test 22: Local Decision Models initialization and progress reconnect passed");
 })();
 
-// TEST 22: Cross-platform theme engine (dark/light/auto) and background PJAX navigation
+// TEST 23: Cross-platform theme engine (dark/light/auto) and background PJAX navigation
 (function testThemeAndPjaxShell() {
   const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
   const layoutHtml = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
@@ -419,10 +428,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(appJsSource.includes("function initThemeAndNavigationShell()") || appJsSource.includes("initThemeAndNavigationShell"), "app.js must provide persistent theme & PJAX navigation shell");
   assert(appJsSource.includes("window.akesNavigate = navigateTo"), "app.js must expose akesNavigate for flicker-free route changes");
   assert(appJsSource.includes('resolveTheme(mode)') && appJsSource.includes('prefers-color-scheme: dark'), "Theme engine must resolve auto mode via prefers-color-scheme");
-  console.log("✔ Test 22: Theme engine (dark/light/auto) and background PJAX shell passed");
+  console.log("✔ Test 23: Theme engine (dark/light/auto) and background PJAX shell passed");
 })();
 
-// TEST 23: System-generated temporary file approval scope and Decision Service diagnostics
+// TEST 24: System-generated temporary file approval scope and Decision Service diagnostics
 (function testGeneratedFileScopeApproval() {
   const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
   assert(appJsSource.includes('act.command === "file.scope"'), "Live approval cards must identify generated file scopes");
@@ -431,9 +440,9 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(appJsSource.includes('getAttribute("data-file-scope") === "true"'), "Approval response must describe a scope approval rather than a shell command");
   assert(chatHtml.includes('{{if eq .Command "file.scope"}}data-file-scope="true"{{end}}'), "Reloaded approval cards must retain the generated-scope presentation");
   assert(chatHtml.includes("Подтвердить scope для этой задачи"), "Reloaded card must offer one task-scoped confirmation");
-  console.log("✔ Test 23: Generated file scope approval and Decision Service diagnostics passed");
+  console.log("✔ Test 24: Generated file scope approval and Decision Service diagnostics passed");
 })();
 
 console.log("\n========================================================");
-console.log("ALL 23 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 24 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");
