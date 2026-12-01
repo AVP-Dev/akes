@@ -2,6 +2,8 @@
 
 ## Current Release: v0.3.2 — Cloudflare Workers AI Decision Provider, Neuron Budget & Local/Cloud Routing
 
+- Diagnostic answer interpretation and opaque chat header (2026-12-01): system and `host.diagnostics` tool instructions now explain the limits of CPU load, service scope, filesystem identity, bounded log samples, and health/SQLite checks; tests protect those caveats. The sticky chat header now paints an opaque surface across its alignment gap, so scrolled text cannot show behind it.
+
 - Chat page control positioning (2026-12-01): the page remains the vertical scroll container; the message composer now sticks to its lower edge, and the conversation header sticks at the same top offset as the sidebar logo (with a mobile offset for the mobile header). Added a frontend regression check for both layout rules.
 
 - Chat rendering, page scrolling, and documentation refresh (2026-12-01): ordered Markdown lists now continue across blank lines instead of restarting at 1; conversation scrolling and pinned auto-scroll use the chat page container. The About page describes current capabilities without displaying the application version. Updated the README migration range and Decision Service summary, deployment upgrade guidance, and current project version metadata. Corrected a macOS test assertion to compare canonical temporary-directory paths (`/private/var/...` versus `/var/...`) without weakening the containment check. Verification: `./scripts/verify-project.sh` passed all 8 required checks; the focused regression and all 23 frontend tests passed.

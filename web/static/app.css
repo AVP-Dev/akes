@@ -490,8 +490,21 @@ textarea {
 .chat-topbar {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.45rem;
   flex-shrink: 0; position: sticky; top: var(--chat-header-offset, calc(max(0.75rem, env(safe-area-inset-top)) + 0.25rem)); z-index: 20;
-  background: var(--background);
+  background-color: var(--background);
+  isolation: isolate;
   padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); margin-bottom: 0.35rem;
+  box-shadow: 0 5px 12px -10px color-mix(in srgb, var(--foreground) 70%, transparent);
+}
+.chat-topbar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: calc(-1 * var(--chat-header-offset, calc(max(0.75rem, env(safe-area-inset-top)) + 0.25rem)));
+  right: -0.5rem;
+  bottom: 0;
+  left: -0.5rem;
+  background-color: var(--background);
+  pointer-events: none;
 }
 .chat-title { font-size: 0.95rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
 .setup-pill {

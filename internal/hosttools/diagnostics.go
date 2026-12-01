@@ -105,7 +105,7 @@ func RegisterDiagnostics(reg *tools.Registry, store *storage.Store, dataDir, log
 	}
 	return reg.Register(tools.Tool{
 		Name:        "host.diagnostics",
-		Description: "Collect a factual, read-only diagnostic snapshot of the AKES host and running service: hostname, OS/CPU load/RAM/filesystems, systemd user-service state and PID/start time, embedded build identity, /healthz, SQLite integrity, and recent AKES error counts. Use this for requests to diagnose or check the current AKES server. The report never returns log messages or secrets.",
+		Description: "Collect a factual, read-only diagnostic snapshot of the AKES host and running service: hostname, OS/logical CPU count/load average/RAM, root and data filesystem capacity, the AKES systemd user service and process, embedded build identity, local /healthz, SQLite integrity, and recent application error counts. Interpret fields narrowly: load average is not CPU utilization; only the AKES service is queried; root and data paths may share a filesystem and do not report mount points; recent logs cover 15 minutes and at most the final 1 MiB, with tail_truncated/status indicating incomplete samples; /healthz and SQLite checks do not cover every subsystem. Use for current AKES server diagnostics. The report never returns log messages or secrets.",
 		AccessLevel: domain.AccessRead,
 		Timeout:     8 * time.Second,
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},

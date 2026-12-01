@@ -92,6 +92,11 @@ func TestDiagnosticsToolIsReadOnlyAndDoesNotReturnLogMessages(t *testing.T) {
 	if len(defs) != 1 || defs[0].Function.Name != "host.diagnostics" {
 		t.Fatalf("diagnostics tool is not exposed as read-only: %+v", defs)
 	}
+	for _, phrase := range []string{"load average is not CPU utilization", "only the AKES service is queried", "root and data paths may share a filesystem", "at most the final 1 MiB", "/healthz and SQLite checks do not cover every subsystem"} {
+		if !strings.Contains(defs[0].Function.Description, phrase) {
+			t.Errorf("diagnostics tool description is missing interpretation limit %q", phrase)
+		}
+	}
 	res := reg.Execute(domain.WithUser(t.Context(), &domain.User{ID: "u1", Role: domain.RoleAdmin}), "host.diagnostics", `{}`)
 	if !res.OK {
 		t.Fatalf("diagnostics failed: %+v", res)

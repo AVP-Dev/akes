@@ -326,6 +326,9 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   const composerRule = appCssSource.match(/\.composer\s*\{[^}]*\}/);
   assert(composerRule && /position:\s*sticky/.test(composerRule[0]) && /bottom:\s*0/.test(composerRule[0]), "Chat composer must stay pinned to the bottom of the chat page");
   assert(appCssSource.includes("--chat-header-offset") && appCssSource.includes("padding-top: calc(max(0.75rem, env(safe-area-inset-top)) + 0.25rem)"), "Chat header top edge must align with the sidebar logo");
+  const topbarRule = appCssSource.match(/\.chat-topbar\s*\{[^}]*\}/);
+  assert(topbarRule && /background-color:\s*var\(--background\)/.test(topbarRule[0]) && /isolation:\s*isolate/.test(topbarRule[0]), "Sticky chat header must use an opaque isolated surface");
+  assert(appCssSource.includes(".chat-topbar::before") && appCssSource.includes("background-color: var(--background);"), "Opaque surface must cover the sticky header's alignment gap");
   console.log("✔ Test 17: Chat page pinned controls passed");
 })();
 
