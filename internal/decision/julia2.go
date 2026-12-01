@@ -290,12 +290,13 @@ func (a *Julia2Adapter) sendAndReceiveLocked(ctx context.Context, payload []byte
 	// Read line with context cancellation handling
 	lineCh := make(chan string, 1)
 	errCh := make(chan error, 1)
+	stdout := a.stdout
 
 	go func() {
-		if a.stdout.Scan() {
-			lineCh <- a.stdout.Text()
+		if stdout.Scan() {
+			lineCh <- stdout.Text()
 		} else {
-			if err := a.stdout.Err(); err != nil {
+			if err := stdout.Err(); err != nil {
 				errCh <- err
 			} else {
 				errCh <- io.EOF
