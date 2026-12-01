@@ -34,3 +34,7 @@ AKES is built as a modular Go monolith (`Lightweight Multi-User, Single Binary, 
 1. **Exploration (`READ` / `PREPARE`):** memory/history search, remote ref sync with commit SHA pinning, file reads/search, read-only subagent delegation. Target source code is never modified.
 2. **Execution (`EXECUTE`):** available only after explicit human approval bound to `task_id` and `spec_hash`, executed inside an isolated Git worktree and OS/container sandbox.
 3. **Publication (`PUBLISH`):** committing, pushing branches, and creating PRs or repositories require separate explicit user confirmation.
+
+## Decision Service Integration
+
+Conversation intent and routing profiles are batched once per user turn. Tool routing candidates are derived from the turn's Tool Registry definitions after access-level, user-setting, and capability filters, then shortlisted against the request within the shared provider option limit. After a tool batch, the existing execution strategy profile receives only a bounded redacted result summary and can add an advisory hint to the next agent-loop iteration. Both decisions use the same typed contracts for local and Cloudflare providers. The Decision Service never dispatches tools or grants permissions; Tool Registry and Go policy checks remain authoritative. See [ADR-022](decisions.md#adr-022-event-driven-decision-feedback-and-dynamic-tool-routing).

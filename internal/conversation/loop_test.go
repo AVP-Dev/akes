@@ -133,6 +133,52 @@ func TestAgentLoopToolCallAndLoopGuard(t *testing.T) {
 	}
 }
 
+func TestAgentLoopAppliesToolResultDecisionToNextIteration(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), store)
+	if err := reg.Register(tools.Tool{Name: "project.ping", Description: "ping", AccessLevel: domain.AccessRead,
+		Parameters: map[string]any{"type": "object", "properties": map[string]any{"msg": map[string]any{"type": "string"}}, "required": []string{"msg"}},
+		Handler:    func(context.Context, map[string]any) (any, error) { return "pong", nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prof := config.Default().LLM.Chat
+	prof.SupportsTools = true
+	var secondPrompt string
+	mock := &mockLLM{profile: prof, handler: func(req llm.ChatRequest, step int) (llm.ChatResponse, error) {
+		if step == 1 {
+			return llm.ChatResponse{Model: "mock", ToolCalls: []llm.ToolCall{{ID: "tc_stage", Type: "function", Function: llm.FunctionCall{Name: "project.ping", Arguments: `{"msg":"hi"}`}}}}, nil
+		}
+		secondPrompt = req.Messages[0].Content
+		return llm.ChatResponse{Model: "mock", Content: "Done"}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, reg, logger, security.NewRedactor(), 4, 30)
+	svc.SetDecisionStageHook(func(_ context.Context, stage, state string) DecisionHints {
+		if stage != "tool_results" || !strings.Contains(state, "pong") {
+			t.Fatalf("unexpected decision stage input: stage=%q state=%q", stage, state)
+		}
+		return DecisionHints{Text: "Latest tool-result strategy recommendation: verify_result"}
+	})
+	conv, err := svc.CreateConversation(context.Background(), "", "Tool result feedback", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTurn(context.Background(), conv.ID, "Ping and report", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(secondPrompt, "Latest tool-result strategy recommendation: verify_result") {
+		t.Fatalf("tool-result decision was not applied to the next iteration prompt: %q", secondPrompt)
+	}
+}
+
 func TestSystemPromptKeepsDiscussionSeparateFromTaskApproval(t *testing.T) {
 	prompt := systemPromptForLang("en")
 	for _, phrase := range []string{"Short follow-ups", "Current instructions override retrieved memory", "Keep ordinary discussion", "Use the task workflow when the user directly requests an implementation", "Do not mention internal approval workflows"} {

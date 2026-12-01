@@ -84,6 +84,7 @@ type DecisionProfileDiag struct {
 
 // DecisionDiagnostics captures compact Decision Service execution telemetry for a turn.
 type DecisionDiagnostics struct {
+	Stage          string                `json:"stage,omitempty"`
 	Provider       string                `json:"provider,omitempty"`
 	Model          string                `json:"model,omitempty"`
 	RouterMode     string                `json:"router_mode,omitempty"`
@@ -193,10 +194,34 @@ type DecisionContext struct {
 	PreviousUserText  string
 	RecentContext     string
 	PermissionSummary string
+	AvailableTools    []DecisionTool
+}
+
+// DecisionTool is a bounded, user-visible summary of a tool already available to this turn.
+type DecisionTool struct {
+	Name        string
+	Description string
+}
+
+func decisionToolsFromDefinitions(defs []llm.ToolDefinition) []DecisionTool {
+	out := make([]DecisionTool, 0, len(defs))
+	for _, def := range defs {
+		name := strings.TrimSpace(def.Function.Name)
+		description := strings.TrimSpace(def.Function.Description)
+		if name == "" {
+			continue
+		}
+		if len(description) > 180 {
+			description = description[:180]
+		}
+		out = append(out, DecisionTool{Name: name, Description: description})
+	}
+	return out
 }
 
 type DecisionHintsHook func(ctx context.Context, currentUserText, previousUserText string) DecisionHints
 type DecisionContextHook func(ctx context.Context, input DecisionContext) DecisionHints
+type DecisionStageHook func(ctx context.Context, stage, state string) DecisionHints
 type ResponseVerificationHook func(ctx context.Context, currentUserText, response string)
 
 // TodoItem represents a single checklist item in a conversation's working plan.
@@ -223,6 +248,7 @@ type Service struct {
 	termActions      TerminalActionStore
 	decisionHints    DecisionHintsHook
 	decisionContext  DecisionContextHook
+	decisionStage    DecisionStageHook
 	responseVerifier ResponseVerificationHook
 
 	mu                    sync.Mutex
@@ -395,6 +421,11 @@ func (s *Service) SetDecisionHintsHook(hook DecisionHintsHook) {
 
 func (s *Service) SetDecisionContextHook(hook DecisionContextHook) {
 	s.decisionContext = hook
+}
+
+// SetDecisionStageHook registers event-triggered semantic feedback for agent-loop stages.
+func (s *Service) SetDecisionStageHook(hook DecisionStageHook) {
+	s.decisionStage = hook
 }
 
 func (s *Service) SetResponseVerificationHook(hook ResponseVerificationHook) {
@@ -1491,6 +1522,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				PreviousUserText:  previousUser,
 				RecentContext:     truncatePreview(recentBuf.String(), 1000),
 				PermissionSummary: truncatePreview(permSummary, 800),
+				AvailableTools:    decisionToolsFromDefinitions(toolDefs),
 			})
 		} else {
 			decisionHints = s.decisionHints(runCtx, decisionInput, previousUser)
@@ -1762,6 +1794,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 
 		// Execute tool calls, checking for repeated identical calls to stop infinite loops.
 		repeatBlocked := false
+		var stageResults strings.Builder
 		for index, tc := range resp.ToolCalls {
 			sig := tc.Function.Name + ":" + strings.TrimSpace(tc.Function.Arguments)
 			seenCalls[sig]++
@@ -1831,6 +1864,8 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				emitRun(StreamEvent{Type: "error", Tool: tc.Function.Name, Error: safeErr})
 				return finalMsg, fmt.Errorf("persist tool result: %s", safeErr)
 			}
+			fmt.Fprintf(&stageResults, "\nTool %s (%s): %s", tc.Function.Name, status,
+				truncatePreview(s.redactor.Redact(outContent), 700))
 		}
 
 		if repeatBlocked {
@@ -1849,6 +1884,18 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			pendingApprovals = nil
 			emitRun(StreamEvent{Type: "done", Content: stopNote})
 			return finalMsg, nil
+		}
+		if !repeatBlocked && s.decisionStage != nil && stageResults.Len() > 0 {
+			state := "Original user request:\n" + truncatePreview(queryText, 900) +
+				"\nResults from the latest tool batch:" + stageResults.String()
+			feedback := s.decisionStage(runCtx, "tool_results", truncatePreview(state, 2200))
+			if feedback.Diagnostics != nil {
+				feedback.Diagnostics.Stage = "tool_results"
+				emitRun(StreamEvent{Type: "decision_diag", DecisionDiag: feedback.Diagnostics})
+			}
+			if strings.TrimSpace(feedback.Text) != "" {
+				decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\n" + feedback.Text)
+			}
 		}
 	}
 

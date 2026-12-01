@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -459,8 +460,15 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			var requests []decision.Request
 			reqThresholds := make(map[string]float64, 8)
 			for _, profileName := range []string{"request_intent", "request_complexity", "execution_strategy", "model_routing", "tool_required", "tool_routing", "web_search_required", "memory_required"} {
+				if profileName == "tool_routing" && len(in.AvailableTools) == 0 {
+					continue
+				}
 				req, reqErr := decision.RequestForProfile(profileName, state, "conversation")
 				if reqErr == nil {
+					if profileName == "tool_routing" {
+						req.State = dynamicToolRoutingState(state, in)
+						req.Candidates = dynamicToolRoutingCandidates(in.CurrentUserText, in.AvailableTools)
+					}
 					requests = append(requests, req)
 					reqThresholds[profileName] = req.Threshold
 				}
@@ -594,6 +602,56 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				return
 			}
 			logger.Info(ctx, "response quality recommendation", "caller", "conversation_quality", "recommendation", result.Choice, "confidence", result.Confidence, "uncertain", result.Uncertain, "status", result.Status, "model", result.ModelID, "duration_ms", result.Duration.Milliseconds())
+		})
+		convSvc.SetDecisionStageHook(func(ctx context.Context, stage, state string) conversation.DecisionHints {
+			if !decisionService.Enabled() {
+				return conversation.DecisionHints{}
+			}
+			started := time.Now()
+			decideCtx, cancel := context.WithTimeout(ctx, effectiveDecisionTimeout())
+			defer cancel()
+			result, err := appRef.Decide(decideCtx, "execution_strategy", state, "conversation_"+stage)
+			elapsed := time.Since(started).Milliseconds()
+			diag := &conversation.DecisionDiagnostics{Stage: stage, TotalLatencyMS: elapsed, Provider: "none"}
+			if err != nil {
+				diag.FallbackReason = redactor.Redact(err.Error())
+				return conversation.DecisionHints{Diagnostics: diag}
+			}
+			diag.Model = result.ModelID
+			if result.ModelVersion == "cloudflare" {
+				diag.Provider = decision.ProviderKindCloud
+			} else if result.ModelVersion != "" {
+				diag.Provider = decision.ProviderKindLocal
+			}
+			applied := result.Status == "ok" && !result.Uncertain && result.Confidence >= decision.Profiles["execution_strategy"].Threshold && result.Choice != ""
+			ignored := ""
+			if !applied {
+				switch {
+				case result.Status == "unavailable":
+					ignored = "provider_unavailable"
+				case result.Confidence < decision.Profiles["execution_strategy"].Threshold:
+					ignored = "below_threshold"
+				case result.Uncertain:
+					ignored = "uncertain"
+				default:
+					ignored = result.Status
+				}
+			}
+			diag.Profiles = []conversation.DecisionProfileDiag{{
+				Profile: result.Profile, Result: result.Choice, Confidence: result.Confidence,
+				Threshold: decision.Profiles["execution_strategy"].Threshold, Status: result.Status,
+				Applied: applied, IgnoredReason: ignored, LatencyMS: result.Duration.Milliseconds(), Fallback: result.Fallback,
+			}}
+			if !applied {
+				return conversation.DecisionHints{Diagnostics: diag}
+			}
+			logger.Info(ctx, "decision recommendation", "caller", "conversation_"+stage, "profile", result.Profile,
+				"model", result.ModelID, "recommendation", result.Choice, "confidence", result.Confidence,
+				"status", result.Status, "applied", true, "duration_ms", result.Duration.Milliseconds())
+			return conversation.DecisionHints{
+				Text:        fmt.Sprintf("Latest tool-result strategy recommendation: %s (confidence %.2f). Treat as advisory; validate against the user's request and existing policy.", result.Choice, result.Confidence),
+				Diagnostics: diag,
+			}
 		})
 	}
 	skillStore := skills.NewStore(store)
@@ -897,6 +955,67 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	app.startAuthWatcher()
 	committed = true
 	return app, nil
+}
+
+func dynamicToolRoutingState(base string, in conversation.DecisionContext) string {
+	var b strings.Builder
+	b.WriteString("Current request and dialogue context:\n")
+	b.WriteString(base)
+	if in.PermissionSummary != "" {
+		b.WriteString("\nActive permission scope summary (informational; Go policy remains authoritative):\n")
+		b.WriteString(in.PermissionSummary)
+	}
+	b.WriteString("\nTools available to this turn after access, user settings, and capability filters:\n")
+	for _, tool := range in.AvailableTools {
+		fmt.Fprintf(&b, "- %s: %s\n", tool.Name, tool.Description)
+	}
+	return truncateDecisionText(b.String(), 3200)
+}
+
+func dynamicToolRoutingCandidates(request string, tools []conversation.DecisionTool) []decision.Candidate {
+	type rankedTool struct {
+		tool  conversation.DecisionTool
+		score int
+	}
+	query := decisionTerms(request)
+	ranked := make([]rankedTool, 0, len(tools))
+	for _, tool := range tools {
+		name := strings.ReplaceAll(strings.ReplaceAll(tool.Name, ".", " "), "_", " ")
+		terms := decisionTerms(name + " " + tool.Description)
+		score := 0
+		for term := range query {
+			if terms[term] {
+				score++
+			}
+		}
+		ranked = append(ranked, rankedTool{tool: tool, score: score})
+	}
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
+	if len(ranked) > 19 {
+		ranked = ranked[:19]
+	}
+	candidates := make([]decision.Candidate, 0, len(ranked)+1)
+	candidates = append(candidates, decision.Candidate{ID: "none", Description: "No available tool is appropriate; answer directly or ask a question."})
+	for _, item := range ranked {
+		description := item.tool.Name
+		if item.tool.Description != "" {
+			description += ": " + item.tool.Description
+		}
+		candidates = append(candidates, decision.Candidate{ID: item.tool.Name, Description: description})
+	}
+	return candidates
+}
+
+func decisionTerms(text string) map[string]bool {
+	terms := make(map[string]bool)
+	for _, term := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z') && !(r >= 'а' && r <= 'я') && !(r >= '0' && r <= '9')
+	}) {
+		if len([]rune(term)) >= 3 {
+			terms[term] = true
+		}
+	}
+	return terms
 }
 
 func truncateDecisionText(text string, limit int) string {

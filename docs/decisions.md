@@ -3,9 +3,34 @@
 > Registry of key engineering decisions for the AKES project (Personal AI Harness v0.1.0).
 > Format: Context → Decision → Invariants → Consequences (+/-).
 
+## ADR-022: Event-Driven Decision Feedback and Dynamic Tool Routing
+
+**Date:** 2026-12-01
+**Status:** Accepted
+
+### Context
+
+Conversation decisions were batched at turn start. The `tool_routing` profile used a fixed category list, so it could not distinguish the tools actually registered and available after access, user-setting, and capability filters. Tool results then returned to the primary model without a Decision Service recommendation for the next iteration.
+
+### Decision
+
+1. Keep the versioned profile catalog, typed request/result contract, provider adapters, confidence thresholds, and fallback behavior provider-neutral.
+2. Build `tool_routing` candidates from the current turn's already-filtered Tool Registry definitions. Rank by lexical relevance to the current request and send at most 19 tools plus `none`, respecting the model adapters' 20-option limit. This shortlist is recomputed per turn, so new tools and MCP integrations need no profile edit.
+3. Give this routing request only the bounded current turn context, concise available tool names/descriptions, and existing permission summary. Do not send tool arguments, execution outputs, credentials, or the full registry. Local and Cloudflare providers receive the same typed candidate contract; Cloudflare's existing sensitive-data guard remains active.
+4. After a tool batch, use the existing `execution_strategy` profile once to assess the bounded, redacted result summary. An above-threshold result is exposed as an advisory hint to the next primary-model iteration and as compact stage diagnostics. It does not dispatch tools, authorize actions, or override Go policy.
+5. Tool Registry filtering, server-side authorization, deterministic command checks, task evidence, and completion gates remain authoritative. If the service is unavailable or uncertain, continue through existing primary-model behavior.
+
+### Consequences
+
+(+) Newly registered integrations enter routing automatically when relevant and available to the current turn. Tool-result feedback is visible and can inform continuation.
+(+) Candidate count and context are bounded; ordinary turns without available tools omit tool routing, and no extra post-result inference runs when a tool loop did not execute.
+(-) The Decision Model's recommendation remains advisory; the primary model and deterministic Core still decide whether/how to proceed.
+
+---
+
 ## ADR-021: Julia 2 Subprocess Inference Architecture, Managed Runtime Bootstrap, and Shared-State Batching
 
-**Date:** 2026-12-01  
+**Date:** 2026-12-01
 **Status:** Accepted  
 
 ### Context
@@ -485,7 +510,7 @@ Following the comparative screening in ADR-018 which demonstrated Julia 2's deci
 
 ## ADR-020: Cloudflare Workers AI Decision Provider & SQLite Neuron Budget
 
-**Date:** 2026-12-01  
+**Date:** 2026-12-01
 **Status:** Accepted
 
 ### Context
