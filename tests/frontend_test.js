@@ -500,6 +500,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(appJsSource.includes("aDiv.dataset.interruptedLive = \"1\""), "SSE stream errors must allow recovery through syncCrossDevice instead of permanent dead state");
   assert(appJsSource.includes("Response stream interrupted. Checking whether the request finished…") && appJsSource.includes('routing: "Selecting response route…"'), "SSE interruption and slow decision routing must have visible status text");
   assert(appJsSource.includes("The stream connected after the request ended. Restoring the saved response…") && appJsSource.includes("syncCrossDevice();"), "late SSE connections must restore a completed response instead of leaving the user bubble alone");
+  assert(appJsSource.includes('retry: "Retrying response…"') && appJsSource.includes('web_search: "Searching the web…"'), "automatic answer retry and server-side web search must show progress");
   console.log("✔ Test 28: Mobile popover portal/visibility and real-time cross-device sync passed");
 })();
 

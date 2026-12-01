@@ -1612,6 +1612,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 	decisionHints := DecisionHints{}
+	webSearchAvailable := s.webSearchAllowed(runCtx)
 	if (s.decisionContext != nil || s.decisionHints != nil) && queryText != "" {
 		progress("routing")
 		previousUser := ""
@@ -1662,18 +1663,10 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		if decisionHints.Diagnostics != nil {
 			emitRun(StreamEvent{Type: "decision_diag", DecisionDiag: decisionHints.Diagnostics})
 		}
-		webSearchAvailable := false
 		for _, tool := range toolDefs {
 			if tool.Function.Name == "web.search" && allowedTools["web.search"] {
 				webSearchAvailable = true
 				break
-			}
-		}
-		if decisionHints.WebSearchRequired != nil && *decisionHints.WebSearchRequired {
-			if webSearchAvailable {
-				decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nweb_search_required: true — use web.search to verify current facts before answering.")
-			} else {
-				decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nweb_search_required: true, but web search is unavailable for this model or turn; do not imply that current facts were verified.")
 			}
 		}
 		// Self-contained file tasks, attachment conversations, and explicit script/file inspection requests
@@ -1715,6 +1708,18 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				}
 				return 0
 			})
+		}
+	}
+	if requiresCurrentWebSearch(queryText) {
+		webRequired := true
+		decisionHints.WebSearchRequired = &webRequired
+		decisionHints.Text = withoutDecisionHint(decisionHints.Text, "web_search_required")
+	}
+	if decisionHints.WebSearchRequired != nil && *decisionHints.WebSearchRequired {
+		if webSearchAvailable {
+			decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nweb_search_required: true — AKES will retrieve web results for this request. Use those results to answer current facts.")
+		} else {
+			decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nweb_search_required: true, but web search is unavailable for this model or turn; do not imply that current facts were verified.")
 		}
 	}
 	var userPrefs, relMem []contextbuilder.MemorySnippet
@@ -1806,6 +1811,22 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	var finalMsg StoredMessage
 	var pendingApprovals []*ActionApproval
 	seenApprovalIDs := make(map[string]bool)
+	webEvidence := ""
+	if decisionHints.WebSearchRequired != nil && *decisionHints.WebSearchRequired && webSearchAvailable && s.registry != nil {
+		args, _ := json.Marshal(map[string]any{"query": queryText, "limit": 5})
+		progress("web_search")
+		emitRun(StreamEvent{Type: "tool_start", Tool: "web.search", Args: string(args), Status: "running"})
+		searchCtx := tools.WithTurnRequest(runCtx, queryText)
+		searchResult := s.registry.Execute(searchCtx, "web.search", string(args))
+		webEvidence = searchResult.Output
+		status := "completed"
+		if !searchResult.OK {
+			status = "error"
+			decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nAKES web search failed: " + s.redactor.Redact(searchResult.Error) + ". Do not claim current facts were verified.")
+			webEvidence = ""
+		}
+		emitRun(StreamEvent{Type: "tool_result", Tool: "web.search", OK: searchResult.OK, Content: truncatePreview(webEvidence, 400), RawPayload: webEvidence, Error: searchResult.Error, Duration: searchResult.Duration, Status: status})
+	}
 
 	for iter := 0; iter < s.maxIter; iter++ {
 		if runCtx.Err() != nil {
@@ -1858,6 +1879,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			SkillsContext:      skillsIdx,
 			TodoContext:        todoText,
 			DecisionHints:      hintsText,
+			ExternalEvidence:   webEvidence,
 			CurrentDate:        time.Now().Format("2006-01-02 15:04 MST (-07:00)") + " | UTC: " + time.Now().UTC().Format("15:04"),
 			RecentMessages:     llmMsgs,
 			Tools:              toolDefs,
@@ -1875,11 +1897,12 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 
 		progress("answer")
-		resp, err := provider.Stream(runCtx, llm.ChatRequest{
+		chatRequest := llm.ChatRequest{
 			Messages:       built.Messages,
 			Tools:          toolDefs,
 			PromptCacheKey: "akes-conv-" + convID,
-		}, func(d llm.StreamDelta) {
+		}
+		resp, err := provider.Stream(runCtx, chatRequest, func(d llm.StreamDelta) {
 			if d.Reasoning != "" {
 				emitRun(StreamEvent{Type: "thinking", Content: d.Reasoning})
 			}
@@ -1901,19 +1924,62 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			}
 			return finalMsg, errors.New(safeErr)
 		}
+		emptyAnswer := len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) == ""
+		unsupportedWebClaim := webEvidence != "" && responseClaimsNoWebAccess(resp.Content)
+		if emptyAnswer || unsupportedWebClaim {
+			emitRun(StreamEvent{Type: "replace", Content: ""})
+			progress("retry")
+			retryRequest := chatRequest
+			retryRequest.Messages = append([]llm.Message(nil), chatRequest.Messages...)
+			retryInstruction := "The previous generation completed without a user-facing answer. Answer the user's request now. Use the supplied web search results when relevant; do not say you lack current information when those results contain it."
+			if unsupportedWebClaim {
+				retryInstruction = "A web search was already completed and its results are included in the system context. Use those results to answer. Do not claim that you lack internet or real-time access. If the results do not contain the requested fact, say that the search did not verify it."
+			}
+			if len(retryRequest.Messages) > 0 && retryRequest.Messages[0].Role == "system" {
+				retryRequest.Messages[0].Content += "\n\n" + retryInstruction
+			} else {
+				retryRequest.Messages = append([]llm.Message{{Role: "system", Content: retryInstruction}}, retryRequest.Messages...)
+			}
+			retryCtx, retryCancel := context.WithTimeout(runCtx, 30*time.Second)
+			retryResponse, retryErr := provider.Chat(retryCtx, retryRequest)
+			retryCancel()
+			if retryErr == nil {
+				resp = retryResponse
+				if resp.Reasoning != "" {
+					emitRun(StreamEvent{Type: "thinking", Content: resp.Reasoning})
+				}
+				if resp.Content != "" {
+					emitRun(StreamEvent{Type: "delta", Content: resp.Content})
+				}
+			} else {
+				if s.logger != nil {
+					s.logger.Warn(runCtx, "retry after empty model response failed", "error", s.redactor.Redact(retryErr.Error()))
+				}
+			}
+		}
+		if len(resp.ToolCalls) == 0 && webEvidence != "" && responseClaimsNoWebAccess(resp.Content) {
+			if fallback := formatWebSearchFallback(webEvidence, conv.Language); fallback != "" {
+				resp.Content = fallback
+				emitRun(StreamEvent{Type: "replace", Content: ""})
+				emitRun(StreamEvent{Type: "delta", Content: fallback})
+			}
+		}
 		if promptDiagnosticsEnabled(runCtx) && strings.TrimSpace(resp.Model) != "" {
 			s.setPromptDiagnosticModel(convID, resp.Model)
 		}
 
 		storedContent := resp.Content
 		if len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) == "" {
-			storedContent = "Модель завершила запрос без текста. Попробуйте повторить запрос или выбрать другую модель."
-			if conv.Language == "en" {
-				storedContent = "The model finished without a text response. Try again or choose another model."
+			storedContent = formatWebSearchFallback(webEvidence, conv.Language)
+			if storedContent == "" {
+				storedContent = "Модель завершила запрос без текста. Попробуйте повторить запрос или выбрать другую модель."
+				if conv.Language == "en" {
+					storedContent = "The model finished without a text response. Try again or choose another model."
+				}
 			}
 			emitRun(StreamEvent{Type: "delta", Content: storedContent})
 		}
-		if strings.TrimSpace(resp.Reasoning) != "" {
+		if strings.TrimSpace(resp.Reasoning) != "" && strings.TrimSpace(resp.Content) != "" {
 			storedContent = "<think>\n" + strings.TrimSpace(resp.Reasoning) + "\n</think>\n" + resp.Content
 		}
 		if len(resp.ToolCalls) == 0 && decisionHints.Complexity == "complex" {
@@ -2664,6 +2730,97 @@ func historySearchQuery(userText, currentMessageID string, prior []StoredMessage
 		return strings.TrimSpace(query + " " + truncatePreview(m.Content, 160))
 	}
 	return query
+}
+
+func (s *Service) webSearchAllowed(ctx context.Context) bool {
+	if s.registry == nil {
+		return false
+	}
+	defs := s.registry.DefinitionsForAccess(domain.AccessRead)
+	s.mu.Lock()
+	filter := s.toolFilter
+	s.mu.Unlock()
+	if filter != nil {
+		defs = filter(ctx, defs)
+	}
+	for _, def := range defs {
+		if def.Function.Name == "web.search" {
+			return true
+		}
+	}
+	return false
+}
+
+func requiresCurrentWebSearch(text string) bool {
+	text = strings.ToLower(strings.TrimSpace(text))
+	for _, term := range []string{
+		"погод", "weather", "wetter", "météo", "meteo", "прагноз надвор", "надвор'е",
+		"сейчас", "сегодня", "завтра", "актуальн", "текущ", "последн", "свеж", "новост", "курс валют", "цена",
+		"current", "today", "tomorrow", "latest", "most recent", "news", "exchange rate", "forecast", "stock price",
+		"heute", "aktuell", "neueste", "wechselkurs", "preis", "aujourd'hui", "actuel", "dernier", "prix", "сёння", "цяпер",
+	} {
+		if strings.Contains(text, term) {
+			return true
+		}
+	}
+	return false
+}
+
+func responseClaimsNoWebAccess(text string) bool {
+	text = strings.ToLower(strings.TrimSpace(text))
+	if (strings.Contains(text, "не имею доступа") || strings.Contains(text, "нет доступа") || strings.Contains(text, "не могу получить")) && strings.Contains(text, "реальном времени") {
+		return true
+	}
+	for _, phrase := range []string{
+		"не имею доступа к интернет", "нет доступа к интернет", "не имею доступа к данным в реальном времени",
+		"не могу получить актуальн", "не могу проверить актуальн", "не могу искать в интернете",
+		"i don't have internet access", "i do not have internet access", "i don't have access to real-time",
+		"i do not have access to real-time", "i can't browse", "i cannot browse", "i can't access current",
+		"ich habe keinen zugriff auf aktuelle", "je n'ai pas accès aux données en temps réel",
+	} {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func formatWebSearchFallback(evidence, language string) string {
+	var payload struct {
+		Results []struct {
+			Title   string `json:"title"`
+			URL     string `json:"url"`
+			Snippet string `json:"snippet"`
+		} `json:"results"`
+	}
+	if json.Unmarshal([]byte(evidence), &payload) != nil || len(payload.Results) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	if language == "ru" {
+		out.WriteString("Результаты веб-поиска:\n")
+	} else {
+		out.WriteString("Web search results:\n")
+	}
+	for _, result := range payload.Results[:min(3, len(payload.Results))] {
+		title := strings.TrimSpace(result.Title)
+		url := strings.TrimSpace(result.URL)
+		snippet := strings.TrimSpace(result.Snippet)
+		if title == "" && snippet == "" {
+			continue
+		}
+		if len([]rune(snippet)) > 400 {
+			snippet = string([]rune(snippet)[:400]) + "…"
+		}
+		fmt.Fprintf(&out, "\n- %s", title)
+		if snippet != "" {
+			fmt.Fprintf(&out, " — %s", snippet)
+		}
+		if url != "" {
+			fmt.Fprintf(&out, " (%s)", url)
+		}
+	}
+	return strings.TrimSpace(out.String())
 }
 
 func looksLikeScriptOrFileRequest(text string) bool {

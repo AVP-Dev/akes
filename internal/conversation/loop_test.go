@@ -959,7 +959,7 @@ func TestEmptyModelResponseProducesVisibleFallback(t *testing.T) {
 	defer store.Close()
 	profile := config.Default().LLM.Chat
 	mock := &mockLLM{profile: profile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
-		return llm.ChatResponse{Model: "mock"}, nil
+		return llm.ChatResponse{Model: "mock", Reasoning: "reasoning without a final answer"}, nil
 	}}
 	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
 	mgr.SetProviders(mock, nil, mock)
@@ -987,7 +987,121 @@ func TestEmptyModelResponseProducesVisibleFallback(t *testing.T) {
 		}
 	}
 streamDrained:
-	if !strings.Contains(final.Content, "завершила запрос без текста") || !sawDelta {
+	if !strings.Contains(final.Content, "завершила запрос без текста") || strings.Contains(final.Content, "<think>") || !sawDelta {
 		t.Fatalf("expected visible fallback in persisted response and stream, got final=%q delta=%v", final.Content, sawDelta)
+	}
+}
+
+func TestEmptyStreamingResponseRetriesAndReturnsAnswer(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	profile := config.Default().LLM.Chat
+	profile.SupportsStream = true
+	mock := &mockLLM{profile: profile, handler: func(req llm.ChatRequest, step int) (llm.ChatResponse, error) {
+		if step == 1 {
+			return llm.ChatResponse{Model: "mock"}, nil
+		}
+		if step != 2 || len(req.Messages) == 0 || !strings.Contains(req.Messages[0].Content, "previous generation completed without a user-facing answer") {
+			t.Fatalf("expected one instructed non-stream retry, step=%d messages=%+v", step, req.Messages)
+		}
+		return llm.ChatResponse{Model: "mock", Content: "Локальную модель можно подключить через раздел «Модели и провайдеры»."}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+	conv, err := svc.CreateConversation(context.Background(), "", "Empty retry test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, err := svc.RunTurn(context.Background(), conv.ID, "Как подключить локальную модель?", nil)
+	if err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if !strings.Contains(final.Content, "Модели и провайдеры") || strings.Contains(final.Content, "завершила запрос без текста") {
+		t.Fatalf("expected retried answer rather than empty-response fallback, got %q", final.Content)
+	}
+}
+
+func TestWeatherRequestRunsEnabledWebSearchForModelWithoutToolCalling(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reg := tools.NewRegistry(32*1024, nil, security.NewRedactor(), store)
+	searches := atomic.Int32{}
+	if err := reg.Register(tools.Tool{
+		Name:        "web.search",
+		Description: "search public web",
+		AccessLevel: domain.AccessRead,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{"type": "string"},
+				"limit": map[string]any{"type": "integer"},
+			},
+			"required": []string{"query"},
+		},
+		Handler: func(_ context.Context, args map[string]any) (any, error) {
+			searches.Add(1)
+			if !strings.Contains(args["query"].(string), "Осиповичах") {
+				t.Fatalf("unexpected web search query: %+v", args)
+			}
+			return map[string]any{"results": []map[string]string{{"title": "Погода в Осиповичах", "url": "https://weather.example/osipovichi", "snippet": "Сейчас 18 °C"}}}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	profile := config.Default().LLM.Chat
+	profile.SupportsTools = false
+	mock := &mockLLM{profile: profile, handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		if len(req.Tools) != 0 {
+			t.Fatalf("model without tool support unexpectedly received tools: %+v", req.Tools)
+		}
+		if strings.Contains(req.Messages[0].Content, "Сейчас 18 °C") && strings.Contains(req.Messages[0].Content, "weather.example/osipovichi") {
+			return llm.ChatResponse{Model: "mock", Content: "Я не имею доступа к данным в реальном времени для Осиповичей."}, nil
+		}
+		return llm.ChatResponse{Model: "mock", Content: "Не удалось получить данные о погоде."}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, reg, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+	webEnabled := true
+	svc.SetToolFilter(func(_ context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition {
+		if !webEnabled {
+			return nil
+		}
+		return defs
+	})
+	noTools, noWebSearch := false, false
+	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
+		return DecisionHints{ToolRequired: &noTools, WebSearchRequired: &noWebSearch}
+	})
+	conv, err := svc.CreateConversation(context.Background(), "", "Weather search test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, err := svc.RunTurn(context.Background(), conv.ID, "Погода в Осиповичах", nil)
+	if err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if searches.Load() != 1 || !strings.Contains(final.Content, "18 °C") {
+		t.Fatalf("expected automatic web search and sourced answer, searches=%d final=%q", searches.Load(), final.Content)
+	}
+	webEnabled = false
+	disabledConv, err := svc.CreateConversation(context.Background(), "", "Disabled weather search test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTurn(context.Background(), disabledConv.ID, "Погода в Осиповичах", nil); err != nil {
+		t.Fatalf("RunTurn with web disabled failed: %v", err)
+	}
+	if searches.Load() != 1 {
+		t.Fatalf("server-side search bypassed the user's disabled web setting: searches=%d", searches.Load())
 	}
 }

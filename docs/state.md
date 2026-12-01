@@ -1,5 +1,11 @@
 # State Ledger — AKES
 
+- **Chat routing and response reliability follow-up (2026-12-02):**
+  - Root cause for Clef toggle not always changing routing: the Cloudflare setting disables the Cloudflare provider only; an available local Decision Service remains active as the configured router fallback. The web-search classifier is advisory and can disagree between requests, so it must not be the only trigger for clear current-information requests.
+  - `internal/conversation/service.go` now triggers server-side `web.search` for weather and explicit current-information requests when the user's Web Search setting allows it, passes returned results to the primary model as untrusted evidence, and retries once or returns source snippets when the model still denies web access. This path does not require model tool-calling support. Empty model responses receive one bounded non-stream retry; reasoning-only responses no longer persist as blank/hidden-only answers.
+  - `internal/llm/openai.go` no longer applies the whole-request `http.Client.Timeout` to SSE response bodies; the existing 60-second stream-idle timeout and overall conversation deadline still bound the stream.
+  - Verification: focused package run passed `internal/llm` and `internal/context`; the only conversation failure was the new search test fixture missing the production `web.search` `limit` argument. After correcting that fixture, `TestWeatherRequestRunsEnabledWebSearchForModelWithoutToolCalling` passed. `node tests/frontend_test.js` passed all 28 checks. No full Acceptance Gate was run, per the request to keep verification focused.
+
 - **Conversation Empty-Response and Web-Search Reliability (2026-12-02):**
   - If a model completes without visible text, `internal/conversation/service.go` now stores and streams a localized retry/model-switch message instead of completing the turn with a blank bubble.
   - When the Decision Service marks current web information as required, retain `web.search`/`web.fetch` despite a negative general tool hint, pass an explicit search instruction, and tell the model not to claim verification if no web tool is available. Added regression coverage in `internal/conversation/loop_test.go` for required web search with `tool_required=false` and for blank model output.

@@ -2314,11 +2314,11 @@
         var stages = document.documentElement.lang === "ru" ? {
           vision: "Анализ изображения…", video_frame: "Анализ кадра…", document: "Обработка документа…",
           asr: "Распознавание речи…", rate_limit: "Ожидание лимита API…", answer: "Формирование ответа…",
-          routing: "Выбор маршрута ответа…", steer: "Применяет корректировку…"
+          routing: "Выбор маршрута ответа…", retry: "Повторно формирую ответ…", web_search: "Ищу в интернете…", steer: "Применяет корректировку…"
         } : {
           vision: "Analyzing image…", video_frame: "Analyzing video frame…", document: "Processing document…",
           asr: "Transcribing audio…", rate_limit: "Waiting for API quota…", answer: "Generating response…",
-          routing: "Selecting response route…", steer: "Applying steering…"
+          routing: "Selecting response route…", retry: "Retrying response…", web_search: "Searching the web…", steer: "Applying steering…"
         };
         if (stages[ev.tool]) typingLabel.textContent = stages[ev.tool];
       } else if (ev.type === "activity_step") {

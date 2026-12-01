@@ -141,7 +141,7 @@ func (c *OpenAIClient) Stream(ctx context.Context, req ChatRequest, onDelta func
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	resp, err := c.doWithRetry(ctx, bodyBytes)
+	resp, err := c.doWithRetryStream(ctx, bodyBytes)
 	if err != nil {
 		return ChatResponse{}, err
 	}
@@ -267,8 +267,25 @@ func supportsPromptCacheKey(baseURL string) bool {
 }
 
 func (c *OpenAIClient) doWithRetry(ctx context.Context, body []byte) (*http.Response, error) {
+	return c.doWithRetryMode(ctx, body, false)
+}
+
+func (c *OpenAIClient) doWithRetryStream(ctx context.Context, body []byte) (*http.Response, error) {
+	return c.doWithRetryMode(ctx, body, true)
+}
+
+func (c *OpenAIClient) doWithRetryMode(ctx context.Context, body []byte, streaming bool) (*http.Response, error) {
 	endpoint := strings.TrimRight(c.profile.BaseURL, "/") + "/chat/completions"
 	const maxAttempts = 3
+	client := c.client
+	if streaming {
+		// http.Client.Timeout covers the entire response body lifetime. Streams
+		// have their own idle timeout and the conversation's turn deadline, so
+		// keep the safe transport/header limits but do not cap total stream time.
+		streamClient := *c.client
+		streamClient.Timeout = 0
+		client = &streamClient
+	}
 
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
@@ -284,7 +301,7 @@ func (c *OpenAIClient) doWithRetry(ctx context.Context, body []byte) (*http.Resp
 			httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 		}
 
-		resp, err := c.client.Do(httpReq)
+		resp, err := client.Do(httpReq)
 		if err != nil {
 			if errors.Is(err, providerhttp.ErrRetryBudget) || errors.Is(err, providerhttp.ErrQueueFull) {
 				return nil, err

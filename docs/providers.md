@@ -7,6 +7,7 @@ AKES separates:
 - **Personal Connections** (`provider_connections`, owned by `user_id`): stores `base_url`, `model_id`, timeouts, local network policy, probed capabilities (`capabilities_json`), and secret reference (`env:<VAR>` or `vault:<cred_id>`).
 - **Role Profiles** (`role_profiles`): independent connection and model assignments for `conversation`, `supervisor`, `writer`, `critic`, `memory`, `vision`, `asr`, `text_norm`, and `executor` with `Task -> Conversation -> Project -> User` override hierarchy.
 - **Automatic Fallback (`FallbackProvider` & `ResolveRoleFallbacks`):** switches to secondary enabled user connections on transient upstream errors (429, 5xx, timeouts) before stream tokens are emitted, strictly respecting `local_only` and `allow_paid_auto_fallback`.
+- **Streaming timeout:** the connection/header timeout does not cap total streamed response duration. SSE reads remain bounded by the idle-stream timeout and the conversation's overall turn deadline.
 
 **Clean Install:** no provider (including NVIDIA NIM) is pre-activated by default, and `NVIDIA_API_KEY` is not required to start. Existing single-user configurations migrate automatically and idempotently to the first admin.
 
