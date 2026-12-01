@@ -244,6 +244,22 @@ func NewService(
 // StartTurnAsync launches RunTurn in a tracked background goroutine bound to the service lifecycle,
 // preserving the authenticated user identity and correlation ID without inheriting HTTP request cancellation.
 func (s *Service) StartTurnAsync(reqCtx context.Context, convID, userText string, attachmentIDs []string) {
+	s.startAsync(reqCtx, convID, func(ctx context.Context) error {
+		_, err := s.RunTurn(ctx, convID, userText, attachmentIDs)
+		return err
+	})
+}
+
+// ContinueTurnAsync resumes the conversation in the background after an out-of-band
+// action approval or rejection without appending a synthetic user chat message.
+func (s *Service) ContinueTurnAsync(reqCtx context.Context, convID string) {
+	s.startAsync(reqCtx, convID, func(ctx context.Context) error {
+		_, err := s.RunContinuationTurn(ctx, convID)
+		return err
+	})
+}
+
+func (s *Service) startAsync(reqCtx context.Context, convID string, fn func(context.Context) error) {
 	corrID := domain.CorrelationID(reqCtx)
 	user := domain.UserFromContext(reqCtx)
 	s.mu.Lock()
@@ -260,12 +276,17 @@ func (s *Service) StartTurnAsync(reqCtx context.Context, convID, userText string
 		if promptDiagnosticsEnabled(reqCtx) {
 			ctx = withPromptDiagnostics(ctx)
 		}
-		if _, err := s.RunTurn(ctx, convID, userText, attachmentIDs); err != nil {
+		if err := fn(ctx); err != nil {
 			s.mu.Lock()
 			delete(s.pendingRuns, convID)
 			s.mu.Unlock()
 		}
 	}()
+}
+
+// EmitEvent publishes a live stream event for convID to active SSE subscribers.
+func (s *Service) EmitEvent(convID string, ev StreamEvent) {
+	s.emit(convID, ev)
 }
 
 func (s *Service) registerBGCancel(userID string, cancel context.CancelFunc) func() {
@@ -981,7 +1002,19 @@ func (s *Service) SubscribeWithReplay(convID string) ([]StreamEvent, <-chan Stre
 }
 
 func (s *Service) emit(convID string, evt StreamEvent) {
+	s.emitChecked(convID, "", evt)
+}
+
+func (s *Service) emitForRun(convID, runID string, evt StreamEvent) {
+	s.emitChecked(convID, runID, evt)
+}
+
+func (s *Service) emitChecked(convID, expectedRunID string, evt StreamEvent) {
 	s.mu.Lock()
+	if expectedRunID != "" && s.activeIDs[convID] != expectedRunID {
+		s.mu.Unlock()
+		return
+	}
 	if _, running := s.activeRuns[convID]; running || s.pendingRuns[convID] {
 		buf := s.activeEvents[convID]
 		if len(buf) < 4096 {
@@ -1102,35 +1135,50 @@ func (s *Service) drainSteer(convID string) []string {
 
 // RunTurn executes a full user turn through the Core Agent Loop.
 func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachmentIDs []string) (StoredMessage, error) {
+	return s.runTurnInternal(ctx, convID, userText, attachmentIDs, false)
+}
+
+// RunContinuationTurn resumes the Core Agent Loop in the background after an out-of-band
+// action approval or rejection, without persisting a synthetic user chat message.
+func (s *Service) RunContinuationTurn(ctx context.Context, convID string) (StoredMessage, error) {
+	return s.runTurnInternal(ctx, convID, "", nil, true)
+}
+
+func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, attachmentIDs []string, backgroundContinuation bool) (StoredMessage, error) {
 	turnStarted := time.Now()
 	conv, err := s.GetConversation(ctx, convID)
 	if err != nil {
 		return StoredMessage{}, fmt.Errorf("load conversation: %w", err)
 	}
 
-	userText = strings.TrimSpace(userText)
-	if userText == "" && len(attachmentIDs) == 0 {
-		return StoredMessage{}, errors.New("message text or attachment is required")
-	}
-
-	// Persist user message immediately so original history is never lost.
-	userMsg, err := s.AppendMessage(ctx, StoredMessage{
-		Conversation:  convID,
-		Role:          "user",
-		Content:       userText,
-		AttachmentIDs: attachmentIDs,
-	})
-	if err != nil {
-		return StoredMessage{}, err
-	}
-
-	// Update title from first message if still generic.
-	if (conv.Title == "New conversation" || conv.Title == "Новый диалог") && userText != "" {
-		title := userText
-		if len([]rune(title)) > 60 {
-			title = string([]rune(title)[:60]) + "..."
+	var userMsg StoredMessage
+	runID := domain.NewID("run")
+	if !backgroundContinuation {
+		userText = strings.TrimSpace(userText)
+		if userText == "" && len(attachmentIDs) == 0 {
+			return StoredMessage{}, errors.New("message text or attachment is required")
 		}
-		_, _ = s.store.DB().ExecContext(ctx, `UPDATE conversations SET title = ? WHERE id = ?`, title, convID)
+
+		// Persist user message immediately so original history is never lost.
+		userMsg, err = s.AppendMessage(ctx, StoredMessage{
+			Conversation:  convID,
+			Role:          "user",
+			Content:       userText,
+			AttachmentIDs: attachmentIDs,
+		})
+		if err != nil {
+			return StoredMessage{}, err
+		}
+		runID = userMsg.ID
+
+		// Update title from first message if still generic.
+		if (conv.Title == "New conversation" || conv.Title == "Новый диалог") && userText != "" {
+			title := userText
+			if len([]rune(title)) > 60 {
+				title = string([]rune(title)[:60]) + "..."
+			}
+			_, _ = s.store.DB().ExecContext(ctx, `UPDATE conversations SET title = ? WHERE id = ?`, title, convID)
+		}
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, s.loopTimeout)
@@ -1138,7 +1186,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	runCtx = domain.WithConversationID(runCtx, convID)
 
 	// Check if this turn answers a pending in-chat approval action.
-	if s.termActions != nil {
+	if !backgroundContinuation && s.termActions != nil {
 		userID := domain.UserIDFromContext(ctx)
 		pendingList := s.termActions.GetPendingForConversation(userID, convID)
 		if len(pendingList) > 1 && (isExplicitConfirmation(userText) || isExplicitRejection(userText)) {
@@ -1247,15 +1295,18 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	}
 	delete(s.pendingRuns, convID)
 	s.activeRuns[convID] = cancel
-	s.activeIDs[convID] = userMsg.ID
+	s.activeIDs[convID] = runID
 	s.activeEvents[convID] = nil
 	s.activeOwners[convID] = domain.UserIDFromContext(ctx)
 	s.mu.Unlock()
-	s.emit(convID, StreamEvent{Type: "user_saved", MsgID: userMsg.ID})
+	emitRun := func(evt StreamEvent) { s.emitForRun(convID, runID, evt) }
+	if !backgroundContinuation {
+		emitRun(StreamEvent{Type: "user_saved", MsgID: userMsg.ID})
+	}
 
 	defer func() {
 		s.mu.Lock()
-		if s.activeIDs[convID] == userMsg.ID {
+		if s.activeIDs[convID] == runID {
 			delete(s.activeIDs, convID)
 			delete(s.activeRuns, convID)
 			delete(s.pendingRuns, convID)
@@ -1266,13 +1317,13 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		s.mu.Unlock()
 	}()
 
-	progress := func(op string) { s.emit(convID, StreamEvent{Type: "progress", Tool: op}) }
+	progress := func(op string) { emitRun(StreamEvent{Type: "progress", Tool: op}) }
 	runCtx = providerhttp.OnWait(runCtx, func() { progress("rate_limit") })
 	var pipeline *capabilities.Turn
 	if s.preparePipeline != nil {
 		runCtx, pipeline, err = s.preparePipeline(runCtx, conv, progress)
 		if err != nil {
-			s.emit(convID, StreamEvent{Type: "error", Error: "Capability settings unavailable"})
+			emitRun(StreamEvent{Type: "error", Error: "Capability settings unavailable"})
 			return StoredMessage{}, err
 		}
 	}
@@ -1290,7 +1341,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		if err == nil {
 			err = errors.New("LLM provider is not configured")
 		}
-		s.emit(convID, StreamEvent{Type: "error", Error: err.Error()})
+		emitRun(StreamEvent{Type: "error", Error: err.Error()})
 		return StoredMessage{}, err
 	}
 	provider := resolved.Provider
@@ -1300,7 +1351,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	if pipeline != nil {
 		historyIDs, err := s.recentAttachmentIDs(runCtx, convID, userMsg.ID)
 		if err != nil {
-			s.emit(convID, StreamEvent{Type: "error", Error: "Attachment history unavailable"})
+			emitRun(StreamEvent{Type: "error", Error: "Attachment history unavailable"})
 			return StoredMessage{}, err
 		}
 
@@ -1345,16 +1396,28 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	if retrievalErr != nil {
 		return StoredMessage{}, fmt.Errorf("load retrieval context: %w", retrievalErr)
 	}
+	queryText := userText
+	if backgroundContinuation && queryText == "" {
+		for i := len(prior) - 1; i >= 0; i-- {
+			if prior[i].Role == "user" && strings.TrimSpace(prior[i].Content) != "" {
+				queryText = prior[i].Content
+				break
+			}
+		}
+	}
 	decisionHints := DecisionHints{}
-	if s.decisionHints != nil {
+	if s.decisionHints != nil && queryText != "" {
 		previousUser := ""
 		for i := len(prior) - 1; i >= 0; i-- {
 			if prior[i].ID != userMsg.ID && prior[i].Role == "user" {
+				if backgroundContinuation && prior[i].Content == queryText {
+					continue
+				}
 				previousUser = truncatePreview(prior[i].Content, 700)
 				break
 			}
 		}
-		decisionInput := truncatePreview(userText, 1200)
+		decisionInput := truncatePreview(queryText, 1200)
 		decisionHints = s.decisionHints(runCtx, decisionInput, previousUser)
 	}
 	var userPrefs, relMem []contextbuilder.MemorySnippet
@@ -1362,8 +1425,8 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		started := time.Now()
 		var retrievalErr error
 		userPrefs, retrievalErr = s.memHook.LoadUserPreferences(runCtx)
-		if retrievalErr == nil {
-			relMem, retrievalErr = s.memHook.RetrieveRelevant(runCtx, conv.ProjectID, userText, 8)
+		if retrievalErr == nil && queryText != "" {
+			relMem, retrievalErr = s.memHook.RetrieveRelevant(runCtx, conv.ProjectID, queryText, 8)
 		}
 		var memoryContext strings.Builder
 		for _, snippet := range userPrefs {
@@ -1376,14 +1439,14 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		}
 		s.logRetrieval(runCtx, "long_term_memory", len(userPrefs)+len(relMem), memoryContext.String(), started, retrievalErr)
 		if retrievalErr != nil {
-			s.emit(convID, StreamEvent{Type: "error", Error: "Memory retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
+			emitRun(StreamEvent{Type: "error", Error: "Memory retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
 			return StoredMessage{}, fmt.Errorf("memory retrieval: %w", retrievalErr)
 		}
 	}
 
 	// Search cross-conversation history with the current request. For a short follow-up,
 	// include only the immediately preceding user turn to avoid dragging older topics in.
-	searchQuery := historySearchQuery(userText, userMsg.ID, prior)
+	searchQuery := historySearchQuery(queryText, userMsg.ID, prior)
 	started := time.Now()
 	hits, retrievalErr := s.SearchMessagesFTS(runCtx, searchQuery, "", 8)
 	var relevantHistory strings.Builder
@@ -1405,14 +1468,14 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	}
 	s.logRetrieval(runCtx, "conversation_history", len(hits), relevantHistory.String(), started, retrievalErr)
 	if retrievalErr != nil {
-		s.emit(convID, StreamEvent{Type: "error", Error: "Conversation history retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
+		emitRun(StreamEvent{Type: "error", Error: "Conversation history retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
 		return StoredMessage{}, fmt.Errorf("conversation history retrieval: %w", retrievalErr)
 	}
 	started = time.Now()
 	overview, retrievalErr := s.conversationOverview(runCtx, 0, convID)
 	s.logRetrieval(runCtx, "conversation_overview", countLines(overview), overview, started, retrievalErr)
 	if retrievalErr != nil {
-		s.emit(convID, StreamEvent{Type: "error", Error: "Conversation overview retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
+		emitRun(StreamEvent{Type: "error", Error: "Conversation overview retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
 		return StoredMessage{}, fmt.Errorf("conversation overview retrieval: %w", retrievalErr)
 	}
 	relevantHistory.WriteString(overview)
@@ -1430,7 +1493,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 	}
 	s.logRetrieval(runCtx, "conversation_summary", summaryCount, summary, summaryStarted, summaryErr)
 	if summaryErr != nil {
-		s.emit(convID, StreamEvent{Type: "error", Error: "Conversation summary retrieval failed: " + s.redactor.Redact(summaryErr.Error())})
+		emitRun(StreamEvent{Type: "error", Error: "Conversation summary retrieval failed: " + s.redactor.Redact(summaryErr.Error())})
 		return StoredMessage{}, fmt.Errorf("conversation summary retrieval: %w", summaryErr)
 	}
 
@@ -1439,7 +1502,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 
 	for iter := 0; iter < s.maxIter; iter++ {
 		if runCtx.Err() != nil {
-			s.emit(convID, StreamEvent{Type: "error", Error: runCtx.Err().Error()})
+			emitRun(StreamEvent{Type: "error", Error: runCtx.Err().Error()})
 			return finalMsg, runCtx.Err()
 		}
 		if notes := s.drainSteer(convID); len(notes) > 0 {
@@ -1481,7 +1544,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 
 		if built.BudgetExceeded {
 			err := errors.New("message and system context exceed model context_limit; shorten message or remove large attachments")
-			s.emit(convID, StreamEvent{Type: "error", Error: err.Error()})
+			emitRun(StreamEvent{Type: "error", Error: err.Error()})
 			return finalMsg, err
 		}
 		if promptDiagnosticsEnabled(runCtx) {
@@ -1495,15 +1558,15 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			PromptCacheKey: "akes-conv-" + convID,
 		}, func(d llm.StreamDelta) {
 			if d.Reasoning != "" {
-				s.emit(convID, StreamEvent{Type: "thinking", Content: d.Reasoning})
+				emitRun(StreamEvent{Type: "thinking", Content: d.Reasoning})
 			}
 			if d.Content != "" {
-				s.emit(convID, StreamEvent{Type: "delta", Content: d.Content})
+				emitRun(StreamEvent{Type: "delta", Content: d.Content})
 			}
 		})
 		if err != nil {
 			safeErr := s.redactor.Redact(err.Error())
-			s.emit(convID, StreamEvent{Type: "error", Error: safeErr})
+			emitRun(StreamEvent{Type: "error", Error: safeErr})
 			if !errors.Is(err, context.Canceled) && !errors.Is(runCtx.Err(), context.Canceled) {
 				if errMsg, aErr := s.AppendMessage(context.Background(), StoredMessage{
 					Conversation: convID,
@@ -1528,8 +1591,8 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			verifier := s.responseVerifier
 			s.mu.Unlock()
 			if verifier != nil {
-				verifyCtx, cancel := context.WithTimeout(runCtx, 750*time.Millisecond)
-				verifier(verifyCtx, userText, resp.Content)
+				verifyCtx, cancel := context.WithTimeout(runCtx, 5*time.Second)
+				verifier(verifyCtx, queryText, resp.Content)
 				cancel()
 			}
 		}
@@ -1564,12 +1627,12 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 				})
 				continue
 			}
-			s.emit(convID, StreamEvent{Type: "done", Content: resp.Content, MsgID: assistantMsg.ID})
+			emitRun(StreamEvent{Type: "done", Content: resp.Content, MsgID: assistantMsg.ID})
 			dedicatedMemory := s.hasDedicatedMemoryRole(runCtx, conv, resolved)
 			if dedicatedMemory {
 				s.scheduleSummaryBatch(ctx, convID)
 			}
-			if s.memHook != nil && dedicatedMemory {
+			if s.memHook != nil && dedicatedMemory && !backgroundContinuation {
 				bgUser := domain.UserFromContext(ctx)
 				bgCorr := domain.CorrelationID(ctx)
 				s.wg.Add(1)
@@ -1593,13 +1656,13 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 			// A provider returned tool calls, so completing with its prose would
 			// falsely imply that the requested action happened.
 			err := errors.New("model requested tools but no tool registry is available")
-			s.emit(convID, StreamEvent{Type: "error", Error: err.Error()})
+			emitRun(StreamEvent{Type: "error", Error: err.Error()})
 			return finalMsg, err
 		}
 		// Reset client-side response buffer since this iteration invoked tool calls.
-		s.emit(convID, StreamEvent{Type: "replace", Content: ""})
+		emitRun(StreamEvent{Type: "replace", Content: ""})
 		if strings.TrimSpace(resp.Content) != "" {
-			s.emit(convID, StreamEvent{Type: "activity_step", Content: resp.Content, Tool: "plan"})
+			emitRun(StreamEvent{Type: "activity_step", Content: resp.Content, Tool: "plan"})
 		}
 
 		// Execute tool calls, checking for repeated identical calls to stop infinite loops.
@@ -1618,7 +1681,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 					Content:      errText,
 				}); appendErr != nil {
 					safeErr := s.redactor.Redact(appendErr.Error())
-					s.emit(convID, StreamEvent{Type: "error", Error: safeErr})
+					emitRun(StreamEvent{Type: "error", Error: safeErr})
 					return finalMsg, fmt.Errorf("persist tool error result: %s", safeErr)
 				}
 				continue
@@ -1626,9 +1689,9 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 
 			res := tools.Result{Error: "tool not available in this turn"}
 			if index < 8 && allowedTools[tc.Function.Name] {
-				s.emit(convID, StreamEvent{Type: "tool_start", Tool: tc.Function.Name, Args: s.redactor.Redact(tc.Function.Arguments), Status: "running"})
+				emitRun(StreamEvent{Type: "tool_start", Tool: tc.Function.Name, Args: s.redactor.Redact(tc.Function.Arguments), Status: "running"})
 				toolCtx := tools.WithProgress(runCtx, func(chunk string) {
-					s.emit(convID, StreamEvent{Type: "tool_output", Tool: tc.Function.Name, Content: s.redactor.Redact(chunk), Status: "running"})
+					emitRun(StreamEvent{Type: "tool_output", Tool: tc.Function.Name, Content: s.redactor.Redact(chunk), Status: "running"})
 				})
 				res = s.registry.Execute(toolCtx, tc.Function.Name, tc.Function.Arguments)
 			}
@@ -1647,7 +1710,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 					approval = &parsed
 				}
 			}
-			s.emit(convID, StreamEvent{
+			emitRun(StreamEvent{
 				Type:       "tool_result",
 				Tool:       tc.Function.Name,
 				OK:         res.OK,
@@ -1659,7 +1722,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 				Status:     status,
 			})
 			if approval != nil {
-				s.emit(convID, StreamEvent{
+				emitRun(StreamEvent{
 					Type:     "approval_required",
 					Approval: approval,
 				})
@@ -1672,7 +1735,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 				Content:      outContent,
 			}); appendErr != nil {
 				safeErr := s.redactor.Redact(appendErr.Error())
-				s.emit(convID, StreamEvent{Type: "error", Tool: tc.Function.Name, Error: safeErr})
+				emitRun(StreamEvent{Type: "error", Tool: tc.Function.Name, Error: safeErr})
 				return finalMsg, fmt.Errorf("persist tool result: %s", safeErr)
 			}
 		}
@@ -1687,7 +1750,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 				Role:         "assistant",
 				Content:      stopNote,
 			})
-			s.emit(convID, StreamEvent{Type: "done", Content: stopNote})
+			emitRun(StreamEvent{Type: "done", Content: stopNote})
 			return finalMsg, nil
 		}
 	}
@@ -1701,7 +1764,7 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 		Role:         "assistant",
 		Content:      limitNote,
 	})
-	s.emit(convID, StreamEvent{Type: "done", Content: limitNote})
+	emitRun(StreamEvent{Type: "done", Content: limitNote})
 	return finalMsg, nil
 }
 
@@ -1957,17 +2020,105 @@ func (s *Service) trySummarize(ctx context.Context, convID, prevSummary string, 
 
 func toLLMMessages(stored []StoredMessage, currentMessageID string, parts []llm.ContentPart) []llm.Message {
 	out := make([]llm.Message, 0, len(stored))
-	for _, m := range stored {
+	appendUserNote := func(text string, msgParts []llm.ContentPart) {
+		if len(msgParts) == 0 && len(out) > 0 && out[len(out)-1].Role == "user" && len(out[len(out)-1].Parts) == 0 {
+			out[len(out)-1].Content = strings.TrimSpace(out[len(out)-1].Content + "\n\n" + text)
+			return
+		}
+		out = append(out, llm.Message{
+			Role:    "user",
+			Content: text,
+			Parts:   msgParts,
+		})
+	}
+	formatOrphanTool := func(m StoredMessage) string {
+		toolLabel := m.ToolName
+		if toolLabel == "" {
+			toolLabel = "tool"
+		}
+		return fmt.Sprintf("[AKES background action result — %s]:\n%s", toolLabel, m.Content)
+	}
+
+	for i := 0; i < len(stored); i++ {
+		m := stored[i]
 		content := m.Content
 		if m.Role == "assistant" {
 			content = stripThinkBlocks(content)
+			if len(m.ToolCalls) > 0 {
+				// Pair assistant tool_calls strictly with matching contiguous tool responses.
+				matchedIDs := make(map[string]bool)
+				j := i + 1
+				for j < len(stored) && stored[j].Role == "tool" {
+					if stored[j].ToolCallID != "" {
+						matchedIDs[stored[j].ToolCallID] = true
+					}
+					j++
+				}
+				validTCs := make([]llm.ToolCall, 0, len(m.ToolCalls))
+				for _, tc := range m.ToolCalls {
+					if matchedIDs[tc.ID] {
+						validTCs = append(validTCs, tc)
+					}
+				}
+				if len(validTCs) == 0 && strings.TrimSpace(content) == "" {
+					content = "[Assistant tool call did not complete.]"
+				}
+				out = append(out, llm.Message{
+					Role:      "assistant",
+					Content:   content,
+					ToolCalls: validTCs,
+				})
+				validIDSet := make(map[string]bool, len(validTCs))
+				for _, tc := range validTCs {
+					validIDSet[tc.ID] = true
+				}
+				var orphaned []StoredMessage
+				for k := i + 1; k < j; k++ {
+					tm := stored[k]
+					if tm.ToolCallID != "" && validIDSet[tm.ToolCallID] {
+						delete(validIDSet, tm.ToolCallID)
+						out = append(out, llm.Message{
+							Role:       "tool",
+							Content:    tm.Content,
+							ToolCallID: tm.ToolCallID,
+							Name:       tm.ToolName,
+						})
+					} else {
+						orphaned = append(orphaned, tm)
+					}
+				}
+				for _, om := range orphaned {
+					appendUserNote(formatOrphanTool(om), nil)
+				}
+				i = j - 1
+				continue
+			}
+			out = append(out, llm.Message{
+				Role:    "assistant",
+				Content: content,
+			})
+			continue
 		}
+
+		if m.Role == "tool" {
+			// Orphaned tool message (e.g. out-of-band terminal approval result without tool_call_id).
+			// Convert to a valid user-side background event so OpenAI-compatible APIs do not return HTTP 400.
+			appendUserNote(formatOrphanTool(m), nil)
+			continue
+		}
+
+		if m.Role == "user" {
+			var msgParts []llm.ContentPart
+			if m.ID == currentMessageID && len(parts) > 0 {
+				msgParts = parts
+			}
+			appendUserNote(content, msgParts)
+			continue
+		}
+
 		lm := llm.Message{
-			Role:       m.Role,
-			Content:    content,
-			ToolCalls:  m.ToolCalls,
-			ToolCallID: m.ToolCallID,
-			Name:       m.ToolName,
+			Role:    m.Role,
+			Content: content,
 		}
 		if m.ID == currentMessageID && len(parts) > 0 {
 			lm.Parts = parts

@@ -183,6 +183,13 @@ func (a *Julia2Adapter) Capabilities() map[Capability]bool {
 	}
 }
 
+// IsWarm reports whether the managed Python runner process is currently alive.
+func (a *Julia2Adapter) IsWarm() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.closed && a.cmd != nil && a.cmd.Process != nil && a.stdin != nil && a.stdout != nil
+}
+
 // Decide executes inference for the provided requests using Julia 2.
 func (a *Julia2Adapter) Decide(ctx context.Context, reqs []Request) ([]Decision, error) {
 	if len(reqs) == 0 {
@@ -486,12 +493,14 @@ func (a *Julia2Adapter) ensureRunningLocked(ctx context.Context) error {
 		_ = cmd.Process.Kill()
 		_ = stdin.Close()
 		_ = stdout.Close()
+		_ = cmd.Wait()
 		return fmt.Errorf("runner start timed out: %w", initCtx.Err())
 	case err := <-readyCh:
 		if err != nil {
 			_ = cmd.Process.Kill()
 			_ = stdin.Close()
 			_ = stdout.Close()
+			_ = cmd.Wait()
 			return err
 		}
 	}

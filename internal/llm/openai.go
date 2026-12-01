@@ -300,12 +300,25 @@ func (c *OpenAIClient) doWithRetry(ctx context.Context, body []byte) (*http.Resp
 			return resp, nil
 		}
 
+		rawErrBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		_ = resp.Body.Close()
 		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 		if resp.StatusCode == http.StatusTooManyRequests {
 			lastErr = fmt.Errorf("%w (HTTP 429)", ErrRateLimited)
 		} else {
-			lastErr = fmt.Errorf("LLM HTTP %d", resp.StatusCode)
+			errDetail := strings.TrimSpace(string(rawErrBody))
+			if errDetail != "" {
+				if c.redactor != nil {
+					errDetail = c.redactor.Redact(errDetail)
+				}
+				errDetail = strings.Join(strings.Fields(errDetail), " ")
+				if len(errDetail) > 240 {
+					errDetail = errDetail[:240] + "..."
+				}
+				lastErr = fmt.Errorf("LLM HTTP %d: %s", resp.StatusCode, errDetail)
+			} else {
+				lastErr = fmt.Errorf("LLM HTTP %d", resp.StatusCode)
+			}
 		}
 
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500

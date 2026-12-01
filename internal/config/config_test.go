@@ -65,7 +65,7 @@ func TestDecisionModelRuntimeOverridesSurviveRestart(t *testing.T) {
 	cfg.Decision = DecisionConfig{
 		Enabled: true, ModelID: "supersoniclabs/julia-1.5", ModelVersion: "onnx-int8-f895ef8",
 		RuntimePath: "/data/models/ort/libonnxruntime.so.1.23.2", ModelPath: "/data/models/julia/model.onnx",
-		TokenizerPath: "/data/models/julia/tokenizer.json", RuntimeAPIVersion: 23, CPUThreads: 6,
+		TokenizerPath: "/data/models/julia/tokenizer.json", RuntimeAPIVersion: 23, CPUThreads: 6, TimeoutMillis: 4500,
 	}
 	if err := cfg.SaveRuntimeOverrides(); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestDecisionModelRuntimeOverridesSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !restarted.Decision.Enabled || restarted.Decision.ModelID != cfg.Decision.ModelID || restarted.Decision.ModelVersion != cfg.Decision.ModelVersion || restarted.Decision.RuntimePath != cfg.Decision.RuntimePath || restarted.Decision.ModelPath != cfg.Decision.ModelPath || restarted.Decision.TokenizerPath != cfg.Decision.TokenizerPath || restarted.Decision.RuntimeAPIVersion != 23 || restarted.Decision.CPUThreads != 6 {
+	if !restarted.Decision.Enabled || restarted.Decision.ModelID != cfg.Decision.ModelID || restarted.Decision.ModelVersion != cfg.Decision.ModelVersion || restarted.Decision.RuntimePath != cfg.Decision.RuntimePath || restarted.Decision.ModelPath != cfg.Decision.ModelPath || restarted.Decision.TokenizerPath != cfg.Decision.TokenizerPath || restarted.Decision.RuntimeAPIVersion != 23 || restarted.Decision.CPUThreads != 6 || restarted.Decision.TimeoutMillis != 4500 {
 		t.Fatalf("decision runtime settings were not restored: %+v", restarted.Decision)
 	}
 	restarted.Decision.Enabled = false

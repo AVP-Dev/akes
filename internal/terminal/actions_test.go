@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -145,5 +147,67 @@ func TestPendingActionPersistenceAndConversationLookup(t *testing.T) {
 	// Check it is no longer pending.
 	if p := store2.GetPendingForConversation("u1", "conv_abc"); len(p) != 0 {
 		t.Fatalf("expected 0 pending after reject, got %d", len(p))
+	}
+}
+
+func TestTerminalRequestNormalizesSingleStringCommandAndSurfacesExecErrors(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "test_norm.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := NewActionStore(db, dir)
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	if err := RegisterActionTool(reg, store, "read-only"); err != nil {
+		t.Fatal(err)
+	}
+	ctxU1 := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleUser})
+
+	// Safe command passed as a single string without args executes cleanly.
+	safeRes := reg.Execute(ctxU1, "terminal_request", `{"command":"uname -a","reason":"check kernel"}`)
+	if !safeRes.OK {
+		t.Fatalf("single-string safe terminal_request failed: %s", safeRes.Error)
+	}
+
+	// Risky command passed as a single string without args is stored normalized and executes cleanly upon approval.
+	riskyRes := reg.Execute(ctxU1, "terminal_request", `{"command":"mkdir -p nested_from_single_string","reason":"create nested dir"}`)
+	if !riskyRes.OK {
+		t.Fatalf("single-string risky terminal_request failed: %s", riskyRes.Error)
+	}
+	var riskyOut struct {
+		Status   string `json:"status"`
+		ActionID string `json:"action_id"`
+	}
+	if err := json.Unmarshal([]byte(riskyRes.Output), &riskyOut); err != nil {
+		t.Fatal(err)
+	}
+	stored := store.Get(riskyOut.ActionID)
+	if stored == nil || stored.Command != "mkdir" || len(stored.Args) != 2 || stored.Args[0] != "-p" || stored.Args[1] != "nested_from_single_string" {
+		t.Fatalf("expected normalized stored command/args, got %+v", stored)
+	}
+	act, err := store.ApproveAndRun(ctxU1, riskyOut.ActionID)
+	if err != nil || act.Status != "completed" || act.ExitCode != 0 {
+		t.Fatalf("ApproveAndRun failed: act=%+v err=%v", act, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "nested_from_single_string")); err != nil {
+		t.Fatalf("expected directory created by normalized command: %v", err)
+	}
+
+	// Legacy unsplit pending action stored directly in DB also normalizes on ApproveAndRun.
+	legacy := store.Create("u1", "conv_leg", "mkdir -p legacy_unsplit_dir", nil, "legacy unsplit", RiskAssessment{Level: "medium"})
+	legAct, err := store.ApproveAndRun(ctxU1, legacy.ID)
+	if err != nil || legAct.Status != "completed" || legAct.ExitCode != 0 {
+		t.Fatalf("legacy ApproveAndRun failed: act=%+v err=%v", legAct, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "legacy_unsplit_dir")); err != nil {
+		t.Fatalf("expected directory created by legacy unsplit command: %v", err)
+	}
+
+	// Missing binary surfaces exec error in Output instead of silent empty output.
+	bad := store.Create("u1", "conv_bad", "akes-nonexistent-binary-xyz", []string{"--flag"}, "bad cmd", RiskAssessment{Level: "medium"})
+	badAct, err := store.ApproveAndRun(ctxU1, bad.ID)
+	if err != nil || badAct.Status != "failed" || badAct.ExitCode != -1 || !strings.Contains(badAct.Output, "exec error:") {
+		t.Fatalf("expected failed status with surfaced exec error, got act=%+v err=%v", badAct, err)
 	}
 }

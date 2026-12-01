@@ -2,17 +2,23 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/providers"
+	"github.com/AVP-Dev/akes/internal/terminal"
 )
 
 func newTestApp(t *testing.T) *Application {
@@ -188,5 +194,123 @@ func TestParseTemperatureSettingsDefaultsOffAndParsesExplicitChoice(t *testing.T
 	invalid.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if _, _, _, err = parseTemperatureSettings(invalid); err == nil {
 		t.Fatal("enabling temperature without a value should fail validation")
+	}
+}
+
+func TestApproveTerminalActionContinuesInBackgroundAfterAllResolved(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+
+	var llmCalls atomic.Int32
+	doneCh := make(chan []map[string]any, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model    string           `json:"model"`
+			Messages []map[string]any `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		for _, m := range body.Messages {
+			if m["role"] == "tool" {
+				if id, _ := m["tool_call_id"].(string); id == "" {
+					http.Error(w, `{"error":"orphaned tool message without tool_call_id"}`, http.StatusBadRequest)
+					return
+				}
+			}
+		}
+		llmCalls.Add(1)
+		doneCh <- body.Messages
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"model\":%q,\"choices\":[{\"delta\":{\"content\":\"Все действия выполнены в фоне.\"}}]}\n\ndata: [DONE]\n\n", body.Model)
+	}))
+	defer srv.Close()
+
+	app.cfgMu.Lock()
+	app.Config.Execution.AllowedLocalEndpoints = []string{srv.URL}
+	app.cfgMu.Unlock()
+	conn, err := app.Providers.CreateConnection(ctx, providers.CreateConnectionInput{
+		Name: "Mock OpenAI", Kind: "local", BaseURL: srv.URL + "/v1", ModelID: "mock-model", AllowPrivateNetwork: true,
+	})
+	if err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	if err := app.Providers.SetRoleProfile(ctx, "user", "", "conversation", conn.ID, "mock-model", ""); err != nil {
+		t.Fatalf("set role: %v", err)
+	}
+
+	conv, err := app.Conversation.CreateConversation(ctx, "", "Cleanup", "ru")
+	if err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	_, _ = app.Conversation.AppendMessage(ctx, conversation.StoredMessage{Conversation: conv.ID, Role: "user", Content: "приступай"})
+	_, _ = app.Conversation.AppendMessage(ctx, conversation.StoredMessage{Conversation: conv.ID, Role: "assistant", Content: "Ожидаю подтверждения двух команд."})
+
+	act1 := app.TerminalActions.Create(u.ID, conv.ID, "mkdir", []string{"-p", "dir_one"}, "create first", terminal.RiskAssessment{Level: "medium"})
+	act2 := app.TerminalActions.Create(u.ID, conv.ID, "mkdir", []string{"-p", "dir_two"}, "create second", terminal.RiskAssessment{Level: "medium"})
+
+	// Approve action #1 while #2 is still pending: should NOT trigger continuation yet.
+	req1 := httptest.NewRequest(http.MethodPost, "/api/terminal/actions/"+act1.ID+"/approve", nil)
+	req1.SetPathValue("id", act1.ID)
+	req1 = req1.WithContext(ctx)
+	rr1 := httptest.NewRecorder()
+	app.handleApproveTerminalAction(rr1, req1)
+	if rr1.Code != http.StatusOK {
+		t.Fatalf("approve #1 expected 200, got %d: %s", rr1.Code, rr1.Body.String())
+	}
+	time.Sleep(80 * time.Millisecond)
+	if got := llmCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 LLM calls while second action is still pending, got %d", got)
+	}
+
+	// Reject action #2 (last pending): should trigger background continuation once.
+	req2 := httptest.NewRequest(http.MethodPost, "/api/terminal/actions/"+act2.ID+"/reject", nil)
+	req2.SetPathValue("id", act2.ID)
+	req2 = req2.WithContext(ctx)
+	rr2 := httptest.NewRecorder()
+	app.handleRejectTerminalAction(rr2, req2)
+	if rr2.Code != http.StatusOK {
+		t.Fatalf("reject #2 expected 200, got %d: %s", rr2.Code, rr2.Body.String())
+	}
+
+	var sent []map[string]any
+	select {
+	case sent = <-doneCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for background continuation LLM call")
+	}
+
+	// Wait briefly for the assistant reply to be persisted.
+	deadline := time.Now().Add(3 * time.Second)
+	var msgs []conversation.StoredMessage
+	for time.Now().Before(deadline) {
+		msgs, err = app.Conversation.ListMessages(ctx, conv.ID, 50)
+		if err == nil && len(msgs) >= 5 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if len(msgs) < 5 {
+		t.Fatalf("expected >= 5 messages (including background assistant reply), got %d", len(msgs))
+	}
+	userMsgs := 0
+	for _, m := range msgs {
+		if m.Role == "user" {
+			userMsgs++
+			if strings.Contains(m.Content, "Разрешаю выполнение команды") {
+				t.Fatalf("unexpected synthetic user confirmation message in chat history: %q", m.Content)
+			}
+		}
+	}
+	if userMsgs != 1 {
+		t.Fatalf("expected only original user message (1), got %d", userMsgs)
+	}
+	if got := llmCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 background continuation LLM call, got %d", got)
+	}
+	if last := sent[len(sent)-1]; last["role"] != "user" {
+		t.Fatalf("expected sanitized final prompt message to have role=user, got %+v", last)
 	}
 }

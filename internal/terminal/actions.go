@@ -83,16 +83,22 @@ func (s *ActionStore) ensureSchema() {
 	WHERE status = 'executing';`)
 }
 
-// ClassifyCommandRisk classifies a host command into safe, medium, high, or blocked.
-func ClassifyCommandRisk(cmd string, args []string) RiskAssessment {
+// normalizeCommandArgs splits a single-string command line when args is empty,
+// matching terminal_exec and ensuring ApproveAndRun executes the bare binary name.
+func normalizeCommandArgs(cmd string, args []string) (string, []string) {
 	cmd = strings.TrimSpace(cmd)
 	if len(args) == 0 && strings.Contains(cmd, " ") {
 		parts := strings.Fields(cmd)
 		if len(parts) > 1 {
-			cmd = parts[0]
-			args = parts[1:]
+			return parts[0], parts[1:]
 		}
 	}
+	return cmd, args
+}
+
+// ClassifyCommandRisk classifies a host command into safe, medium, high, or blocked.
+func ClassifyCommandRisk(cmd string, args []string) RiskAssessment {
+	cmd, args = normalizeCommandArgs(cmd, args)
 	if cmd == "" || strings.ContainsAny(cmd, "/\\") {
 		return RiskAssessment{Level: "blocked", Risks: "Command must be a bare executable name without path separators."}
 	}
@@ -299,10 +305,9 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 		s.mu.Unlock()
 	}
 
-	cmdName := act.Command
-	argv := append([]string(nil), act.Args...)
+	cmdName, argv := normalizeCommandArgs(act.Command, act.Args)
 
-	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
 	execCmd := exec.CommandContext(runCtx, cmdName, argv...)
@@ -322,7 +327,15 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 			finalStatus = "failed"
 		}
 	}
-	out := security.NewRedactor().Redact(string(outBytes))
+	outText := string(outBytes)
+	if finalStatus == "failed" && runErr != nil {
+		if strings.TrimSpace(outText) == "" {
+			outText = "exec error: " + runErr.Error()
+		} else {
+			outText += "\nexec error: " + runErr.Error()
+		}
+	}
+	out := security.NewRedactor().Redact(outText)
 	if len(out) > 8192 {
 		out = out[:8192] + "\n...[truncated]"
 	}
@@ -372,8 +385,8 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				return nil, errors.New("terminal execution is disabled")
 			}
 			cmdName, _ := args["command"].(string)
-			cmdName = strings.TrimSpace(cmdName)
 			argv := stringArgs(args["args"])
+			cmdName, argv = normalizeCommandArgs(cmdName, argv)
 			reason, _ := args["reason"].(string)
 
 			risk := ClassifyCommandRisk(cmdName, argv)
@@ -432,7 +445,7 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				"risk":      act.Risk,
 				"risks":     act.Risks,
 				"reason":    act.Reason,
-				"message":   "Explain the command and its risks to the user and wait for their confirmation in the UI.",
+				"message":   "Do NOT retry or assume this ran. Explain the command and its risks to the user and wait for their confirmation in the UI.",
 			}, nil
 		},
 	})

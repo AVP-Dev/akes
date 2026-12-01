@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -279,5 +280,32 @@ func TestRecoverTextToolCalls(t *testing.T) {
 	}
 	if cleaned != "" {
 		t.Fatalf("expected cleaned content to be empty, got %q", cleaned)
+	}
+}
+
+func TestOpenAIClientSurfacesHTTP400BodyRedacted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"bad tool_call_id for key mock-key"}`))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
+
+	_, err := client.Chat(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	})
+	if err == nil {
+		t.Fatal("expected HTTP 400 error")
+	}
+	if !strings.Contains(err.Error(), "LLM HTTP 400") || !strings.Contains(err.Error(), "bad tool_call_id") {
+		t.Fatalf("expected HTTP 400 detail in error, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "mock-key") {
+		t.Fatalf("expected API key to be redacted from error, got: %v", err)
 	}
 }

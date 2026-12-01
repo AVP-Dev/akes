@@ -272,3 +272,136 @@ func TestDecisionHintsCleanInputAndFailOpenMemory(t *testing.T) {
 		t.Fatal("memory retrieval was suppressed by decision hint; expected fail-open retrieval")
 	}
 }
+
+func TestToLLMMessagesSanitizesOrphanedToolMessages(t *testing.T) {
+	stored := []StoredMessage{
+		{ID: "m1", Role: "user", Content: "Clean server"},
+		{ID: "m2", Role: "assistant", Content: "Pending approval", ToolCalls: []llm.ToolCall{
+			{ID: "tc_ok", Type: "function", Function: llm.FunctionCall{Name: "terminal_request", Arguments: "{}"}},
+		}},
+		{ID: "m3", Role: "tool", ToolCallID: "tc_ok", ToolName: "terminal_request", Content: `{"status":"awaiting_user_approval"}`},
+		{ID: "m4", Role: "assistant", Content: "Waiting for confirmation"},
+		// Orphaned tool records without tool_call_id (e.g. out-of-band UI approve/reject)
+		{ID: "m5", Role: "tool", ToolName: "terminal_request", Content: "Action 1 approved"},
+		{ID: "m6", Role: "tool", ToolName: "terminal_request", Content: "Action 2 approved"},
+	}
+
+	got := toLLMMessages(stored, "", nil)
+	if len(got) != 5 {
+		t.Fatalf("expected 5 sanitized messages (merged orphaned tools), got %d: %+v", len(got), got)
+	}
+	if got[2].Role != "tool" || got[2].ToolCallID != "tc_ok" {
+		t.Fatalf("expected valid tool response preserved at index 2, got %+v", got[2])
+	}
+	if got[4].Role != "user" || got[4].ToolCallID != "" {
+		t.Fatalf("expected orphaned tool results converted to user context message, got %+v", got[4])
+	}
+	if !strings.Contains(got[4].Content, "Action 1 approved") || !strings.Contains(got[4].Content, "Action 2 approved") {
+		t.Fatalf("expected both orphaned tool outputs merged, got %q", got[4].Content)
+	}
+}
+
+func TestRunContinuationTurnDoesNotPersistUserMessage(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), store)
+
+	var seenMsgs []llm.Message
+	mock := &mockLLM{
+		profile: config.Default().LLM.Chat,
+		handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+			seenMsgs = append([]llm.Message(nil), req.Messages...)
+			return llm.ChatResponse{Model: "mock", Content: "Cleanup finished successfully."}, nil
+		},
+	}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+
+	svc := NewService(store, mgr, reg, logger, security.NewRedactor(), 5, 30)
+	conv, err := svc.CreateConversation(context.Background(), "", "Cleanup", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = svc.AppendMessage(context.Background(), StoredMessage{Conversation: conv.ID, Role: "user", Content: "приступай"})
+	_, _ = svc.AppendMessage(context.Background(), StoredMessage{Conversation: conv.ID, Role: "assistant", Content: "Отправлено на подтверждение"})
+	_, _ = svc.AppendMessage(context.Background(), StoredMessage{Conversation: conv.ID, Role: "tool", ToolName: "terminal_request", Content: "Action approved. Exit 0."})
+
+	msg, err := svc.RunContinuationTurn(context.Background(), conv.ID)
+	if err != nil {
+		t.Fatalf("RunContinuationTurn failed: %v", err)
+	}
+	if msg.Content != "Cleanup finished successfully." {
+		t.Fatalf("unexpected continuation reply: %q", msg.Content)
+	}
+
+	// Verify NO synthetic user message was persisted.
+	all, err := svc.ListMessages(context.Background(), conv.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userCount := 0
+	for _, m := range all {
+		if m.Role == "user" {
+			userCount++
+		}
+	}
+	if userCount != 1 {
+		t.Fatalf("expected exactly 1 user message in history (no synthetic approval message), got %d", userCount)
+	}
+
+	// Verify LLM payload never contained an orphaned role=tool message.
+	for _, m := range seenMsgs {
+		if m.Role == "tool" && m.ToolCallID == "" {
+			t.Fatalf("LLM request contained orphaned tool message without tool_call_id: %+v", m)
+		}
+	}
+	if last := seenMsgs[len(seenMsgs)-1]; last.Role != "user" {
+		t.Fatalf("expected LLM conversation to end with valid user message, got %+v", seenMsgs)
+	}
+}
+
+func TestSupersededTurnDoesNotPolluteActiveStreamEvents(t *testing.T) {
+	svc := NewService(nil, nil, nil, nil, security.NewRedactor(), 5, 30)
+	convID := "conv_race"
+	svc.mu.Lock()
+	svc.activeRuns[convID] = func() {}
+	svc.activeIDs[convID] = "run_new"
+	svc.activeEvents[convID] = nil
+	svc.mu.Unlock()
+
+	_, ch, unsub := svc.SubscribeWithReplay(convID)
+	defer unsub()
+
+	// Superseded run_old tries to emit an error event; must be ignored completely.
+	svc.emitForRun(convID, "run_old", StreamEvent{Type: "error", Error: "Post https://example/v1/chat/completions: context canceled"})
+
+	select {
+	case ev := <-ch:
+		t.Fatalf("superseded run polluted active subscriber with event: %+v", ev)
+	default:
+	}
+
+	svc.mu.Lock()
+	bufLen := len(svc.activeEvents[convID])
+	svc.mu.Unlock()
+	if bufLen != 0 {
+		t.Fatalf("expected 0 buffered events from superseded run, got %d", bufLen)
+	}
+
+	// Active run_new emits done; must arrive normally.
+	svc.emitForRun(convID, "run_new", StreamEvent{Type: "done", Content: "ok"})
+	select {
+	case ev := <-ch:
+		if ev.Type != "done" || ev.Content != "ok" {
+			t.Fatalf("unexpected active event: %+v", ev)
+		}
+	default:
+		t.Fatal("expected done event from active run")
+	}
+}
