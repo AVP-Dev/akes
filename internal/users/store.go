@@ -503,7 +503,7 @@ func normalizePrefs(lang, theme string) (string, string) {
 	if lang != "en" {
 		lang = "ru"
 	}
-	if theme != "light" {
+	if theme != "light" && theme != "auto" {
 		theme = "dark"
 	}
 	return lang, theme

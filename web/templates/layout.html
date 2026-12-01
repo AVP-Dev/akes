@@ -1,15 +1,16 @@
 {{define "layout.html"}}
 <!DOCTYPE html>
-<html lang="{{.Lang}}" data-theme="{{.Theme}}">
+<html lang="{{.Lang}}" data-theme="{{if eq .Theme "light"}}light{{else}}dark{{end}}" data-theme-mode="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="{{if eq .Theme "dark"}}#101114{{else}}#f8fafc{{end}}">
+  <meta name="theme-color" content="{{if eq .Theme "light"}}#f8fafc{{else}}#101114{{end}}">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="{{if eq .Theme "dark"}}black{{else}}default{{end}}">
+  <meta name="apple-mobile-web-app-status-bar-style" content="{{if eq .Theme "light"}}default{{else}}black{{end}}">
   <meta name="apple-mobile-web-app-title" content="{{.AppName}}">
   <meta name="csrf-token" content="{{.CSRFToken}}">
+  <script>(function(){try{var r=document.documentElement,m=r.getAttribute("data-theme-mode")||"dark";if(m!=="light"&&m!=="dark"&&m!=="auto")m="dark";localStorage.setItem("akes_theme_mode",m);var res=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):m;r.setAttribute("data-theme",res);var mc=document.querySelector('meta[name="theme-color"]');if(mc)mc.setAttribute("content",res==="dark"?"#101114":"#f8fafc");var ma=document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');if(ma)ma.setAttribute("content",res==="dark"?"black":"default");}catch(_){}})();</script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="/static/icon-192.png" type="image/png">
@@ -89,19 +90,17 @@
         <span>{{call .T "nav.settings"}}</span>
       </a>
       <div class="sidebar-utils">
-        <form method="post" action="/ui/theme" style="margin:0">
+        <form method="post" action="/ui/theme" data-theme-form style="margin:0">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="next" value="{{.CurrentPath}}">
-          <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else}}dark{{end}}">
-          <button type="submit" class="icon-btn" title="{{call .T "theme.toggle"}}" aria-label="{{call .T "theme.toggle"}}">
-            {{if eq .Theme "dark"}}
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-            {{else}}
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-            {{end}}
+          <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else if eq .Theme "light"}}auto{{else}}dark{{end}}">
+          <button type="submit" class="icon-btn theme-toggle-btn" data-theme-toggle title="{{call .T "theme.toggle"}}: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else if eq .Theme "light"}}{{call .T "theme.light"}}{{else}}{{call .T "theme.auto"}}{{end}}" aria-label="{{call .T "theme.toggle"}}">
+            <svg class="theme-ico theme-ico-dark" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg class="theme-ico theme-ico-light" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+            <svg class="theme-ico theme-ico-auto" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
           </button>
         </form>
-        <form method="post" action="/ui/lang" style="margin:0">
+        <form method="post" action="/ui/lang" data-lang-form style="margin:0">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="next" value="{{.CurrentPath}}">
           <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">

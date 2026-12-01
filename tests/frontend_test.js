@@ -400,6 +400,20 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 20: Local Decision Models initialization and progress reconnect passed");
 })();
 
+// TEST 21: Cross-platform theme engine (dark/light/auto) and background PJAX navigation
+(function testThemeAndPjaxShell() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+  const layoutHtml = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
+
+  assert(cssSource.includes("color-scheme: light;") && cssSource.includes("color-scheme: dark;"), "CSS must declare light and dark color-scheme");
+  assert(cssSource.includes("--code-card-bg"), "Code cards must adapt cleanly to both light and dark themes");
+  assert(layoutHtml.includes('data-theme-mode="{{.Theme}}"'), "Layout must include data-theme-mode for auto/dark/light resolution");
+  assert(appJsSource.includes("function initThemeAndNavigationShell()") || appJsSource.includes("initThemeAndNavigationShell"), "app.js must provide persistent theme & PJAX navigation shell");
+  assert(appJsSource.includes("window.akesNavigate = navigateTo"), "app.js must expose akesNavigate for flicker-free route changes");
+  assert(appJsSource.includes('resolveTheme(mode)') && appJsSource.includes('prefers-color-scheme: dark'), "Theme engine must resolve auto mode via prefers-color-scheme");
+  console.log("✔ Test 21: Theme engine (dark/light/auto) and background PJAX shell passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 20 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 21 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

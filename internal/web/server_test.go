@@ -191,6 +191,19 @@ func TestLoginRateLimitCSRFAndLogout(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303 with valid CSRF, got %d", rec.Code)
 	}
+
+	// Background AJAX theme update to "auto" returns 200 JSON without redirect
+	req = httptest.NewRequest(http.MethodPost, "/ui/theme", strings.NewReader("theme=auto&csrf_token="+url.QueryEscape(csrf)))
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Origin", "http://127.0.0.1:8080")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(sessCookie)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"auto"`) {
+		t.Fatalf("expected 200 JSON with auto theme, got %d body=%s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestPersistentSlidingSessionAndRememberMe(t *testing.T) {

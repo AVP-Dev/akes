@@ -80,7 +80,7 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 		lang = domain.LangRU
 	}
 	theme := cfg.UI.DefaultTheme
-	if theme != "light" && theme != "dark" {
+	if theme != "light" && theme != "dark" && theme != "auto" {
 		theme = "dark"
 	}
 	srv := &Server{
@@ -164,7 +164,7 @@ func (s *Server) SetLanguageAndTheme(lang domain.Language, theme string) {
 	if lang == domain.LangRU || lang == domain.LangEN {
 		s.lang = lang
 	}
-	if theme == "light" || theme == "dark" {
+	if theme == "light" || theme == "dark" || theme == "auto" {
 		s.theme = theme
 	}
 }
@@ -446,7 +446,7 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 		Version:            Version,
 		PageTitle:          T(lang, titleKey),
 		ActiveNav:          activeNav,
-		CurrentPath:        r.URL.Path,
+		CurrentPath:        r.URL.RequestURI(),
 		Lang:               lang,
 		Theme:              theme,
 		CSRFToken:          csrf,
@@ -469,6 +469,14 @@ func (s *Server) currentLang(r *http.Request) domain.Language {
 			return domain.LangRU
 		}
 	}
+	if u := domain.UserFromContext(r.Context()); u != nil {
+		if u.Language == string(domain.LangEN) {
+			return domain.LangEN
+		}
+		if u.Language == string(domain.LangRU) {
+			return domain.LangRU
+		}
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.lang
@@ -476,8 +484,13 @@ func (s *Server) currentLang(r *http.Request) domain.Language {
 
 func (s *Server) currentTheme(r *http.Request) string {
 	if c, err := r.Cookie("akes_theme"); err == nil {
-		if c.Value == "light" || c.Value == "dark" {
+		if c.Value == "light" || c.Value == "dark" || c.Value == "auto" {
 			return c.Value
+		}
+	}
+	if u := domain.UserFromContext(r.Context()); u != nil {
+		if u.Theme == "light" || u.Theme == "dark" || u.Theme == "auto" {
+			return u.Theme
 		}
 	}
 	s.mu.RLock()
@@ -682,7 +695,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTheme(w http.ResponseWriter, r *http.Request) {
 	theme := r.FormValue("theme")
-	if theme != "light" && theme != "dark" {
+	if theme != "light" && theme != "dark" && theme != "auto" {
 		theme = "dark"
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -694,6 +707,14 @@ func (s *Server) handleTheme(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.isSecureRequest(r),
 	})
+	if u := domain.UserFromContext(r.Context()); u != nil && s.users != nil {
+		_ = s.users.UpdatePreferences(r.Context(), u.ID, string(s.currentLang(r)), theme)
+	}
+	if r.Header.Get("Accept") == "application/json" || r.Header.Get("X-Requested-With") == "akes-ajax" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]string{"theme": theme})
+		return
+	}
 	next := safeRedirectPath(r.FormValue("next"))
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
@@ -712,6 +733,14 @@ func (s *Server) handleLang(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.isSecureRequest(r),
 	})
+	if u := domain.UserFromContext(r.Context()); u != nil && s.users != nil {
+		_ = s.users.UpdatePreferences(r.Context(), u.ID, lang, s.currentTheme(r))
+	}
+	if r.Header.Get("Accept") == "application/json" || r.Header.Get("X-Requested-With") == "akes-ajax" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]string{"lang": lang})
+		return
+	}
 	next := safeRedirectPath(r.FormValue("next"))
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }

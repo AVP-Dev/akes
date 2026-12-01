@@ -1,14 +1,15 @@
 {{define "auth.html"}}
 <!DOCTYPE html>
-<html lang="{{.Lang}}" data-theme="{{.Theme}}">
+<html lang="{{.Lang}}" data-theme="{{if eq .Theme "light"}}light{{else}}dark{{end}}" data-theme-mode="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="{{if eq .Theme "dark"}}#101114{{else}}#f8fafc{{end}}">
+  <meta name="theme-color" content="{{if eq .Theme "light"}}#f8fafc{{else}}#101114{{end}}">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="{{if eq .Theme "dark"}}black{{else}}default{{end}}">
+  <meta name="apple-mobile-web-app-status-bar-style" content="{{if eq .Theme "light"}}default{{else}}black{{end}}">
   <meta name="apple-mobile-web-app-title" content="{{.AppName}}">
+  <script>(function(){try{var r=document.documentElement,m=r.getAttribute("data-theme-mode")||localStorage.getItem("akes_theme_mode")||"dark";if(m!=="light"&&m!=="dark"&&m!=="auto")m="dark";var res=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):m;r.setAttribute("data-theme-mode",m);r.setAttribute("data-theme",res);var mc=document.querySelector('meta[name="theme-color"]');if(mc)mc.setAttribute("content",res==="dark"?"#101114":"#f8fafc");var ma=document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');if(ma)ma.setAttribute("content",res==="dark"?"black":"default");}catch(_){}})();</script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="/static/icon-192.png" type="image/png">

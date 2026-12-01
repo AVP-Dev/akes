@@ -990,14 +990,13 @@
   <div class="card">
     <h2 style="margin:0 0 0.25rem; font-size:1.05rem">{{if $ru}}Внешний вид{{else}}Appearance{{end}}</h2>
     <p class="muted" style="margin:0 0 0.85rem; font-size:0.86rem">{{if $ru}}Тема оформления и язык интерфейса.{{else}}Color theme and interface language.{{end}}</p>
-    <div class="toolbar-row" style="gap:0.65rem">
-      <form method="post" action="/ui/theme" style="margin:0">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <input type="hidden" name="next" value="/settings#interface">
-        <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else}}dark{{end}}">
-        <button type="submit" class="btn btn-sm">{{if $ru}}Тема{{else}}Theme{{end}}: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else}}{{call .T "theme.light"}}{{end}}</button>
-      </form>
-      <form method="post" action="/ui/lang" style="margin:0">
+    <div class="toolbar-row" style="gap:0.75rem;flex-wrap:wrap;align-items:center">
+      <div class="theme-segmented" role="group" aria-label="{{call .T "theme.toggle"}}">
+        <button type="button" class="theme-seg-btn" data-theme-select="dark">{{call .T "theme.dark"}}</button>
+        <button type="button" class="theme-seg-btn" data-theme-select="light">{{call .T "theme.light"}}</button>
+        <button type="button" class="theme-seg-btn" data-theme-select="auto">{{call .T "theme.auto"}}</button>
+      </div>
+      <form method="post" action="/ui/lang" data-lang-form style="margin:0">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <input type="hidden" name="next" value="/settings#interface">
         <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
