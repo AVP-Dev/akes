@@ -76,9 +76,13 @@
         <div class="row-between row-wrap gap-sm">
           <div class="row-wrap gap-xs">
             <strong>{{.Name}}</strong>
-            <span class="status-pill status-{{.Status}}"><span class="status-dot" aria-hidden="true"></span>{{.Status}}</span>
-            {{if eq .ID $d.ActiveModelConnID}}<span class="status-pill status-success"><span class="status-dot" aria-hidden="true"></span>Активна в чате</span>{{end}}
-            {{if not .Enabled}}<span class="status-pill status-danger"><span class="status-dot" aria-hidden="true"></span>отключена</span>{{end}}
+            {{if not .Enabled}}
+              <span class="status-pill status-danger"><span class="status-dot" aria-hidden="true"></span>отключена</span>
+            {{else if eq .ID $d.ActiveModelConnID}}
+              <span class="status-pill status-success"><span class="status-dot" aria-hidden="true"></span>Активна в чате</span>
+            {{else}}
+              <span class="status-pill status-{{.Status}}"><span class="status-dot" aria-hidden="true"></span>{{.Status}}</span>
+            {{end}}
           </div>
           <div class="toolbar-row">
             <button type="button" class="btn btn-sm" onclick="akesLoadModels('{{.ID}}', '{{.ModelID}}', '{{$.CSRFToken}}', '{{.Name}}', '{{.BaseURL}}', '{{.AuthMode}}')">{{if $ru}}Выбрать модель{{else}}Select model{{end}}</button>
