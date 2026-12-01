@@ -2,6 +2,7 @@
 
 ## Current Release: v0.3.2 — Cloudflare Workers AI Decision Provider, Neuron Budget & Local/Cloud Routing
 
+- CI dependency remediation (2026-12-01): the GitHub vulnerability gate reported GO-2026-5970 on the reachable `golang.org/x/text@v0.21.0` path from the Julia tokenizer. Updated to v0.39.0; local `govulncheck ./...` now exits successfully with no reachable vulnerabilities.
 - Scoped permission and decision routing follow-up (2026-12-01): once approvals persist no grant; task grants bind to a real task or bounded conversation execution scope and are revoked when that scope/task ends; session grants bind to one conversation; always grants remain limited by `CanAlwaysAllow`. Grouped file permissions carry explicit commands, canonical roots, exclusions, risk ceiling, and expiry, with scoped execution through `os.Root` and no shell. Dynamic tool routing now reserves 2 of 20 options for `none` and full-registry primary-model fallback, and post-tool execution strategy plus step completeness run in one batch when no approval is pending. See ADR-023 and the scoped permission invariants in the design manifest.
 
 - **Recent Runtime & UX Fixes (2026-11-30 / 2026-12-01):**
