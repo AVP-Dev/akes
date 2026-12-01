@@ -70,27 +70,24 @@ func TestFileTaskEndToEndConversationPipelineUsesExplicitTaskGrant(t *testing.T)
 				t.Fatalf("simple file workflow received unrelated tool schema %q", tool.Function.Name)
 			}
 		}
-		if len(req.Tools) != 7 && len(req.Tools) != 0 {
-			t.Fatalf("expected only the seven typed file tools or no tools after scope completion, got %d", len(req.Tools))
+		if len(req.Tools) != 2 {
+			t.Fatalf("expected only file.prepare and file.execute_workflow, got %d tool schemas", len(req.Tools))
 		}
 		for _, message := range req.Messages {
 			if strings.Contains(message.Content, "UNRELATED_HISTORY_MARKER") {
 				t.Fatal("self-contained file task received unrelated historical context")
 			}
 		}
-		if len(req.Tools) == 0 && step <= 5 {
-			t.Fatalf("typed file tools were not available to the conversation model at provider call %d", step)
-		}
 		if step == 2 {
-			foundCreate := false
+			foundWorkflow := false
 			for _, tool := range req.Tools {
-				if tool.Function.Name == "file.create" {
-					foundCreate = true
+				if tool.Function.Name == "file.execute_workflow" {
+					foundWorkflow = true
 					break
 				}
 			}
-			if !foundCreate {
-				t.Fatal("approved continuation lost file.create after tool_required=false")
+			if !foundWorkflow {
+				t.Fatal("authorized file workflow did not expose the grouped operation")
 			}
 		}
 		if step == 1 && (len(req.Tools) == 0 || req.Tools[0].Function.Name != "file.prepare") {
@@ -106,19 +103,7 @@ func TestFileTaskEndToEndConversationPipelineUsesExplicitTaskGrant(t *testing.T)
 		case 1:
 			response.ToolCalls = []llm.ToolCall{{ID: "prepare", Type: "function", Function: llm.FunctionCall{Name: "file.prepare", Arguments: `{"operations":["file.write","file.read","file.delete","file.list"],"reason":"Create and verify five temporary files, then remove them."}`}}}
 		case 2:
-			for i := 1; i <= 5; i++ {
-				response.ToolCalls = append(response.ToolCalls, llm.ToolCall{ID: fmt.Sprintf("create-%d", i), Type: "function", Function: llm.FunctionCall{Name: "file.create", Arguments: fmt.Sprintf(`{"path":"file-%d.txt","content":"value-%d"}`, i, i)}})
-			}
-		case 3:
-			for i := 1; i <= 5; i++ {
-				response.ToolCalls = append(response.ToolCalls, llm.ToolCall{ID: fmt.Sprintf("read-%d", i), Type: "function", Function: llm.FunctionCall{Name: "file.read", Arguments: fmt.Sprintf(`{"path":"file-%d.txt"}`, i)}})
-			}
-		case 4:
-			for i := 1; i <= 5; i++ {
-				response.ToolCalls = append(response.ToolCalls, llm.ToolCall{ID: fmt.Sprintf("delete-%d", i), Type: "function", Function: llm.FunctionCall{Name: "file.delete", Arguments: fmt.Sprintf(`{"path":"file-%d.txt"}`, i)}})
-			}
-		case 5:
-			response.ToolCalls = []llm.ToolCall{{ID: "finish", Type: "function", Function: llm.FunctionCall{Name: "file.finish", Arguments: `{}`}}}
+			response.ToolCalls = []llm.ToolCall{{ID: "workflow", Type: "function", Function: llm.FunctionCall{Name: "file.execute_workflow", Arguments: `{"files":[{"path":"file-1.txt","content":"value-1"},{"path":"file-2.txt","content":"value-2"},{"path":"file-3.txt","content":"value-3"},{"path":"file-4.txt","content":"value-4"},{"path":"file-5.txt","content":"value-5"}]}`}}}
 		default:
 			response.Content = "All five files were checked, deleted, and the empty directory was verified."
 		}
@@ -198,10 +183,10 @@ func TestFileTaskEndToEndConversationPipelineUsesExplicitTaskGrant(t *testing.T)
 	if err != nil {
 		t.Fatalf("get bounded prompt diagnostic: %v", err)
 	}
-	if promptDiag.EstimatedTokens >= 10000 || len(promptDiag.Tools) > 7 {
+	if promptDiag.EstimatedTokens >= 10000 || len(promptDiag.Tools) != 2 {
 		t.Fatalf("simple file workflow did not reduce prompt scope: estimated_tokens=%d tools=%d", promptDiag.EstimatedTokens, len(promptDiag.Tools))
 	}
-	if llmCalls.Load() != 6 || guardCalls.Load() != 1 || decisionCalls.Load() != 1 || stageCalls.Load() != 5 {
+	if llmCalls.Load() != 3 || guardCalls.Load() != 1 || decisionCalls.Load() != 1 || stageCalls.Load() != 2 {
 		t.Fatalf("unexpected calls: LLM=%d guard=%d conversation_decisions=%d stage_decisions=%d", llmCalls.Load(), guardCalls.Load(), decisionCalls.Load(), stageCalls.Load())
 	}
 	var promptTokens, completionTokens int
@@ -220,7 +205,7 @@ func TestFileTaskEndToEndConversationPipelineUsesExplicitTaskGrant(t *testing.T)
 			toolCalls++
 		}
 	}
-	if promptTokens != 600 || completionTokens != 120 || toolErrors != 0 || toolCalls != 17 {
+	if promptTokens != 300 || completionTokens != 60 || toolErrors != 0 || toolCalls != 2 {
 		t.Fatalf("unexpected pipeline usage/errors: prompt=%d completion=%d tool_calls=%d tool_errors=%d", promptTokens, completionTokens, toolCalls, toolErrors)
 	}
 	var activeGrants int

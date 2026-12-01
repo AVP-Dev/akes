@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -263,9 +264,162 @@ func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guar
 	}); err != nil {
 		return err
 	}
-	return register("file.finish", "Verify that the approved task directory is empty and revoke its temporary file grant. Call after the requested cleanup; it fails and keeps the scope active if anything remains.", map[string]any{}, nil, func(ctx context.Context, _ map[string]any) (any, error) {
+	if err := register("file.finish", "Verify that the approved task directory is empty and revoke its temporary file grant. Call after the requested cleanup; it fails and keeps the scope active if anything remains.", map[string]any{}, nil, func(ctx context.Context, _ map[string]any) (any, error) {
 		return store.FinishConversationFileScope(ctx)
+	}); err != nil {
+		return err
+	}
+	return register("file.execute_workflow", "Execute one complete, self-contained temporary-file task under the active task grant. Submit every requested file together. The server creates all files, reads each back and compares exact content, deletes only files in this submitted plan, verifies the approved directory is empty, then revokes the grant. Use this once after file.prepare; do not make separate per-file tool calls.", map[string]any{
+		"files": map[string]any{
+			"type":        "array",
+			"description": "Complete set of files requested in this task, with unique flat filenames and different content when requested.",
+			"items": map[string]any{"type": "object", "properties": map[string]any{
+				"path": map[string]any{"type": "string"}, "content": map[string]any{"type": "string"},
+			}, "required": []string{"path", "content"}, "additionalProperties": false},
+		},
+	}, []string{"files"}, func(ctx context.Context, args map[string]any) (any, error) {
+		request := tools.TurnRequest(ctx)
+		if !IsSelfContainedTemporaryFileRequest(request) {
+			return nil, errors.New("grouped file workflow is available only for a complete self-contained temporary-file request")
+		}
+		if !store.HasActiveFileScope(ctx) {
+			return nil, errors.New("an active task-bound file scope is required")
+		}
+		items, ok := args["files"].([]any)
+		if !ok || len(items) == 0 || len(items) > 20 {
+			return nil, errors.New("files must contain 1 to 20 requested file records")
+		}
+		if expected := requestedTemporaryFileCount(request); expected > 0 && len(items) != expected {
+			return nil, fmt.Errorf("workflow contains %d files, but the request specifies %d", len(items), expected)
+		}
+		type fileItem struct {
+			path    string
+			content string
+		}
+		files := make([]fileItem, 0, len(items))
+		paths, contents := make(map[string]bool, len(items)), make(map[string]bool, len(items))
+		differentContentRequested := strings.Contains(normalizeFileIntentText(request), "разным содержим") || strings.Contains(normalizeFileIntentText(request), "different content")
+		for i, raw := range items {
+			item, ok := raw.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("files[%d] must be an object", i)
+			}
+			path, pathOK := item["path"].(string)
+			content, contentOK := item["content"].(string)
+			if !pathOK || !contentOK {
+				return nil, fmt.Errorf("files[%d] requires string path and content", i)
+			}
+			cleanPath, err := cleanConversationRelativePath(path, false)
+			if err != nil || cleanPath == "." || strings.Contains(cleanPath, "/") || filepath.Base(cleanPath) != cleanPath {
+				return nil, fmt.Errorf("files[%d] path must be one filename directly inside the approved root", i)
+			}
+			if paths[cleanPath] {
+				return nil, fmt.Errorf("duplicate file path %q", cleanPath)
+			}
+			if len(content) > maxConversationFileBytes {
+				return nil, fmt.Errorf("file %q exceeds the 256 KiB content limit", cleanPath)
+			}
+			paths[cleanPath] = true
+			contents[content] = true
+			files = append(files, fileItem{path: cleanPath, content: content})
+		}
+		if differentContentRequested && len(contents) != len(files) {
+			return nil, errors.New("the request requires different content for every file")
+		}
+
+		tools.EmitProgress(ctx, fmt.Sprintf("Creating %d files in the approved temporary directory.", len(files)))
+		created := make([]fileItem, 0, len(files))
+		cleanup := func(pending []fileItem) error {
+			var cleanupErrors []error
+			for i := len(pending) - 1; i >= 0; i-- {
+				if _, err := store.ExecuteConversationFile(ctx, "file.delete", pending[i].path, ""); err != nil {
+					cleanupErrors = append(cleanupErrors, fmt.Errorf("cleanup failed for %q: %w", pending[i].path, err))
+				}
+			}
+			if len(cleanupErrors) > 0 {
+				return errors.Join(cleanupErrors...)
+			}
+			if _, err := store.FinishConversationFileScope(ctx); err != nil {
+				return fmt.Errorf("cleanup verification failed: %w", err)
+			}
+			return nil
+		}
+		failAndCleanup := func(stage string, item fileItem, cause error, pending []fileItem) (any, error) {
+			if cleanupErr := cleanup(pending); cleanupErr != nil {
+				return nil, fmt.Errorf("%s %q failed: %w; %v", stage, item.path, cause, cleanupErr)
+			}
+			return nil, fmt.Errorf("%s %q failed: %w; created files were removed and the empty scope was verified", stage, item.path, cause)
+		}
+		for _, file := range files {
+			if _, err := store.ExecuteConversationFile(ctx, "file.create", file.path, file.content); err != nil {
+				return failAndCleanup("create", file, err, created)
+			}
+			created = append(created, file)
+		}
+		tools.EmitProgress(ctx, fmt.Sprintf("Reading back and verifying all %d files.", len(files)))
+		verified := make([]map[string]any, 0, len(files))
+		for _, file := range files {
+			readResult, err := store.ExecuteConversationFile(ctx, "file.read", file.path, "")
+			if err != nil {
+				return failAndCleanup("read", file, err, created)
+			}
+			read, ok := readResult.(map[string]any)
+			got, contentOK := read["content"].(string)
+			if !ok || !contentOK || got != file.content {
+				return failAndCleanup("verify", file, errors.New("read-back content did not match"), created)
+			}
+			verified = append(verified, map[string]any{"path": file.path, "bytes": len(got), "sha256": read["sha256"], "content_verified": true})
+		}
+		tools.EmitProgress(ctx, fmt.Sprintf("Deleting all %d verified files and checking the directory.", len(files)))
+		remaining := append([]fileItem(nil), created...)
+		for _, file := range created {
+			if _, err := store.ExecuteConversationFile(ctx, "file.delete", file.path, ""); err != nil {
+				return failAndCleanup("delete", file, err, remaining)
+			}
+			for i := range remaining {
+				if remaining[i].path == file.path {
+					remaining = append(remaining[:i], remaining[i+1:]...)
+					break
+				}
+			}
+		}
+		finished, err := store.FinishConversationFileScope(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("final empty-directory verification failed: %w", err)
+		}
+		return map[string]any{"status": "completed", "files": verified, "file_count": len(verified), "deleted_count": len(created), "directory": finished}, nil
 	})
+}
+
+func requestedTemporaryFileCount(request string) int {
+	words := map[string]int{
+		"one": 1, "один": 1, "одна": 1, "одну": 1, "two": 2, "две": 2, "два": 2,
+		"three": 3, "три": 3, "four": 4, "четыре": 4, "five": 5, "пять": 5,
+		"six": 6, "шесть": 6, "seven": 7, "семь": 7, "eight": 8, "восемь": 8,
+		"nine": 9, "девять": 9, "ten": 10, "десять": 10,
+	}
+	fields := strings.Fields(normalizeFileIntentText(request))
+	for i, field := range fields {
+		count := words[field]
+		if count == 0 {
+			if parsed, err := strconv.Atoi(field); err == nil && parsed > 0 && parsed <= 20 {
+				count = parsed
+			}
+		}
+		if count == 0 || i+1 >= len(fields) {
+			continue
+		}
+		for j := i + 1; j < len(fields) && j <= i+3; j++ {
+			_, anotherNumber := strconv.Atoi(fields[j])
+			if words[fields[j]] > 0 || anotherNumber == nil {
+				break
+			}
+			if strings.HasPrefix(fields[j], "файл") || fields[j] == "file" || fields[j] == "files" {
+				return count
+			}
+		}
+	}
+	return 0
 }
 
 func truncateGuardText(value string, max int) string {

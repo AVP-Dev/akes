@@ -524,30 +524,70 @@ func TestConversationFileToolsAutoGrantExplicitBoundedPermission(t *testing.T) {
 		t.Fatalf("automatically authorized root was not created as private directory: info=%v err=%v", info, err)
 	}
 	defer os.Remove(result.Root)
-	create := reg.Execute(ctx, "file.create", `{"path":"one.txt","content":"first"}`)
-	if !create.OK {
-		t.Fatalf("task grant did not authorize in-scope creation: %+v", create)
+	invalid := reg.Execute(ctx, "file.execute_workflow", `{"files":[{"path":"../outside.txt","content":"no"},{"path":"two.txt","content":"two"},{"path":"three.txt","content":"three"},{"path":"four.txt","content":"four"},{"path":"five.txt","content":"five"}]}`)
+	if invalid.OK {
+		t.Fatal("group workflow accepted a path outside the generated root")
 	}
-	if outside := reg.Execute(ctx, "file.create", `{"path":"../outside.txt","content":"no"}`); outside.OK {
-		t.Fatal("task grant allowed a path outside the generated root")
+	entries, err := os.ReadDir(result.Root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("invalid grouped plan performed partial writes: entries=%v err=%v", entries, err)
 	}
-	if excluded := reg.Execute(ctx, "file.write", `{"path":"one.txt","content":"changed","expected_sha256":"unused"}`); excluded.OK {
-		t.Fatal("task grant allowed an operation omitted from the user's requested scope")
+	blockPath := filepath.Join(result.Root, "blocked.txt")
+	if err := os.WriteFile(blockPath, []byte("pre-existing"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if removed := reg.Execute(ctx, "file.delete", `{"path":"one.txt"}`); !removed.OK {
-		t.Fatalf("task grant did not authorize requested deletion: %+v", removed)
+	partial := reg.Execute(ctx, "file.execute_workflow", `{"files":[{"path":"one.txt","content":"first"},{"path":"blocked.txt","content":"second"},{"path":"three.txt","content":"third"},{"path":"four.txt","content":"fourth"},{"path":"five.txt","content":"fifth"}]}`)
+	if partial.OK {
+		t.Fatal("group workflow hid a create failure")
 	}
-	finished := reg.Execute(ctx, "file.finish", `{}`)
-	if !finished.OK || !strings.Contains(finished.Output, `"empty": true`) || !strings.Contains(finished.Output, `"grant_revoked": true`) {
-		t.Fatalf("finish did not verify and revoke the task grant: %+v", finished)
+	entries, err = os.ReadDir(result.Root)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "blocked.txt" {
+		t.Fatalf("failed batch did not remove only its own partial file: entries=%v err=%v", entries, err)
+	}
+	if err := os.Remove(blockPath); err != nil {
+		t.Fatal(err)
+	}
+	workflow := reg.Execute(ctx, "file.execute_workflow", `{"files":[{"path":"one.txt","content":"first"},{"path":"two.txt","content":"second"},{"path":"three.txt","content":"third"},{"path":"four.txt","content":"fourth"},{"path":"five.txt","content":"fifth"}]}`)
+	if !workflow.OK {
+		t.Fatalf("complete grouped task did not execute: %+v", workflow)
+	}
+	var workflowResult struct {
+		Status       string `json:"status"`
+		FileCount    int    `json:"file_count"`
+		DeletedCount int    `json:"deleted_count"`
+		Files        []struct {
+			ContentVerified bool `json:"content_verified"`
+		} `json:"files"`
+		Directory struct {
+			Verified     bool `json:"verified"`
+			Empty        bool `json:"empty"`
+			GrantRevoked bool `json:"grant_revoked"`
+		} `json:"directory"`
+	}
+	if err := json.Unmarshal([]byte(workflow.Output), &workflowResult); err != nil {
+		t.Fatal(err)
+	}
+	if workflowResult.Status != "completed" || workflowResult.FileCount != 5 || workflowResult.DeletedCount != 5 || len(workflowResult.Files) != 5 || !workflowResult.Directory.Verified || !workflowResult.Directory.Empty || !workflowResult.Directory.GrantRevoked {
+		t.Fatalf("group workflow omitted verification, deletion, or revocation evidence: %+v", workflowResult)
+	}
+	for i, file := range workflowResult.Files {
+		if !file.ContentVerified {
+			t.Fatalf("file %d content was not verified", i+1)
+		}
 	}
 	if len(store.ListActiveGrants("file-user", "file-conv", "", "file-scope-auto")) != 0 {
-		t.Fatal("automatically created task grant remained active after file.finish")
+		t.Fatal("automatically created task grant remained active after the grouped workflow")
 	}
 }
 
 func TestExplicitFilePermissionRequiresBoundedPositiveConsent(t *testing.T) {
 	allowed := "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст. Разрешаю необходимые операции внутри этого каталога до завершения задачи. За его пределами ничего не изменяй."
+	if got := requestedTemporaryFileCount(allowed); got != 5 {
+		t.Fatalf("expected the requested file count to be derived, got %d", got)
+	}
+	if got := requestedTemporaryFileCount("Create five different files in a temporary directory, read each, delete each, and confirm the directory is empty."); got != 5 {
+		t.Fatalf("expected a count followed by an adjective to be derived, got %d", got)
+	}
 	if !hasExplicitBoundedFileAuthorization(allowed) {
 		t.Fatal("expected explicit, bounded task authorization to be recognized")
 	}
