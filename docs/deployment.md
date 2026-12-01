@@ -1,4 +1,4 @@
-# Deployment & Migration (`v0.2.2`)
+# Deployment & Migration
 
 ## Target Platforms
 
@@ -24,6 +24,16 @@ sudo systemctl enable --now akes
 ```
 
 > Note: `deploy/akes.service` sets `ProtectSystem=strict`, `ProtectHome=true`, and `NoNewPrivileges=true`. Ensure `bwrap` and any CLI binaries are accessible in `/usr/local/bin` or `/opt/akes`. When using `/setup` via the web UI, ensure `/opt/akes/akes.yaml` is writable or pre-configure the password via `akes set-password`.
+
+## Updating an Existing Installation
+
+1. Confirm the service unit, executable path, architecture, and active health endpoint on the target host.
+2. Build for the target platform with `CGO_ENABLED=0` and stage the new binary beside the installed executable. Preserve the service account and executable permissions.
+3. Create and verify a SQLite backup with the currently installed binary before replacing it. Preserve the configuration, attachments, artifacts, repositories, and other data directories.
+4. Stop the service, keep the current executable as a rollback copy, atomically move the staged binary into place, and start the service.
+5. Confirm the service is active and `/healthz` reports healthy. If startup or health verification fails, stop the service and restore the previous executable.
+
+Database migrations may not be reversible by restoring only the executable. Keep the pre-update database backup until the new build and migrated database have been verified.
 
 ## Private Access (WireGuard + HTTPS Reverse Proxy)
 

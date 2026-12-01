@@ -14,7 +14,7 @@ Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn stee
 
 ## Key Capabilities
 
-- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..014`). Zero external database required at runtime.
+- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..019`). Zero external database required at runtime.
 - **Agent Loop, Steering & Cross-Device Live Sync (`internal/conversation`):**
   - Server-controlled loop with dynamic token budgeting (`internal/context`), SSE streaming with replay, stall watchdog, and **mid-turn steering** (`/api/conversations/{id}/steer`).
   - Seamless DOM updates (edit, retry, delete, rename without page reloads), collapsed-by-default thinking & agent step accordions, persisted response duration (`duration_ms`), Markdown/JSON export, and **`/api/sync`** for real-time multi-device/tab sync.
@@ -28,6 +28,7 @@ Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn stee
   - Fail-closed Telegram Bot API gateway (`AllowedChatUsers`) with `/approve` / `/reject` and inline callback support, plus SQLite-backed recurring `scheduler`.
 - **Multimodal & Capabilities Pipeline (`internal/capabilities`, `internal/attachments`, `internal/speech`):**
   - Drag & drop / clipboard uploads with magic-byte checks, SHA-256 deduplication, inline image annotation editor, local-first PDF/video frame extraction, and OpenAI-compatible ASR.
+- **Decision Service & Model Routing (`internal/decision`, `internal/modelmanager`):** Provider-aware decision profiles, optional local decision models and Cloudflare Workers AI, bounded routing recommendations, and visible diagnostics. Decisions remain advisory; permissions and execution outcomes are enforced by Go.
 - **Approval-Gated Task Execution (`internal/tasks`, `internal/approvals`, `internal/execution`, `internal/agents`):**
   - Finite-state-machine tasks with server-enforced approvals (`spec_hash`), persistent SQLite queue, isolated Git worktrees, fail-closed OS/container sandboxing (`bwrap`, `sandbox-exec`, `docker`), and independent verification.
 

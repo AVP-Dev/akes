@@ -511,7 +511,11 @@ func TestConversationFileToolsAutoGrantExplicitBoundedPermission(t *testing.T) {
 	if !reflect.DeepEqual(result.Operations, wantOps) {
 		t.Fatalf("operation plan did not match the user's requested workflow: got %v want %v", result.Operations, wantOps)
 	}
-	if !strings.HasPrefix(result.Root, filepath.Join(os.TempDir(), "akes-scope")) {
+	tempRoot, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Fatalf("resolve temporary directory: %v", err)
+	}
+	if !strings.HasPrefix(result.Root, filepath.Join(tempRoot, "akes-scope")) {
 		t.Fatalf("generated scope escaped the temporary directory: %q", result.Root)
 	}
 	if pending := store.GetPendingForConversation("file-user", "file-conv"); len(pending) != 0 {

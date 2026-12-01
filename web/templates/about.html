@@ -2,9 +2,9 @@
 {{template "settings_subnav" .}}
 <div class="page-wrap">
   <div class="card" id="about-developer">
-    <h1 class="page-title mb-xs">AKES <span class="mono">{{.Version}}</span></h1>
+    <h1 class="page-title mb-xs">AKES</h1>
     <p class="muted text-sm mb-md">
-      {{if eq .Lang "ru"}}Персональный self-hosted AI Harness (единый бинарник на Go + SQLite) для работы с памятью, навыками, проектами и изолированными задачами.{{else}}Self-hosted, single-binary, single-database Personal AI Harness in Go + SQLite for long-term memory, skills, projects, and sandboxed tasks.{{end}}
+      {{if eq .Lang "ru"}}Персональная self-hosted AI-платформа для диалогов, долговременной памяти, навыков, проектов и интеграций. Задачи с CLI-агентами выполняются в изолированных рабочих деревьях и проходят серверные проверки разрешений.{{else}}A self-hosted AI platform for conversations, long-term memory, procedural skills, projects, and integrations. CLI agent tasks run in isolated worktrees and pass server-side permission checks.{{end}}
     </p>
     <div class="about-author-row">
       <div class="about-avatar">AVP</div>

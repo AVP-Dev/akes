@@ -319,8 +319,8 @@
         setTimeout(function () {
           sync();
           window.scrollTo(0, 0);
-          var msgs = document.getElementById("akes-messages");
-          if (msgs) msgs.scrollTop = msgs.scrollHeight;
+          var chatPage = document.querySelector(".main-area:has(.chat-main)");
+          if (chatPage) chatPage.scrollTop = chatPage.scrollHeight;
         }, 60);
       }
     });
@@ -848,7 +848,6 @@
 
           if (!trimmedLine) {
             flushPara();
-            flushList();
             continue;
           }
 
@@ -1415,6 +1414,7 @@
   var convId = chatForm.getAttribute("data-conv-id") || "";
   var msgInput = document.getElementById("akes-chat-input");
   var msgList = document.getElementById("akes-messages");
+  var chatScroller = document.querySelector(".main-area:has(.chat-main)");
   var sendBtn = document.getElementById("akes-send-btn");
   var stopBtn = document.getElementById("akes-stop-btn");
   var attInput = document.getElementById("akes-file-input");
@@ -1431,24 +1431,27 @@
 
   var userScrolledUp = false;
   function isMsgListNearBottom(threshold) {
-    if (!msgList) return true;
-    return (msgList.scrollHeight - msgList.scrollTop - msgList.clientHeight) < (threshold || 80);
+    if (!chatScroller) return true;
+    return (chatScroller.scrollHeight - chatScroller.scrollTop - chatScroller.clientHeight) < (threshold || 80);
+  }
+  function scrollChatToBottom() {
+    if (chatScroller) chatScroller.scrollTop = chatScroller.scrollHeight;
   }
   function scrollMsgListIfPinned() {
     if (!msgList || userScrolledUp) return;
     if (isMsgListNearBottom(160)) {
-      msgList.scrollTop = msgList.scrollHeight;
+      scrollChatToBottom();
     } else {
       userScrolledUp = true;
     }
   }
   function resetMsgListPin() {
     userScrolledUp = false;
-    if (msgList) msgList.scrollTop = msgList.scrollHeight;
+    if (msgList) scrollChatToBottom();
   }
   if (msgList) {
-    msgList.scrollTop = msgList.scrollHeight;
-    msgList.addEventListener("scroll", function () {
+    scrollChatToBottom();
+    if (chatScroller) chatScroller.addEventListener("scroll", function () {
       userScrolledUp = !isMsgListNearBottom(80);
     }, { passive: true });
   }
@@ -3035,7 +3038,7 @@
           sBody.textContent = text;
           sDiv.appendChild(sBody);
           msgList.appendChild(sDiv);
-          msgList.scrollTop = msgList.scrollHeight;
+          scrollChatToBottom();
           uiToast(isRU() ? "Корректировка передана агенту" : "Steering sent to agent", "info");
         }
       }).catch(function () {});
@@ -3178,7 +3181,7 @@
           }
         }
         if (msgList && convId && Array.isArray(data.messages)) {
-          var nearBottom = (msgList.scrollHeight - msgList.scrollTop - msgList.clientHeight) < 120;
+          var nearBottom = isMsgListNearBottom(120);
           var appended = false;
           data.messages.forEach(function (m) {
             if (!m || !m.id || (m.role !== "user" && m.role !== "assistant")) return;
@@ -3249,7 +3252,7 @@
             appended = true;
           });
           if (appended && nearBottom) {
-            msgList.scrollTop = msgList.scrollHeight;
+            scrollChatToBottom();
           }
           if (data.running && (Date.now() - lastTurnFinishedAt > 3500) && (!streamSource || streamSource.readyState === 2) && !msgList.querySelector('[data-live-turn="1"]')) {
             var liveDiv = document.createElement("div");
