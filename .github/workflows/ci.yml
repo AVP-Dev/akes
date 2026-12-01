@@ -57,3 +57,34 @@ jobs:
           build_commit=$(git rev-parse HEAD)
           build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=true -ldflags="-X=github.com/AVP-Dev/akes/internal/buildinfo.BuildCommit=${build_commit} -X=github.com/AVP-Dev/akes/internal/buildinfo.BuildDate=${build_date}" -o /tmp/akes-linux-arm64 ./cmd/akes
+
+      - name: Build darwin/amd64 and windows/amd64
+        run: |
+          build_commit=$(git rev-parse HEAD)
+          build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -buildvcs=true -ldflags="-X=github.com/AVP-Dev/akes/internal/buildinfo.BuildCommit=${build_commit} -X=github.com/AVP-Dev/akes/internal/buildinfo.BuildDate=${build_date}" -o /tmp/akes-darwin-amd64 ./cmd/akes
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=true -ldflags="-X=github.com/AVP-Dev/akes/internal/buildinfo.BuildCommit=${build_commit} -X=github.com/AVP-Dev/akes/internal/buildinfo.BuildDate=${build_date}" -o /tmp/akes-windows-amd64.exe ./cmd/akes
+
+  verify-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Go test on macOS ARM64 (Seatbelt sandbox)
+        run: CGO_ENABLED=0 go test -count=1 ./...
+
+  verify-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Go test on Windows AMD64
+        run: CGO_ENABLED=0 go test -count=1 ./...

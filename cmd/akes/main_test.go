@@ -1,11 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -32,7 +38,7 @@ func TestSetPasswordRejectsArgvAndSupportsStdin(t *testing.T) {
 		t.Fatalf("set-password --stdin failed: %v", err)
 	}
 	info, err := os.Stat(cfgPath)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("expected 0600 config permissions, got mode=%v err=%v", info.Mode().Perm(), err)
 	}
 	loaded, err := config.Load(cfgPath)
@@ -134,5 +140,95 @@ func TestRuntimeOverridesPersistAcrossLoad(t *testing.T) {
 	}
 	if reloaded.LLM.Chat.ModelID != "custom/test-model" || !reloaded.ASR.Enabled {
 		t.Fatalf("expected runtime overrides to persist, got model=%q asr=%v", reloaded.LLM.Chat.ModelID, reloaded.ASR.Enabled)
+	}
+}
+
+func TestServeEphemeralPortReadyJSONAndStdinEOFShutdown(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSidecarRunnerProcess$")
+	cmd.Env = append(os.Environ(),
+		"AKES_TEST_SIDECAR_RUNNER=1",
+		"AKES_DATA_DIR="+dir,
+	)
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	readyCh := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(stdoutPipe)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.Contains(line, `"event":"listening"`) {
+				readyCh <- line
+				return
+			}
+		}
+	}()
+
+	var readyLine string
+	select {
+	case readyLine = <-readyCh:
+	case <-time.After(15 * time.Second):
+		_ = stdinPipe.Close()
+		_ = cmd.Process.Kill()
+		t.Fatal("timed out waiting for ready JSON line")
+	}
+
+	var ready struct {
+		Event      string `json:"event"`
+		ListenAddr string `json:"listen_addr"`
+		URL        string `json:"url"`
+		PID        int    `json:"pid"`
+	}
+	if err := json.Unmarshal([]byte(readyLine), &ready); err != nil {
+		_ = stdinPipe.Close()
+		t.Fatalf("invalid ready JSON %q: %v", readyLine, err)
+	}
+	if ready.Event != "listening" || ready.URL == "" || ready.PID <= 0 {
+		_ = stdinPipe.Close()
+		t.Fatalf("unexpected ready payload: %+v", ready)
+	}
+
+	resp, err := http.Get(ready.URL + "/healthz")
+	if err != nil {
+		_ = stdinPipe.Close()
+		t.Fatalf("GET /healthz failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_ = stdinPipe.Close()
+		t.Fatalf("expected 200 OK from /healthz, got %d", resp.StatusCode)
+	}
+
+	// Closing stdin must trigger graceful shutdown and clean exit 0.
+	_ = stdinPipe.Close()
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- cmd.Wait() }()
+	select {
+	case err := <-waitDone:
+		if err != nil {
+			t.Fatalf("expected clean exit on stdin EOF, got: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("timed out waiting for graceful shutdown on stdin EOF")
+	}
+}
+
+func TestSidecarRunnerProcess(t *testing.T) {
+	if os.Getenv("AKES_TEST_SIDECAR_RUNNER") != "1" {
+		return
+	}
+	if err := run([]string{"serve", "--listen", "127.0.0.1:0", "--ready-json", "--shutdown-on-stdin-eof"}); err != nil {
+		t.Fatalf("sidecar serve failed: %v", err)
 	}
 }

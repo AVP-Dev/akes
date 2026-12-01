@@ -235,7 +235,14 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 	}
 
 	// Construct explicit minimal PATH containing system dirs + detected language binary dir.
-	pathDirs := []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+	var pathDirs []string
+	if runtime.GOOS == "windows" && caps.SandboxBackend != string(security.SandboxDocker) {
+		if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
+			pathDirs = append(pathDirs, filepath.Join(sysRoot, "System32"), sysRoot)
+		}
+	} else {
+		pathDirs = []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+	}
 	if dir := filepath.Dir(langCap.Binary); dir != "" && dir != "." {
 		pathDirs = append([]string{dir}, pathDirs...)
 	}
@@ -246,7 +253,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 		extraEnv["GOMAXPROCS"] = "2"
 		if caps.SandboxBackend != string(security.SandboxDocker) {
 			grCmd := exec.CommandContext(ctx, langCap.Binary, "env", "GOROOT")
-			grCmd.Env = []string{"PATH=" + filepath.Dir(langCap.Binary) + ":/usr/local/bin:/usr/bin:/bin", "GOTOOLCHAIN=local"}
+			grCmd.Env = []string{"PATH=" + extraEnv["PATH"], "GOTOOLCHAIN=local"}
 			if grOut, grErr := grCmd.Output(); grErr == nil {
 				if gr := strings.TrimSpace(string(grOut)); gr != "" {
 					extraEnv["GOROOT"] = gr
@@ -425,7 +432,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 }
 
 func (r *SandboxRunner) buildInvocation(backend string, lang Language, binPath, scriptRel, execID string, userArgs []string, timeoutSec int, tempFiles *[]string) (string, []string) {
-	// Inside Docker, tools are invoked by binary name inside the container image.
+	// Inside Docker, tools are invoked by binary name inside the Linux container image.
 	effectiveBin := binPath
 	if backend == string(security.SandboxDocker) {
 		switch lang {
@@ -435,6 +442,20 @@ func (r *SandboxRunner) buildInvocation(backend string, lang Language, binPath, 
 			effectiveBin = "go"
 		case LangBash:
 			effectiveBin = "bash"
+		}
+	}
+
+	// Native Windows processes (outside Docker) cannot invoke /bin/sh or POSIX ulimit.
+	if runtime.GOOS == "windows" && backend != string(security.SandboxDocker) {
+		switch lang {
+		case LangPython:
+			return effectiveBin, append([]string{scriptRel}, userArgs...)
+		case LangBash:
+			return effectiveBin, append([]string{"--noprofile", "--norc", scriptRel}, userArgs...)
+		case LangGo:
+			return effectiveBin, append([]string{"run", "./" + scriptRel}, userArgs...)
+		default:
+			return effectiveBin, append([]string{scriptRel}, userArgs...)
 		}
 	}
 

@@ -28,6 +28,7 @@ akes.local.yaml
 
 # Go and build artifacts
 /akes
+/akes.exe
 /bin/
 dist/
 build/

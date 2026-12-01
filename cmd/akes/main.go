@@ -3,15 +3,18 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -22,11 +25,11 @@ import (
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/execruntime"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/users"
 	"github.com/AVP-Dev/akes/internal/web"
-	"golang.org/x/sys/unix"
 )
 
 func main() {
@@ -45,10 +48,19 @@ func run(args []string) error {
 
 	fs := flag.NewFlagSet("akes "+sub, flag.ContinueOnError)
 	cfgPath := fs.String("config", defaultConfigPath(), "path to akes.yaml")
+	appMode := fs.String("mode", defaultAppMode(), "deployment mode: server or desktop")
+	listenOverride := ""
+	readyJSON := false
+	shutdownOnStdinEOF := false
 	forceFlag := false
 	includeSecretsFlag := false
 	stdinFlag := false
 	userFlag := ""
+	if sub == "serve" {
+		fs.StringVar(&listenOverride, "listen", "", "override server.listen_addr (supports 127.0.0.1:0 ephemeral port)")
+		fs.BoolVar(&readyJSON, "ready-json", false, "emit one JSON readiness line to stdout once HTTP listener is bound")
+		fs.BoolVar(&shutdownOnStdinEOF, "shutdown-on-stdin-eof", false, "shut down gracefully when stdin reaches EOF (for desktop sidecar supervision)")
+	}
 	if sub == "backup" {
 		fs.BoolVar(&forceFlag, "force", false, "overwrite destination backup file if it already exists")
 		fs.BoolVar(&includeSecretsFlag, "include-secrets", false, "include secret values in backed-up config (discouraged)")
@@ -64,9 +76,38 @@ func run(args []string) error {
 		return err
 	}
 
-	cfg, err := config.Load(*cfgPath)
+	resolvedCfgPath := *cfgPath
+	var desktopDataDir string
+	if strings.EqualFold(strings.TrimSpace(*appMode), "desktop") {
+		dCfgDir, dDataDir, dErr := oscompat.ResolveDesktopDirs("AKES")
+		if dErr != nil {
+			return fmt.Errorf("resolve desktop directories: %w", dErr)
+		}
+		if resolvedCfgPath == "" {
+			resolvedCfgPath = filepath.Join(dCfgDir, "akes.yaml")
+		}
+		if strings.TrimSpace(os.Getenv("AKES_DATA_DIR")) == "" {
+			desktopDataDir = dDataDir
+		}
+	}
+
+	cfg, err := config.Load(resolvedCfgPath)
 	if err != nil {
 		return err
+	}
+	if desktopDataDir != "" && cfg.Storage.DataDir == "./data" {
+		cfg.Storage.DataDir = desktopDataDir
+		cfg.Storage.DBPath = ""
+		cfg.Storage.AttachmentsDir = ""
+		cfg.Storage.RepositoriesDir = ""
+		cfg.Storage.WorkspacesDir = ""
+		cfg.Storage.ArtifactsDir = ""
+		cfg.Storage.LogsDir = ""
+		cfg.Storage.BackupsDir = ""
+		cfg.ResolveStoragePaths()
+	}
+	if strings.TrimSpace(listenOverride) != "" {
+		cfg.Server.ListenAddr = strings.TrimSpace(listenOverride)
 	}
 	if err := cfg.EnsureStorageDirs(); err != nil {
 		return err
@@ -74,22 +115,32 @@ func run(args []string) error {
 
 	switch sub {
 	case "serve":
-		return runServe(cfg, *cfgPath)
+		return runServe(cfg, resolvedCfgPath, serveOptions{
+			ReadyJSON:          readyJSON,
+			ShutdownOnStdinEOF: shutdownOnStdinEOF,
+		})
 	case "health":
 		return runHealth(cfg)
 	case "backup":
-		return runBackup(cfg, *cfgPath, fs.Args(), forceFlag, includeSecretsFlag)
+		return runBackup(cfg, resolvedCfgPath, fs.Args(), forceFlag, includeSecretsFlag)
 	case "restore":
-		return runRestore(cfg, *cfgPath, fs.Args(), forceFlag)
+		return runRestore(cfg, resolvedCfgPath, fs.Args(), forceFlag)
 	case "doctor":
-		return runDoctor(cfg, *cfgPath)
+		return runDoctor(cfg, resolvedCfgPath)
 	case "set-password":
-		return runSetPasswordForUser(cfg, *cfgPath, userFlag, fs.Args(), stdinFlag, os.Stdin)
+		return runSetPasswordForUser(cfg, resolvedCfgPath, userFlag, fs.Args(), stdinFlag, os.Stdin)
 	case "cli-login":
 		return runCLILogin(cfg, userFlag, fs.Args())
 	default:
 		return fmt.Errorf("unknown command %q (supported: serve, health, backup, restore, doctor, set-password, cli-login)", sub)
 	}
+}
+
+func defaultAppMode() string {
+	if v := strings.TrimSpace(os.Getenv("AKES_APP_MODE")); v != "" {
+		return v
+	}
+	return "server"
 }
 
 func defaultConfigPath() string {
@@ -102,27 +153,22 @@ func defaultConfigPath() string {
 	return ""
 }
 
-func acquireInstanceLock(dataDir string) (*os.File, error) {
-	lockPath := filepath.Join(dataDir, "akes.lock")
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open instance lock %s: %w", lockPath, err)
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("another AKES instance appears to be running (lock %s held): %w", lockPath, err)
-	}
-	return f, nil
+type serveOptions struct {
+	ReadyJSON          bool
+	ShutdownOnStdinEOF bool
 }
 
-func runServe(cfg *config.Config, cfgPath string) error {
+func acquireInstanceLock(dataDir string) (*oscompat.FileLock, error) {
+	return oscompat.AcquireFileLock(filepath.Join(dataDir, "akes.lock"))
+}
+
+func runServe(cfg *config.Config, cfgPath string, opts serveOptions) error {
 	lockFile, err := acquireInstanceLock(cfg.Storage.DataDir)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
+		_ = lockFile.Release()
 	}()
 
 	application, err := app.New(cfg, cfgPath)
@@ -131,32 +177,56 @@ func runServe(cfg *config.Config, cfgPath string) error {
 	}
 	defer application.Close()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if opts.ShutdownOnStdinEOF {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	}
 
 	if err := application.Start(ctx); err != nil {
 		return err
 	}
 
+	ln, err := net.Listen("tcp", cfg.Server.ListenAddr)
+	if err != nil {
+		return err
+	}
+	actualAddr := ln.Addr().String()
+
 	httpServer := &http.Server{
-		Addr:              cfg.Server.ListenAddr,
+		Addr:              actualAddr,
 		Handler:           application.Web.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
+	build := buildinfo.Current()
+	application.Logger.Info(ctx, "AKES server starting",
+		"version", build.Version,
+		"build_commit", build.BuildCommit,
+		"build_date", build.BuildDate,
+		"build_modified", build.BuildModified,
+		"listen_addr", actualAddr,
+		"sandbox_detected", string(security.DetectSandbox(cfg.Execution.SandboxMode)),
+	)
+	if opts.ReadyJSON {
+		readyPayload, _ := json.Marshal(map[string]any{
+			"event":       "listening",
+			"listen_addr": actualAddr,
+			"url":         "http://" + actualAddr,
+			"pid":         os.Getpid(),
+			"version":     build.Version,
+		})
+		fmt.Println(string(readyPayload))
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
-		build := buildinfo.Current()
-		application.Logger.Info(ctx, "AKES server starting",
-			"version", build.Version,
-			"build_commit", build.BuildCommit,
-			"build_date", build.BuildDate,
-			"build_modified", build.BuildModified,
-			"listen_addr", cfg.Server.ListenAddr,
-			"sandbox_detected", string(security.DetectSandbox(cfg.Execution.SandboxMode)),
-		)
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)
@@ -169,9 +239,7 @@ func runServe(cfg *config.Config, cfgPath string) error {
 		application.Logger.Info(context.Background(), "AKES server shutting down gracefully")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		err := httpServer.Shutdown(shutdownCtx)
-		application.Close()
-		return err
+		return httpServer.Shutdown(shutdownCtx)
 	}
 }
 
@@ -242,12 +310,8 @@ func checkBackupFreeSpace(dbPath, destDir string) error {
 		}
 	}
 	need += 4 * 1024 * 1024 // headroom for VACUUM INTO
-	var st unix.Statfs_t
-	if err := unix.Statfs(destDir, &st); err == nil {
-		avail := int64(st.Bavail) * int64(st.Bsize)
-		if avail > 0 && avail < need {
-			return fmt.Errorf("insufficient disk space in %s: available=%d bytes, required>=%d bytes", destDir, avail, need)
-		}
+	if avail, err := oscompat.AvailableDiskBytes(destDir); err == nil && avail > 0 && avail < need {
+		return fmt.Errorf("insufficient disk space in %s: available=%d bytes, required>=%d bytes", destDir, avail, need)
 	}
 	return nil
 }
@@ -262,8 +326,7 @@ func runRestore(cfg *config.Config, cfgPath string, args []string, force bool) e
 		return fmt.Errorf("cannot restore while AKES server is running; stop the service first (%w)", err)
 	}
 	defer func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
+		_ = lockFile.Release()
 	}()
 
 	src := args[0]
@@ -580,6 +643,15 @@ func runCLILogin(cfg *config.Config, targetUsername string, args []string) error
 		"XDG_CONFIG_HOME=" + filepath.Join(cliHome, ".config"),
 		"XDG_DATA_HOME=" + filepath.Join(cliHome, ".local", "share"),
 		"XDG_CACHE_HOME=" + filepath.Join(cliHome, ".cache"),
+	}
+	if runtime.GOOS == "windows" {
+		cmd.Env = append(cmd.Env,
+			"USERPROFILE="+cliHome,
+			"APPDATA="+filepath.Join(cliHome, "AppData", "Roaming"),
+			"LOCALAPPDATA="+filepath.Join(cliHome, "AppData", "Local"),
+			"SystemRoot="+os.Getenv("SystemRoot"),
+			"COMSPEC="+os.Getenv("COMSPEC"),
+		)
 	}
 	if err := cmd.Run(); err != nil {
 		return err

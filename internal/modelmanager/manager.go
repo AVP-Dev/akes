@@ -18,10 +18,10 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/decision"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
@@ -1028,9 +1028,5 @@ func validateSpec(s Spec) error {
 	return nil
 }
 func availableBytes(path string) (int64, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, err
-	}
-	return int64(st.Bavail) * int64(st.Bsize), nil
+	return oscompat.AvailableDiskBytes(path)
 }

@@ -200,3 +200,35 @@ func TestScale1000MessagesFTSAndIntegrity(t *testing.T) {
 		t.Fatalf("integrity check after scale delete failed: %v", err)
 	}
 }
+
+func TestPreMigrationBackupCreatedOnUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "akes.db")
+	store, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().Exec(`DELETE FROM schema_migrations WHERE version = 20`); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
+
+	upgraded, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("upgrade Open failed: %v", err)
+	}
+	defer upgraded.Close()
+
+	matches, err := filepath.Glob(filepath.Join(dir, "backups", "pre-migrate-v19-*.db"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected 1 pre-migration backup snapshot, got matches=%v err=%v", matches, err)
+	}
+	snap, err := openRaw(matches[0])
+	if err != nil {
+		t.Fatalf("open pre-migration snapshot: %v", err)
+	}
+	defer snap.Close()
+	if err := snap.IntegrityCheck(context.Background()); err != nil {
+		t.Fatalf("pre-migration snapshot failed integrity check: %v", err)
+	}
+}

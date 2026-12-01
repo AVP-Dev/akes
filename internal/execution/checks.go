@@ -19,10 +19,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tasks"
@@ -140,7 +140,7 @@ func runSingleProjectCheck(
 		cmd.Dir = sbRes.WorkDir
 	}
 	cmd.Env = sbRes.Env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	oscompat.ConfigureProcessGroup(cmd)
 
 	stdoutPipe, sErr := cmd.StdoutPipe()
 	stderrPipe, eErr := cmd.StderrPipe()
@@ -161,15 +161,15 @@ func runSingleProjectCheck(
 			Details: fmt.Sprintf("start failed: %v", err),
 		}
 	}
+	tree := oscompat.AttachProcessTree(cmd)
+	defer tree.Release()
 
-	// Ensure whole process group is terminated if timeout/cancel triggers.
+	// Ensure whole process group/tree is terminated if timeout/cancel triggers.
 	doneKill := make(chan struct{})
 	go func() {
 		select {
 		case <-chkCtx.Done():
-			if cmd.Process != nil && cmd.Process.Pid > 0 {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			}
+			_ = tree.Kill()
 		case <-doneKill:
 		}
 	}()

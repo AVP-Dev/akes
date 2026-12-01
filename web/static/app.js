@@ -121,8 +121,8 @@
     });
   });
 
-  // Register minimal static-only PWA service worker
-  if ("serviceWorker" in navigator) {
+  // Register minimal static-only PWA service worker (skip inside native Tauri desktop WebView)
+  if ("serviceWorker" in navigator && !window.__TAURI_INTERNALS__ && !window.__TAURI__) {
     navigator.serviceWorker.register("/sw.js").catch(function () {});
   }
 

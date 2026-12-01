@@ -19,9 +19,9 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/buildinfo"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tools"
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -140,7 +140,7 @@ func collectDiagnostics(ctx context.Context, store *storage.Store, dataDir, logP
 	if report.Memory, _ = readMemoryStatus(); report.Memory == nil {
 		report.Unavailable = append(report.Unavailable, "RAM metrics")
 	}
-	for _, target := range []struct{ scope, path string }{{"root", "/"}, {"data", dataDir}} {
+	for _, target := range []struct{ scope, path string }{{"root", oscompat.DefaultRootDiskPath(dataDir)}, {"data", dataDir}} {
 		if target.path == "" {
 			continue
 		}
@@ -187,15 +187,15 @@ func parseLoadAverage(r io.Reader) (*LoadAverage, error) {
 }
 
 func readMemoryStatus() (*MemoryStatus, error) {
-	if runtime.GOOS != "linux" {
-		return nil, errors.New("RAM source unavailable on this platform")
-	}
-	f, err := os.Open("/proc/meminfo")
+	st, err := oscompat.SystemMemory()
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	return parseMemoryInfo(f)
+	return &MemoryStatus{
+		TotalBytes:     st.TotalBytes,
+		FreeBytes:      st.FreeBytes,
+		AvailableBytes: st.AvailableBytes,
+	}, nil
 }
 
 func parseMemoryInfo(r io.Reader) (*MemoryStatus, error) {
@@ -235,12 +235,11 @@ func parseMemoryInfo(r io.Reader) (*MemoryStatus, error) {
 }
 
 func statDisk(scope, path string) (DiskStatus, error) {
-	var stat unix.Statfs_t
-	if err := unix.Statfs(path, &stat); err != nil {
+	total, avail, err := oscompat.DiskUsage(path)
+	if err != nil {
 		return DiskStatus{}, err
 	}
-	blockSize := uint64(stat.Bsize)
-	return DiskStatus{Scope: scope, TotalBytes: stat.Blocks * blockSize, AvailableBytes: stat.Bavail * blockSize}, nil
+	return DiskStatus{Scope: scope, TotalBytes: total, AvailableBytes: avail}, nil
 }
 
 func readUserServiceStatus(ctx context.Context) ServiceStatus {
@@ -279,13 +278,7 @@ func readUserServiceStatus(ctx context.Context) ServiceStatus {
 }
 
 func processStartTime(ctx context.Context) string {
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(os.Getpid())).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return oscompat.ProcessStartTime(ctx, os.Getpid())
 }
 
 func healthEndpointURL(listenAddr string) string {

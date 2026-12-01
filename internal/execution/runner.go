@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/agents"
@@ -22,6 +21,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/github"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/observability"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -684,7 +684,9 @@ func (r *Runner) runWriterSubprocess(
 	cmd := exec.CommandContext(taskCtx, sbRes.Binary, sbRes.Args...)
 	cmd.Dir = spec.WorkDir
 	cmd.Env = sbRes.Env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	oscompat.ConfigureProcessGroup(cmd)
+	var treeMu sync.Mutex
+	var tree *oscompat.ProcessTree
 	cmd.Cancel = func() error {
 		if cmd.Process != nil && cmd.Process.Pid > 0 {
 			if ex.ProcessFingerprint != "" {
@@ -692,7 +694,13 @@ func (r *Runner) runWriterSubprocess(
 					return fmt.Errorf("refusing kill on pid %d: %s", cmd.Process.Pid, chk)
 				}
 			}
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			treeMu.Lock()
+			t := tree
+			treeMu.Unlock()
+			if t != nil {
+				return t.Kill()
+			}
+			return oscompat.KillProcessGroup(cmd.Process.Pid)
 		}
 		return nil
 	}
@@ -712,6 +720,11 @@ func (r *Runner) runWriterSubprocess(
 	if err := cmd.Start(); err != nil {
 		return -1, nil, fmt.Errorf("start subprocess: %w", err)
 	}
+	attached := oscompat.AttachProcessTree(cmd)
+	treeMu.Lock()
+	tree = attached
+	treeMu.Unlock()
+	defer attached.Release()
 	ex.PID = cmd.Process.Pid
 	if fp, fpErr := security.CaptureProcessIdentity(ex.PID); fpErr == nil {
 		ex.ProcessFingerprint = fp

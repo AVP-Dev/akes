@@ -183,6 +183,8 @@ func (s *Service) Decide(ctx context.Context, reqs []Request) ([]Decision, error
 	return decisions, nil
 }
 
+const juliaMaxOptions = 20
+
 func validateRequest(req Request) error {
 	if strings.TrimSpace(req.Profile) == "" || req.ProfileVersion < 1 {
 		return errors.New("decision profile and positive profile version are required")

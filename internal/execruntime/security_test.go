@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 )
 
 func TestSecurityFailClosedWhenSandboxUnavailable(t *testing.T) {
@@ -227,7 +227,7 @@ func TestSecurityProcessTreeTerminatedOnCancel(t *testing.T) {
 			pidStr := strings.TrimSpace(strings.TrimPrefix(line, "CHILD_PID="))
 			if pid, pErr := strconv.Atoi(pidStr); pErr == nil && pid > 10 {
 				time.Sleep(100 * time.Millisecond)
-				if err := syscall.Kill(pid, 0); err == nil {
+				if oscompat.IsProcessAlive(pid) {
 					t.Fatalf("descendant child process %d survived cancellation", pid)
 				}
 			}
