@@ -3,6 +3,33 @@
 > Registry of key engineering decisions for the AKES project (Personal AI Harness v0.1.0).
 > Format: Context → Decision → Invariants → Consequences (+/-).
 
+## ADR-026: Embedded Build Identity and Evidence-Based Host Diagnostics
+
+**Date:** 2026-12-01
+**Status:** Accepted
+
+### Context
+
+The application version exposed by CLI and `/healthz` did not identify the binary's source revision. Host facts were split among tools, some required read-only checks could not inspect the AKES user service, and the model could present unsupported resource or hostname claims.
+
+### Decision
+
+1. Keep the existing application version unchanged and expose one shared build identity containing version, source commit, UTC build timestamp, and VCS modified state. Read commit/modified state from Go's embedded VCS metadata, permit explicit linker values for commit and build timestamp, and return `unknown` when a field is unavailable. Do not equate VCS commit time with build time.
+2. Surface the identity in `akes health`, `akes doctor`, `/healthz`, and service startup logs. Project build pipelines must enable Go VCS stamping and inject commit plus UTC build timestamp.
+3. Add one `host.diagnostics` read-only tool for the current host and AKES process. It returns bounded structured resource, filesystem, systemd user-service, PID/start time, embedded identity, local health endpoint, SQLite integrity, and recent application error-count evidence. Unsupported or unavailable values are explicit.
+4. Do not return log messages, prompts, credentials, or arbitrary filesystem content. Error diagnostics report counts and timestamps only. Probe `/healthz` only through a local loopback address derived from the configured listener.
+5. On server-health requests, the assistant must use this tool and report only observed values; unavailable fields remain unknown. For public-source checks, read-only GET is a read operation; claims about current repository/CI/release state require fetched evidence.
+
+### Invariants
+
+The build version is not changed by this decision. Diagnostics are read-only and bounded. A model cannot turn absent metrics into a healthy status. VCS dirty state remains visible so a commit label cannot imply that the binary came from a pristine checkout.
+
+### Consequences
+
+(+) Operators can compare the running executable's build identity to GitHub without relying on repository descriptions or version tags.
+(+) One factual snapshot makes host checks easier to complete and review while avoiding raw log disclosure.
+(-) Build date is `unknown` for binaries built outside project build commands that do not provide the linker value.
+
 ## ADR-022: Event-Driven Decision Feedback and Dynamic Tool Routing
 
 **Date:** 2026-12-01

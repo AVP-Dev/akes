@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/buildinfo"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/observability"
@@ -26,7 +27,7 @@ import (
 	webassets "github.com/AVP-Dev/akes/web"
 )
 
-const Version = "0.3.2"
+const Version = buildinfo.Version
 
 // Server implements the HTTP/SSE/HTML server for AKES.
 type Server struct {
@@ -414,6 +415,7 @@ func (s *Server) hasPasswordConfigured() bool {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	dbOK := s.store != nil && s.store.IntegrityCheck(r.Context()) == nil
+	build := buildinfo.Current()
 	status := http.StatusOK
 	state := "ok"
 	if !dbOK {
@@ -422,10 +424,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":  state,
-		"version": Version,
-	})
+	response := map[string]any{
+		"status":         state,
+		"version":        build.Version,
+		"build_commit":   build.BuildCommit,
+		"build_date":     build.BuildDate,
+		"build_modified": build.BuildModified,
+	}
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 type pageData struct {

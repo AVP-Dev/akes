@@ -45,8 +45,15 @@ jobs:
 
       - name: Build linux/amd64 and verify FTS5
         run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/akes-linux-amd64 ./cmd/akes
-          /tmp/akes-linux-amd64 doctor --config configs/akes.example.yaml
+          build_commit=$(git rev-parse HEAD)
+          build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=true -ldflags="-X=github.com/AVP-Dev/akes/internal/buildinfo.BuildCommit=${build_commit} -X=github.com/AVP-Dev/akes/internal/buildinfo.BuildDate=${build_date}" -o /tmp/akes-linux-amd64 ./cmd/akes
+          doctor_output=$(/tmp/akes-linux-amd64 doctor --config configs/akes.example.yaml)
+          printf '%s\n' "$doctor_output"
+          [[ "$doctor_output" == *"commit=${build_commit}"* && "$doctor_output" == *"build_date=${build_date}"* ]]
 
       - name: Build linux/arm64
-        run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/akes-linux-arm64 ./cmd/akes
+        run: |
+          build_commit=$(git rev-parse HEAD)
+          build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=true -ldflags="-X=github.com/AVP-Dev/akes/internal/buildinfo.BuildCommit=${build_commit} -X=github.com/AVP-Dev/akes/internal/buildinfo.BuildDate=${build_date}" -o /tmp/akes-linux-arm64 ./cmd/akes

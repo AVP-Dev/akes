@@ -16,6 +16,7 @@
 8. **Scoped host permissions:** `once`, `task`, `session`, and `always` grants have distinct identity and bounded expiry. Group grants are limited to explicit commands and resource roots with exclusions and a risk ceiling; Go Policy Engine is the sole authority, and task grants are revoked when their task or execution scope ends.
 9. **Dynamic capability routing:** Decision profiles receive only currently available, already-filtered tool summaries. Routing may shortlist candidates but cannot authorize them; for large registries, the primary LLM fallback retains access to the full Tool Registry allowed for the turn.
 10. **Conversation file scopes:** Ordinary conversation file operations use typed tools backed by the existing ActionStore and Go Policy Engine. A complete self-contained temporary-file plan derives its exact operation set from the current user request. When that same request explicitly authorizes those operations only inside the new generated temporary root until the task ends, Go may activate the exact task grant without a duplicate confirmation; otherwise the user reviews the generated scope. Applied, high-confidence Decision Service deny or approval recommendations may hold execution for review, but uncertain advice cannot revoke explicit user permission and no model result grants authority. `os.Root` and path checks prevent escapes. Completion requires tool evidence and task-scope revocation.
+11. **Build identity and diagnostics:** Every project-produced binary reports a fixed application version, source commit, UTC build timestamp, and VCS dirty state consistently in CLI health/doctor output, `/healthz`, startup logs, and the read-only server diagnostic tool. Missing values are reported as `unknown`; commit time is not mislabeled as build time. Host diagnostics return observed values or explicit unavailable states, never infer health from missing metrics, and do not return log contents or secrets.
 
 ## 2. Task State Machine (`tasks.status`)
 ```
@@ -46,3 +47,7 @@ Transitions are validated by the server-side `AllowedTransitions` matrix in `int
 ## 5. G8 Extension — Specialized Capabilities
 
 Chat model assignment is separated from permissions and specialized slot assignments. The default pipeline is enabled only after explicit consent. Any results from external sources enter as untrusted data, and tool execution requires per-request permission. The results store and network contract are described in [ADR-016](decisions.md#adr-016-independent-capabilities-pipeline-and-verifiable-preset-catalog-g8).
+
+## 6. Build Identity and Server Diagnostics
+
+Build identity is read from Go's embedded VCS metadata and explicit build-time linker values. The UTC build timestamp is distinct from the VCS commit timestamp. The `host.diagnostics` read-only tool collects bounded host, process, user-service, filesystem, memory/load, SQLite, healthcheck, and recent error-count evidence; platform-dependent values can be unavailable. Log messages, secrets, and unrelated project contents are excluded. Diagnostic prose must preserve the difference between observed and unavailable values.

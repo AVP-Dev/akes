@@ -75,6 +75,11 @@ func TestHealthAndUnauthorizedAccess(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
 		t.Fatalf("unexpected /healthz response: %d %s", rec.Code, rec.Body.String())
 	}
+	for _, key := range []string{`"version":`, `"build_commit":`, `"build_date":`, `"build_modified":`} {
+		if !strings.Contains(rec.Body.String(), key) {
+			t.Fatalf("/healthz missing %s: %s", key, rec.Body.String())
+		}
+	}
 
 	// Unauthenticated root redirects to /login
 	req = httptest.NewRequest(http.MethodGet, "/", nil)

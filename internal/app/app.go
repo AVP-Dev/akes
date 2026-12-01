@@ -728,6 +728,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			}
 			return cfg.Execution.AllowedProjectRoots
 		}),
+		hosttools.RegisterDiagnostics(reg, store, cfg.Storage.DataDir, filepath.Join(cfg.Storage.LogsDir, "akes.log"), cfg.Server.ListenAddr),
 		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode),
 		terminal.RegisterConversationFileTools(reg, termActions, func(ctx context.Context, state string) (terminal.FileScopeDecision, error) {
 			if decisionService == nil || !decisionService.Enabled() {

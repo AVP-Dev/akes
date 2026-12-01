@@ -440,6 +440,15 @@ func TestSystemPromptKeepsDiscussionSeparateFromTaskApproval(t *testing.T) {
 	}
 }
 
+func TestSystemPromptRequiresEvidenceForServerAndGitHubDiagnostics(t *testing.T) {
+	prompt := systemPromptForLang("en")
+	for _, phrase := range []string{"call host.diagnostics once", "never infer healthy metrics from missing results", "GET requests read public data", "say so plainly instead of guessing"} {
+		if !strings.Contains(prompt, phrase) {
+			t.Errorf("system prompt is missing diagnostic rule %q", phrase)
+		}
+	}
+}
+
 func TestHistorySearchUsesOnlyImmediatelyPrecedingTurnForShortFollowups(t *testing.T) {
 	prior := []StoredMessage{
 		{ID: "old-user", Role: "user", Content: "An unrelated older topic about weather"},

@@ -18,6 +18,7 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/agents"
 	"github.com/AVP-Dev/akes/internal/app"
+	"github.com/AVP-Dev/akes/internal/buildinfo"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -145,8 +146,12 @@ func runServe(cfg *config.Config, cfgPath string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
+		build := buildinfo.Current()
 		application.Logger.Info(ctx, "AKES server starting",
-			"version", web.Version,
+			"version", build.Version,
+			"build_commit", build.BuildCommit,
+			"build_date", build.BuildDate,
+			"build_modified", build.BuildModified,
 			"listen_addr", cfg.Server.ListenAddr,
 			"sandbox_detected", string(security.DetectSandbox(cfg.Execution.SandboxMode)),
 		)
@@ -178,7 +183,8 @@ func runHealth(cfg *config.Config) error {
 	if err := store.IntegrityCheck(context.Background()); err != nil {
 		return err
 	}
-	fmt.Printf("ok version=%s db=%s\n", web.Version, cfg.Storage.DBPath)
+	build := buildinfo.Current()
+	fmt.Printf("ok version=%s commit=%s build_date=%s modified=%s db=%s\n", build.Version, build.BuildCommit, build.BuildDate, build.BuildModified, cfg.Storage.DBPath)
 	return nil
 }
 
@@ -360,7 +366,8 @@ func runDoctor(cfg *config.Config, cfgPath string) error {
 		}
 	}
 
-	fmt.Printf("AKES Doctor v%s\n", web.Version)
+	build := buildinfo.Current()
+	fmt.Printf("AKES Doctor v%s commit=%s build_date=%s modified=%s\n", build.Version, build.BuildCommit, build.BuildDate, build.BuildModified)
 	fmt.Printf("  DB: ok (%s)\n", cfg.Storage.DBPath)
 	if cfgPath != "" {
 		if info, err := os.Stat(cfgPath); err == nil {
