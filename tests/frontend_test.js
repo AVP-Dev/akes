@@ -414,6 +414,18 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 21: Theme engine (dark/light/auto) and background PJAX shell passed");
 })();
 
+// TEST 22: System-generated temporary file approval scope and Decision Service diagnostics
+(function testGeneratedFileScopeApproval() {
+  const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+  assert(appJsSource.includes('act.command === "file.scope"'), "Live approval cards must identify generated file scopes");
+  assert(appJsSource.includes('act.suggested_commands || []') && appJsSource.includes('act.suggested_resource_roots || []'), "Approval request must submit the server-generated operation set and root");
+  assert(appJsSource.includes('guard.profiles') && appJsSource.includes('Decision Service details'), "Card must show compact expandable Decision Service profile outcomes");
+  assert(appJsSource.includes('getAttribute("data-file-scope") === "true"'), "Approval response must describe a scope approval rather than a shell command");
+  assert(chatHtml.includes('{{if eq .Command "file.scope"}}data-file-scope="true"{{end}}'), "Reloaded approval cards must retain the generated-scope presentation");
+  assert(chatHtml.includes("Подтвердить scope для этой задачи"), "Reloaded card must offer one task-scoped confirmation");
+  console.log("✔ Test 22: Generated file scope approval and Decision Service diagnostics passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 21 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 22 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

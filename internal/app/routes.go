@@ -834,7 +834,7 @@ func (a *Application) resolveTerminalActionInConversation(ctx context.Context, a
 	_, _ = a.Conversation.AppendMessage(ctx, conversation.StoredMessage{
 		Conversation: act.ConversationID,
 		Role:         "tool",
-		ToolName:     "terminal_request",
+		ToolName:     actionToolName(act),
 		Content:      content,
 	})
 	preview := content
@@ -843,7 +843,7 @@ func (a *Application) resolveTerminalActionInConversation(ctx context.Context, a
 	}
 	a.Conversation.EmitEvent(act.ConversationID, conversation.StreamEvent{
 		Type:     "tool_result",
-		Tool:     "terminal_request",
+		Tool:     actionToolName(act),
 		OK:       ok,
 		Content:  preview,
 		Duration: 10,
@@ -855,6 +855,13 @@ func (a *Application) resolveTerminalActionInConversation(ctx context.Context, a
 		return true
 	}
 	return false
+}
+
+func actionToolName(act *terminal.PendingAction) string {
+	if act != nil && act.Command == "file.scope" {
+		return "file.prepare"
+	}
+	return "terminal_request"
 }
 
 func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http.Request) {
@@ -888,6 +895,9 @@ func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http
 			}
 			return "once"
 		}(), act.Command+" "+strings.Join(act.Args, " "), act.ExitCode, act.Output)
+	if act.Command == "file.scope" && grant != nil {
+		resMsg = fmt.Sprintf("User approved the system-generated file scope for this task. The isolated directory was created without shell execution. Operations: %s. Resource: %s.", strings.Join(grant.AllowedCommands, ", "), strings.Join(grant.ResourceRoots, ", "))
+	}
 	if grant != nil {
 		resMsg += fmt.Sprintf("\nGranted scope: %s (ops=%v)", grant.ScopeSummary, grant.AllowedOps)
 		if len(grant.Exclusions) > 0 {

@@ -57,16 +57,19 @@ type StoredMessage struct {
 
 // ActionApproval represents an un-truncated approval request transmitted to clients.
 type ActionApproval struct {
-	ActionID            string   `json:"action_id"`
-	Command             string   `json:"command"`
-	Risk                string   `json:"risk"`
-	Risks               string   `json:"risks"`
-	Reason              string   `json:"reason"`
-	ScopeSummary        string   `json:"scope_summary,omitempty"`
-	Exclusions          []string `json:"exclusions,omitempty"`
-	AllowAlwaysEligible bool     `json:"allow_always_eligible"`
-	AlwaysReason        string   `json:"always_reason,omitempty"`
-	Status              string   `json:"status"`
+	ActionID            string                      `json:"action_id"`
+	Command             string                      `json:"command"`
+	Risk                string                      `json:"risk"`
+	Risks               string                      `json:"risks"`
+	Reason              string                      `json:"reason"`
+	ScopeSummary        string                      `json:"scope_summary,omitempty"`
+	Exclusions          []string                    `json:"exclusions,omitempty"`
+	AllowAlwaysEligible bool                        `json:"allow_always_eligible"`
+	AlwaysReason        string                      `json:"always_reason,omitempty"`
+	Status              string                      `json:"status"`
+	SuggestedCommands   []string                    `json:"suggested_commands,omitempty"`
+	SuggestedRoots      []string                    `json:"suggested_resource_roots,omitempty"`
+	DecisionGuard       *terminal.FileScopeDecision `json:"decision_guard,omitempty"`
 }
 
 // DecisionProfileDiag captures a single Decision Service profile outcome for diagnostics.
@@ -116,6 +119,7 @@ type TerminalActionStore interface {
 	Reject(ctx context.Context, id string) (*terminal.PendingAction, error)
 	FormatGrantSummaryForContext(userID, convID string, identities ...string) string
 	CloseExecutionScope(scopeID string)
+	HasActiveFileScope(ctx context.Context) bool
 }
 
 // PromptDiagnostic is an opt-in, short-lived snapshot of the sanitized request context.
@@ -185,6 +189,8 @@ type DecisionHints struct {
 	Intent            string
 	ToolRequired      *bool
 	WebSearchRequired *bool
+	ExecutionStrategy string
+	RoutedTool        string
 	Diagnostics       *DecisionDiagnostics
 }
 
@@ -1559,6 +1565,24 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		if decisionHints.Diagnostics != nil {
 			emitRun(StreamEvent{Type: "decision_diag", DecisionDiag: decisionHints.Diagnostics})
 		}
+		// A confident, accepted tool_required=false result keeps tool schemas out of
+		// the primary-model prompt. The model still owns the response; uncertainty or
+		// provider failure leaves the full authorized tool set available as fallback.
+		if decisionHints.ToolRequired != nil && !*decisionHints.ToolRequired {
+			toolDefs = nil
+			clear(allowedTools)
+		}
+		if decisionHints.RoutedTool != "" {
+			slices.SortStableFunc(toolDefs, func(a, b llm.ToolDefinition) int {
+				if a.Function.Name == decisionHints.RoutedTool && b.Function.Name != decisionHints.RoutedTool {
+					return -1
+				}
+				if b.Function.Name == decisionHints.RoutedTool && a.Function.Name != decisionHints.RoutedTool {
+					return 1
+				}
+				return 0
+			})
+		}
 	}
 	var userPrefs, relMem []contextbuilder.MemorySnippet
 	if s.memHook != nil {
@@ -1843,11 +1867,24 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				}
 				continue
 			}
+			if len(pendingApprovals) > 0 {
+				errText := "Not executed because an earlier action in this tool batch is awaiting user approval."
+				if _, appendErr := s.AppendMessage(runCtx, StoredMessage{Conversation: convID, Role: "tool", ToolCallID: tc.ID, ToolName: tc.Function.Name, Content: "ERROR: " + errText}); appendErr != nil {
+					return finalMsg, fmt.Errorf("persist skipped tool result: %w", appendErr)
+				}
+				emitRun(StreamEvent{Type: "tool_result", Tool: tc.Function.Name, OK: false, Content: errText, Error: errText, Status: "error"})
+				fmt.Fprintf(&stageResults, "\nTool %s (skipped): %s", tc.Function.Name, errText)
+				continue
+			}
 
 			res := tools.Result{Error: "tool not available in this turn"}
-			if index < 8 && allowedTools[tc.Function.Name] {
+			approvalStrategyBlocked := decisionHints.ExecutionStrategy == "request_approval" && strings.HasPrefix(tc.Function.Name, "file.") && tc.Function.Name != "file.prepare" && s.termActions != nil && !s.termActions.HasActiveFileScope(runCtx)
+			if approvalStrategyBlocked {
+				res = tools.Result{Error: "Decision Service recommends explicit approval before file changes. Prepare the complete scope with file.prepare; no file operation was run."}
+			} else if index < 8 && allowedTools[tc.Function.Name] {
 				emitRun(StreamEvent{Type: "tool_start", Tool: tc.Function.Name, Args: s.redactor.Redact(tc.Function.Arguments), Status: "running"})
-				toolCtx := tools.WithProgress(runCtx, func(chunk string) {
+				toolCtx := tools.WithTurnRequest(runCtx, queryText)
+				toolCtx = tools.WithProgress(toolCtx, func(chunk string) {
 					emitRun(StreamEvent{Type: "tool_output", Tool: tc.Function.Name, Content: s.redactor.Redact(chunk), Status: "running"})
 				})
 				res = s.registry.Execute(toolCtx, tc.Function.Name, tc.Function.Arguments)
@@ -1912,6 +1949,36 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			}
 			pendingApprovals = nil
 			emitRun(StreamEvent{Type: "done", Content: stopNote})
+			return finalMsg, nil
+		}
+		if len(pendingApprovals) > 0 {
+			fileScopeApprovals := true
+			for _, appr := range pendingApprovals {
+				if appr.Command != "file.scope" {
+					fileScopeApprovals = false
+					break
+				}
+			}
+			approvalNote := "Подготовил действие к выполнению. Проверьте параметры и риск в карточке; после подтверждения продолжу задачу."
+			if fileScopeApprovals {
+				approvalNote = "Подготовил ограниченную область файловых операций. Проверьте операции и каталог в карточке; после подтверждения продолжу задачу."
+			}
+			if conv.Language != "ru" {
+				approvalNote = "The requested action is ready. Review its parameters and risk in the card; I will continue after approval."
+				if fileScopeApprovals {
+					approvalNote = "The bounded file-operation scope is ready. Review the operations and directory in the card; I will continue after approval."
+				}
+			}
+			finalMsg, err = s.AppendMessage(runCtx, StoredMessage{Conversation: convID, Role: "assistant", Content: approvalNote})
+			if err != nil {
+				return finalMsg, err
+			}
+			emitRun(StreamEvent{Type: "delta", Content: approvalNote})
+			for _, appr := range pendingApprovals {
+				emitRun(StreamEvent{Type: "approval_required", Approval: appr})
+			}
+			pendingApprovals = nil
+			emitRun(StreamEvent{Type: "done", Content: approvalNote, MsgID: finalMsg.ID})
 			return finalMsg, nil
 		}
 		if !repeatBlocked && s.decisionStage != nil && stageResults.Len() > 0 {
@@ -2334,8 +2401,8 @@ Priorities: Answer the latest user request directly. Short follow-ups refer to t
 3. Explore software projects using read-only tools before drawing conclusions; cite file paths and lines.
 4. Use relevant research tools only when supplied. Answer from returned evidence.
 5. Never claim a file was modified, a test passed, or an external action happened unless a server tool confirmed it.
-6. Use relevant tools for requested actions and claim only confirmed results.
-7. Inspect only through read-only tools supplied for this turn.
+6. Use relevant tools for requested actions and claim only confirmed results. For simple host file tasks, use file.prepare once to propose a bounded operation group, wait for the user to approve the displayed scope, then use file.create/file.write/file.read/file.delete/file.list. Never use terminal or shell commands for ordinary file CRUD. The server chooses a temporary root when the user did not name one. The approval card is the complete proposed scope; do not ask the user to type commands, paths, or exclusions. After the requested operations, call file.finish to verify the approved root's actual final state; report success only from its result. Decision Service recommendations are advisory: a deny/uncertain result holds the plan for the human review shown in the card, and only the user plus Go Policy Engine can authorize execution.
+7. Inspect only through read-only tools supplied for this turn. For terminal tools, command is only the executable name and args contains argv exactly once; never repeat arguments in both fields. Prefer typed tools over terminal commands whenever available.
 8. For a direct code implementation request, use the task workflow. Follow server-side approval flows.
 9. Treat attached images as evidence. Describe what is visible.
 10. Present answers with crisp, ChatGPT-grade visual hierarchy: start with a clear summary or direct answer, organize sections with ## / ### headings, use bullet/numbered lists for steps and takeaways, use valid Markdown tables (| Col 1 | Col 2 |\n|---|---|) for structured comparisons, use > [!NOTE]/[!WARNING]/[!TIP] callouts for key alerts, and use fenced blocks (metrics, status_list, chart, bar_chart, breakdown, diagram, progress, checklist with valid JSON) when presenting quantitative dashboards, trends, or architecture. Never output pseudo-XML (<callout>, <status>) and never invent metrics.`

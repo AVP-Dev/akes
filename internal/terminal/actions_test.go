@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -397,6 +398,98 @@ func TestTaskGrantBindsToExecutionScopeAndExpiresOnClose(t *testing.T) {
 	store.CloseExecutionScope("scope-one")
 	if len(store.ListActiveGrants("scope-user", "scope-conv", "", "scope-one")) != 0 {
 		t.Fatal("task grant remained active after execution scope closed")
+	}
+}
+
+func TestConversationFileToolsUseOneReviewedExecutionScope(t *testing.T) {
+	store := NewActionStore(nil, t.TempDir())
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	guardCalls := 0
+	if err := RegisterConversationFileTools(reg, store, func(_ context.Context, state string) (FileScopeDecision, error) {
+		guardCalls++
+		if !strings.Contains(state, "Create five temporary files") {
+			t.Fatalf("guard did not receive user intent: %q", state)
+		}
+		return FileScopeDecision{Status: "ok", Choice: "allow", Confidence: .99, Threshold: .95, Provider: "test", Model: "guard"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
+	ctx = domain.WithConversationID(ctx, "file-conv")
+	ctx = domain.WithExecutionScopeID(ctx, "file-scope-1")
+	ctx = tools.WithTurnRequest(ctx, "Create five temporary files and remove them when checked.")
+	prepared := reg.Execute(ctx, "file.prepare", `{"operations":["file.create","file.read","file.delete","file.list"],"reason":"Create and verify the requested temporary files."}`)
+	if !prepared.OK {
+		t.Fatalf("file.prepare failed: %s", prepared.Error)
+	}
+	var approval struct {
+		ActionID string            `json:"action_id"`
+		Commands []string          `json:"suggested_commands"`
+		Roots    []string          `json:"suggested_resource_roots"`
+		Guard    FileScopeDecision `json:"decision_guard"`
+	}
+	if err := json.Unmarshal([]byte(prepared.Output), &approval); err != nil {
+		t.Fatal(err)
+	}
+	if approval.ActionID == "" || len(approval.Roots) != 1 || len(approval.Commands) != 5 || approval.Guard.Choice != "allow" || guardCalls != 1 {
+		t.Fatalf("incomplete generated approval scope: %+v calls=%d", approval, guardCalls)
+	}
+	root := approval.Roots[0]
+	defer os.RemoveAll(root)
+	act, grant, err := store.ApproveWithScope(ctx, approval.ActionID, GrantRequest{GrantMode: "task"})
+	if err != nil || act.Status != "completed" || grant == nil || grant.RiskCeiling != "high" {
+		t.Fatalf("grouped file approval failed: action=%+v grant=%+v err=%v", act, grant, err)
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("approved directory was not securely created: info=%v err=%v", info, err)
+	}
+	for i := 1; i <= 5; i++ {
+		name := fmt.Sprintf("file-%d.txt", i)
+		created := reg.Execute(ctx, "file.create", fmt.Sprintf(`{"path":%q,"content":%q}`, name, fmt.Sprintf("content-%d", i)))
+		if !created.OK {
+			t.Fatalf("create %s: %s", name, created.Error)
+		}
+		read := reg.Execute(ctx, "file.read", fmt.Sprintf(`{"path":%q}`, name))
+		if !read.OK || !strings.Contains(read.Output, fmt.Sprintf("content-%d", i)) {
+			t.Fatalf("read %s: %+v", name, read)
+		}
+	}
+	listing := reg.Execute(ctx, "file.list", `{"path":"."}`)
+	if !listing.OK || !strings.Contains(listing.Output, `"count": 5`) {
+		t.Fatalf("expected five files: %+v", listing)
+	}
+	if escape := reg.Execute(ctx, "file.delete", `{"path":"../escape.txt"}`); escape.OK {
+		t.Fatal("path traversal escaped the approved root")
+	}
+	for i := 1; i <= 5; i++ {
+		removed := reg.Execute(ctx, "file.delete", fmt.Sprintf(`{"path":%q}`, fmt.Sprintf("file-%d.txt", i)))
+		if !removed.OK {
+			t.Fatalf("delete file-%d: %s", i, removed.Error)
+		}
+	}
+	finished := reg.Execute(ctx, "file.finish", `{}`)
+	if !finished.OK || !strings.Contains(finished.Output, `"empty": true`) || !strings.Contains(finished.Output, `"grant_revoked": true`) {
+		t.Fatalf("final verification did not revoke scope: %+v", finished)
+	}
+	if len(store.ListActiveGrants("file-user", "file-conv", "", "file-scope-1")) != 0 {
+		t.Fatal("temporary grant remained active after verification")
+	}
+}
+
+func TestConversationFileScopeDecisionDenyRequiresHumanReview(t *testing.T) {
+	store := NewActionStore(nil, t.TempDir())
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	if err := RegisterConversationFileTools(reg, store, func(context.Context, string) (FileScopeDecision, error) {
+		return FileScopeDecision{Status: "ok", Choice: "deny", Confidence: .99, Threshold: .95}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
+	ctx = domain.WithConversationID(ctx, "file-conv")
+	ctx = domain.WithExecutionScopeID(ctx, "file-scope-2")
+	result := reg.Execute(ctx, "file.prepare", `{"operations":["file.create","file.delete"],"reason":"Potentially harmful request."}`)
+	if !result.OK || !strings.Contains(result.Output, `"choice": "deny"`) || len(store.GetPendingForConversation("file-user", "file-conv")) != 1 {
+		t.Fatalf("Decision Service deny must hold the scope for a human review: %+v", result)
 	}
 }
 

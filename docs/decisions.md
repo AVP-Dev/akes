@@ -17,8 +17,9 @@ Conversation decisions were batched at turn start. The `tool_routing` profile us
 1. Keep the versioned profile catalog, typed request/result contract, provider adapters, confidence thresholds, and fallback behavior provider-neutral.
 2. Build `tool_routing` candidates from the current turn's already-filtered Tool Registry definitions. Rank the complete available inventory by lexical relevance and send at most 18 concrete tools plus `none` and `primary_model`, respecting the model adapters' 20-option limit. The `primary_model` option delegates selection to the normal LLM with its full current tool list when the relevant integration is outside the shortlist. This shortlist is recomputed per turn, so new tools and MCP integrations need no profile edit.
 3. Give this routing request only the bounded current turn context, concise available tool names/descriptions, and existing permission summary. Do not send tool arguments, execution outputs, credentials, or the full registry. Local and Cloudflare providers receive the same typed candidate contract; Cloudflare's existing sensitive-data guard remains active.
-4. After an executed tool batch, batch `execution_strategy` with `step_completeness` over the same bounded, redacted result summary. Skip `step_completeness` when approval is still pending. Above-threshold results are exposed as advisory hints to the next primary-model iteration and as compact per-profile stage diagnostics. No additional inference round trip is added.
-5. Tool Registry filtering, server-side authorization, deterministic command checks, task evidence, and completion gates remain authoritative. If the service is unavailable or uncertain, continue through existing primary-model behavior.
+4. Apply an accepted `tool_required=false` result by omitting tool schemas from the primary-model prompt for that turn. If the profile is uncertain, below threshold, or unavailable, retain the current filtered tool set as fallback. An accepted exact `tool_routing` result moves the selected available tool to the front of the primary model's definitions; it does not grant authorization or hide tools.
+5. After an executed tool batch, batch `execution_strategy` with `step_completeness` over the same bounded, redacted result summary. Skip `step_completeness` when approval is still pending. Above-threshold results are exposed as advisory hints to the next primary-model iteration and as compact per-profile stage diagnostics. No additional inference round trip is added.
+6. Tool Registry filtering, server-side authorization, deterministic command checks, task evidence, and completion gates remain authoritative. If the service is unavailable or uncertain, continue through existing primary-model behavior.
 
 ### Consequences
 
@@ -568,3 +569,26 @@ AKES needs an optional cloud Decision Service provider supporting Cloudflare Wor
 (+) Existing user configurations remain untouched (`local_only` default until Cloudflare is explicitly enabled).  
 (+) Atomic Neuron budget enforcement and Vault-encrypted token storage across restarts.
 
+
+## ADR-024: Typed Conversation File Operations and Semantic Review
+
+**Date:** 2026-12-01
+**Status:** Accepted
+
+### Context
+
+The saved user run for creating, reading, and deleting five files used 8 primary-model calls and 9 terminal/host tool calls, including four malformed or policy-rejected shell invocations. The conversation Tool Registry did not expose the existing task-workspace `fs.*` mutations; only host terminal tools were available. The first approval card omitted suggested commands and roots, and the proposed `mkdir` scope could not include high-risk `rm` under its medium risk ceiling. Pending-action INSERT errors were also ignored, allowing a tool result to report an approval that SQLite had not persisted.
+
+### Decision
+
+1. Expose typed `file.prepare`, `file.create`, `file.write`, `file.read`, `file.delete`, `file.list`, and `file.finish` tools to the conversation loop. Keep them `PREPARE` capabilities at the Tool Registry boundary, but require a matching active ActionStore grant in every handler before file access.
+2. `file.prepare` generates a fresh direct child of the system temp directory when the user has not named a root, accepts only supported file operations, and creates a pending approval record without changing the filesystem. The card presents the full generated operation set, root, risk, Decision Service recommendation, and task lifetime. It contains no manual command/path/exclusion inputs. The server ignores client attempts to widen this generated plan.
+3. Use a single task grant bound to the conversation's execution scope. The grant's commands are exactly the proposed typed operations plus `file.finish`; its only resource root is the generated temp directory. The root is created with `os.Root` only after user approval. Task completion, cancellation, or `file.finish` revokes the grant. `file.finish` fails while any entry remains.
+4. Before persisting a file plan, call the existing `action_risk` and `approval_recommendation` profiles once as a bounded batch with the redacted current request, proposed operations, and root. A confident `deny` or uncertain/unavailable result is shown as a human-review recommendation; it cannot grant or deny Go authority. Explicit human review and Go Policy Engine validation remain mandatory for the temporary mutating scope.
+5. Apply an accepted exact `tool_routing` result by moving the matching available tool to the front of the primary model's definitions while retaining the full filtered registry. Apply `execution_strategy=request_approval` by blocking typed file mutations until an active scope exists. Stop the agent loop immediately when an approval becomes pending; emit the generated card and a short server-authored status instead of spending another primary-model call on approval prose.
+6. Security-sensitive action creation must propagate SQLite persistence errors. Tool results may not report `awaiting_user_approval` unless the pending row was actually stored.
+
+### Consequences
+
+(+) Simple file tasks no longer depend on shell syntax or one-command-at-a-time approval. One review covers the exact bounded operation group, while Go remains the sole authorization authority. Decision results now have explicit, observable effects and fallback behavior.
+(-) The conversation file workflow is intentionally limited to a new direct child of the system temporary directory; arbitrary existing-directory editing stays on existing task-workspace tools and their own scope contracts.

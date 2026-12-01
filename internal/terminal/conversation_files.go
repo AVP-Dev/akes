@@ -1,0 +1,392 @@
+package terminal
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/tools"
+)
+
+const maxConversationFileBytes = 256 << 10
+
+var conversationFileOperations = []string{"file.create", "file.write", "file.read", "file.delete", "file.list", "file.finish"}
+
+type FileScopeDecision struct {
+	Status     string                   `json:"status"`
+	Choice     string                   `json:"choice"`
+	Provider   string                   `json:"provider,omitempty"`
+	Model      string                   `json:"model,omitempty"`
+	Confidence float64                  `json:"confidence"`
+	Threshold  float64                  `json:"threshold"`
+	LatencyMS  int64                    `json:"latency_ms"`
+	Profiles   []FileScopeProfileResult `json:"profiles,omitempty"`
+}
+
+type FileScopeProfileResult struct {
+	Profile    string  `json:"profile"`
+	Choice     string  `json:"choice,omitempty"`
+	Confidence float64 `json:"confidence"`
+	Threshold  float64 `json:"threshold"`
+	Status     string  `json:"status"`
+	Applied    bool    `json:"applied"`
+	Provider   string  `json:"provider,omitempty"`
+	Model      string  `json:"model,omitempty"`
+	LatencyMS  int64   `json:"latency_ms"`
+}
+
+type FileScopeGuard func(context.Context, string) (FileScopeDecision, error)
+
+// RegisterConversationFileTools exposes typed, shell-free file operations. Every mutation is
+// checked against the existing ActionStore grant bound to the current execution scope.
+func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guards ...FileScopeGuard) error {
+	if store == nil {
+		return errors.New("terminal action store is required")
+	}
+	if err := reg.Register(tools.Tool{
+		Name: "file.prepare", Description: "Prepare one user-reviewable grouped file scope for this task. Call once for a simple file task, listing only operations explicitly required by the user. Omit root unless the user named a directory; the server will choose a fresh temporary directory. This tool performs no file operation. The user approves the complete scope in one card.", AccessLevel: domain.AccessPrepare,
+		Parameters: map[string]any{"type": "object", "properties": map[string]any{"operations": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"file.create", "file.write", "file.read", "file.delete", "file.list"}}}, "root": map[string]any{"type": "string", "description": "Optional exact directory explicitly named by the user"}, "reason": map[string]any{"type": "string"}}, "required": []string{"operations", "reason"}, "additionalProperties": false},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			if domain.UserIDFromContext(ctx) == "" {
+				return nil, errors.New("authenticated user required")
+			}
+			requested, ok := args["operations"].([]any)
+			if !ok || len(requested) == 0 || len(requested) > 5 {
+				return nil, errors.New("operations must contain 1 to 5 supported file operations")
+			}
+			ops := make([]string, 0, len(requested)+1)
+			seen := map[string]bool{}
+			for _, v := range requested {
+				op, ok := v.(string)
+				if !ok || !isConversationFileOperation(op) || op == "file.finish" || seen[op] {
+					return nil, fmt.Errorf("unsupported or duplicate file operation %q", v)
+				}
+				seen[op] = true
+				ops = append(ops, op)
+			}
+			ops = append(ops, "file.finish")
+			root, _ := args["root"].(string)
+			root = strings.TrimSpace(root)
+			tempDir, tempErr := conversationTempDir()
+			if tempErr != nil {
+				return nil, tempErr
+			}
+			if root == "" {
+				root = filepath.Join(tempDir, "akes-"+domain.NewID("scope"))
+			}
+			if !filepath.IsAbs(root) || filepath.Clean(root) != root || filepath.Dir(root) != tempDir || strings.ContainsAny(filepath.Base(root), "/\\\x00") {
+				return nil, errors.New("file scope root must be a new direct child of the system temporary directory")
+			}
+			if _, err := os.Lstat(root); err == nil {
+				return nil, errors.New("file scope root already exists")
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+			reason, _ := args["reason"].(string)
+			level := "medium"
+			riskText := "Creates a new, empty temporary directory and limits approved file operations to that directory."
+			if seen["file.delete"] {
+				level = "high"
+				riskText = "Allows file deletion, limited to a new temporary directory named in the approval card."
+			}
+			stored := append([]string{root}, ops...)
+			guardInfo := FileScopeDecision{Status: "not_configured", Choice: "fallback_policy"}
+			if len(guards) > 0 && guards[0] != nil {
+				state := fmt.Sprintf("User request: %s\nProposed operations: %s\nProposed root: %s\nReason: %s", truncateGuardText(tools.TurnRequest(ctx), 1200), strings.Join(ops, ", "), root, truncateGuardText(reason, 400))
+				decision, guardErr := guards[0](ctx, state)
+				if guardErr != nil {
+					guardInfo = FileScopeDecision{Status: "unavailable", Choice: "fallback_policy"}
+				} else {
+					guardInfo = decision
+				}
+			}
+			if guardInfo.Status == "ok" && guardInfo.Choice == "deny" && guardInfo.Confidence >= guardInfo.Threshold {
+				level = "high"
+				riskText = "Decision Service recommends holding this plan for explicit human review. Operations remain limited to the exact temporary directory shown here."
+			}
+			act, createErr := store.CreateInScopeChecked(domain.UserIDFromContext(ctx), domain.ConversationID(ctx), domain.ExecutionScopeID(ctx), domain.TaskID(ctx), "file.scope", stored, reason, RiskAssessment{Level: level, Risks: riskText}, nil)
+			if createErr != nil {
+				return nil, createErr
+			}
+			act.ScopeSummary = "Operations: " + strings.Join(ops, ", ") + "; resource: " + root + "; expires when this task finishes"
+			act.SuggestedCommands = append([]string(nil), ops...)
+			act.SuggestedRoots = []string{root}
+			act.AllowAlwaysEligible = false
+			act.AlwaysReason = "Temporary file scopes are limited to the current task."
+			return map[string]any{"status": "awaiting_user_approval", "action_id": act.ID, "command": act.Command, "args": act.Args, "risk": act.Risk, "risks": act.Risks, "reason": act.Reason, "scope_summary": act.ScopeSummary, "suggested_commands": act.SuggestedCommands, "suggested_resource_roots": act.SuggestedRoots, "allow_always_eligible": false, "always_reason": act.AlwaysReason, "decision_guard": guardInfo}, nil
+		},
+	}); err != nil {
+		return err
+	}
+
+	register := func(name, description string, properties map[string]any, required []string, fn func(context.Context, map[string]any) (any, error)) error {
+		return reg.Register(tools.Tool{Name: name, Description: description, AccessLevel: domain.AccessPrepare, Parameters: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}, Handler: fn})
+	}
+	pathProp := map[string]any{"type": "string", "description": "A relative path inside the approved root; never pass an absolute path or .."}
+	contentProp := map[string]any{"type": "string", "description": "UTF-8 file content (maximum 256 KiB)"}
+	if err := register("file.create", "Create a new regular file inside the approved task directory and write its content. Fails if it already exists.", map[string]any{"path": pathProp, "content": contentProp}, []string{"path", "content"}, func(ctx context.Context, a map[string]any) (any, error) {
+		return store.ExecuteConversationFile(ctx, "file.create", stringArg(a, "path"), stringArg(a, "content"))
+	}); err != nil {
+		return err
+	}
+	if err := register("file.write", "Write an existing regular file inside the approved task directory. Requires the current expected_sha256 to prevent stale overwrites.", map[string]any{"path": pathProp, "content": contentProp, "expected_sha256": map[string]any{"type": "string"}}, []string{"path", "content", "expected_sha256"}, func(ctx context.Context, a map[string]any) (any, error) {
+		return store.ExecuteConversationFileWithHash(ctx, "file.write", stringArg(a, "path"), stringArg(a, "content"), stringArg(a, "expected_sha256"))
+	}); err != nil {
+		return err
+	}
+	if err := register("file.read", "Read a regular file inside the approved task directory (maximum 256 KiB).", map[string]any{"path": pathProp}, []string{"path"}, func(ctx context.Context, a map[string]any) (any, error) {
+		return store.ExecuteConversationFile(ctx, "file.read", stringArg(a, "path"), "")
+	}); err != nil {
+		return err
+	}
+	if err := register("file.delete", "Delete one regular file inside the approved task directory. Directories and the approved root cannot be deleted.", map[string]any{"path": pathProp}, []string{"path"}, func(ctx context.Context, a map[string]any) (any, error) {
+		return store.ExecuteConversationFile(ctx, "file.delete", stringArg(a, "path"), "")
+	}); err != nil {
+		return err
+	}
+	if err := register("file.list", "List names and types in a directory inside the approved task directory; use path '.' for its root.", map[string]any{"path": pathProp}, []string{"path"}, func(ctx context.Context, a map[string]any) (any, error) {
+		return store.ExecuteConversationFile(ctx, "file.list", stringArg(a, "path"), "")
+	}); err != nil {
+		return err
+	}
+	return register("file.finish", "Verify that the approved task directory is empty and revoke its temporary file grant. Call after the requested cleanup; it fails and keeps the scope active if anything remains.", map[string]any{}, nil, func(ctx context.Context, _ map[string]any) (any, error) {
+		return store.FinishConversationFileScope(ctx)
+	})
+}
+
+func truncateGuardText(value string, max int) string {
+	value = strings.TrimSpace(value)
+	if len(value) > max {
+		return value[:max]
+	}
+	return value
+}
+
+func conversationTempDir() (string, error) {
+	resolved, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return "", fmt.Errorf("resolve temporary directory: %w", err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("system temporary path is not a directory")
+	}
+	return filepath.Clean(resolved), nil
+}
+
+func isConversationFileOperation(op string) bool {
+	for _, supported := range conversationFileOperations {
+		if op == supported {
+			return true
+		}
+	}
+	return false
+}
+func stringArg(args map[string]any, key string) string { v, _ := args[key].(string); return v }
+
+func (s *ActionStore) ExecuteConversationFile(ctx context.Context, op, rel, content string) (any, error) {
+	return s.ExecuteConversationFileWithHash(ctx, op, rel, content, "")
+}
+
+func (s *ActionStore) ExecuteConversationFileWithHash(ctx context.Context, op, rel, content, expected string) (any, error) {
+	if op != "file.create" && op != "file.write" && op != "file.read" && op != "file.delete" && op != "file.list" {
+		return nil, errors.New("unsupported file operation")
+	}
+	if len(content) > maxConversationFileBytes {
+		return nil, errors.New("file content exceeds 256 KiB")
+	}
+	userID, convID := domain.UserIDFromContext(ctx), domain.ConversationID(ctx)
+	absRel, err := cleanConversationRelativePath(rel, op == "file.list")
+	if err != nil {
+		return nil, err
+	}
+	var last string
+	for _, grant := range s.ListActiveGrants(userID, convID, domain.TaskID(ctx), domain.ExecutionScopeID(ctx)) {
+		if !contains(grant.AllowedCommands, op) || len(grant.ResourceRoots) != 1 {
+			continue
+		}
+		abs := filepath.Join(grant.ResourceRoots[0], filepath.FromSlash(absRel))
+		if blocked, matched, _ := s.EvaluatePolicyAndGrants(userID, convID, op, []string{abs}, domain.TaskID(ctx), domain.ExecutionScopeID(ctx)); blocked {
+			return nil, errors.New("file operation blocked by a scope exclusion")
+		} else if matched == nil || matched.ID != grant.ID {
+			continue
+		}
+		out, execErr := executeConversationFileAtRoot(op, grant.ResourceRoots[0], absRel, content, expected)
+		return out, execErr
+	}
+	last = "no active approved file scope covers this operation and path"
+	return nil, errors.New(last)
+}
+
+func cleanConversationRelativePath(raw string, allowRoot bool) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if allowRoot && (raw == "." || raw == "") {
+		return ".", nil
+	}
+	if raw == "" || filepath.IsAbs(raw) || strings.Contains(raw, `\`) || !filepath.IsLocal(filepath.FromSlash(raw)) {
+		return "", errors.New("path must be a clean relative path within the approved root")
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(raw)))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", errors.New("path escapes the approved root")
+	}
+	return clean, nil
+}
+
+func executeConversationFileAtRoot(op, rootPath, rel, content, expected string) (any, error) {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if rel != "." {
+		parts := strings.Split(filepath.FromSlash(rel), string(os.PathSeparator))
+		for i := 1; i < len(parts); i++ {
+			parent := filepath.Join(parts[:i]...)
+			info, statErr := root.Lstat(parent)
+			if statErr != nil {
+				return nil, statErr
+			}
+			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				return nil, errors.New("path parent is not a regular directory")
+			}
+		}
+	}
+	var info fs.FileInfo
+	if rel != "." {
+		info, err = root.Lstat(filepath.FromSlash(rel))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if info != nil && info.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("symbolic links are not allowed in conversation file operations")
+		}
+	}
+	switch op {
+	case "file.create":
+		if rel == "." {
+			return nil, errors.New("cannot create a file at the scope root")
+		}
+		f, e := root.OpenFile(filepath.FromSlash(rel), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if e != nil {
+			return nil, e
+		}
+		n, w := f.Write([]byte(content))
+		c := f.Close()
+		if w != nil {
+			return nil, w
+		}
+		if c != nil {
+			return nil, c
+		}
+		return map[string]any{"path": rel, "bytes": n, "created": true}, nil
+	case "file.write":
+		if info == nil || !info.Mode().IsRegular() {
+			return nil, errors.New("write requires an existing regular file")
+		}
+		old, e := root.ReadFile(filepath.FromSlash(rel))
+		if e != nil {
+			return nil, e
+		}
+		sum := sha256Hex(old)
+		if expected == "" || !strings.EqualFold(strings.TrimSpace(expected), sum) {
+			return nil, fmt.Errorf("expected_sha256 mismatch; current=%s", sum)
+		}
+		if e = root.WriteFile(filepath.FromSlash(rel), []byte(content), 0o600); e != nil {
+			return nil, e
+		}
+		return map[string]any{"path": rel, "bytes": len(content), "sha256": sha256Hex([]byte(content))}, nil
+	case "file.read":
+		if info == nil || !info.Mode().IsRegular() {
+			return nil, errors.New("read requires an existing regular file")
+		}
+		b, e := root.ReadFile(filepath.FromSlash(rel))
+		if e != nil {
+			return nil, e
+		}
+		if len(b) > maxConversationFileBytes {
+			return nil, errors.New("file exceeds 256 KiB")
+		}
+		return map[string]any{"path": rel, "content": string(b), "bytes": len(b), "sha256": sha256Hex(b)}, nil
+	case "file.delete":
+		if rel == "." || info == nil || !info.Mode().IsRegular() {
+			return nil, errors.New("delete requires one existing regular file")
+		}
+		if err = root.Remove(filepath.FromSlash(rel)); err != nil {
+			return nil, err
+		}
+		return map[string]any{"path": rel, "deleted": true}, nil
+	case "file.list":
+		dir := rel
+		entries, e := readConversationDir(root, filepath.FromSlash(dir))
+		if e != nil {
+			return nil, e
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		if len(entries) > 1000 {
+			entries = entries[:1000]
+		}
+		out := make([]map[string]any, 0, len(entries))
+		for _, entry := range entries {
+			if entry.Type()&os.ModeSymlink != 0 {
+				return nil, errors.New("directory contains a symbolic link")
+			}
+			out = append(out, map[string]any{"name": entry.Name(), "directory": entry.IsDir()})
+		}
+		return map[string]any{"path": rel, "entries": out, "count": len(out)}, nil
+	}
+	return nil, errors.New("unsupported file operation")
+}
+
+func (s *ActionStore) FinishConversationFileScope(ctx context.Context) (any, error) {
+	userID, convID := domain.UserIDFromContext(ctx), domain.ConversationID(ctx)
+	for _, grant := range s.ListActiveGrants(userID, convID, domain.TaskID(ctx), domain.ExecutionScopeID(ctx)) {
+		if !contains(grant.AllowedCommands, "file.finish") || len(grant.ResourceRoots) != 1 {
+			continue
+		}
+		root, err := os.OpenRoot(grant.ResourceRoots[0])
+		if err != nil {
+			return nil, err
+		}
+		entries, err := readConversationDir(root, ".")
+		_ = root.Close()
+		if err != nil {
+			return nil, err
+		}
+		if len(entries) != 0 {
+			return nil, fmt.Errorf("verification failed: approved directory contains %d item(s)", len(entries))
+		}
+		if s.db != nil {
+			_, err = s.db.ExecContext(ctx, `UPDATE terminal_permission_grants SET revoked_at=? WHERE id=? AND revoked_at=''`, time.Now().UTC().Format(time.RFC3339Nano), grant.ID)
+		} else {
+			s.mu.Lock()
+			grant.RevokedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			s.mu.Unlock()
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"verified": true, "empty": true, "root": grant.ResourceRoots[0], "grant_revoked": true}, nil
+	}
+	return nil, errors.New("no active file scope is available to verify")
+}
+
+func readConversationDir(root *os.Root, path string) ([]os.DirEntry, error) {
+	dir, err := root.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.ReadDir(-1)
+}
+
+func sha256Hex(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }

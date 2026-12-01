@@ -3,10 +3,13 @@ package conversation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
 	contextbuilder "github.com/AVP-Dev/akes/internal/context"
@@ -15,6 +18,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
+	"github.com/AVP-Dev/akes/internal/terminal"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
 
@@ -22,6 +26,210 @@ type mockLLM struct {
 	profile config.LLMProfile
 	handler func(req llm.ChatRequest, step int) (llm.ChatResponse, error)
 	calls   atomic.Int32
+}
+
+func TestFileTaskEndToEndConversationPipelineUsesOneApproval(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := store.DB().Exec(`INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES(?,?,?,?,?)`, "e2e-user", "file-e2e", "test-hash", now, now); err != nil {
+		t.Fatal(err)
+	}
+	reg := tools.NewRegistry(16<<10, nil, security.NewRedactor(), store)
+	actions := terminal.NewActionStore(store.DB(), dir)
+	guardCalls, stageCalls := atomic.Int32{}, atomic.Int32{}
+	if err := terminal.RegisterConversationFileTools(reg, actions, func(ctx context.Context, state string) (terminal.FileScopeDecision, error) {
+		if tools.TurnRequest(ctx) == "" || !strings.Contains(state, "Create a temporary folder, make five files, verify, then remove them") {
+			t.Fatalf("scope guard missed the original request: %q", state)
+		}
+		guardCalls.Add(1)
+		return terminal.FileScopeDecision{Status: "ok", Choice: "allow", Confidence: .99, Threshold: .95, Provider: "test", Model: "clef-test"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	profile := config.Default().LLM.Chat
+	profile.SupportsTools = true
+	var llmCalls atomic.Int32
+	mock := &mockLLM{profile: profile, handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		step := int(llmCalls.Add(1))
+		t.Logf("e2e provider call %d, tools=%d", step, len(req.Tools))
+		if len(req.Tools) == 0 && step <= 5 {
+			t.Fatalf("typed file tools were not available to the conversation model at provider call %d", step)
+		}
+		if step == 1 && (len(req.Tools) == 0 || req.Tools[0].Function.Name != "file.prepare") {
+			t.Fatalf("accepted tool routing result was not applied: first=%+v", req.Tools)
+		}
+		for _, tool := range req.Tools {
+			if tool.Function.Name == "file.prepare" && !strings.Contains(tool.Function.Description, "server will choose a fresh temporary directory") {
+				t.Fatal("file.prepare tool contract is stale")
+			}
+		}
+		response := llm.ChatResponse{Model: "test-main-model", Usage: llm.Usage{PromptTokens: 100, CompletionTokens: 20}}
+		switch step {
+		case 1:
+			response.ToolCalls = []llm.ToolCall{{ID: "prepare", Type: "function", Function: llm.FunctionCall{Name: "file.prepare", Arguments: `{"operations":["file.create","file.read","file.delete","file.list"],"reason":"Create and verify five temporary files, then remove them."}`}}}
+		case 2:
+			for i := 1; i <= 5; i++ {
+				response.ToolCalls = append(response.ToolCalls, llm.ToolCall{ID: fmt.Sprintf("create-%d", i), Type: "function", Function: llm.FunctionCall{Name: "file.create", Arguments: fmt.Sprintf(`{"path":"file-%d.txt","content":"value-%d"}`, i, i)}})
+			}
+		case 3:
+			for i := 1; i <= 5; i++ {
+				response.ToolCalls = append(response.ToolCalls, llm.ToolCall{ID: fmt.Sprintf("read-%d", i), Type: "function", Function: llm.FunctionCall{Name: "file.read", Arguments: fmt.Sprintf(`{"path":"file-%d.txt"}`, i)}})
+			}
+		case 4:
+			for i := 1; i <= 5; i++ {
+				response.ToolCalls = append(response.ToolCalls, llm.ToolCall{ID: fmt.Sprintf("delete-%d", i), Type: "function", Function: llm.FunctionCall{Name: "file.delete", Arguments: fmt.Sprintf(`{"path":"file-%d.txt"}`, i)}})
+			}
+		case 5:
+			response.ToolCalls = []llm.ToolCall{{ID: "finish", Type: "function", Function: llm.FunctionCall{Name: "file.finish", Arguments: `{}`}}}
+		default:
+			response.Content = "All five files were checked, deleted, and the empty directory was verified."
+		}
+		return response, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, reg, logger, security.NewRedactor(), 12, 30)
+	defer svc.Shutdown(context.Background())
+	svc.SetTerminalActionStore(actions)
+	decisionCalls := atomic.Int32{}
+	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
+		decisionCalls.Add(1)
+		return DecisionHints{Text: "execution_strategy=request_approval", ExecutionStrategy: "request_approval", RoutedTool: "file.prepare"}
+	})
+	svc.SetDecisionStageHook(func(context.Context, string, string, []string) DecisionHints {
+		stageCalls.Add(1)
+		return DecisionHints{}
+	})
+	userCtx := domain.WithUser(context.Background(), &domain.User{ID: "e2e-user", Role: domain.RoleUser})
+	conv, err := svc.CreateConversation(userCtx, "", "File pipeline e2e", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventCh, cancelEvents := svc.Subscribe(conv.ID)
+	userRequest := "Create a temporary folder, make five files, verify, then remove them"
+	_, err = svc.RunTurn(userCtx, conv.ID, userRequest, nil)
+	cancelEvents()
+	if err != nil {
+		t.Fatalf("initial turn: %v", err)
+	}
+	pending := actions.GetPendingForConversation("e2e-user", conv.ID)
+	if len(pending) != 1 || pending[0].Command != "file.scope" {
+		t.Fatalf("expected exactly one generated approval scope, got %+v", pending)
+	}
+	approvalEvents := 0
+	for event := range eventCh {
+		if event.Type == "approval_required" && event.Approval != nil {
+			approvalEvents++
+			if len(event.Approval.SuggestedCommands) != 5 || len(event.Approval.SuggestedRoots) != 1 {
+				t.Fatalf("approval card omitted its generated scope: %+v", event.Approval)
+			}
+		}
+	}
+	if approvalEvents != 1 {
+		t.Fatalf("expected one approval event, got %d", approvalEvents)
+	}
+	act := pending[0]
+	approved, grant, err := actions.ApproveWithScope(userCtx, act.ID, terminal.GrantRequest{GrantMode: "task"})
+	if err != nil || grant == nil || approved.Status != "completed" {
+		t.Fatalf("scope approval failed: act=%+v grant=%+v err=%v", approved, grant, err)
+	}
+	_, _ = svc.AppendMessage(userCtx, StoredMessage{Conversation: conv.ID, Role: "tool", ToolName: "file.prepare", Content: "User approved the system-generated file scope."})
+	final, err := svc.RunContinuationTurn(userCtx, conv.ID, act.ExecutionScopeID)
+	if err != nil {
+		t.Fatalf("approval continuation: %v", err)
+	}
+	if !strings.Contains(final.Content, "empty directory was verified") {
+		t.Fatalf("pipeline did not report verified completion: %q", final.Content)
+	}
+	if llmCalls.Load() != 6 || guardCalls.Load() != 1 || decisionCalls.Load() != 2 || stageCalls.Load() != 4 {
+		t.Fatalf("unexpected calls: LLM=%d guard=%d conversation_decisions=%d stage_decisions=%d", llmCalls.Load(), guardCalls.Load(), decisionCalls.Load(), stageCalls.Load())
+	}
+	var promptTokens, completionTokens int
+	messages, err := svc.ListMessages(userCtx, conv.ID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolErrors, toolCalls := 0, 0
+	for _, message := range messages {
+		promptTokens += message.TokenInput
+		completionTokens += message.TokenOutput
+		if message.Role == "tool" && strings.HasPrefix(message.Content, "ERROR:") {
+			toolErrors++
+		}
+		if message.Role == "tool" && message.ToolCallID != "" {
+			toolCalls++
+		}
+	}
+	if promptTokens != 600 || completionTokens != 120 || toolErrors != 0 || toolCalls != 17 {
+		t.Fatalf("unexpected pipeline usage/errors: prompt=%d completion=%d tool_calls=%d tool_errors=%d", promptTokens, completionTokens, toolCalls, toolErrors)
+	}
+	grants := actions.ListActiveGrants("e2e-user", conv.ID, "", act.ExecutionScopeID)
+	if len(grants) != 0 {
+		t.Fatalf("execution-scope grant was not revoked: %+v", grants)
+	}
+}
+
+func TestDecisionApprovalStrategyBlocksFileMutationWithoutScope(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), store)
+	actions := terminal.NewActionStore(nil, dir)
+	if err := terminal.RegisterConversationFileTools(reg, actions); err != nil {
+		t.Fatal(err)
+	}
+	profile := config.Default().LLM.Chat
+	profile.SupportsTools = true
+	mock := &mockLLM{profile: profile, handler: func(_ llm.ChatRequest, step int) (llm.ChatResponse, error) {
+		if step == 1 {
+			return llm.ChatResponse{Model: "test", ToolCalls: []llm.ToolCall{{ID: "unscoped", Type: "function", Function: llm.FunctionCall{Name: "file.create", Arguments: `{"path":"blocked.txt","content":"no"}`}}}}, nil
+		}
+		return llm.ChatResponse{Model: "test", Content: "The operation was held for approval."}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, reg, logger, security.NewRedactor(), 4, 30)
+	defer svc.Shutdown(context.Background())
+	svc.SetTerminalActionStore(actions)
+	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
+		return DecisionHints{ExecutionStrategy: "request_approval"}
+	})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "strategy-user", Role: domain.RoleUser})
+	conv, err := svc.CreateConversation(ctx, "", "Strategy guard", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.RunTurn(ctx, conv.ID, "Create a file only after review", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "blocked.txt")); !os.IsNotExist(err) {
+		t.Fatalf("unapproved file was created: %v", err)
+	}
+	messages, err := svc.ListMessages(ctx, conv.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, message := range messages {
+		if message.Role == "tool" && strings.Contains(message.Content, "Decision Service recommends explicit approval") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("accepted request_approval strategy was not applied to the file call")
+	}
 }
 
 func (m *mockLLM) Profile() config.LLMProfile { return m.profile }

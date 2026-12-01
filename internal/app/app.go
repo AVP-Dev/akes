@@ -496,6 +496,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			var webSearchRequired *bool
 			complexity := ""
 			intent := ""
+			executionStrategy := ""
+			routedTool := ""
 			unavailableErr := ""
 			diag := &conversation.DecisionDiagnostics{
 				RouterMode:     routerStat.Mode,
@@ -527,16 +529,41 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 
 				applied := !result.Uncertain && result.Status == "ok" && result.Choice != ""
 				ignoredReason := ""
-				if !applied {
-					switch {
-					case result.Status == "unavailable":
-						ignoredReason = "provider_unavailable"
-					case reqThresholds[result.Profile] > 0 && result.Confidence < reqThresholds[result.Profile]:
-						ignoredReason = "below_threshold"
-					case result.Uncertain:
-						ignoredReason = "uncertain"
+				if applied && result.Profile == "tool_routing" {
+					switch result.Choice {
+					case "none", "primary_model":
+						applied = false
+						ignoredReason = "primary_model_keeps_full_tool_registry"
 					default:
-						ignoredReason = result.Status
+						available := false
+						for _, tool := range in.AvailableTools {
+							if tool.Name == result.Choice {
+								available = true
+								break
+							}
+						}
+						if available {
+							routedTool = result.Choice
+						} else {
+							applied = false
+							ignoredReason = "candidate_not_available_this_turn"
+						}
+					}
+				}
+				if !applied {
+					if ignoredReason != "" {
+						// The router deliberately kept the full primary-model fallback.
+					} else {
+						switch {
+						case result.Status == "unavailable":
+							ignoredReason = "provider_unavailable"
+						case reqThresholds[result.Profile] > 0 && result.Confidence < reqThresholds[result.Profile]:
+							ignoredReason = "below_threshold"
+						case result.Uncertain:
+							ignoredReason = "uncertain"
+						default:
+							ignoredReason = result.Status
+						}
 					}
 				}
 				diag.Profiles = append(diag.Profiles, conversation.DecisionProfileDiag{
@@ -562,6 +589,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				}
 				if result.Profile == "request_intent" {
 					intent = result.Choice
+				}
+				if result.Profile == "execution_strategy" {
+					executionStrategy = result.Choice
 				}
 				if result.Profile == "tool_required" {
 					val := result.Choice == "true"
@@ -589,6 +619,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				Intent:            intent,
 				ToolRequired:      toolRequired,
 				WebSearchRequired: webSearchRequired,
+				ExecutionStrategy: executionStrategy,
+				RoutedTool:        routedTool,
 				Diagnostics:       diag,
 			}
 		})
@@ -697,6 +729,58 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			return cfg.Execution.AllowedProjectRoots
 		}),
 		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode),
+		terminal.RegisterConversationFileTools(reg, termActions, func(ctx context.Context, state string) (terminal.FileScopeDecision, error) {
+			if decisionService == nil || !decisionService.Enabled() {
+				return terminal.FileScopeDecision{Status: "unavailable", Choice: "fallback_policy"}, nil
+			}
+			state = redactor.Redact(state)
+			requests := make([]decision.Request, 0, 2)
+			for _, name := range []string{"action_risk", "approval_recommendation"} {
+				req, err := decision.RequestForProfile(name, state, "file_scope_prepare")
+				if err != nil {
+					return terminal.FileScopeDecision{}, err
+				}
+				requests = append(requests, req)
+			}
+			started := time.Now()
+			guardCtx, cancel := context.WithTimeout(ctx, effectiveDecisionTimeout())
+			defer cancel()
+			results, err := decisionService.Decide(guardCtx, requests)
+			elapsed := time.Since(started).Milliseconds()
+			if err != nil {
+				return terminal.FileScopeDecision{Status: "unavailable", Choice: "fallback_policy", LatencyMS: elapsed}, err
+			}
+			combined := terminal.FileScopeDecision{Status: "ok", Choice: "allow", LatencyMS: elapsed}
+			for _, result := range results {
+				threshold := decision.Profiles[result.Profile].Threshold
+				provider := ""
+				if result.ModelVersion == "cloudflare" {
+					provider = decision.ProviderKindCloud
+				} else if result.ModelVersion != "" {
+					provider = decision.ProviderKindLocal
+				}
+				logger.Info(ctx, "file scope decision guard", "caller", "file_scope_prepare", "profile", result.Profile, "recommendation", result.Choice, "confidence", result.Confidence, "threshold", threshold, "status", result.Status, "uncertain", result.Uncertain, "model", result.ModelID, "provider", provider, "latency_ms", result.Duration.Milliseconds())
+				accepted := result.Status == "ok" && !result.Uncertain && result.Confidence >= threshold && result.Choice != ""
+				combined.Profiles = append(combined.Profiles, terminal.FileScopeProfileResult{Profile: result.Profile, Choice: result.Choice, Confidence: result.Confidence, Threshold: threshold, Status: result.Status, Applied: accepted, Provider: provider, Model: result.ModelID, LatencyMS: result.Duration.Milliseconds()})
+				if combined.Model == "" {
+					combined.Model, combined.Provider = result.ModelID, provider
+				}
+				if result.Status != "ok" || result.Uncertain || result.Confidence < threshold {
+					if combined.Choice != "deny" {
+						combined.Status, combined.Choice = "uncertain", "require_approval"
+						combined.Confidence, combined.Threshold = result.Confidence, threshold
+					}
+					continue
+				}
+				if result.Choice == "deny" {
+					combined.Choice, combined.Confidence, combined.Threshold = "deny", result.Confidence, threshold
+				}
+				if result.Choice == "require_approval" && combined.Choice != "deny" {
+					combined.Choice, combined.Confidence, combined.Threshold = "require_approval", result.Confidence, threshold
+				}
+			}
+			return combined, nil
+		}),
 		terminal.RegisterActionTool(reg, termActions, cfg.Execution.TerminalAccessMode, func(ctx context.Context, command string, args []string, reason string, actual terminal.RiskAssessment) {
 			if decisionService == nil || !decisionService.Enabled() {
 				return

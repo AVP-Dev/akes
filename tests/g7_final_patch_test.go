@@ -18,6 +18,7 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/app"
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providers"
@@ -37,6 +38,12 @@ func TestFinalPatchConcurrentMaxTokensViaMockLLM(t *testing.T) {
 	var hits atomic.Int32
 	gate := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Tools []json.RawMessage `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err == nil && len(payload.Tools) != 0 {
+			t.Errorf("tool_required=false still sent %d tool schemas", len(payload.Tools))
+		}
 		hits.Add(1)
 		<-gate
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -76,30 +83,47 @@ func TestFinalPatchConcurrentMaxTokensViaMockLLM(t *testing.T) {
 	if err := application.Providers.SetRoleProfile(aliceCtx, "user", "", "conversation", conn.ID, "m", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := application.Usage.SetBudget(aliceCtx, usage.Budget{MaxTokens: 1200}); err != nil {
+	if err := application.Usage.SetBudget(aliceCtx, usage.Budget{MaxTokens: 2000}); err != nil {
 		t.Fatal(err)
 	}
+	noToolsRequired := false
+	application.Conversation.SetDecisionContextHook(func(context.Context, conversation.DecisionContext) conversation.DecisionHints {
+		return conversation.DecisionHints{ToolRequired: &noToolsRequired}
+	})
 
 	c1, _ := application.Conversation.CreateConversation(aliceCtx, "", "C1", "en")
 	c2, _ := application.Conversation.CreateConversation(aliceCtx, "", "C2", "en")
 
 	var wg sync.WaitGroup
+	turnErrors := make(chan error, 2)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = application.Conversation.RunTurn(aliceCtx, c1.ID, "hello one", nil)
+		_, runErr := application.Conversation.RunTurn(aliceCtx, c1.ID, "hello one", nil)
+		turnErrors <- runErr
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = application.Conversation.RunTurn(aliceCtx, c2.ID, "hello two", nil)
+		_, runErr := application.Conversation.RunTurn(aliceCtx, c2.ID, "hello two", nil)
+		turnErrors <- runErr
 	}()
 
 	time.Sleep(150 * time.Millisecond)
 	close(gate)
 	wg.Wait()
 
-	if hits.Load() != 1 {
-		t.Fatalf("DEF-G7-007: expected at most 1 concurrent mock LLM call under MaxTokens=100, got %d", hits.Load())
+	budgetBlocks := 0
+	for range 2 {
+		if runErr := <-turnErrors; runErr != nil {
+			if strings.Contains(runErr.Error(), "budget exceeded") {
+				budgetBlocks++
+			} else {
+				t.Errorf("unexpected conversation turn error: %v", runErr)
+			}
+		}
+	}
+	if hits.Load() != 1 || budgetBlocks != 1 {
+		t.Fatalf("DEF-G7-007: expected one admitted LLM call and one budget rejection under MaxTokens=2000, got calls=%d rejected=%d", hits.Load(), budgetBlocks)
 	}
 }
 

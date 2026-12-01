@@ -1890,6 +1890,7 @@
     var card = document.createElement("div");
     card.className = "card approval-card";
     card.setAttribute("data-action-id", aid);
+    if (act.command === "file.scope") card.setAttribute("data-file-scope", "true");
 
     var header = document.createElement("div");
     header.className = "approval-header";
@@ -1910,8 +1911,9 @@
     cmdWrap.className = "approval-cmd";
     var pre = document.createElement("pre");
     var code = document.createElement("code");
-    var fullCmd = act.command || "";
-    if (Array.isArray(act.args) && act.args.length) fullCmd += " " + act.args.join(" ");
+    var fileScope = act.command === "file.scope";
+    var fullCmd = fileScope ? (ru ? "Групповая область файловых операций" : "Grouped file-operation scope") : (act.command || "");
+    if (!fileScope && Array.isArray(act.args) && act.args.length) fullCmd += " " + act.args.join(" ");
     code.textContent = fullCmd;
     pre.appendChild(code);
     cmdWrap.appendChild(pre);
@@ -1949,6 +1951,32 @@
       kDiv.textContent = act.risks;
       card.appendChild(kDiv);
     }
+    if (act.decision_guard) {
+      var guard = act.decision_guard;
+      var dDiv = document.createElement("div");
+      dDiv.className = "approval-decision-guard muted";
+      dDiv.style.fontSize = "0.8rem";
+      dDiv.style.marginTop = "0.3rem";
+      var choice = guard.choice || (ru ? "резервная проверка Policy Engine" : "Policy Engine fallback");
+      var provider = [guard.provider, guard.model].filter(Boolean).join(" / ");
+      dDiv.textContent = (ru ? "Decision Service: " : "Decision Service: ") + choice + (guard.confidence ? " (" + Math.round(guard.confidence * 100) + "%, " + (guard.latency_ms || 0) + " ms)" : "") + (provider ? " · " + provider : "") + (guard.status === "unavailable" ? (ru ? " · используется Policy Engine" : " · Policy Engine fallback") : "");
+      card.appendChild(dDiv);
+      if (Array.isArray(guard.profiles) && guard.profiles.length) {
+        var details = document.createElement("details");
+        details.className = "approval-decision-details";
+        var summary = document.createElement("summary");
+        summary.textContent = ru ? "Детали проверки Decision Service" : "Decision Service details";
+        details.appendChild(summary);
+        var list = document.createElement("div");
+        guard.profiles.forEach(function (item) {
+          var line = document.createElement("div");
+          line.textContent = item.profile + ": " + (item.choice || item.status) + " · " + Math.round((item.confidence || 0) * 100) + "% · " + (item.applied ? (ru ? "учтено" : "applied") : (ru ? "fallback" : "fallback")) + " · " + (item.latency_ms || 0) + " ms" + (item.model ? " · " + item.model : "");
+          list.appendChild(line);
+        });
+        details.appendChild(list);
+        card.appendChild(details);
+      }
+    }
 
     function addGrantInput(label, className, value, type) {
       var wrap = document.createElement("label");
@@ -1962,13 +1990,20 @@
       wrap.appendChild(input);
       scopeFields.appendChild(wrap);
     }
-    var scopeFields = document.createElement("div");
-    scopeFields.className = "approval-grant-scope";
-    addGrantInput(ru ? "Команды для группового разрешения (через запятую)" : "Commands in grouped grant (comma separated)", "approval-grant-commands", (act.suggested_commands || []).join(","));
-    addGrantInput(ru ? "Разрешённые корни ресурсов (абсолютные пути)" : "Allowed resource roots (absolute paths)", "approval-grant-roots", (act.suggested_resource_roots || []).join(","));
-    addGrantInput(ru ? "Исключения (через запятую)" : "Exclusions (comma separated)", "approval-grant-exclusions", (act.exclusions || []).join(","));
-    addGrantInput(ru ? "Срок в минутах (0 = предел режима)" : "Expiry in minutes (0 = mode default)", "approval-grant-expiry", "0", "number");
-    card.appendChild(scopeFields);
+    if (fileScope) {
+      var filePlan = document.createElement("div");
+      filePlan.className = "approval-grant-scope";
+      filePlan.textContent = (ru ? "Операции: " : "Operations: ") + ((act.suggested_commands || []).join(", ")) + "\n" + (ru ? "Каталог: " : "Directory: ") + ((act.suggested_resource_roots || []).join(", ")) + "\n" + (ru ? "Срок: до завершения этой задачи. Путь и операции сформированы системой; разрешение ограничено этим каталогом." : "Duration: until this task ends. The system generated the path and operations; access is confined to this directory.");
+      card.appendChild(filePlan);
+    } else {
+      var scopeFields = document.createElement("div");
+      scopeFields.className = "approval-grant-scope";
+      addGrantInput(ru ? "Команды для группового разрешения (через запятую)" : "Commands in grouped grant (comma separated)", "approval-grant-commands", (act.suggested_commands || []).join(","));
+      addGrantInput(ru ? "Разрешённые корни ресурсов (абсолютные пути)" : "Allowed resource roots (absolute paths)", "approval-grant-roots", (act.suggested_resource_roots || []).join(","));
+      addGrantInput(ru ? "Исключения (через запятую)" : "Exclusions (comma separated)", "approval-grant-exclusions", (act.exclusions || []).join(","));
+      addGrantInput(ru ? "Срок в минутах (0 = предел режима)" : "Expiry in minutes (0 = mode default)", "approval-grant-expiry", "0", "number");
+      card.appendChild(scopeFields);
+    }
 
     var btnRow = document.createElement("div");
     btnRow.className = "toolbar-row approval-actions-row";
@@ -1976,7 +2011,9 @@
     btnRow.style.gap = "0.4rem";
     btnRow.style.flexWrap = "wrap";
 
-    var modes = [
+    var modes = fileScope ? [
+      { mode: "task", cls: "btn btn-primary btn-sm approval-btn-ok", label: ru ? "Подтвердить scope для этой задачи" : "Approve scope for this task" }
+    ] : [
       { mode: "once", cls: "btn btn-primary btn-sm approval-btn-ok", label: ru ? "Разрешить один раз" : "Allow once" },
       { mode: "task", cls: "btn btn-sm approval-btn-ok", label: ru ? "Разрешить для текущей задачи" : "Allow for this task" },
       { mode: "session", cls: "btn btn-sm approval-btn-ok", label: ru ? "Разрешить в этой сессии" : "Allow for this session" }
@@ -2042,9 +2079,9 @@
       var expiryField = card && card.querySelector(".approval-grant-expiry");
       fetchOpts.body = JSON.stringify({
         grant_mode: grantMode,
-        allowed_commands: csvValues(".approval-grant-commands"),
-        resource_roots: csvValues(".approval-grant-roots"),
-        exclusions: csvValues(".approval-grant-exclusions"),
+        allowed_commands: fileScope ? (act.suggested_commands || []) : csvValues(".approval-grant-commands"),
+        resource_roots: fileScope ? (act.suggested_resource_roots || []) : csvValues(".approval-grant-roots"),
+        exclusions: fileScope ? [] : csvValues(".approval-grant-exclusions"),
         expiry_minutes: expiryField ? Number(expiryField.value || 0) : 0
       });
     }
@@ -2061,8 +2098,13 @@
       resBox.style.fontSize = "0.8rem";
       if (isOk) {
         var modeLabel = (d.grant && d.grant.grant_mode) ? (" [" + d.grant.grant_mode + "]") : "";
-        resBox.textContent = (isRU() ? "Команда выполнена" : "Command executed") + modeLabel + (isRU() ? " (код " : " (exit ") + d.exit_code + "):\n" + (d.output || "(нет вывода)");
-        uiToast(isRU() ? "Команда выполнена" : "Command executed", "success");
+        if (card && card.getAttribute("data-file-scope") === "true") {
+          resBox.textContent = (isRU() ? "Область задачи подтверждена" : "Task scope approved") + modeLabel + ".\n" + (d.output || (isRU() ? "Продолжаю выполнение." : "Continuing the task."));
+          uiToast(isRU() ? "Scope подтверждён" : "Scope approved", "success");
+        } else {
+          resBox.textContent = (isRU() ? "Команда выполнена" : "Command executed") + modeLabel + (isRU() ? " (код " : " (exit ") + d.exit_code + "):\n" + (d.output || "(нет вывода)");
+          uiToast(isRU() ? "Команда выполнена" : "Command executed", "success");
+        }
       } else {
         resBox.textContent = isRU() ? "Отклонено пользователем." : "Denied by user.";
         uiToast(isRU() ? "Команда отклонена" : "Command denied", "info");

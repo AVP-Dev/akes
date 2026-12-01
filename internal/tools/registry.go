@@ -47,6 +47,18 @@ type PermissionPolicy interface {
 }
 
 type progressKey struct{}
+type turnRequestKey struct{}
+
+// WithTurnRequest makes the latest user request available to policy-aware tools without
+// adding it to tool arguments or persisting it in action records.
+func WithTurnRequest(ctx context.Context, request string) context.Context {
+	return context.WithValue(ctx, turnRequestKey{}, request)
+}
+
+func TurnRequest(ctx context.Context) string {
+	value, _ := ctx.Value(turnRequestKey{}).(string)
+	return value
+}
 
 // WithProgress lets long-running tools stream factual process output into the current chat run.
 func WithProgress(ctx context.Context, emit func(string)) context.Context {

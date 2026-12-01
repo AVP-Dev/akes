@@ -152,7 +152,7 @@
         <p class="muted chat-empty-msg">{{call $.T "chat.empty"}}</p>
       {{end}}
       {{range $d.PendingActions}}
-        <div class="card approval-card" data-action-id="{{.ID}}">
+        <div class="card approval-card" data-action-id="{{.ID}}" {{if eq .Command "file.scope"}}data-file-scope="true"{{end}}>
           <div class="approval-header">
             <span class="status-pill status-warning">
               <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-shield"/></svg>
@@ -160,11 +160,14 @@
             </span>
             <span class="muted text-sm mono">риск: {{.Risk}}</span>
           </div>
-          <div class="approval-cmd"><pre><code>{{.Command}}{{range .Args}} {{.}}{{end}}</code></pre></div>
+          <div class="approval-cmd"><pre><code>{{if eq .Command "file.scope"}}Grouped file-operation scope{{else}}{{.Command}}{{range .Args}} {{.}}{{end}}{{end}}</code></pre></div>
           {{if .Reason}}<div class="approval-reason text-sm mt-xs"><strong>Причина:</strong> {{.Reason}}</div>{{end}}
           {{if .ScopeSummary}}<div class="approval-scope text-sm mt-xs"><strong>Область разрешения:</strong> {{.ScopeSummary}}</div>{{end}}
           {{if .Exclusions}}<div class="approval-exclusions text-sm mt-xs"><strong>Исключения:</strong> {{range $i, $e := .Exclusions}}{{if $i}}, {{end}}{{$e}}{{end}}</div>{{end}}
           {{if .Risks}}<div class="approval-risks muted text-xs mt-xs">{{.Risks}}</div>{{end}}
+          {{if eq .Command "file.scope"}}
+          <div class="approval-grant-scope mt-sm">Операции: {{range $i, $c := .SuggestedCommands}}{{if $i}}, {{end}}{{$c}}{{end}}<br>Каталог: {{range .SuggestedRoots}}{{.}}{{end}}<br>Разрешение действует до завершения этой задачи и отзывается автоматически.</div>
+          {{else}}
           <div class="approval-grant-scope mt-sm">
             <label class="text-xs">{{call $.T "approval.scope.commands"}}
               <input class="approval-grant-commands" type="text" value="{{range $i, $c := .SuggestedCommands}}{{if $i}},{{end}}{{$c}}{{end}}" autocomplete="off">
@@ -179,12 +182,17 @@
               <input class="approval-grant-expiry" type="number" min="0" max="129600" value="0">
             </label>
           </div>
+          {{end}}
           <div class="toolbar-row approval-actions-row gap-sm mt-sm" style="flex-wrap:wrap;">
+            {{if eq .Command "file.scope"}}
+            <button type="button" class="btn btn-primary btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="task">Подтвердить scope для этой задачи</button>
+            {{else}}
             <button type="button" class="btn btn-primary btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="once">Разрешить один раз</button>
             <button type="button" class="btn btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="task">Разрешить для текущей задачи</button>
             <button type="button" class="btn btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="session">Разрешить в этой сессии</button>
             {{if .AllowAlwaysEligible}}
             <button type="button" class="btn btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="always">Всегда разрешать действия этого типа</button>
+            {{end}}
             {{end}}
             <button type="button" class="btn btn-sm approval-btn-no" data-action-id="{{.ID}}">Отклонить</button>
           </div>

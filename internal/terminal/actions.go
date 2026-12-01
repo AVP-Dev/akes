@@ -162,6 +162,16 @@ func normalizeCommandArgs(cmd string, args []string) (string, []string) {
 // ClassifyCommandRisk classifies a host command into safe, medium, high, or blocked.
 func ClassifyCommandRisk(cmd string, args []string) RiskAssessment {
 	cmd, args = normalizeCommandArgs(cmd, args)
+	switch cmd {
+	case "file.read", "file.list", "file.finish":
+		return RiskAssessment{Level: "safe", Risks: "Read-only inspection within the current approved task directory."}
+	case "file.create", "file.write":
+		return RiskAssessment{Level: "medium", Risks: "Creates or changes a regular file within the current approved task directory."}
+	case "file.delete":
+		return RiskAssessment{Level: "high", Risks: "Deletes one regular file within the current approved task directory."}
+	case "file.scope":
+		return RiskAssessment{Level: "high", Risks: "Proposes a temporary file-operation scope; no file changes occur until approval."}
+	}
 	if cmd == "" || strings.ContainsAny(cmd, "/\\") {
 		return RiskAssessment{Level: "blocked", Risks: "Command must be a bare executable name without path separators."}
 	}
@@ -278,11 +288,17 @@ func MatchesExclusions(cmd string, args []string, exclusions []string) (bool, st
 	return false, ""
 }
 
-var scopedFileCommands = map[string]bool{"mkdir": true, "touch": true, "rm": true, "rmdir": true, "cp": true, "mv": true}
+var scopedFileCommands = map[string]bool{"mkdir": true, "touch": true, "rm": true, "rmdir": true, "cp": true, "mv": true,
+	"file.create": true, "file.write": true, "file.read": true, "file.delete": true, "file.list": true, "file.finish": true}
 
 // suggestedPermissionScope creates a visible, conservative default proposal from the pending action.
 // It never grants access; the user must approve the displayed commands and roots.
 func suggestedPermissionScope(cmd string, args []string, workDir string) ([]string, []string) {
+	if cmd == "file.scope" && len(args) >= 2 {
+		root := filepath.Clean(args[0])
+		commands := append([]string(nil), args[1:]...)
+		return commands, []string{root}
+	}
 	commands := []string{cmd}
 	if cmd == "mkdir" || cmd == "touch" {
 		commands = []string{"mkdir", "touch"}
@@ -327,6 +343,12 @@ func extractResourcePaths(cmd string, args []string) ([]string, error) {
 		return nil, fmt.Errorf("command %q is not eligible for resource-scoped grants", cmd)
 	}
 	var paths []string
+	if strings.HasPrefix(cmd, "file.") {
+		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+			return nil, fmt.Errorf("%s requires exactly one resource path", cmd)
+		}
+		return []string{args[0]}, nil
+	}
 	positionalOnly := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -463,10 +485,19 @@ func (s *ActionStore) populateActionPolicyFields(act *PendingAction) {
 		return
 	}
 	_, scope := InferOperationScope(act.Command, act.Args)
+	if act.Command == "file.scope" {
+		commands, roots := suggestedPermissionScope(act.Command, act.Args, s.workDir)
+		if len(roots) == 1 {
+			scope = "Operations: " + strings.Join(commands, ", ") + "; resource: " + roots[0] + "; expires when this task finishes"
+		}
+	}
 	if act.ScopeSummary == "" {
 		act.ScopeSummary = scope
 	}
 	eligible, reason := CanAlwaysAllow(act.Command, act.Args)
+	if act.Command == "file.scope" {
+		eligible, reason = false, "Temporary file scopes are limited to the current task."
+	}
 	act.AllowAlwaysEligible = eligible
 	act.AlwaysReason = reason
 }
@@ -480,12 +511,19 @@ func (s *ActionStore) CreateWithExclusions(userID, convID, cmd string, args []st
 }
 
 func (s *ActionStore) CreateInScope(userID, convID, scopeID, taskID, cmd string, args []string, reason string, risk RiskAssessment, exclusions []string) *PendingAction {
+	act, _ := s.CreateInScopeChecked(userID, convID, scopeID, taskID, cmd, args, reason, risk, exclusions)
+	return act
+}
+
+// CreateInScopeChecked persists an approval request before reporting it to the caller.
+// Security-sensitive tool handlers must use this form so a failed INSERT never appears pending.
+func (s *ActionStore) CreateInScopeChecked(userID, convID, scopeID, taskID, cmd string, args []string, reason string, risk RiskAssessment, exclusions []string) (*PendingAction, error) {
 	cmd, args = normalizeCommandArgs(cmd, args)
 	// Reuse existing pending action for identical command+args in the same conversation to avoid duplicates.
 	for _, existing := range s.GetPendingForConversation(userID, convID) {
 		if existing.Command == cmd && strings.Join(existing.Args, "\x00") == strings.Join(args, "\x00") && existing.ExecutionScopeID == scopeID && existing.TaskID == taskID && time.Since(existing.CreatedAt) <= 15*time.Minute {
 			s.populateActionPolicyFields(existing)
-			return existing
+			return existing, nil
 		}
 	}
 
@@ -516,11 +554,14 @@ func (s *ActionStore) CreateInScope(userID, convID, scopeID, taskID, cmd string,
 	if s.db != nil {
 		cutoff := now.Add(-1 * time.Hour).Format(time.RFC3339)
 		_, _ = s.db.Exec("UPDATE terminal_pending_actions SET status = 'expired' WHERE status = 'pending' AND created_at < ?", cutoff)
-		_, _ = s.db.Exec(`INSERT INTO terminal_pending_actions
+		_, err := s.db.Exec(`INSERT INTO terminal_pending_actions
 			(id, user_id, conversation_id, execution_scope_id, task_id, command, args, reason, risk, risks, status, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
 			act.ID, act.UserID, act.ConversationID, act.ExecutionScopeID, act.TaskID, act.Command, string(argsJSON), act.Reason, act.Risk, act.Risks, now.Format(time.RFC3339))
-		return act
+		if err != nil {
+			return nil, fmt.Errorf("persist pending action: %w", err)
+		}
+		return act, nil
 	}
 
 	s.mu.Lock()
@@ -532,7 +573,7 @@ func (s *ActionStore) CreateInScope(userID, convID, scopeID, taskID, cmd string,
 		}
 	}
 	s.items[act.ID] = act
-	return act
+	return act, nil
 }
 
 func (s *ActionStore) Get(id string) *PendingAction {
@@ -808,8 +849,18 @@ func (s *ActionStore) grantPermission(ctx context.Context, act *PendingAction, r
 		}
 	}
 	commands := append([]string(nil), req.AllowedCommands...)
+	fileScope := act.Command == "file.scope"
+	if fileScope {
+		if mode != "task" || act.TaskID == "" && act.ExecutionScopeID == "" {
+			return nil, errors.New("temporary file scopes require approval for the current task or execution scope")
+		}
+		commands = append([]string(nil), act.SuggestedCommands...)
+		req.ResourceRoots = append([]string(nil), act.SuggestedRoots...)
+	}
 	if len(commands) == 0 {
-		commands = append(commands, act.Command)
+		if !fileScope {
+			commands = append(commands, act.Command)
+		}
 	}
 	if len(commands) > 8 {
 		return nil, errors.New("at most 8 commands may be included in a grant")
@@ -834,7 +885,7 @@ func (s *ActionStore) grantPermission(ctx context.Context, act *PendingAction, r
 		}
 		seen[command] = true
 	}
-	if !seen[act.Command] {
+	if !fileScope && !seen[act.Command] {
 		return nil, errors.New("grant must include the approved command")
 	}
 	riskCeiling := act.Risk
@@ -842,11 +893,19 @@ func (s *ActionStore) grantPermission(ctx context.Context, act *PendingAction, r
 		if riskRank(ClassifyCommandRisk(command, nil).Level) > riskRank(riskCeiling) {
 			return nil, fmt.Errorf("command %q exceeds approved risk ceiling %q", command, riskCeiling)
 		}
-		if scopedFileCommands[command] && !scopedFileCommands[act.Command] {
+		if scopedFileCommands[command] && !scopedFileCommands[act.Command] && !fileScope {
 			return nil, errors.New("file commands cannot be added to a non-file operation grant")
 		}
 		if !scopedFileCommands[command] && len(commands) > 1 {
 			return nil, errors.New("multi-command grants are limited to supported file operations")
+		}
+	}
+	if fileScope {
+		riskCeiling = "safe"
+		for _, command := range commands {
+			if riskRank(ClassifyCommandRisk(command, nil).Level) > riskRank(riskCeiling) {
+				riskCeiling = ClassifyCommandRisk(command, nil).Level
+			}
 		}
 	}
 	var roots []string
@@ -865,7 +924,21 @@ func (s *ActionStore) grantPermission(ctx context.Context, act *PendingAction, r
 			return nil, errors.New("resource roots are only valid for supported file operations")
 		}
 	}
-	if scopedFileCommands[act.Command] {
+	if fileScope {
+		tempDir, tempErr := conversationTempDir()
+		if tempErr != nil || len(act.Args) < 2 || len(roots) != 1 || roots[0] != filepath.Clean(act.Args[0]) || filepath.Dir(roots[0]) != tempDir {
+			return nil, errors.New("temporary file scope must use its generated task directory")
+		}
+		planSet := make(map[string]bool)
+		for _, command := range act.SuggestedCommands {
+			planSet[command] = true
+		}
+		for _, command := range commands {
+			if !planSet[command] {
+				return nil, errors.New("file scope exceeds the proposed operation plan")
+			}
+		}
+	} else if scopedFileCommands[act.Command] {
 		paths, pathErr := extractResourcePaths(act.Command, act.Args)
 		if pathErr != nil {
 			return nil, pathErr
@@ -1021,6 +1094,15 @@ func (s *ActionStore) ListActiveGrants(userID, convID string, identities ...stri
 	return out
 }
 
+func (s *ActionStore) HasActiveFileScope(ctx context.Context) bool {
+	for _, grant := range s.ListActiveGrants(domain.UserIDFromContext(ctx), domain.ConversationID(ctx), domain.TaskID(ctx), domain.ExecutionScopeID(ctx)) {
+		if grant.GrantMode == "task" && contains(grant.AllowedCommands, "file.finish") && len(grant.ResourceRoots) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
 // EvaluatePolicyAndGrants applies exclusions, expiration, risk, operation, and canonical resource scope checks.
 func (s *ActionStore) EvaluatePolicyAndGrants(userID, convID, cmd string, args []string, identities ...string) (blocked bool, matched *PermissionGrant, blockReason string) {
 	cmd, args = normalizeCommandArgs(cmd, args)
@@ -1105,6 +1187,9 @@ func (s *ActionStore) ApproveWithScope(ctx context.Context, id string, req Grant
 	if act == nil || act.UserID != domain.UserIDFromContext(ctx) {
 		return nil, nil, errors.New("action is not pending or unauthorized")
 	}
+	if act.Command == "file.scope" && mode != "task" {
+		return nil, nil, errors.New("temporary file scopes must be approved for this task")
+	}
 	merged := append(append([]string(nil), act.Exclusions...), req.Exclusions...)
 	req.Exclusions = merged
 	if hit, ex := MatchesExclusions(act.Command, act.Args, merged); hit {
@@ -1134,6 +1219,50 @@ func (s *ActionStore) ApproveWithScope(ctx context.Context, id string, req Grant
 			return nil, nil, err
 		}
 	}
+	if act.Command == "file.scope" {
+		if grant == nil {
+			return nil, nil, errors.New("task scope grant is required")
+		}
+		root := grant.ResourceRoots[0]
+		if err := createApprovedTempRoot(root); err != nil {
+			return nil, nil, err
+		}
+		grant.CreatedAt = time.Now().UTC()
+		grant.ExpiresAt, err = grantExpiry(mode, req.ExpiryMinutes, grant.CreatedAt)
+		if err == nil {
+			err = s.persistPermissionGrant(ctx, grant)
+		}
+		if err != nil {
+			_ = os.Remove(root)
+			s.revokeGrantByID(ctx, grant.ID)
+			return nil, nil, err
+		}
+		if s.db != nil {
+			res, updateErr := s.db.ExecContext(ctx, `UPDATE terminal_pending_actions SET status='completed', output=?, exit_code=0, resolved_at=? WHERE id=? AND user_id=? AND status='pending'`, "Approved temporary file scope; directory created without running a shell command.", time.Now().UTC().Format(time.RFC3339Nano), id, domain.UserIDFromContext(ctx))
+			if updateErr != nil {
+				_ = os.Remove(root)
+				s.revokeGrantByID(ctx, grant.ID)
+				return nil, nil, updateErr
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				_ = os.Remove(root)
+				s.revokeGrantByID(ctx, grant.ID)
+				return nil, nil, errors.New("action is no longer pending")
+			}
+		} else {
+			s.mu.Lock()
+			if act.Status != "pending" {
+				s.mu.Unlock()
+				_ = os.Remove(root)
+				s.revokeGrantByID(ctx, grant.ID)
+				return nil, nil, errors.New("action is no longer pending")
+			}
+			act.Status, act.ExitCode, act.Output = "completed", 0, "Approved temporary file scope; directory created without running a shell command."
+			s.mu.Unlock()
+		}
+		act.Status, act.ExitCode, act.Output = "completed", 0, "Approved temporary file scope; directory created without running a shell command."
+		return act, grant, nil
+	}
 	var roots []string
 	if grant != nil {
 		roots = grant.ResourceRoots
@@ -1154,6 +1283,38 @@ func (s *ActionStore) ApproveWithScope(ctx context.Context, id string, req Grant
 		return approved, nil, err
 	}
 	return approved, grant, nil
+}
+
+func (s *ActionStore) revokeGrantByID(ctx context.Context, id string) {
+	if s.db != nil {
+		_, _ = s.db.ExecContext(ctx, `UPDATE terminal_permission_grants SET revoked_at=? WHERE id=? AND revoked_at=''`, time.Now().UTC().Format(time.RFC3339Nano), id)
+		return
+	}
+	s.mu.Lock()
+	if grant := s.grants[id]; grant != nil {
+		grant.RevokedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	s.mu.Unlock()
+}
+
+func createApprovedTempRoot(rootPath string) error {
+	rootPath = filepath.Clean(rootPath)
+	parent, err := conversationTempDir()
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(rootPath) || filepath.Dir(rootPath) != parent || security.IsSensitivePath(rootPath) {
+		return errors.New("temporary file root failed policy validation")
+	}
+	parentRoot, err := openRootNoFollow(parent)
+	if err != nil {
+		return fmt.Errorf("open temporary directory safely: %w", err)
+	}
+	defer parentRoot.Close()
+	if err = parentRoot.Mkdir(filepath.Base(rootPath), 0o700); err != nil {
+		return err
+	}
+	return nil
 }
 
 // CloseExecutionScope revokes ordinary-chat task grants when their agent loop finishes.
@@ -1247,14 +1408,14 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 	}
 	return reg.Register(tools.Tool{
 		Name:        "terminal_request",
-		Description: "Risk-aware host command tool. Safe read-only diagnostics execute immediately; mutating or risky commands (cleanup, move, delete, service control) are NOT executed immediately — they return a pending approval request with explicit risks for the user to confirm in the UI.",
+		Description: "Risk-aware host command tool. Safe read-only diagnostics execute immediately; mutating or risky commands return a pending approval request and are not executed yet. Use typed file.* tools for ordinary file CRUD. When args is present, command must be a bare executable name and args contains argv exactly once. Alternatively pass the full command line only in command and omit args. Never duplicate arguments in both fields.",
 		AccessLevel: domain.AccessPrepare,
 		Timeout:     2 * time.Minute,
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"command": map[string]any{"type": "string"},
-				"args":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"command": map[string]any{"type": "string", "description": "Bare executable name when args is supplied; alternatively one full command line with args omitted."},
+				"args":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Arguments exactly once; do not repeat them in command."},
 				"reason":  map[string]any{"type": "string", "description": "Clear explanation for the user of why this command is needed."},
 			},
 			"required":             []string{"command", "reason"},
@@ -1345,19 +1506,24 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				}, nil
 			}
 
-			act := store.CreateInScope(userID, convID, domain.ExecutionScopeID(ctx), domain.TaskID(ctx), cmdName, argv, reason, risk, nil)
+			act, createErr := store.CreateInScopeChecked(userID, convID, domain.ExecutionScopeID(ctx), domain.TaskID(ctx), cmdName, argv, reason, risk, nil)
+			if createErr != nil {
+				return nil, createErr
+			}
 			return map[string]any{
-				"status":                "awaiting_user_approval",
-				"action_id":             act.ID,
-				"command":               act.Command + " " + strings.Join(act.Args, " "),
-				"risk":                  act.Risk,
-				"risks":                 act.Risks,
-				"reason":                act.Reason,
-				"scope_summary":         act.ScopeSummary,
-				"exclusions":            act.Exclusions,
-				"allow_always_eligible": act.AllowAlwaysEligible,
-				"always_reason":         act.AlwaysReason,
-				"message":               "Do NOT retry or assume this ran. Explain the command and its risks to the user and wait for their confirmation in the UI.",
+				"status":                   "awaiting_user_approval",
+				"action_id":                act.ID,
+				"command":                  act.Command + " " + strings.Join(act.Args, " "),
+				"risk":                     act.Risk,
+				"risks":                    act.Risks,
+				"reason":                   act.Reason,
+				"scope_summary":            act.ScopeSummary,
+				"exclusions":               act.Exclusions,
+				"suggested_commands":       act.SuggestedCommands,
+				"suggested_resource_roots": act.SuggestedRoots,
+				"allow_always_eligible":    act.AllowAlwaysEligible,
+				"always_reason":            act.AlwaysReason,
+				"message":                  "Do NOT retry or assume this ran. Explain the command and its risks to the user and wait for their confirmation in the UI.",
 			}, nil
 		},
 	})
