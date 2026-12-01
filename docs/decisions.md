@@ -575,6 +575,8 @@ AKES needs an optional cloud Decision Service provider supporting Cloudflare Wor
 **Date:** 2026-12-01
 **Status:** Accepted
 
+**Scope update:** ADR-025 supersedes the mandatory user-review requirement for complete self-contained temporary-file tasks when the current request explicitly authorizes the exact bounded operation group.
+
 ### Context
 
 The saved user run for creating, reading, and deleting five files used 8 primary-model calls and 9 terminal/host tool calls, including four malformed or policy-rejected shell invocations. The conversation Tool Registry did not expose the existing task-workspace `fs.*` mutations; only host terminal tools were available. The first approval card omitted suggested commands and roots, and the proposed `mkdir` scope could not include high-risk `rm` under its medium risk ceiling. Pending-action INSERT errors were also ignored, allowing a tool result to report an approval that SQLite had not persisted.
@@ -592,3 +594,26 @@ The saved user run for creating, reading, and deleting five files used 8 primary
 
 (+) Simple file tasks no longer depend on shell syntax or one-command-at-a-time approval. One review covers the exact bounded operation group, while Go remains the sole authorization authority. Decision results now have explicit, observable effects and fallback behavior.
 (-) The conversation file workflow is intentionally limited to a new direct child of the system temporary directory; arbitrary existing-directory editing stays on existing task-workspace tools and their own scope contracts.
+
+## ADR-025: Explicitly Authorized Temporary File Scopes
+
+**Date:** 2026-12-01
+**Status:** Accepted; supersedes ADR-024's mandatory-review clause for narrowly defined preauthorized tasks.
+
+### Context
+
+A live conversation supplied explicit permission for all necessary operations inside the new temporary directory until task completion, with an explicit outside-scope prohibition. AKES still created an approval card because `file.prepare` unconditionally persisted an awaiting action and never consulted that user permission before calling the existing grant API. Clef's `allow` outputs were below the .95 confidence threshold and appeared as `require_approval` fallback; even a confident allow could not activate the scope. The generated plan also proposed `file.write` without `file.create`, which could not create the requested new files. The primary model received 15,624 input tokens; retrieval logs attributed 1,222 estimated tokens to an unrelated cross-conversation overview, and the registry included 25 unrelated Playwright MCP tools plus internal tools.
+
+### Decision
+
+1. For a recognized, complete self-contained temporary file workflow, derive the necessary typed operations from the current user request. New files use `file.create`; verification uses `file.read`; requested deletion uses `file.delete`; `file.finish` is the authoritative empty-directory check, so `file.list` is omitted unless explicitly needed.
+2. The Go Policy Engine may create an execution-scope-bound task grant without an extra confirmation only when the current request explicitly authorizes the necessary operations inside the new system-generated temporary root for this task and forbids out-of-scope changes. The grant contains only derived operations plus `file.finish`, uses the generated root, inherits a finite task expiry, and is revoked at `file.finish` or execution-scope close.
+3. This automatic path is unavailable for user-supplied roots, incomplete or ambiguous workflows, missing explicit permission, exceptions, or a confident applied Decision Service `deny`/`require_approval`. Those cases keep the existing scope review card. An uncertain advisory result cannot revoke explicit user permission; neither `allow` nor any model output creates a grant.
+4. For this self-contained workflow, give the primary model only typed `file.*` schemas and current-turn context. Skip unrelated cross-conversation history, overview, summary, memory, skills, todos, and project context. Keep file tools available when `tool_required=false` is returned during the workflow. General conversations and other integrations retain the existing Tool Registry and context behavior.
+5. Continue using the existing ActionStore, grant evaluator, `os.Root` operations, and deterministic scope checks. No schema migration, new permission store, shell path, or persistent grant is introduced.
+6. Do not schedule background conversation summarization after this complete short workflow. It adds a seventh model request that reintroduces unrelated history after the user task has already completed; ordinary conversations keep existing summary behavior.
+
+### Consequences
+
+(+) A direct, bounded user authorization proceeds without a duplicate card, while Go still constructs and enforces the exact task grant. Incorrect model operation lists cannot omit required file creation or widen the requested file group. Simple file requests no longer send unrelated history or full integration schemas, including in an unnecessary post-completion summary call.
+(-) Automatic authorization is intentionally limited to the recognized complete temporary-directory file workflow in English and Russian; all other language or ambiguous requests keep the review card.

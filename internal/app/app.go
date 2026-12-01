@@ -766,8 +766,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 					combined.Model, combined.Provider = result.ModelID, provider
 				}
 				if result.Status != "ok" || result.Uncertain || result.Confidence < threshold {
-					if combined.Choice != "deny" {
-						combined.Status, combined.Choice = "uncertain", "require_approval"
+					if combined.Choice != "deny" && combined.Choice != "require_approval" {
+						combined.Status, combined.Choice = "uncertain", "uncertain"
 						combined.Confidence, combined.Threshold = result.Confidence, threshold
 					}
 					continue

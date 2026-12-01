@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -401,7 +402,7 @@ func TestTaskGrantBindsToExecutionScopeAndExpiresOnClose(t *testing.T) {
 	}
 }
 
-func TestConversationFileToolsUseOneReviewedExecutionScope(t *testing.T) {
+func TestConversationFileToolsUseOneReviewedExecutionScopeWithoutPreauthorization(t *testing.T) {
 	store := NewActionStore(nil, t.TempDir())
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
 	guardCalls := 0
@@ -476,6 +477,95 @@ func TestConversationFileToolsUseOneReviewedExecutionScope(t *testing.T) {
 	}
 }
 
+func TestConversationFileToolsAutoGrantExplicitBoundedPermission(t *testing.T) {
+	store := NewActionStore(nil, t.TempDir())
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	if err := RegisterConversationFileTools(reg, store, func(_ context.Context, _ string) (FileScopeDecision, error) {
+		return FileScopeDecision{Status: "uncertain", Choice: "require_approval", Confidence: .39, Threshold: .95}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
+	ctx = domain.WithConversationID(ctx, "file-conv")
+	ctx = domain.WithExecutionScopeID(ctx, "file-scope-auto")
+	ctx = tools.WithTurnRequest(ctx, "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст. Разрешаю необходимые операции внутри этого каталога до завершения задачи. За его пределами ничего не изменяй.")
+	prepared := reg.Execute(ctx, "file.prepare", `{"operations":["file.write","file.read","file.delete","file.list"],"reason":"Create and verify the requested temporary files."}`)
+	if !prepared.OK {
+		t.Fatalf("file.prepare failed: %s", prepared.Error)
+	}
+	var result struct {
+		Status              string            `json:"status"`
+		AuthorizationSource string            `json:"authorization_source"`
+		Operations          []string          `json:"operations"`
+		Root                string            `json:"resource_root"`
+		GrantMode           string            `json:"grant_mode"`
+		Decision            FileScopeDecision `json:"decision_guard"`
+	}
+	if err := json.Unmarshal([]byte(prepared.Output), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "authorized" || result.AuthorizationSource != "explicit_user_permission" || result.GrantMode != "task" {
+		t.Fatalf("explicit bounded consent did not create a task grant: %+v", result)
+	}
+	wantOps := []string{"file.create", "file.read", "file.delete", "file.finish"}
+	if !reflect.DeepEqual(result.Operations, wantOps) {
+		t.Fatalf("operation plan did not match the user's requested workflow: got %v want %v", result.Operations, wantOps)
+	}
+	if !strings.HasPrefix(result.Root, filepath.Join(os.TempDir(), "akes-scope")) {
+		t.Fatalf("generated scope escaped the temporary directory: %q", result.Root)
+	}
+	if pending := store.GetPendingForConversation("file-user", "file-conv"); len(pending) != 0 {
+		t.Fatalf("auto-authorized scope left a confirmation pending: %+v", pending)
+	}
+	if result.Decision.Status != "uncertain" {
+		t.Fatalf("test did not exercise uncertain advisory output: %+v", result.Decision)
+	}
+	if info, err := os.Stat(result.Root); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("automatically authorized root was not created as private directory: info=%v err=%v", info, err)
+	}
+	defer os.Remove(result.Root)
+	create := reg.Execute(ctx, "file.create", `{"path":"one.txt","content":"first"}`)
+	if !create.OK {
+		t.Fatalf("task grant did not authorize in-scope creation: %+v", create)
+	}
+	if outside := reg.Execute(ctx, "file.create", `{"path":"../outside.txt","content":"no"}`); outside.OK {
+		t.Fatal("task grant allowed a path outside the generated root")
+	}
+	if excluded := reg.Execute(ctx, "file.write", `{"path":"one.txt","content":"changed","expected_sha256":"unused"}`); excluded.OK {
+		t.Fatal("task grant allowed an operation omitted from the user's requested scope")
+	}
+	if removed := reg.Execute(ctx, "file.delete", `{"path":"one.txt"}`); !removed.OK {
+		t.Fatalf("task grant did not authorize requested deletion: %+v", removed)
+	}
+	finished := reg.Execute(ctx, "file.finish", `{}`)
+	if !finished.OK || !strings.Contains(finished.Output, `"empty": true`) || !strings.Contains(finished.Output, `"grant_revoked": true`) {
+		t.Fatalf("finish did not verify and revoke the task grant: %+v", finished)
+	}
+	if len(store.ListActiveGrants("file-user", "file-conv", "", "file-scope-auto")) != 0 {
+		t.Fatal("automatically created task grant remained active after file.finish")
+	}
+}
+
+func TestExplicitFilePermissionRequiresBoundedPositiveConsent(t *testing.T) {
+	allowed := "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст. Разрешаю необходимые операции внутри этого каталога до завершения задачи. За его пределами ничего не изменяй."
+	if !hasExplicitBoundedFileAuthorization(allowed) {
+		t.Fatal("expected explicit, bounded task authorization to be recognized")
+	}
+	english := "Create a new temporary directory and five files with different content. Verify each file's contents, delete the files, and ensure the directory is empty. I authorize the necessary operations inside this directory until this task is complete. Do not change anything outside it."
+	if !hasExplicitBoundedFileAuthorization(english) {
+		t.Fatal("expected explicit, bounded English task authorization to be recognized")
+	}
+	for _, request := range []string{
+		"Создай временный каталог и файлы, затем проверь их и удали.",
+		"Создай временный каталог и файлы, проверь и удали. Не разрешаю операции внутри каталога.",
+		"Создай временный каталог и файлы, проверь и удали. Разрешаю операции внутри каталога, но сначала покажи карточку подтверждения.",
+	} {
+		if hasExplicitBoundedFileAuthorization(request) {
+			t.Fatalf("unsafe or incomplete permission was treated as explicit authorization: %q", request)
+		}
+	}
+}
+
 func TestConversationFileScopeDecisionDenyRequiresHumanReview(t *testing.T) {
 	store := NewActionStore(nil, t.TempDir())
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
@@ -487,6 +577,7 @@ func TestConversationFileScopeDecisionDenyRequiresHumanReview(t *testing.T) {
 	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
 	ctx = domain.WithConversationID(ctx, "file-conv")
 	ctx = domain.WithExecutionScopeID(ctx, "file-scope-2")
+	ctx = tools.WithTurnRequest(ctx, "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст. Разрешаю необходимые операции внутри этого каталога до завершения задачи. За его пределами ничего не изменяй.")
 	result := reg.Execute(ctx, "file.prepare", `{"operations":["file.create","file.delete"],"reason":"Potentially harmful request."}`)
 	if !result.OK || !strings.Contains(result.Output, `"choice": "deny"`) || len(store.GetPendingForConversation("file-user", "file-conv")) != 1 {
 		t.Fatalf("Decision Service deny must hold the scope for a human review: %+v", result)

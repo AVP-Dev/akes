@@ -28,7 +28,7 @@ type mockLLM struct {
 	calls   atomic.Int32
 }
 
-func TestFileTaskEndToEndConversationPipelineUsesOneApproval(t *testing.T) {
+func TestFileTaskEndToEndConversationPipelineUsesExplicitTaskGrant(t *testing.T) {
 	dir := t.TempDir()
 	store, err := storage.Open(filepath.Join(dir, "akes.db"))
 	if err != nil {
@@ -41,14 +41,20 @@ func TestFileTaskEndToEndConversationPipelineUsesOneApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := tools.NewRegistry(16<<10, nil, security.NewRedactor(), store)
+	for i := 0; i < 30; i++ {
+		name := fmt.Sprintf("mcp.extra_%02d.search", i)
+		if err := reg.Register(tools.Tool{Name: name, Description: strings.Repeat("unrelated integration tool schema ", 40), AccessLevel: domain.AccessRead, Parameters: map[string]any{"type": "object", "properties": map[string]any{}}, Handler: func(context.Context, map[string]any) (any, error) { return map[string]any{"ok": true}, nil }}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	actions := terminal.NewActionStore(store.DB(), dir)
 	guardCalls, stageCalls := atomic.Int32{}, atomic.Int32{}
 	if err := terminal.RegisterConversationFileTools(reg, actions, func(ctx context.Context, state string) (terminal.FileScopeDecision, error) {
-		if tools.TurnRequest(ctx) == "" || !strings.Contains(state, "Create a temporary folder, make five files, verify, then remove them") {
+		if tools.TurnRequest(ctx) == "" || !strings.Contains(state, "Create a new temporary directory and five files with different content") {
 			t.Fatalf("scope guard missed the original request: %q", state)
 		}
 		guardCalls.Add(1)
-		return terminal.FileScopeDecision{Status: "ok", Choice: "allow", Confidence: .99, Threshold: .95, Provider: "test", Model: "clef-test"}, nil
+		return terminal.FileScopeDecision{Status: "uncertain", Choice: "uncertain", Confidence: .39, Threshold: .95, Provider: "test", Model: "clef-test"}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -59,6 +65,19 @@ func TestFileTaskEndToEndConversationPipelineUsesOneApproval(t *testing.T) {
 	mock := &mockLLM{profile: profile, handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		step := int(llmCalls.Add(1))
 		t.Logf("e2e provider call %d, tools=%d", step, len(req.Tools))
+		for _, tool := range req.Tools {
+			if !strings.HasPrefix(tool.Function.Name, "file.") {
+				t.Fatalf("simple file workflow received unrelated tool schema %q", tool.Function.Name)
+			}
+		}
+		if len(req.Tools) != 7 && len(req.Tools) != 0 {
+			t.Fatalf("expected only the seven typed file tools or no tools after scope completion, got %d", len(req.Tools))
+		}
+		for _, message := range req.Messages {
+			if strings.Contains(message.Content, "UNRELATED_HISTORY_MARKER") {
+				t.Fatal("self-contained file task received unrelated historical context")
+			}
+		}
 		if len(req.Tools) == 0 && step <= 5 {
 			t.Fatalf("typed file tools were not available to the conversation model at provider call %d", step)
 		}
@@ -85,7 +104,7 @@ func TestFileTaskEndToEndConversationPipelineUsesOneApproval(t *testing.T) {
 		response := llm.ChatResponse{Model: "test-main-model", Usage: llm.Usage{PromptTokens: 100, CompletionTokens: 20}}
 		switch step {
 		case 1:
-			response.ToolCalls = []llm.ToolCall{{ID: "prepare", Type: "function", Function: llm.FunctionCall{Name: "file.prepare", Arguments: `{"operations":["file.create","file.read","file.delete","file.list"],"reason":"Create and verify five temporary files, then remove them."}`}}}
+			response.ToolCalls = []llm.ToolCall{{ID: "prepare", Type: "function", Function: llm.FunctionCall{Name: "file.prepare", Arguments: `{"operations":["file.write","file.read","file.delete","file.list"],"reason":"Create and verify five temporary files, then remove them."}`}}}
 		case 2:
 			for i := 1; i <= 5; i++ {
 				response.ToolCalls = append(response.ToolCalls, llm.ToolCall{ID: fmt.Sprintf("create-%d", i), Type: "function", Function: llm.FunctionCall{Name: "file.create", Arguments: fmt.Sprintf(`{"path":"file-%d.txt","content":"value-%d"}`, i, i)}})
@@ -124,47 +143,65 @@ func TestFileTaskEndToEndConversationPipelineUsesOneApproval(t *testing.T) {
 		return DecisionHints{}
 	})
 	userCtx := domain.WithUser(context.Background(), &domain.User{ID: "e2e-user", Role: domain.RoleUser})
+	userCtx = WithPromptDiagnostics(userCtx)
 	conv, err := svc.CreateConversation(userCtx, "", "File pipeline e2e", "en")
 	if err != nil {
 		t.Fatal(err)
 	}
+	other, err := svc.CreateConversation(userCtx, "", "Unrelated history", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AppendMessage(userCtx, StoredMessage{Conversation: other.ID, Role: "user", Content: strings.Repeat("UNRELATED_HISTORY_MARKER ", 200)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AppendMessage(userCtx, StoredMessage{Conversation: other.ID, Role: "assistant", Content: "Unrelated historical answer."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AppendMessage(userCtx, StoredMessage{Conversation: conv.ID, Role: "assistant", Content: strings.Repeat("UNRELATED_HISTORY_MARKER ", 200)}); err != nil {
+		t.Fatal(err)
+	}
 	eventCh, cancelEvents := svc.Subscribe(conv.ID)
-	userRequest := "Create a temporary folder, make five files, verify, then remove them"
+	userRequest := "Create a new temporary directory and five files with different content. Verify each file's contents, then delete the files and ensure the directory is empty. I authorize necessary operations inside this directory until this task is complete. Do not change anything outside it."
 	_, err = svc.RunTurn(userCtx, conv.ID, userRequest, nil)
 	cancelEvents()
 	if err != nil {
 		t.Fatalf("initial turn: %v", err)
 	}
 	pending := actions.GetPendingForConversation("e2e-user", conv.ID)
-	if len(pending) != 1 || pending[0].Command != "file.scope" {
-		t.Fatalf("expected exactly one generated approval scope, got %+v", pending)
+	if len(pending) != 0 {
+		t.Fatalf("explicitly authorized bounded task unexpectedly requested confirmation: %+v", pending)
 	}
 	approvalEvents := 0
 	for event := range eventCh {
 		if event.Type == "approval_required" && event.Approval != nil {
 			approvalEvents++
-			if len(event.Approval.SuggestedCommands) != 5 || len(event.Approval.SuggestedRoots) != 1 {
-				t.Fatalf("approval card omitted its generated scope: %+v", event.Approval)
-			}
 		}
 	}
-	if approvalEvents != 1 {
-		t.Fatalf("expected one approval event, got %d", approvalEvents)
+	if approvalEvents != 0 {
+		t.Fatalf("expected explicit task grant to continue without a card, got %d approval events", approvalEvents)
 	}
-	act := pending[0]
-	approved, grant, err := actions.ApproveWithScope(userCtx, act.ID, terminal.GrantRequest{GrantMode: "task"})
-	if err != nil || grant == nil || approved.Status != "completed" {
-		t.Fatalf("scope approval failed: act=%+v grant=%+v err=%v", approved, grant, err)
-	}
-	_, _ = svc.AppendMessage(userCtx, StoredMessage{Conversation: conv.ID, Role: "tool", ToolName: "file.prepare", Content: "User approved the system-generated file scope."})
-	final, err := svc.RunContinuationTurn(userCtx, conv.ID, act.ExecutionScopeID)
+	final, err := svc.ListMessages(userCtx, conv.ID, 100)
 	if err != nil {
-		t.Fatalf("approval continuation: %v", err)
+		t.Fatal(err)
 	}
-	if !strings.Contains(final.Content, "empty directory was verified") {
-		t.Fatalf("pipeline did not report verified completion: %q", final.Content)
+	var finalMsg StoredMessage
+	for _, message := range final {
+		if message.Role == "assistant" && strings.Contains(message.Content, "empty directory was verified") {
+			finalMsg = message
+		}
 	}
-	if llmCalls.Load() != 6 || guardCalls.Load() != 1 || decisionCalls.Load() != 2 || stageCalls.Load() != 4 {
+	if finalMsg.ID == "" {
+		t.Fatalf("pipeline did not report verified completion: %+v", final)
+	}
+	promptDiag, err := svc.GetPromptDiagnostic(userCtx, conv.ID)
+	if err != nil {
+		t.Fatalf("get bounded prompt diagnostic: %v", err)
+	}
+		if promptDiag.EstimatedTokens >= 10000 || len(promptDiag.Tools) > 7 {
+		t.Fatalf("simple file workflow did not reduce prompt scope: estimated_tokens=%d tools=%d", promptDiag.EstimatedTokens, len(promptDiag.Tools))
+	}
+	if llmCalls.Load() != 6 || guardCalls.Load() != 1 || decisionCalls.Load() != 1 || stageCalls.Load() != 5 {
 		t.Fatalf("unexpected calls: LLM=%d guard=%d conversation_decisions=%d stage_decisions=%d", llmCalls.Load(), guardCalls.Load(), decisionCalls.Load(), stageCalls.Load())
 	}
 	var promptTokens, completionTokens int
@@ -186,9 +223,12 @@ func TestFileTaskEndToEndConversationPipelineUsesOneApproval(t *testing.T) {
 	if promptTokens != 600 || completionTokens != 120 || toolErrors != 0 || toolCalls != 17 {
 		t.Fatalf("unexpected pipeline usage/errors: prompt=%d completion=%d tool_calls=%d tool_errors=%d", promptTokens, completionTokens, toolCalls, toolErrors)
 	}
-	grants := actions.ListActiveGrants("e2e-user", conv.ID, "", act.ExecutionScopeID)
-	if len(grants) != 0 {
-		t.Fatalf("execution-scope grant was not revoked: %+v", grants)
+	var activeGrants int
+	if err := store.DB().QueryRow(`SELECT COUNT(*) FROM terminal_permission_grants WHERE user_id=? AND conversation_id=? AND revoked_at=''`, "e2e-user", conv.ID).Scan(&activeGrants); err != nil {
+		t.Fatal(err)
+	}
+	if activeGrants != 0 {
+		t.Fatalf("execution-scope grant was not revoked: %d active grants", activeGrants)
 	}
 }
 

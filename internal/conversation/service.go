@@ -1485,6 +1485,10 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 
+	simpleFileWorkflow := terminal.IsSelfContainedTemporaryFileRequest(userText)
+	if backgroundContinuation && s.termActions != nil && s.termActions.HasActiveFileScope(runCtx) {
+		simpleFileWorkflow = true
+	}
 	var toolDefs []llm.ToolDefinition
 	if s.registry != nil && provider.Profile().SupportsTools {
 		// Strictly exclude EXECUTE/PUBLISH/DESTRUCTIVE tools from conversational Supervisor Agent Loop.
@@ -1492,6 +1496,11 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		if s.toolFilter != nil {
 			toolDefs = s.toolFilter(runCtx, toolDefs)
 		}
+	}
+	if simpleFileWorkflow {
+		toolDefs = slices.DeleteFunc(toolDefs, func(def llm.ToolDefinition) bool {
+			return !strings.HasPrefix(def.Function.Name, "file.")
+		})
 	}
 
 	allowedTools := make(map[string]bool, len(toolDefs))
@@ -1521,29 +1530,31 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	if (s.decisionContext != nil || s.decisionHints != nil) && queryText != "" {
 		previousUser := ""
 		var recentBuf strings.Builder
-		for i := len(prior) - 1; i >= 0; i-- {
-			if prior[i].ID != userMsg.ID && prior[i].Role == "user" {
-				if backgroundContinuation && prior[i].Content == queryText {
+		if !simpleFileWorkflow {
+			for i := len(prior) - 1; i >= 0; i-- {
+				if prior[i].ID != userMsg.ID && prior[i].Role == "user" {
+					if backgroundContinuation && prior[i].Content == queryText {
+						continue
+					}
+					previousUser = truncatePreview(prior[i].Content, 700)
+					break
+				}
+			}
+			// Include last few user/assistant messages as recent dialogue context for intent & constraint continuity.
+			startIdx := 0
+			if len(prior) > 6 {
+				startIdx = len(prior) - 6
+			}
+			for _, m := range prior[startIdx:] {
+				if m.ID == userMsg.ID || (m.Role != "user" && m.Role != "assistant") {
 					continue
 				}
-				previousUser = truncatePreview(prior[i].Content, 700)
-				break
+				txt := strings.TrimSpace(stripThinkBlocks(m.Content))
+				if txt == "" {
+					continue
+				}
+				fmt.Fprintf(&recentBuf, "- %s: %s\n", m.Role, truncatePreview(txt, 220))
 			}
-		}
-		// Include last few user/assistant messages as recent dialogue context for intent & constraint continuity.
-		startIdx := 0
-		if len(prior) > 6 {
-			startIdx = len(prior) - 6
-		}
-		for _, m := range prior[startIdx:] {
-			if m.ID == userMsg.ID || (m.Role != "user" && m.Role != "assistant") {
-				continue
-			}
-			txt := strings.TrimSpace(stripThinkBlocks(m.Content))
-			if txt == "" {
-				continue
-			}
-			fmt.Fprintf(&recentBuf, "- %s: %s\n", m.Role, truncatePreview(txt, 220))
 		}
 		permSummary := ""
 		if s.termActions != nil {
@@ -1565,11 +1576,10 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		if decisionHints.Diagnostics != nil {
 			emitRun(StreamEvent{Type: "decision_diag", DecisionDiag: decisionHints.Diagnostics})
 		}
-		// A confident, accepted tool_required=false result keeps tool schemas out of
-		// an ordinary turn's prompt. An approved action continuation is different:
-		// it must retain the tools covered by the grant so execution can resume.
+		// Self-contained file tasks always need their typed tools. Active task grants
+		// also keep those tools available on both same-turn and background continuation.
 		if decisionHints.ToolRequired != nil && !*decisionHints.ToolRequired {
-			if backgroundContinuation && s.termActions != nil && s.termActions.HasActiveFileScope(runCtx) {
+			if simpleFileWorkflow || (s.termActions != nil && s.termActions.HasActiveFileScope(runCtx)) {
 				decisionHints.Text = withoutDecisionHint(decisionHints.Text, "tool_required")
 				decisionHints.ToolRequired = nil
 			} else {
@@ -1590,7 +1600,9 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 	var userPrefs, relMem []contextbuilder.MemorySnippet
-	if s.memHook != nil {
+	if s.memHook != nil && simpleFileWorkflow {
+		s.logRetrieval(runCtx, "long_term_memory", 0, "", time.Now(), nil)
+	} else if s.memHook != nil {
 		started := time.Now()
 		var retrievalErr error
 		userPrefs, retrievalErr = s.memHook.LoadUserPreferences(runCtx)
@@ -1613,57 +1625,63 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 
-	// Search cross-conversation history with the current request. For a short follow-up,
-	// include only the immediately preceding user turn to avoid dragging older topics in.
-	searchQuery := historySearchQuery(queryText, userMsg.ID, prior)
-	started := time.Now()
-	hits, retrievalErr := s.SearchMessagesFTS(runCtx, searchQuery, "", 8)
 	var relevantHistory strings.Builder
-	if retrievalErr == nil {
-		for _, m := range hits {
-			if m.ID == userMsg.ID || m.Conversation == convID {
-				continue
+	var summary string
+	var projCtx *contextbuilder.ProjectContext
+	if simpleFileWorkflow {
+		s.logRetrieval(runCtx, "conversation_history", 0, "", time.Now(), nil)
+		s.logRetrieval(runCtx, "conversation_overview", 0, "", time.Now(), nil)
+		s.logRetrieval(runCtx, "conversation_summary", 0, "", time.Now(), nil)
+	} else {
+		// Search cross-conversation history with the current request. For a short follow-up,
+		// include only the immediately preceding user turn to avoid dragging older topics in.
+		searchQuery := historySearchQuery(queryText, userMsg.ID, prior)
+		started := time.Now()
+		hits, retrievalErr := s.SearchMessagesFTS(runCtx, searchQuery, "", 8)
+		if retrievalErr == nil {
+			for _, m := range hits {
+				if m.ID == userMsg.ID || m.Conversation == convID {
+					continue
+				}
+				complete, checkErr := s.conversationHasAssistant(runCtx, m.Conversation)
+				if checkErr != nil {
+					retrievalErr = checkErr
+					break
+				}
+				if !complete {
+					continue
+				}
+				fmt.Fprintf(&relevantHistory, "- [conversation %s, %s, %s, message %s] %s\n", m.Conversation, m.Role, m.CreatedAt, m.ID, truncatePreview(m.Content, 180))
 			}
-			complete, checkErr := s.conversationHasAssistant(runCtx, m.Conversation)
-			if checkErr != nil {
-				retrievalErr = checkErr
-				break
-			}
-			if !complete {
-				continue
-			}
-			fmt.Fprintf(&relevantHistory, "- [conversation %s, %s, %s, message %s] %s\n", m.Conversation, m.Role, m.CreatedAt, m.ID, truncatePreview(m.Content, 180))
+		}
+		s.logRetrieval(runCtx, "conversation_history", len(hits), relevantHistory.String(), started, retrievalErr)
+		if retrievalErr != nil {
+			emitRun(StreamEvent{Type: "error", Error: "Conversation history retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
+			return StoredMessage{}, fmt.Errorf("conversation history retrieval: %w", retrievalErr)
+		}
+		started = time.Now()
+		overview, retrievalErr := s.conversationOverview(runCtx, 0, convID)
+		s.logRetrieval(runCtx, "conversation_overview", countLines(overview), overview, started, retrievalErr)
+		if retrievalErr != nil {
+			emitRun(StreamEvent{Type: "error", Error: "Conversation overview retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
+			return StoredMessage{}, fmt.Errorf("conversation overview retrieval: %w", retrievalErr)
+		}
+		relevantHistory.WriteString(overview)
+
+		summaryStarted := time.Now()
+		summary, _, summaryErr := s.GetLatestSummaryState(runCtx, convID)
+		summaryCount := 0
+		if summary != "" {
+			summaryCount = 1
+		}
+		s.logRetrieval(runCtx, "conversation_summary", summaryCount, summary, summaryStarted, summaryErr)
+		if summaryErr != nil {
+			emitRun(StreamEvent{Type: "error", Error: "Conversation summary retrieval failed: " + s.redactor.Redact(summaryErr.Error())})
+			return StoredMessage{}, fmt.Errorf("conversation summary retrieval: %w", summaryErr)
 		}
 	}
-	s.logRetrieval(runCtx, "conversation_history", len(hits), relevantHistory.String(), started, retrievalErr)
-	if retrievalErr != nil {
-		emitRun(StreamEvent{Type: "error", Error: "Conversation history retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
-		return StoredMessage{}, fmt.Errorf("conversation history retrieval: %w", retrievalErr)
-	}
-	started = time.Now()
-	overview, retrievalErr := s.conversationOverview(runCtx, 0, convID)
-	s.logRetrieval(runCtx, "conversation_overview", countLines(overview), overview, started, retrievalErr)
-	if retrievalErr != nil {
-		emitRun(StreamEvent{Type: "error", Error: "Conversation overview retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
-		return StoredMessage{}, fmt.Errorf("conversation overview retrieval: %w", retrievalErr)
-	}
-	relevantHistory.WriteString(overview)
-
-	var projCtx *contextbuilder.ProjectContext
-	if s.projHook != nil && conv.ProjectID != "" {
+	if s.projHook != nil && conv.ProjectID != "" && !simpleFileWorkflow {
 		projCtx, _ = s.projHook.GetProjectContext(runCtx, conv.ProjectID)
-	}
-
-	summaryStarted := time.Now()
-	summary, _, summaryErr := s.GetLatestSummaryState(runCtx, convID)
-	summaryCount := 0
-	if summary != "" {
-		summaryCount = 1
-	}
-	s.logRetrieval(runCtx, "conversation_summary", summaryCount, summary, summaryStarted, summaryErr)
-	if summaryErr != nil {
-		emitRun(StreamEvent{Type: "error", Error: "Conversation summary retrieval failed: " + s.redactor.Redact(summaryErr.Error())})
-		return StoredMessage{}, fmt.Errorf("conversation summary retrieval: %w", summaryErr)
 	}
 
 	seenCalls := make(map[string]int)
@@ -1688,13 +1706,19 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		if err != nil {
 			return finalMsg, err
 		}
+		if simpleFileWorkflow {
+			storedMsgs = messagesForCurrentFileTask(storedMsgs, userMsg.ID, queryText)
+		}
 		llmMsgs := toLLMMessages(storedMsgs, userMsg.ID, lastMsgParts)
 
 		skillsIdx := ""
-		if s.skillsHook != nil {
+		if s.skillsHook != nil && !simpleFileWorkflow {
 			skillsIdx, _ = s.skillsHook.FormatIndexForPrompt(runCtx, conv.ProjectID, 15)
 		}
-		todoText := s.FormatTodosForPrompt(runCtx, convID)
+		todoText := ""
+		if !simpleFileWorkflow {
+			todoText = s.FormatTodosForPrompt(runCtx, convID)
+		}
 		hintsText := decisionHints.Text
 		if s.termActions != nil {
 			if permSummary := s.termActions.FormatGrantSummaryForContext(domain.UserIDFromContext(runCtx), convID, domain.TaskID(runCtx), domain.ExecutionScopeID(runCtx)); permSummary != "" {
@@ -1814,7 +1838,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			pendingApprovals = nil
 			emitRun(StreamEvent{Type: "done", Content: resp.Content, MsgID: assistantMsg.ID})
 			dedicatedMemory := s.hasDedicatedMemoryRole(runCtx, conv, resolved)
-			if dedicatedMemory {
+			if dedicatedMemory && !simpleFileWorkflow {
 				s.scheduleSummaryBatch(ctx, convID)
 			}
 			if s.memHook != nil && dedicatedMemory && !backgroundContinuation {
@@ -2380,6 +2404,18 @@ func toLLMMessages(stored []StoredMessage, currentMessageID string, parts []llm.
 	return out
 }
 
+func messagesForCurrentFileTask(stored []StoredMessage, currentMessageID, currentRequest string) []StoredMessage {
+	for i := len(stored) - 1; i >= 0; i-- {
+		if currentMessageID != "" && stored[i].ID == currentMessageID {
+			return stored[i:]
+		}
+		if currentMessageID == "" && stored[i].Role == "user" && strings.TrimSpace(stored[i].Content) == strings.TrimSpace(currentRequest) {
+			return stored[i:]
+		}
+	}
+	return stored
+}
+
 func stripThinkBlocks(s string) string {
 	for {
 		start := strings.Index(s, "<think>")
@@ -2406,7 +2442,7 @@ Priorities: Answer the latest user request directly. Short follow-ups refer to t
 3. Explore software projects using read-only tools before drawing conclusions; cite file paths and lines.
 4. Use relevant research tools only when supplied. Answer from returned evidence.
 5. Never claim a file was modified, a test passed, or an external action happened unless a server tool confirmed it.
-6. Use relevant tools for requested actions and claim only confirmed results. For simple host file tasks, use file.prepare once to propose a bounded operation group, wait for the user to approve the displayed scope, then use file.create/file.write/file.read/file.delete/file.list. Never use terminal or shell commands for ordinary file CRUD. The server chooses a temporary root when the user did not name one. The approval card is the complete proposed scope; do not ask the user to type commands, paths, or exclusions. After the requested operations, call file.finish to verify the approved root's actual final state; report success only from its result. Decision Service recommendations are advisory: a deny/uncertain result holds the plan for the human review shown in the card, and only the user plus Go Policy Engine can authorize execution.
+6. Use relevant tools for requested actions and claim only confirmed results. For a self-contained temporary file task, use file.prepare once with only the operations required by the current request; do not include file.list when file.finish can verify emptiness. Never use terminal or shell commands for ordinary file CRUD. If the user explicitly authorized those necessary file operations only inside the new temporary directory for the current task, Go Policy Engine may activate that exact generated task scope and return status=authorized; continue automatically within it. Otherwise, wait for the generated approval card. Do not ask the user to type commands, paths, or exclusions, and do not broaden operations or resources. After the requested operations, call file.finish to verify the approved root's actual final state; report success only from its result. A confident applied Decision Service deny or require_approval may hold the plan for review; an uncertain advisory result cannot revoke explicit user permission or grant authority by itself. Go Policy Engine validates and enforces every grant.
 7. Inspect only through read-only tools supplied for this turn. For terminal tools, command is only the executable name and args contains argv exactly once; never repeat arguments in both fields. Prefer typed tools over terminal commands whenever available.
 8. For a direct code implementation request, use the task workflow. Follow server-side approval flows.
 9. Treat attached images as evidence. Describe what is visible.

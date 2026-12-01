@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/tools"
@@ -46,6 +47,93 @@ type FileScopeProfileResult struct {
 
 type FileScopeGuard func(context.Context, string) (FileScopeDecision, error)
 
+// IsSelfContainedTemporaryFileRequest identifies a complete, isolated file CRUD task.
+// It is used only to avoid exposing unrelated tool schemas and historical context.
+func IsSelfContainedTemporaryFileRequest(request string) bool {
+	_, ok := deriveTemporaryFileOperations(request)
+	return ok
+}
+
+func deriveTemporaryFileOperations(request string) ([]string, bool) {
+	text := normalizeFileIntentText(request)
+	contains := func(phrases ...string) bool {
+		for _, phrase := range phrases {
+			if strings.Contains(text, phrase) {
+				return true
+			}
+		}
+		return false
+	}
+	russian := contains("файл") && contains("каталог", "папк")
+	temporary := (contains("временн") && contains("каталог", "папк")) ||
+		(contains("temporary") && contains("directory", "folder", "dir"))
+	create := (contains("созда") && contains("файл")) ||
+		(contains("create", "make") && contains("file"))
+	read := (contains("проверь", "провер", "прочитай", "прочитать") && contains("содержим", "файл")) ||
+		(contains("verify", "check", "read") && contains("content", "file"))
+	remove := (contains("удал", "убери") && contains("файл")) ||
+		(contains("delete", "remove") && contains("file"))
+	empty := (contains("пуст") && contains("каталог", "папк")) ||
+		(contains("empty") && contains("directory", "folder", "dir"))
+	if !temporary || !create || !read || !remove || !empty {
+		return nil, false
+	}
+	if contains("не созда", "не провер", "не читай", "не удал", "не убирай", "don't create", "do not create", "don't read", "do not read", "don't delete", "do not delete", "don't remove", "do not remove", "search", "web", "website", "browser", "project", "repository", "terminal", "shell", "поиск", "сайт", "браузер", "проект", "репозитор", "терминал", "команд") {
+		return nil, false
+	}
+	if !russian && !contains("file") {
+		return nil, false
+	}
+	// file.finish verifies the actual final directory state, so listing the same
+	// directory first would duplicate work without strengthening the proof.
+	return []string{"file.create", "file.read", "file.delete"}, true
+}
+
+func hasExplicitBoundedFileAuthorization(request string) bool {
+	text := normalizeFileIntentText(request)
+	_, completeFileTask := deriveTemporaryFileOperations(request)
+	if !completeFileTask || strings.Contains(text, "не разрешаю") || strings.Contains(text, "не даю разреш") ||
+		strings.Contains(text, "do not authorize") || strings.Contains(text, "don't authorize") ||
+		strings.Contains(text, "только после подтверж") || strings.Contains(text, "after confirmation") ||
+		strings.Contains(text, "кроме") || strings.Contains(text, "except") {
+		return false
+	}
+	russian := strings.Contains(text, "разрешаю") || strings.Contains(text, "даю разрешение")
+	if russian {
+		return strings.Contains(text, "операц") &&
+			(strings.Contains(text, "внутри этого каталога") || strings.Contains(text, "внутри этой папки")) &&
+			(strings.Contains(text, "за его пределами") || strings.Contains(text, "за пределами этого каталога") || strings.Contains(text, "вне этого каталога")) &&
+			(strings.Contains(text, "до завершения задачи") || strings.Contains(text, "до конца задачи")) &&
+			(strings.Contains(text, "ничего не измен") || strings.Contains(text, "ничего не меняй"))
+	}
+	return (strings.Contains(text, "authorize") || strings.Contains(text, "allow")) &&
+		strings.Contains(text, "operation") && strings.Contains(text, "necessary") &&
+		(strings.Contains(text, "inside this directory") || strings.Contains(text, "within this directory") || strings.Contains(text, "inside this folder") || strings.Contains(text, "within this folder")) &&
+		(strings.Contains(text, "nothing outside") || strings.Contains(text, "do not change anything outside") || strings.Contains(text, "don't change anything outside")) &&
+		(strings.Contains(text, "until this task is complete") || strings.Contains(text, "until the task is complete") || strings.Contains(text, "until task completion"))
+}
+
+func normalizeFileIntentText(value string) string {
+	fields := strings.FieldsFunc(strings.ToLower(value), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+	})
+	return strings.Join(fields, " ")
+}
+
+func guardRequiresHumanReview(decision FileScopeDecision) bool {
+	for _, profile := range decision.Profiles {
+		if profile.Applied && (profile.Choice == "deny" || profile.Choice == "require_approval") {
+			return true
+		}
+	}
+	return len(decision.Profiles) == 0 && decision.Status == "ok" && !decisionUncertain(decision) && decision.Confidence >= decision.Threshold &&
+		(decision.Choice == "deny" || decision.Choice == "require_approval")
+}
+
+func decisionUncertain(decision FileScopeDecision) bool {
+	return decision.Status == "uncertain" || decision.Choice == "uncertain" || decision.Choice == "fallback_policy"
+}
+
 // RegisterConversationFileTools exposes typed, shell-free file operations. Every mutation is
 // checked against the existing ActionStore grant bound to the current execution scope.
 func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guards ...FileScopeGuard) error {
@@ -53,7 +141,7 @@ func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guar
 		return errors.New("terminal action store is required")
 	}
 	if err := reg.Register(tools.Tool{
-		Name: "file.prepare", Description: "Prepare one user-reviewable grouped file scope for this task. Call once for a simple file task, listing only operations explicitly required by the user. Omit root unless the user named a directory; the server will choose a fresh temporary directory. This tool performs no file operation. The user approves the complete scope in one card.", AccessLevel: domain.AccessPrepare,
+		Name: "file.prepare", Description: "Prepare one grouped file scope for this task, listing only operations explicitly required by the user. Omit root unless the user named a directory; the server will choose a fresh temporary directory. If the user explicitly authorized these operations inside the new temporary directory for this task, the Go Policy Engine may activate that exact task scope automatically. Otherwise, the user reviews and approves the complete scope in one card. This tool performs no file CRUD.", AccessLevel: domain.AccessPrepare,
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{"operations": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"file.create", "file.write", "file.read", "file.delete", "file.list"}}}, "root": map[string]any{"type": "string", "description": "Optional exact directory explicitly named by the user"}, "reason": map[string]any{"type": "string"}}, "required": []string{"operations", "reason"}, "additionalProperties": false},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			if domain.UserIDFromContext(ctx) == "" {
@@ -73,9 +161,19 @@ func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guar
 				seen[op] = true
 				ops = append(ops, op)
 			}
-			ops = append(ops, "file.finish")
 			root, _ := args["root"].(string)
 			root = strings.TrimSpace(root)
+			userRequest := tools.TurnRequest(ctx)
+			derivedOps, recognized := deriveTemporaryFileOperations(userRequest)
+			if root == "" && recognized {
+				ops = derivedOps
+				seen = make(map[string]bool, len(ops))
+				for _, op := range ops {
+					seen[op] = true
+				}
+			}
+			ops = append(ops, "file.finish")
+			rootWasGenerated := root == ""
 			tempDir, tempErr := conversationTempDir()
 			if tempErr != nil {
 				return nil, tempErr
@@ -109,7 +207,7 @@ func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guar
 					guardInfo = decision
 				}
 			}
-			if guardInfo.Status == "ok" && guardInfo.Choice == "deny" && guardInfo.Confidence >= guardInfo.Threshold {
+			if guardRequiresHumanReview(guardInfo) {
 				level = "high"
 				riskText = "Decision Service recommends holding this plan for explicit human review. Operations remain limited to the exact temporary directory shown here."
 			}
@@ -122,6 +220,13 @@ func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guar
 			act.SuggestedRoots = []string{root}
 			act.AllowAlwaysEligible = false
 			act.AlwaysReason = "Temporary file scopes are limited to the current task."
+			if rootWasGenerated && recognized && hasExplicitBoundedFileAuthorization(userRequest) && !guardRequiresHumanReview(guardInfo) {
+				approved, grant, approveErr := store.ApproveWithScope(ctx, act.ID, GrantRequest{GrantMode: "task"})
+				if approveErr != nil {
+					return nil, fmt.Errorf("activate explicitly authorized temporary file scope: %w", approveErr)
+				}
+				return map[string]any{"status": "authorized", "authorization_source": "explicit_user_permission", "action_id": approved.ID, "grant_mode": grant.GrantMode, "scope_summary": approved.ScopeSummary, "operations": grant.AllowedCommands, "resource_root": grant.ResourceRoots[0], "expires_at": grant.ExpiresAt, "decision_guard": guardInfo}, nil
+			}
 			return map[string]any{"status": "awaiting_user_approval", "action_id": act.ID, "command": act.Command, "args": act.Args, "risk": act.Risk, "risks": act.Risks, "reason": act.Reason, "scope_summary": act.ScopeSummary, "suggested_commands": act.SuggestedCommands, "suggested_resource_roots": act.SuggestedRoots, "allow_always_eligible": false, "always_reason": act.AlwaysReason, "decision_guard": guardInfo}, nil
 		},
 	}); err != nil {
