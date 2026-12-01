@@ -65,6 +65,7 @@ func TestAgentLoopToolCallAndLoopGuard(t *testing.T) {
 	})
 
 	prof := config.Default().LLM.Chat
+	prof.SupportsTools = true
 	mock := &mockLLM{
 		profile: prof,
 		handler: func(_ llm.ChatRequest, step int) (llm.ChatResponse, error) {
@@ -403,5 +404,134 @@ func TestSupersededTurnDoesNotPolluteActiveStreamEvents(t *testing.T) {
 		}
 	default:
 		t.Fatal("expected done event from active run")
+	}
+}
+
+func TestApprovalEventOrderingAndDecisionDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), store)
+	_ = reg.Register(tools.Tool{
+		Name:        "terminal_request",
+		Description: "mock terminal_request",
+		AccessLevel: domain.AccessPrepare,
+		Parameters: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"command": map[string]any{"type": "string"}},
+		},
+		Handler: func(_ context.Context, _ map[string]any) (any, error) {
+			return map[string]any{
+				"status":                "awaiting_user_approval",
+				"action_id":             "hact_order_1",
+				"command":               "docker stop old-web",
+				"risk":                  "high",
+				"risks":                 "Stops container",
+				"reason":                "Cleanup old-web",
+				"scope_summary":         "Docker container stop/remove operations",
+				"allow_always_eligible": true,
+			}, nil
+		},
+	})
+
+	prof := config.Default().LLM.Chat
+	prof.SupportsTools = true
+	mock := &mockLLM{
+		profile: prof,
+		handler: func(_ llm.ChatRequest, step int) (llm.ChatResponse, error) {
+			if step == 1 {
+				return llm.ChatResponse{
+					Model: "mock",
+					ToolCalls: []llm.ToolCall{{
+						ID:       "tc_req_1",
+						Type:     "function",
+						Function: llm.FunctionCall{Name: "terminal_request", Arguments: `{"command":"docker stop old-web"}`},
+					}},
+				}, nil
+			}
+			return llm.ChatResponse{
+				Model:   "mock",
+				Content: "I need your approval to stop old-web.",
+			}, nil
+		},
+	}
+
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+
+	svc := NewService(store, mgr, reg, logger, security.NewRedactor(), 5, 30)
+	svc.SetDecisionContextHook(func(_ context.Context, _ DecisionContext) DecisionHints {
+		return DecisionHints{
+			Text: "- request_intent: execute (confidence 0.91)",
+			Diagnostics: &DecisionDiagnostics{
+				Provider:       "cloud",
+				Model:          "@cf/cloudflare/clef-flash",
+				RouterMode:     "cloud_first",
+				TotalLatencyMS: 42,
+				Profiles: []DecisionProfileDiag{{
+					Profile:    "request_intent",
+					Result:     "execute",
+					Confidence: 0.91,
+					Status:     "ok",
+					Applied:    true,
+					LatencyMS:  42,
+				}},
+			},
+		}
+	})
+
+	conv, err := svc.CreateConversation(context.Background(), "", "Order test", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, ch, unsub := svc.SubscribeWithReplay(conv.ID)
+	defer unsub()
+
+	if _, err := svc.RunTurn(context.Background(), conv.ID, "Stop old-web", nil); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	var events []string
+	var deltaIdx, apprIdx, doneIdx, diagIdx int = -1, -1, -1, -1
+	for i := 0; i < 32; i++ {
+		select {
+		case ev := <-ch:
+			events = append(events, ev.Type)
+			switch ev.Type {
+			case "decision_diag":
+				if diagIdx == -1 {
+					diagIdx = len(events) - 1
+				}
+			case "delta":
+				if deltaIdx == -1 {
+					deltaIdx = len(events) - 1
+				}
+			case "approval_required":
+				if apprIdx == -1 {
+					apprIdx = len(events) - 1
+				}
+			case "done":
+				if doneIdx == -1 {
+					doneIdx = len(events) - 1
+				}
+			}
+		default:
+			i = 32
+		}
+	}
+	if diagIdx < 0 {
+		t.Fatalf("expected decision_diag event, got events=%v", events)
+	}
+	if deltaIdx < 0 || apprIdx < 0 || doneIdx < 0 {
+		t.Fatalf("expected delta, approval_required, and done events, got %v", events)
+	}
+	if !(deltaIdx < apprIdx && apprIdx < doneIdx) {
+		t.Fatalf("expected delta (%d) < approval_required (%d) < done (%d), events=%v", deltaIdx, apprIdx, doneIdx, events)
 	}
 }

@@ -1805,6 +1805,7 @@
     var aid = act.action_id || act.id;
     if (!aid) return null;
     if (document.querySelector('.approval-card[data-action-id="' + aid + '"]')) return null;
+    var ru = isRU();
     var card = document.createElement("div");
     card.className = "card approval-card";
     card.setAttribute("data-action-id", aid);
@@ -1815,11 +1816,11 @@
     badge.className = "badge";
     badge.style.fontWeight = "600";
     badge.style.color = "var(--warning)";
-    badge.textContent = isRU() ? "⚠️ Требуется подтверждение" : "⚠️ Approval Required";
+    badge.textContent = ru ? "⚠️ Требуется подтверждение" : "⚠️ Approval Required";
     var risk = document.createElement("span");
     risk.className = "muted";
     risk.style.fontSize = "0.8rem";
-    risk.textContent = (isRU() ? "риск: " : "risk: ") + (act.risk || "medium");
+    risk.textContent = (ru ? "риск: " : "risk: ") + (act.risk || "medium");
     header.appendChild(badge);
     header.appendChild(risk);
     card.appendChild(header);
@@ -1840,8 +1841,24 @@
       rDiv.className = "approval-reason";
       rDiv.style.fontSize = "0.85rem";
       rDiv.style.marginTop = "0.35rem";
-      rDiv.innerHTML = "<strong>" + (isRU() ? "Причина:" : "Reason:") + "</strong> " + escapeHTML(act.reason);
+      rDiv.innerHTML = "<strong>" + (ru ? "Причина:" : "Reason:") + "</strong> " + escapeHTML(act.reason);
       card.appendChild(rDiv);
+    }
+    if (act.scope_summary) {
+      var sDiv = document.createElement("div");
+      sDiv.className = "approval-scope";
+      sDiv.style.fontSize = "0.82rem";
+      sDiv.style.marginTop = "0.25rem";
+      sDiv.innerHTML = "<strong>" + (ru ? "Область разрешения:" : "Permission scope:") + "</strong> " + escapeHTML(act.scope_summary);
+      card.appendChild(sDiv);
+    }
+    if (Array.isArray(act.exclusions) && act.exclusions.length) {
+      var eDiv = document.createElement("div");
+      eDiv.className = "approval-exclusions";
+      eDiv.style.fontSize = "0.82rem";
+      eDiv.style.marginTop = "0.25rem";
+      eDiv.innerHTML = "<strong>" + (ru ? "Исключения:" : "Exclusions:") + "</strong> " + escapeHTML(act.exclusions.join(", "));
+      card.appendChild(eDiv);
     }
     if (act.risks) {
       var kDiv = document.createElement("div");
@@ -1855,23 +1872,45 @@
     var btnRow = document.createElement("div");
     btnRow.className = "toolbar-row approval-actions-row";
     btnRow.style.marginTop = "0.6rem";
-    btnRow.style.gap = "0.5rem";
+    btnRow.style.gap = "0.4rem";
+    btnRow.style.flexWrap = "wrap";
 
-    var okBtn = document.createElement("button");
-    okBtn.type = "button";
-    okBtn.className = "btn btn-primary btn-sm approval-btn-ok";
-    okBtn.setAttribute("data-action-id", aid);
-    okBtn.textContent = isRU() ? "Разрешить и выполнить" : "Approve & Run";
+    var modes = [
+      { mode: "once", cls: "btn btn-primary btn-sm approval-btn-ok", label: ru ? "Разрешить один раз" : "Allow once" },
+      { mode: "task", cls: "btn btn-sm approval-btn-ok", label: ru ? "Разрешить для текущей задачи" : "Allow for this task" },
+      { mode: "session", cls: "btn btn-sm approval-btn-ok", label: ru ? "Разрешить в этой сессии" : "Allow for this session" }
+    ];
+    if (act.allow_always_eligible) {
+      modes.push({ mode: "always", cls: "btn btn-sm approval-btn-ok", label: ru ? "Всегда разрешать действия этого типа" : "Always allow actions of this type" });
+    }
+    modes.forEach(function (m) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = m.cls;
+      b.setAttribute("data-action-id", aid);
+      b.setAttribute("data-grant-mode", m.mode);
+      b.textContent = m.label;
+      btnRow.appendChild(b);
+    });
 
     var noBtn = document.createElement("button");
     noBtn.type = "button";
     noBtn.className = "btn btn-sm approval-btn-no";
     noBtn.setAttribute("data-action-id", aid);
-    noBtn.textContent = isRU() ? "Отклонить" : "Reject";
-
-    btnRow.appendChild(okBtn);
+    noBtn.textContent = ru ? "Отклонить" : "Deny";
     btnRow.appendChild(noBtn);
     card.appendChild(btnRow);
+
+    if (!act.allow_always_eligible) {
+      var polNote = document.createElement("div");
+      polNote.className = "muted";
+      polNote.style.fontSize = "0.75rem";
+      polNote.style.marginTop = "0.3rem";
+      polNote.textContent = ru
+        ? "Постоянные разрешения доступны только для допустимых политикой операций с ограниченной областью действия."
+        : "Permanent approvals are only available for policy-permitted operations with limited scope.";
+      card.appendChild(polNote);
+    }
     return card;
   }
 
@@ -1883,16 +1922,22 @@
     var btn = okBtn || noBtn;
     var aid = btn.getAttribute("data-action-id");
     if (!aid) return;
+    var grantMode = btn.getAttribute("data-grant-mode") || "once";
     var card = btn.closest(".approval-card");
     var row = card ? card.querySelector(".approval-actions-row") : null;
     var btns = card ? card.querySelectorAll("button") : [btn];
     btns.forEach(function (b) { b.disabled = true; });
     var ep = isOk ? "approve" : "reject";
-    fetch("/api/terminal/actions/" + encodeURIComponent(aid) + "/" + ep, {
+    var fetchOpts = {
       method: "POST",
       headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() },
       credentials: "same-origin"
-    }).then(function (r) {
+    };
+    if (isOk) {
+      fetchOpts.headers["Content-Type"] = "application/json";
+      fetchOpts.body = JSON.stringify({ grant_mode: grantMode });
+    }
+    fetch("/api/terminal/actions/" + encodeURIComponent(aid) + "/" + ep, fetchOpts).then(function (r) {
       return r.json().then(function (d) {
         if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
         return d;
@@ -1904,23 +1949,25 @@
       resBox.style.marginTop = "0.5rem";
       resBox.style.fontSize = "0.8rem";
       if (isOk) {
-        resBox.textContent = (isRU() ? "Команда выполнена (код " : "Command executed (exit ") + d.exit_code + "):\n" + (d.output || "(нет вывода)");
+        var modeLabel = (d.grant && d.grant.grant_mode) ? (" [" + d.grant.grant_mode + "]") : "";
+        resBox.textContent = (isRU() ? "Команда выполнена" : "Command executed") + modeLabel + (isRU() ? " (код " : " (exit ") + d.exit_code + "):\n" + (d.output || "(нет вывода)");
         uiToast(isRU() ? "Команда выполнена" : "Command executed", "success");
       } else {
-        resBox.textContent = isRU() ? "Отклонено пользователем." : "Rejected by user.";
-        uiToast(isRU() ? "Команда отклонена" : "Command rejected", "info");
+        resBox.textContent = isRU() ? "Отклонено пользователем." : "Denied by user.";
+        uiToast(isRU() ? "Команда отклонена" : "Command denied", "info");
       }
       if (card) card.appendChild(resBox);
-      setTimeout(function () {
-        var curConv = chatForm ? chatForm.getAttribute("data-conv-id") : null;
-        if (curConv && window.location.search.indexOf("conv=") >= 0) {
-          if (window.akesNavigate) {
-            window.akesNavigate(window.location.href, { replaceState: true });
-          } else {
-            window.location.reload();
-          }
-        }
-      }, 700);
+      if (d.continuing && convId && window.EventSource && msgList) {
+        var contDiv = document.createElement("div");
+        contDiv.className = "msg msg-assistant";
+        contDiv.setAttribute("data-role", "assistant");
+        contDiv.dataset.liveTurn = "1";
+        contDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
+        contDiv.querySelector(".msg-role").textContent = activeModelLabel();
+        msgList.appendChild(contDiv);
+        msgList.scrollTop = msgList.scrollHeight;
+        attachStream(contDiv, contDiv.querySelector(".msg-body"), false);
+      }
     }).catch(function (err) {
       btns.forEach(function (b) { b.disabled = false; });
       uiToast(err.message, "error");
@@ -1985,7 +2032,18 @@
     var toolListEl = toolAcc.querySelector(".tool-accordion-list");
     var toolCount = 0;
 
+    var decEl = document.createElement("details");
+    decEl.className = "decision-diag muted";
+    decEl.open = false;
+    decEl.hidden = true;
+    decEl.style.fontSize = "0.78rem";
+    decEl.style.marginBottom = "0.35rem";
+    decEl.innerHTML = '<summary>Decision Service</summary><div class="decision-diag-body"></div>';
+    var decSummary = decEl.querySelector("summary");
+    var decBody = decEl.querySelector(".decision-diag-body");
+
     aBody.textContent = "";
+    aDiv.insertBefore(decEl, aBody);
     aDiv.insertBefore(thinkEl, aBody);
     aDiv.insertBefore(toolAcc, aBody);
     aDiv.insertBefore(typingEl, aBody);
@@ -2014,6 +2072,36 @@
       var ev = JSON.parse(e.data);
       if (ev.type === "user_saved" && ev.msg_id && uDiv) {
         appendMsgActions(uDiv, "user", ev.msg_id);
+      } else if (ev.type === "decision_diag" && ev.decision_diag) {
+        var dd = ev.decision_diag;
+        var profs = Array.isArray(dd.profiles) ? dd.profiles : [];
+        var appliedCount = profs.filter(function (p) { return p.applied; }).length;
+        var modelLabel = dd.model || dd.provider || "none";
+        var fbTag = dd.fallback_reason ? (ru ? " · fallback" : " · fallback") : "";
+        decSummary.textContent = "Decision: " + modelLabel + " · " + appliedCount + "/" + profs.length + (ru ? " прим." : " applied") + " · " + (dd.total_latency_ms || 0) + msUnit + fbTag;
+        var rowsHtml = '<div style="margin-top:0.25rem;">' +
+          '<strong>' + (ru ? "Провайдер:" : "Provider:") + '</strong> ' + escapeHTML(dd.provider || "none") +
+          ' | <strong>' + (ru ? "Модель:" : "Model:") + '</strong> ' + escapeHTML(dd.model || "-") +
+          ' | <strong>' + (ru ? "Режим:" : "Mode:") + '</strong> ' + escapeHTML(dd.router_mode || "-") +
+          '</div>';
+        if (dd.fallback_reason) {
+          rowsHtml += '<div style="color:var(--warning);margin-top:0.15rem;"><strong>Fallback:</strong> ' + escapeHTML(dd.fallback_reason) + '</div>';
+        }
+        if (profs.length) {
+          rowsHtml += '<div style="margin-top:0.25rem;display:grid;gap:0.15rem;">';
+          profs.forEach(function (p) {
+            var stateTag = p.applied ? (ru ? "applied" : "applied") : (ru ? ("ignored: " + (p.ignored_reason || p.status)) : ("ignored: " + (p.ignored_reason || p.status)));
+            var confStr = Number.isFinite(p.confidence) ? p.confidence.toFixed(2) : "-";
+            rowsHtml += '<div class="mono" style="font-size:0.74rem;">' +
+              escapeHTML(p.profile) + ' → <strong>' + escapeHTML(p.result || "-") + '</strong>' +
+              ' (conf ' + confStr + ', ' + (p.latency_ms || 0) + msUnit + ', ' + escapeHTML(stateTag) + ')' +
+              (p.fallback ? (' [fb: ' + escapeHTML(p.fallback) + ']') : '') +
+              '</div>';
+          });
+          rowsHtml += '</div>';
+        }
+        decBody.innerHTML = rowsHtml;
+        decEl.hidden = false;
       } else if (ev.type === "thinking") {
         if (!thinkStartedAt) thinkStartedAt = Date.now();
         thinkEl.hidden = false;
@@ -2102,18 +2190,6 @@
         rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
         if (!pendingRow) toolListEl.appendChild(rDiv);
         toolSummary.textContent = stepsLabel + " (" + toolCount + ")";
-        var appr = ev.approval;
-        if (!appr && ev.tool === "terminal_request" && ev.ok && ev.content) {
-          try {
-            var act = JSON.parse(ev.content);
-            if (act && act.status === "awaiting_user_approval") appr = act;
-          } catch (_) {}
-        }
-        if (appr) {
-          var card = createApprovalCard(appr);
-          if (card) aBody.parentNode.appendChild(card);
-        }
-        msgList.scrollTop = msgList.scrollHeight;
         msgList.scrollTop = msgList.scrollHeight;
       } else if (ev.type === "tool_output") {
         toolAcc.hidden = false;

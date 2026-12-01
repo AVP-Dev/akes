@@ -211,3 +211,101 @@ func TestTerminalRequestNormalizesSingleStringCommandAndSurfacesExecErrors(t *te
 		t.Fatalf("expected failed status with surfaced exec error, got act=%+v err=%v", badAct, err)
 	}
 }
+
+func TestDockerCleanupScopedGrantWithExclusions(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "test_docker_cleanup.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := NewActionStore(db, dir)
+	var executed []string
+	store.SetCommandRunner(func(_ context.Context, _ string, cmd string, args []string) (string, int, error) {
+		line := cmd + " " + strings.Join(args, " ")
+		executed = append(executed, line)
+		return "ok: " + line, 0, nil
+	})
+
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	if err := RegisterActionTool(reg, store, "read-only"); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleUser})
+	ctx = domain.WithConversationID(ctx, "conv_docker_1")
+
+	// 1. First container stop requires explicit approval.
+	res1 := reg.Execute(ctx, "terminal_request", `{"command":"docker","args":["stop","old-web"],"reason":"Stop unused old-web container"}`)
+	if !res1.OK {
+		t.Fatalf("unexpected tool error: %s", res1.Error)
+	}
+	var out1 struct {
+		Status              string `json:"status"`
+		ActionID            string `json:"action_id"`
+		AllowAlwaysEligible bool   `json:"allow_always_eligible"`
+		ScopeSummary        string `json:"scope_summary"`
+	}
+	if err := json.Unmarshal([]byte(res1.Output), &out1); err != nil {
+		t.Fatal(err)
+	}
+	if out1.Status != "awaiting_user_approval" || !out1.AllowAlwaysEligible || out1.ScopeSummary == "" {
+		t.Fatalf("unexpected pending approval payload: %+v", out1)
+	}
+
+	// 2. Duplicate identical request reuses the same pending ActionID.
+	resDup := reg.Execute(ctx, "terminal_request", `{"command":"docker","args":["stop","old-web"],"reason":"Retry stop"}`)
+	var outDup struct {
+		ActionID string `json:"action_id"`
+	}
+	_ = json.Unmarshal([]byte(resDup.Output), &outDup)
+	if outDup.ActionID != out1.ActionID {
+		t.Fatalf("expected duplicate request to reuse %s, got %s", out1.ActionID, outDup.ActionID)
+	}
+
+	// 3. Approve for this session with exclusion "akes".
+	act, grant, err := store.ApproveWithGrant(ctx, out1.ActionID, "session", []string{"akes"})
+	if err != nil || act.Status != "completed" || grant == nil || grant.GrantMode != "session" {
+		t.Fatalf("ApproveWithGrant failed: act=%+v grant=%+v err=%v", act, grant, err)
+	}
+
+	// 4. Subsequent docker rm/stop on non-excluded containers runs automatically within session scope.
+	resRm := reg.Execute(ctx, "terminal_request", `{"command":"docker","args":["rm","old-web"],"reason":"Remove stopped old-web"}`)
+	if !resRm.OK {
+		t.Fatalf("expected session-granted docker rm to run, got err: %s", resRm.Error)
+	}
+	var outRm map[string]any
+	_ = json.Unmarshal([]byte(resRm.Output), &outRm)
+	if outRm["status"] != "completed" || outRm["grant_mode"] != "session" {
+		t.Fatalf("expected completed by session grant, got %+v", outRm)
+	}
+
+	// 5. Excluded AKES container is blocked by policy even under session grant.
+	resAkes := reg.Execute(ctx, "terminal_request", `{"command":"docker","args":["stop","akes-app"],"reason":"Stop akes"}`)
+	if resAkes.OK || !strings.Contains(resAkes.Error, "exclusion") {
+		t.Fatalf("expected exclusion policy block for akes-app, got ok=%v err=%s", resAkes.OK, resAkes.Error)
+	}
+
+	// 6. Out-of-scope operation (docker system prune) is NOT covered by stop/rm grant and cannot be always-allowed.
+	resPrune := reg.Execute(ctx, "terminal_request", `{"command":"docker","args":["system","prune","-f"],"reason":"Prune all"}`)
+	if !resPrune.OK {
+		t.Fatalf("expected awaiting_user_approval for out-of-scope prune, got err: %s", resPrune.Error)
+	}
+	var outPrune struct {
+		Status              string `json:"status"`
+		ActionID            string `json:"action_id"`
+		AllowAlwaysEligible bool   `json:"allow_always_eligible"`
+	}
+	_ = json.Unmarshal([]byte(resPrune.Output), &outPrune)
+	if outPrune.Status != "awaiting_user_approval" || outPrune.AllowAlwaysEligible {
+		t.Fatalf("expected awaiting_user_approval with AllowAlwaysEligible=false for prune, got %+v", outPrune)
+	}
+	if _, _, err := store.ApproveWithGrant(ctx, outPrune.ActionID, "always", nil); err == nil {
+		t.Fatal("expected policy to reject permanent always grant for docker system prune")
+	}
+
+	// 7. Verify only approved non-excluded commands executed.
+	if len(executed) != 2 || executed[0] != "docker stop old-web" || executed[1] != "docker rm old-web" {
+		t.Fatalf("unexpected executed commands: %v", executed)
+	}
+}

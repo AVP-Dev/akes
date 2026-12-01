@@ -827,9 +827,9 @@ func writeTermActionJSON(w http.ResponseWriter, status int, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
-func (a *Application) resolveTerminalActionInConversation(ctx context.Context, act *terminal.PendingAction, ok bool, content, status string) {
+func (a *Application) resolveTerminalActionInConversation(ctx context.Context, act *terminal.PendingAction, ok bool, content, status string) bool {
 	if act == nil || act.ConversationID == "" || a.Conversation == nil {
-		return
+		return false
 	}
 	_, _ = a.Conversation.AppendMessage(ctx, conversation.StoredMessage{
 		Conversation: act.ConversationID,
@@ -852,7 +852,9 @@ func (a *Application) resolveTerminalActionInConversation(ctx context.Context, a
 	pending := a.TerminalActions.GetPendingForConversation(domain.UserIDFromContext(ctx), act.ConversationID)
 	if len(pending) == 0 {
 		a.Conversation.ContinueTurnAsync(ctx, act.ConversationID)
+		return true
 	}
+	return false
 }
 
 func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http.Request) {
@@ -861,14 +863,41 @@ func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http
 		return
 	}
 	id := r.PathValue("id")
-	act, err := a.TerminalActions.ApproveAndRun(r.Context(), id)
+	var in struct {
+		GrantMode  string   `json:"grant_mode"`
+		Exclusions []string `json:"exclusions"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in)
+	}
+	act, grant, err := a.TerminalActions.ApproveWithGrant(r.Context(), id, in.GrantMode, in.Exclusions)
 	if err != nil {
 		writeTermActionJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	resMsg := fmt.Sprintf("Action %s approved by user. Executed: %s (exit=%d):\n%s", act.ID, act.Command+" "+strings.Join(act.Args, " "), act.ExitCode, act.Output)
-	a.resolveTerminalActionInConversation(r.Context(), act, act.ExitCode == 0, resMsg, "completed")
-	writeTermActionJSON(w, http.StatusOK, act)
+	resMsg := fmt.Sprintf("Action %s approved by user (mode=%s). Executed: %s (exit=%d):\n%s",
+		act.ID, func() string {
+			if grant != nil {
+				return grant.GrantMode
+			}
+			return "once"
+		}(), act.Command+" "+strings.Join(act.Args, " "), act.ExitCode, act.Output)
+	if grant != nil {
+		resMsg += fmt.Sprintf("\nGranted scope: %s (ops=%v)", grant.ScopeSummary, grant.AllowedOps)
+		if len(grant.Exclusions) > 0 {
+			resMsg += fmt.Sprintf(" | Exclusions: %s", strings.Join(grant.Exclusions, ", "))
+		}
+	}
+	continuing := a.resolveTerminalActionInConversation(r.Context(), act, act.ExitCode == 0, resMsg, "completed")
+	writeTermActionJSON(w, http.StatusOK, struct {
+		*terminal.PendingAction
+		Grant      *terminal.PermissionGrant `json:"grant,omitempty"`
+		Continuing bool                      `json:"continuing"`
+	}{
+		PendingAction: act,
+		Grant:         grant,
+		Continuing:    continuing,
+	})
 }
 
 func (a *Application) handleRejectTerminalAction(w http.ResponseWriter, r *http.Request) {
@@ -883,8 +912,14 @@ func (a *Application) handleRejectTerminalAction(w http.ResponseWriter, r *http.
 		return
 	}
 	rejMsg := fmt.Sprintf("Action %s (%s) was rejected by user.", act.ID, act.Command+" "+strings.Join(act.Args, " "))
-	a.resolveTerminalActionInConversation(r.Context(), act, false, rejMsg, "error")
-	writeTermActionJSON(w, http.StatusOK, act)
+	continuing := a.resolveTerminalActionInConversation(r.Context(), act, false, rejMsg, "error")
+	writeTermActionJSON(w, http.StatusOK, struct {
+		*terminal.PendingAction
+		Continuing bool `json:"continuing"`
+	}{
+		PendingAction: act,
+		Continuing:    continuing,
+	})
 }
 
 func (a *Application) handleToggleToolGroup(w http.ResponseWriter, r *http.Request) {

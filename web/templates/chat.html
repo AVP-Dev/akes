@@ -162,11 +162,21 @@
           </div>
           <div class="approval-cmd"><pre><code>{{.Command}}{{range .Args}} {{.}}{{end}}</code></pre></div>
           {{if .Reason}}<div class="approval-reason text-sm mt-xs"><strong>Причина:</strong> {{.Reason}}</div>{{end}}
+          {{if .ScopeSummary}}<div class="approval-scope text-sm mt-xs"><strong>Область разрешения:</strong> {{.ScopeSummary}}</div>{{end}}
+          {{if .Exclusions}}<div class="approval-exclusions text-sm mt-xs"><strong>Исключения:</strong> {{range $i, $e := .Exclusions}}{{if $i}}, {{end}}{{$e}}{{end}}</div>{{end}}
           {{if .Risks}}<div class="approval-risks muted text-xs mt-xs">{{.Risks}}</div>{{end}}
-          <div class="toolbar-row approval-actions-row gap-sm mt-sm">
-            <button type="button" class="btn btn-primary btn-sm approval-btn-ok" data-action-id="{{.ID}}">Разрешить и выполнить</button>
+          <div class="toolbar-row approval-actions-row gap-sm mt-sm" style="flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="once">Разрешить один раз</button>
+            <button type="button" class="btn btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="task">Разрешить для текущей задачи</button>
+            <button type="button" class="btn btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="session">Разрешить в этой сессии</button>
+            {{if .AllowAlwaysEligible}}
+            <button type="button" class="btn btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="always">Всегда разрешать действия этого типа</button>
+            {{end}}
             <button type="button" class="btn btn-sm approval-btn-no" data-action-id="{{.ID}}">Отклонить</button>
           </div>
+          {{if not .AllowAlwaysEligible}}
+          <div class="muted text-xs mt-xs">Постоянные разрешения доступны только для допустимых политикой операций с ограниченной областью действия.</div>
+          {{end}}
         </div>
       {{end}}
     </div>

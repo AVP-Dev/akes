@@ -436,27 +436,51 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
 	{
-		convSvc.SetDecisionHintsHook(func(ctx context.Context, currentUserText, previousUserText string) conversation.DecisionHints {
+		convSvc.SetDecisionContextHook(func(ctx context.Context, in conversation.DecisionContext) conversation.DecisionHints {
 			if !decisionService.Enabled() {
 				return conversation.DecisionHints{}
 			}
-			state := "Current user request:\n" + currentUserText
-			if previousUserText != "" {
-				state += "\nImmediately preceding user turn:\n" + previousUserText
+			var stateBuf strings.Builder
+			stateBuf.WriteString("Current user request:\n")
+			stateBuf.WriteString(in.CurrentUserText)
+			if in.PreviousUserText != "" {
+				stateBuf.WriteString("\nImmediately preceding user turn:\n")
+				stateBuf.WriteString(in.PreviousUserText)
 			}
+			if in.RecentContext != "" {
+				stateBuf.WriteString("\nRecent dialogue context:\n")
+				stateBuf.WriteString(in.RecentContext)
+			}
+			if in.PermissionSummary != "" {
+				stateBuf.WriteString("\nActive permissions and exclusions:\n")
+				stateBuf.WriteString(in.PermissionSummary)
+			}
+			state := truncateDecisionText(stateBuf.String(), 3200)
 			var requests []decision.Request
+			reqThresholds := make(map[string]float64, 8)
 			for _, profileName := range []string{"request_intent", "request_complexity", "execution_strategy", "model_routing", "tool_required", "tool_routing", "web_search_required", "memory_required"} {
 				req, reqErr := decision.RequestForProfile(profileName, state, "conversation")
 				if reqErr == nil {
 					requests = append(requests, req)
+					reqThresholds[profileName] = req.Threshold
 				}
 			}
+			inferStarted := time.Now()
 			inferCtx, cancel := context.WithTimeout(ctx, effectiveDecisionTimeout())
 			defer cancel()
+			routerStat := decisionRouter.Status()
 			decisions, inferErr := decisionService.Decide(inferCtx, requests)
+			totalMS := time.Since(inferStarted).Milliseconds()
 			if inferErr != nil {
 				logger.Warn(ctx, "decision hint batch failed", "caller", "conversation", "error", inferErr.Error())
-				return conversation.DecisionHints{}
+				return conversation.DecisionHints{
+					Diagnostics: &conversation.DecisionDiagnostics{
+						Provider:       "none",
+						RouterMode:     routerStat.Mode,
+						TotalLatencyMS: totalMS,
+						FallbackReason: redactor.Redact(inferErr.Error()),
+					},
+				}
 			}
 			var hints strings.Builder
 			var memoryRequired *bool
@@ -465,7 +489,26 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			complexity := ""
 			intent := ""
 			unavailableErr := ""
+			diag := &conversation.DecisionDiagnostics{
+				RouterMode:     routerStat.Mode,
+				TotalLatencyMS: totalMS,
+				FallbackReason: routerStat.LastFallbackReason,
+				Profiles:       make([]conversation.DecisionProfileDiag, 0, len(decisions)),
+			}
 			for _, result := range decisions {
+				if diag.Model == "" && result.ModelID != "" {
+					diag.Model = result.ModelID
+				}
+				if diag.Provider == "" && result.ModelVersion != "" {
+					if result.ModelVersion == "cloudflare" {
+						diag.Provider = decision.ProviderKindCloud
+					} else {
+						diag.Provider = decision.ProviderKindLocal
+					}
+				}
+				if result.Fallback != "" && diag.FallbackReason == "" {
+					diag.FallbackReason = result.Fallback
+				}
 				if result.Status == "unavailable" && result.Error != "" && unavailableErr == "" {
 					unavailableErr = result.Error
 				}
@@ -473,7 +516,33 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 					"profile_version", result.ProfileVersion, "model", result.ModelID, "model_version", result.ModelVersion,
 					"recommendation", result.Choice, "confidence", result.Confidence, "status", result.Status,
 					"uncertain", result.Uncertain, "duration_ms", result.Duration.Milliseconds(), "fallback", result.Fallback)
-				if result.Uncertain || result.Status != "ok" || result.Choice == "" {
+
+				applied := !result.Uncertain && result.Status == "ok" && result.Choice != ""
+				ignoredReason := ""
+				if !applied {
+					switch {
+					case result.Status == "unavailable":
+						ignoredReason = "provider_unavailable"
+					case reqThresholds[result.Profile] > 0 && result.Confidence < reqThresholds[result.Profile]:
+						ignoredReason = "below_threshold"
+					case result.Uncertain:
+						ignoredReason = "uncertain"
+					default:
+						ignoredReason = result.Status
+					}
+				}
+				diag.Profiles = append(diag.Profiles, conversation.DecisionProfileDiag{
+					Profile:       result.Profile,
+					Result:        result.Choice,
+					Confidence:    result.Confidence,
+					Threshold:     reqThresholds[result.Profile],
+					Status:        result.Status,
+					Applied:       applied,
+					IgnoredReason: ignoredReason,
+					LatencyMS:     result.Duration.Milliseconds(),
+					Fallback:      result.Fallback,
+				})
+				if !applied {
 					continue
 				}
 				if result.Profile == "memory_required" {
@@ -498,6 +567,12 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			}
 			if unavailableErr != "" {
 				logger.Warn(ctx, "decision hint batch unavailable", "caller", "conversation", "error", unavailableErr)
+				if diag.FallbackReason == "" {
+					diag.FallbackReason = redactor.Redact(unavailableErr)
+				}
+			}
+			if diag.Provider == "" {
+				diag.Provider = "none"
 			}
 			return conversation.DecisionHints{
 				Text:              strings.TrimSpace(hints.String()),
@@ -506,6 +581,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				Intent:            intent,
 				ToolRequired:      toolRequired,
 				WebSearchRequired: webSearchRequired,
+				Diagnostics:       diag,
 			}
 		})
 		convSvc.SetResponseVerificationHook(func(ctx context.Context, current, response string) {

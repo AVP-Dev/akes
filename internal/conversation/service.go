@@ -57,27 +57,55 @@ type StoredMessage struct {
 
 // ActionApproval represents an un-truncated approval request transmitted to clients.
 type ActionApproval struct {
-	ActionID string `json:"action_id"`
-	Command  string `json:"command"`
-	Risk     string `json:"risk"`
-	Risks    string `json:"risks"`
-	Reason   string `json:"reason"`
-	Status   string `json:"status"`
+	ActionID            string   `json:"action_id"`
+	Command             string   `json:"command"`
+	Risk                string   `json:"risk"`
+	Risks               string   `json:"risks"`
+	Reason              string   `json:"reason"`
+	ScopeSummary        string   `json:"scope_summary,omitempty"`
+	Exclusions          []string `json:"exclusions,omitempty"`
+	AllowAlwaysEligible bool     `json:"allow_always_eligible"`
+	AlwaysReason        string   `json:"always_reason,omitempty"`
+	Status              string   `json:"status"`
+}
+
+// DecisionProfileDiag captures a single Decision Service profile outcome for diagnostics.
+type DecisionProfileDiag struct {
+	Profile       string  `json:"profile"`
+	Result        string  `json:"result,omitempty"`
+	Confidence    float64 `json:"confidence"`
+	Threshold     float64 `json:"threshold,omitempty"`
+	Status        string  `json:"status"`
+	Applied       bool    `json:"applied"`
+	IgnoredReason string  `json:"ignored_reason,omitempty"`
+	LatencyMS     int64   `json:"latency_ms"`
+	Fallback      string  `json:"fallback,omitempty"`
+}
+
+// DecisionDiagnostics captures compact Decision Service execution telemetry for a turn.
+type DecisionDiagnostics struct {
+	Provider       string                `json:"provider,omitempty"`
+	Model          string                `json:"model,omitempty"`
+	RouterMode     string                `json:"router_mode,omitempty"`
+	TotalLatencyMS int64                 `json:"total_latency_ms"`
+	FallbackReason string                `json:"fallback_reason,omitempty"`
+	Profiles       []DecisionProfileDiag `json:"profiles,omitempty"`
 }
 
 // StreamEvent is emitted over SSE to connected clients.
 type StreamEvent struct {
-	Type       string          `json:"type"` // "user_saved", "thinking", "delta", "tool_start", "tool_result", "done", "error", "idle", "approval_required", "activity_step"
-	Content    string          `json:"content,omitempty"`
-	MsgID      string          `json:"msg_id,omitempty"`
-	Tool       string          `json:"tool,omitempty"`
-	Args       string          `json:"args,omitempty"`
-	OK         bool            `json:"ok,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	Duration   int64           `json:"duration_ms,omitempty"`
-	Status     string          `json:"status,omitempty"`
-	RawPayload string          `json:"raw_payload,omitempty"`
-	Approval   *ActionApproval `json:"approval,omitempty"`
+	Type         string               `json:"type"` // "user_saved", "thinking", "delta", "tool_start", "tool_result", "done", "error", "idle", "approval_required", "activity_step", "decision_diag"
+	Content      string               `json:"content,omitempty"`
+	MsgID        string               `json:"msg_id,omitempty"`
+	Tool         string               `json:"tool,omitempty"`
+	Args         string               `json:"args,omitempty"`
+	OK           bool                 `json:"ok,omitempty"`
+	Error        string               `json:"error,omitempty"`
+	Duration     int64                `json:"duration_ms,omitempty"`
+	Status       string               `json:"status,omitempty"`
+	RawPayload   string               `json:"raw_payload,omitempty"`
+	Approval     *ActionApproval      `json:"approval,omitempty"`
+	DecisionDiag *DecisionDiagnostics `json:"decision_diag,omitempty"`
 }
 
 // TerminalActionStore manages approval-gated host actions.
@@ -85,6 +113,7 @@ type TerminalActionStore interface {
 	GetPendingForConversation(userID, convID string) []*terminal.PendingAction
 	ApproveAndRun(ctx context.Context, id string) (*terminal.PendingAction, error)
 	Reject(ctx context.Context, id string) (*terminal.PendingAction, error)
+	FormatGrantSummaryForContext(userID, convID string) string
 }
 
 // PromptDiagnostic is an opt-in, short-lived snapshot of the sanitized request context.
@@ -154,8 +183,20 @@ type DecisionHints struct {
 	Intent            string
 	ToolRequired      *bool
 	WebSearchRequired *bool
+	Diagnostics       *DecisionDiagnostics
 }
+
+// DecisionContext supplies conversation context, constraints, and active permissions to Decision Service.
+type DecisionContext struct {
+	ConversationID    string
+	CurrentUserText   string
+	PreviousUserText  string
+	RecentContext     string
+	PermissionSummary string
+}
+
 type DecisionHintsHook func(ctx context.Context, currentUserText, previousUserText string) DecisionHints
+type DecisionContextHook func(ctx context.Context, input DecisionContext) DecisionHints
 type ResponseVerificationHook func(ctx context.Context, currentUserText, response string)
 
 // TodoItem represents a single checklist item in a conversation's working plan.
@@ -181,6 +222,7 @@ type Service struct {
 	toolFilter       func(ctx context.Context, defs []llm.ToolDefinition) []llm.ToolDefinition
 	termActions      TerminalActionStore
 	decisionHints    DecisionHintsHook
+	decisionContext  DecisionContextHook
 	responseVerifier ResponseVerificationHook
 
 	mu                    sync.Mutex
@@ -349,6 +391,10 @@ func (s *Service) SetTerminalActionStore(tas TerminalActionStore) {
 
 func (s *Service) SetDecisionHintsHook(hook DecisionHintsHook) {
 	s.decisionHints = hook
+}
+
+func (s *Service) SetDecisionContextHook(hook DecisionContextHook) {
+	s.decisionContext = hook
 }
 
 func (s *Service) SetResponseVerificationHook(hook ResponseVerificationHook) {
@@ -1406,8 +1452,9 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 	decisionHints := DecisionHints{}
-	if s.decisionHints != nil && queryText != "" {
+	if (s.decisionContext != nil || s.decisionHints != nil) && queryText != "" {
 		previousUser := ""
+		var recentBuf strings.Builder
 		for i := len(prior) - 1; i >= 0; i-- {
 			if prior[i].ID != userMsg.ID && prior[i].Role == "user" {
 				if backgroundContinuation && prior[i].Content == queryText {
@@ -1417,8 +1464,40 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				break
 			}
 		}
+		// Include last few user/assistant messages as recent dialogue context for intent & constraint continuity.
+		startIdx := 0
+		if len(prior) > 6 {
+			startIdx = len(prior) - 6
+		}
+		for _, m := range prior[startIdx:] {
+			if m.ID == userMsg.ID || (m.Role != "user" && m.Role != "assistant") {
+				continue
+			}
+			txt := strings.TrimSpace(stripThinkBlocks(m.Content))
+			if txt == "" {
+				continue
+			}
+			fmt.Fprintf(&recentBuf, "- %s: %s\n", m.Role, truncatePreview(txt, 220))
+		}
+		permSummary := ""
+		if s.termActions != nil {
+			permSummary = s.termActions.FormatGrantSummaryForContext(domain.UserIDFromContext(runCtx), convID)
+		}
 		decisionInput := truncatePreview(queryText, 1200)
-		decisionHints = s.decisionHints(runCtx, decisionInput, previousUser)
+		if s.decisionContext != nil {
+			decisionHints = s.decisionContext(runCtx, DecisionContext{
+				ConversationID:    convID,
+				CurrentUserText:   decisionInput,
+				PreviousUserText:  previousUser,
+				RecentContext:     truncatePreview(recentBuf.String(), 1000),
+				PermissionSummary: truncatePreview(permSummary, 800),
+			})
+		} else {
+			decisionHints = s.decisionHints(runCtx, decisionInput, previousUser)
+		}
+		if decisionHints.Diagnostics != nil {
+			emitRun(StreamEvent{Type: "decision_diag", DecisionDiag: decisionHints.Diagnostics})
+		}
 	}
 	var userPrefs, relMem []contextbuilder.MemorySnippet
 	if s.memHook != nil {
@@ -1499,6 +1578,8 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 
 	seenCalls := make(map[string]int)
 	var finalMsg StoredMessage
+	var pendingApprovals []*ActionApproval
+	seenApprovalIDs := make(map[string]bool)
 
 	for iter := 0; iter < s.maxIter; iter++ {
 		if runCtx.Err() != nil {
@@ -1524,6 +1605,16 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			skillsIdx, _ = s.skillsHook.FormatIndexForPrompt(runCtx, conv.ProjectID, 15)
 		}
 		todoText := s.FormatTodosForPrompt(runCtx, convID)
+		hintsText := decisionHints.Text
+		if s.termActions != nil {
+			if permSummary := s.termActions.FormatGrantSummaryForContext(domain.UserIDFromContext(runCtx), convID); permSummary != "" {
+				if hintsText != "" {
+					hintsText += "\n\n" + permSummary
+				} else {
+					hintsText = permSummary
+				}
+			}
+		}
 
 		built := contextbuilder.Build(contextbuilder.BuildInput{
 			SystemInstructions: systemPromptForLang(conv.Language),
@@ -1534,7 +1625,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			Summary:            summary,
 			SkillsContext:      skillsIdx,
 			TodoContext:        todoText,
-			DecisionHints:      decisionHints.Text,
+			DecisionHints:      hintsText,
 			CurrentDate:        time.Now().Format("2006-01-02 15:04 MST (-07:00)") + " | UTC: " + time.Now().UTC().Format("15:04"),
 			RecentMessages:     llmMsgs,
 			Tools:              toolDefs,
@@ -1627,6 +1718,10 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				})
 				continue
 			}
+			for _, appr := range pendingApprovals {
+				emitRun(StreamEvent{Type: "approval_required", Approval: appr})
+			}
+			pendingApprovals = nil
 			emitRun(StreamEvent{Type: "done", Content: resp.Content, MsgID: assistantMsg.ID})
 			dedicatedMemory := s.hasDedicatedMemoryRole(runCtx, conv, resolved)
 			if dedicatedMemory {
@@ -1721,11 +1816,9 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				Duration:   res.Duration,
 				Status:     status,
 			})
-			if approval != nil {
-				emitRun(StreamEvent{
-					Type:     "approval_required",
-					Approval: approval,
-				})
+			if approval != nil && !seenApprovalIDs[approval.ActionID] {
+				seenApprovalIDs[approval.ActionID] = true
+				pendingApprovals = append(pendingApprovals, approval)
 			}
 			if _, appendErr := s.AppendMessage(runCtx, StoredMessage{
 				Conversation: convID,
@@ -1750,6 +1843,10 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				Role:         "assistant",
 				Content:      stopNote,
 			})
+			for _, appr := range pendingApprovals {
+				emitRun(StreamEvent{Type: "approval_required", Approval: appr})
+			}
+			pendingApprovals = nil
 			emitRun(StreamEvent{Type: "done", Content: stopNote})
 			return finalMsg, nil
 		}
@@ -1764,6 +1861,9 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		Role:         "assistant",
 		Content:      limitNote,
 	})
+	for _, appr := range pendingApprovals {
+		emitRun(StreamEvent{Type: "approval_required", Approval: appr})
+	}
 	emitRun(StreamEvent{Type: "done", Content: limitNote})
 	return finalMsg, nil
 }

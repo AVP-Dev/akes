@@ -314,3 +314,44 @@ func TestApproveTerminalActionContinuesInBackgroundAfterAllResolved(t *testing.T
 		t.Fatalf("expected sanitized final prompt message to have role=user, got %+v", last)
 	}
 }
+
+func TestHandleApproveTerminalAction_ScopedGrantAndContinuing(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	termStore := app.TerminalActions
+	termStore.SetCommandRunner(func(_ context.Context, _ string, cmd string, args []string) (string, int, error) {
+		return "mock ok: " + cmd + " " + strings.Join(args, " "), 0, nil
+	})
+	ctx := domain.WithUser(context.Background(), u)
+
+	act := termStore.Create(u.ID, "conv_grant", "docker", []string{"stop", "old-api"}, "Stop old-api", terminal.RiskAssessment{Level: "high", Risks: "Stops container"})
+	body := strings.NewReader(`{"grant_mode":"session","exclusions":["akes"]}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/terminal/actions/"+act.ID+"/approve", body)
+	req.SetPathValue("id", act.ID)
+	req = req.WithContext(ctx)
+	rr := httptest.NewRecorder()
+	app.handleApproveTerminalAction(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var resp struct {
+		Status     string                    `json:"status"`
+		Continuing bool                      `json:"continuing"`
+		Grant      *terminal.PermissionGrant `json:"grant"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != "completed" || resp.Grant == nil || resp.Grant.GrantMode != "session" {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+	if blocked, _, _ := termStore.EvaluatePolicyAndGrants(u.ID, "conv_grant", "docker", []string{"stop", "akes-core"}); !blocked {
+		t.Fatal("expected exclusion for akes-core to block")
+	}
+	if blocked, grant, _ := termStore.EvaluatePolicyAndGrants(u.ID, "conv_grant", "docker", []string{"rm", "old-api"}); blocked || grant == nil {
+		t.Fatalf("expected session grant to allow docker rm old-api, got blocked=%v grant=%+v", blocked, grant)
+	}
+}
