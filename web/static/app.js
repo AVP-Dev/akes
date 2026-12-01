@@ -2446,11 +2446,18 @@
       delete aDiv.dataset.liveTurn;
       streamSource.close();
       cleanupUI();
+      lastTurnFinishedAt = 0;
       if (!accumulated && !thinkingText) {
         if (reloadOnIdle) {
           window.location.reload();
         } else {
-          aBody.textContent = "Поток прерван. Обновите страницу или попробуйте снова.";
+          aDiv.dataset.interruptedLive = "1";
+          aBody.textContent = navigator.onLine === false
+            ? (ru ? "Нет сети — ожидание переподключения..." : "Offline — waiting to reconnect...")
+            : (ru ? "Соединение прервано — переподключение..." : "Connection interrupted — reconnecting...");
+          if (navigator.onLine !== false && document.visibilityState === "visible") {
+            setTimeout(syncCrossDevice, 1200);
+          }
         }
       }
     };
@@ -2795,26 +2802,53 @@
   }
   updateToolsBadge();
 
+  function restorePopoverPortal(pop) {
+    if (pop && pop._origParent && pop.parentNode !== pop._origParent) {
+      if (pop._origNextSibling && pop._origNextSibling.parentNode === pop._origParent) {
+        pop._origParent.insertBefore(pop, pop._origNextSibling);
+      } else {
+        pop._origParent.appendChild(pop);
+      }
+    }
+  }
+
   function closeAllPopovers(except) {
     document.querySelectorAll(".composer-popover").forEach(function (pop) {
       if (pop === except) return;
       pop.hidden = true;
       pop.style.top = "";
       pop.style.maxHeight = "";
+      restorePopoverPortal(pop);
       var wrap = pop.closest(".popover-wrap");
-      var trig = wrap ? wrap.querySelector("[aria-expanded]") : null;
+      var trig = pop._portalTrigger || (wrap ? wrap.querySelector("[aria-expanded]") : null);
       if (trig) trig.setAttribute("aria-expanded", "false");
     });
+    if (!except) {
+      document.querySelectorAll(".chat-topbar.popover-open").forEach(function (tb) {
+        tb.classList.remove("popover-open");
+      });
+    }
   }
 
   function positionTopbarPopover(trig, pop) {
     if (!trig || !pop) return;
+    var topbar = trig.closest(".chat-topbar") || document.querySelector(".chat-topbar");
+    if (topbar) topbar.classList.add("popover-open");
     if (window.innerWidth <= 820) {
+      if (!pop._origParent) {
+        pop._origParent = pop.parentNode;
+        pop._origNextSibling = pop.nextSibling;
+      }
+      pop._portalTrigger = trig;
       var rect = trig.getBoundingClientRect();
       var topPx = Math.max(52, Math.round(rect.bottom + 6));
+      if (pop.parentNode !== document.body) {
+        document.body.appendChild(pop);
+      }
       pop.style.top = topPx + "px";
       pop.style.maxHeight = Math.max(180, Math.round(window.innerHeight - topPx - 14)) + "px";
     } else {
+      restorePopoverPortal(pop);
       pop.style.top = "";
       pop.style.maxHeight = "";
     }
@@ -2862,6 +2896,10 @@
       });
     }
 
+    wrap._syncProjectUI = updateProjectButton;
+    btn._popoverEl = pop;
+    pop._portalTrigger = btn;
+
     btn.addEventListener("click", function (evt) {
       evt.stopPropagation();
       var willOpen = pop.hidden;
@@ -2888,6 +2926,7 @@
     var btn = document.getElementById("akes-tools-btn");
     var menu = document.getElementById("akes-tools-menu");
     if (!btn || !menu) return;
+
     btn.addEventListener("click", function (evt) {
       evt.stopPropagation();
       var willOpen = menu.hidden;
@@ -2902,7 +2941,7 @@
   })();
 
   function onPopoverDocClick(evt) {
-    if (!evt.target.closest(".popover-wrap")) {
+    if (!evt.target.closest(".popover-wrap") && !evt.target.closest(".composer-popover")) {
       closeAllPopovers(null);
     }
     if (!evt.target.closest(".history-menu-wrap")) {
@@ -2917,6 +2956,7 @@
   document.addEventListener("touchstart", onPopoverDocClick, { passive: true });
   document.addEventListener("keydown", onPopoverDocKey);
   registerCleanup(function () {
+    closeAllPopovers(null);
     document.removeEventListener("click", onPopoverDocClick);
     document.removeEventListener("touchstart", onPopoverDocClick);
     document.removeEventListener("keydown", onPopoverDocKey);
@@ -2942,10 +2982,11 @@
     btn.title = curModel ? (connName ? connName + " · " + curModel : curModel) : "Выбрать модель";
 
     var wrap = btn.closest(".popover-wrap");
-    if (!wrap) return;
-    var popConn = wrap.querySelector(".model-popover-conn");
-    var listEl = wrap.querySelector(".model-list");
-    var searchEl = wrap.querySelector(".model-search");
+    var popScope = btn._popoverEl || (wrap ? wrap.querySelector(".model-popover") : null);
+    if (!popScope) return;
+    var popConn = popScope.querySelector(".model-popover-conn");
+    var listEl = popScope.querySelector(".model-list");
+    var searchEl = popScope.querySelector(".model-search");
     if (popConn) {
       popConn.innerHTML = connSel.innerHTML;
       popConn.value = connSel.value;
@@ -2985,6 +3026,10 @@
   document.querySelectorAll("[data-gemini-picker]").forEach(function (btn) {
     var wrap = btn.closest(".popover-wrap");
     var pop = wrap ? wrap.querySelector(".model-popover") : null;
+    if (pop) {
+      btn._popoverEl = pop;
+      pop._portalTrigger = btn;
+    }
     var popConn = wrap ? wrap.querySelector(".model-popover-conn") : null;
     var searchEl = wrap ? wrap.querySelector(".model-search") : null;
     var ids = (btn.getAttribute("data-gemini-picker") || "").split("|");
@@ -3119,6 +3164,29 @@
     });
     if (autoSwitch) {
       modelSel.addEventListener("change", persistModelChoice);
+      connSel._syncExternalSelection = function (nextConnId, nextModelId) {
+        if (!nextConnId && !nextModelId) return;
+        var curConn = connSel.value || "";
+        var curModel = connSel.getAttribute("data-active-model") || modelSel.value || "";
+        if (nextConnId && nextConnId !== curConn) {
+          connSel.value = nextConnId;
+          connSel.setAttribute("data-active-model", nextModelId || "");
+          populateModels(nextConnId, nextModelId || "", false);
+          return;
+        }
+        if (nextModelId && nextModelId !== curModel) {
+          var hasOpt = Array.from(modelSel.options).some(function (o) { return o.value === nextModelId; });
+          if (!hasOpt) {
+            var opt = document.createElement("option");
+            opt.value = nextModelId;
+            opt.textContent = nextModelId;
+            modelSel.appendChild(opt);
+          }
+          modelSel.value = nextModelId;
+          connSel.setAttribute("data-active-model", nextModelId);
+          syncGeminiPickerUI(geminiBtn);
+        }
+      };
     }
   }
 
@@ -3310,19 +3378,27 @@
     syncAttachmentUI();
   });
 
-  // Cross-device / multi-tab real-time sync (sidebar conversations + active chat messages).
+  // Cross-device / multi-tab real-time sync (sidebar conversations + active chat state & messages).
   var syncBusy = false;
   function syncCrossDevice() {
-    if (syncBusy || document.visibilityState === "hidden") return;
+    if (syncBusy || document.visibilityState === "hidden" || navigator.onLine === false) return;
     if ((streamSource && streamSource.readyState !== 2) || activePostAbort) return;
     syncBusy = true;
     var url = "/api/sync" + (convId ? ("?conv=" + encodeURIComponent(convId)) : "");
-    fetch(url, { headers: { "Accept": "application/json" }, credentials: "same-origin" })
+    fetch(url, { headers: { "Accept": "application/json" }, credentials: "same-origin", cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         if (!data) return;
         var sidebar = document.querySelector(".sidebar-history");
         if (sidebar && Array.isArray(data.conversations)) {
+          var validConvIds = Object.create(null);
+          data.conversations.forEach(function (c) {
+            if (c && c.id) validConvIds[c.id] = true;
+          });
+          sidebar.querySelectorAll(".history-row[data-conv-row]").forEach(function (rowEl) {
+            var rid = rowEl.getAttribute("data-conv-row");
+            if (rid && !validConvIds[rid]) rowEl.remove();
+          });
           for (var i = data.conversations.length - 1; i >= 0; i--) {
             var c = data.conversations[i];
             if (!c || !c.id) continue;
@@ -3335,7 +3411,15 @@
               lnk.className = "history-item";
               lnk.href = "/?conv=" + encodeURIComponent(c.id);
               lnk.title = c.title || "";
-              lnk.textContent = (c.pinned ? "📌 " : "") + (c.title || "Новый диалог");
+              if (c.pinned) {
+                lnk.innerHTML = '<svg class="ico ico-xs history-pin-ico" aria-hidden="true"><use href="#ico-pin"/></svg><span class="history-item-title"></span>';
+                lnk.querySelector(".history-item-title").textContent = c.title || "Новый диалог";
+              } else {
+                var tSpan = document.createElement("span");
+                tSpan.className = "history-item-title";
+                tSpan.textContent = c.title || "Новый диалог";
+                lnk.appendChild(tSpan);
+              }
               row.appendChild(lnk);
               var firstNonPinned = sidebar.querySelector(".history-row:not(.pinned)");
               if (c.pinned || !firstNonPinned) {
@@ -3344,13 +3428,42 @@
                 sidebar.insertBefore(row, firstNonPinned);
               }
             } else {
+              existingRow.classList.toggle("pinned", Boolean(c.pinned));
+              existingRow.classList.toggle("active", c.id === convId);
               var linkEl = existingRow.querySelector(".history-item");
-              var expected = (c.pinned ? "📌 " : "") + (c.title || "");
-              if (linkEl && c.title && linkEl.textContent.trim() !== expected.trim()) {
-                linkEl.textContent = expected;
+              if (linkEl && c.title) {
                 linkEl.title = c.title;
+                var titleSpan = linkEl.querySelector(".history-item-title");
+                if (titleSpan) {
+                  if (titleSpan.textContent !== c.title) titleSpan.textContent = c.title;
+                } else if (linkEl.textContent.trim() !== c.title.trim()) {
+                  linkEl.textContent = c.title;
+                }
               }
             }
+          }
+        }
+        if (convId && data.conversation) {
+          var titleEl = document.querySelector(".chat-title");
+          if (titleEl && data.conversation.title && titleEl.textContent !== data.conversation.title) {
+            titleEl.textContent = data.conversation.title;
+          }
+          var projWrap = document.getElementById("akes-project-wrap");
+          var projBtn = document.getElementById("akes-project-btn");
+          var projSel = document.getElementById("akes-project-select");
+          if (projWrap && projSel && typeof projWrap._syncProjectUI === "function" && (!projBtn || projBtn.getAttribute("aria-expanded") !== "true")) {
+            var nextProjId = data.conversation.project_id || "";
+            if ((projSel.value || "") !== nextProjId) {
+              projSel.value = nextProjId;
+              var optEl = projSel.options && projSel.selectedIndex >= 0 ? projSel.options[projSel.selectedIndex] : null;
+              var nextProjLabel = nextProjId && optEl ? (optEl.textContent || "").trim() : "";
+              projWrap._syncProjectUI(nextProjId, nextProjLabel);
+            }
+          }
+          var chatConn = document.getElementById("akes-chat-conn");
+          var chatModelBtn = document.getElementById("akes-chat-model-btn");
+          if (chatConn && typeof chatConn._syncExternalSelection === "function" && (!chatModelBtn || chatModelBtn.getAttribute("aria-expanded") !== "true")) {
+            chatConn._syncExternalSelection(data.active_connection_id || "", data.active_model_id || "");
           }
         }
         if (msgList && convId && Array.isArray(data.messages)) {
@@ -3395,6 +3508,7 @@
             // 5. If this is an assistant message and there is an active live turn, don't create a second bubble
             if (m.role === "assistant") {
               if (msgList.querySelector('[data-live-turn="1"]')) return;
+              msgList.querySelectorAll('[data-interrupted-live="1"]').forEach(function (el) { el.remove(); });
               var unassignedA = msgList.querySelector('.msg-assistant:not([data-msg-id]):not([data-live-turn="1"])');
               if (unassignedA) {
                 unassignedA.setAttribute("data-msg-id", m.id);
@@ -3428,6 +3542,7 @@
             scrollChatToBottom();
           }
           if (data.running && (Date.now() - lastTurnFinishedAt > 3500) && (!streamSource || streamSource.readyState === 2) && !msgList.querySelector('[data-live-turn="1"]')) {
+            msgList.querySelectorAll('[data-interrupted-live="1"]').forEach(function (el) { el.remove(); });
             var liveDiv = document.createElement("div");
             liveDiv.className = "msg msg-assistant";
             liveDiv.setAttribute("data-role", "assistant");
@@ -3449,10 +3564,36 @@
   function onChatVisChange() {
     if (document.visibilityState === "visible") syncCrossDevice();
   }
+  function onChatWindowFocus() {
+    syncCrossDevice();
+  }
+  function onChatOnline() {
+    syncCrossDevice();
+  }
+  function onChatOffline() {
+    uiToast(isRU() ? "Сеть отключена — синхронизация возобновится при подключении" : "Network offline — sync will resume when reconnected", "info");
+  }
+  function onChatConnectionChange() {
+    if (navigator.onLine !== false) syncCrossDevice();
+  }
   document.addEventListener("visibilitychange", onChatVisChange);
+  window.addEventListener("focus", onChatWindowFocus);
+  window.addEventListener("pageshow", onChatWindowFocus);
+  window.addEventListener("online", onChatOnline);
+  window.addEventListener("offline", onChatOffline);
+  if (navigator.connection && typeof navigator.connection.addEventListener === "function") {
+    navigator.connection.addEventListener("change", onChatConnectionChange);
+  }
   registerCleanup(function () {
     clearInterval(syncTimer);
     document.removeEventListener("visibilitychange", onChatVisChange);
+    window.removeEventListener("focus", onChatWindowFocus);
+    window.removeEventListener("pageshow", onChatWindowFocus);
+    window.removeEventListener("online", onChatOnline);
+    window.removeEventListener("offline", onChatOffline);
+    if (navigator.connection && typeof navigator.connection.removeEventListener === "function") {
+      navigator.connection.removeEventListener("change", onChatConnectionChange);
+    }
     if (streamSource) { try { streamSource.close(); } catch (_) {} streamSource = null; }
     if (activePostAbort) { try { activePostAbort.abort(); } catch (_) {} activePostAbort = null; }
   });

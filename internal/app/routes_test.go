@@ -484,4 +484,21 @@ func TestChatWelcomeUnifiedTopbarEmptyDraftExclusionAndFolderButton(t *testing.T
 			t.Fatalf("active HTML missing %q", needle)
 		}
 	}
+
+	rrSyncConv := doGet("/api/sync?conv=" + draft1.ID)
+	if rrSyncConv.Code != http.StatusOK {
+		t.Fatalf("GET /api/sync?conv expected 200, got %d", rrSyncConv.Code)
+	}
+	syncBody := rrSyncConv.Body.String()
+	for _, needle := range []string{
+		`"conversation":{`,
+		`"project_id":"` + proj.ID + `"`,
+		`"active_connection_id":`,
+		`"active_model_id":`,
+		`"messages":[`,
+	} {
+		if !strings.Contains(syncBody, needle) {
+			t.Fatalf("/api/sync?conv missing %q in %s", needle, syncBody)
+		}
+	}
 }

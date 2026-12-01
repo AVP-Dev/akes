@@ -488,6 +488,19 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 27: Unified welcome, folder trigger, mobile fixed popovers, and lazy new chat passed");
 })();
 
+// TEST 28: Mobile popover portal/opacity/z-index and cross-device real-time sync + SSE recovery
+(function testMobilePopoverPortalAndCrossDeviceSync() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+
+  assert(cssSource.includes(".chat-topbar.popover-open") && cssSource.includes("overflow: visible;") && cssSource.includes("isolation: auto;"), "Mobile open popover must release chat-topbar overflow and isolation stacking context");
+  assert(cssSource.includes("background: var(--card);") && cssSource.includes("opacity: 1;") && cssSource.includes("visibility: visible;"), "Popovers must enforce solid theme background, opacity: 1, and visibility: visible");
+  assert(appJsSource.includes("document.body.appendChild(pop)") && appJsSource.includes("function restorePopoverPortal(pop)"), "app.js must portal mobile topbar popovers to document.body and restore on close");
+  assert(appJsSource.includes("_syncProjectUI") && appJsSource.includes("_syncExternalSelection"), "syncCrossDevice must propagate active project and model changes across devices");
+  assert(appJsSource.includes('addEventListener("online", onChatOnline)') && appJsSource.includes('addEventListener("focus", onChatWindowFocus)') && appJsSource.includes("navigator.connection"), "app.js must trigger proactive sync/reconnect on online, focus, and connection changes");
+  assert(appJsSource.includes("aDiv.dataset.interruptedLive = \"1\""), "SSE stream errors must allow recovery through syncCrossDevice instead of permanent dead state");
+  console.log("✔ Test 28: Mobile popover portal/visibility and real-time cross-device sync passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 27 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 28 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

@@ -586,7 +586,8 @@ textarea {
 .composer-popover {
   position: absolute; bottom: calc(100% + 12px); left: 0; z-index: 60;
   min-width: 280px; max-width: min(340px, calc(100vw - 2rem));
-  background: var(--card);
+  background: var(--card); color: var(--foreground);
+  opacity: 1; visibility: visible;
   border: 1px solid var(--border); border-radius: 14px;
   padding: 0.45rem; box-shadow: var(--shadow-popover);
   display: flex; flex-direction: column; gap: 0.25rem;
@@ -2077,8 +2078,12 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
   }
-  .chat-topbar:has(.composer-popover:not([hidden])) {
+  .chat-topbar:has(.composer-popover:not([hidden])),
+  .chat-topbar.popover-open {
     z-index: 120;
+    overflow: visible;
+    -webkit-overflow-scrolling: auto;
+    isolation: auto;
   }
   .chat-topbar::-webkit-scrollbar { display: none; }
   .chat-topbar-left,
@@ -2113,6 +2118,12 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
     width: auto;
     max-width: none;
     max-height: 62dvh;
+    background: var(--card);
+    color: var(--foreground);
+    opacity: 1;
+    visibility: visible;
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-popover);
     z-index: 120;
   }
   .project-popover-top .model-list,

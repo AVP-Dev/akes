@@ -2,6 +2,10 @@
 
 ## Current Release: v0.4.1 — Unified Chat Welcome UX, Folder Popover & Lazy Drafts
 
+- **Mobile Popover Portal & Cross-Device Real-Time Sync (2026-12-01):**
+  - Fixed mobile topbar model and project popovers clipping/transparency by enforcing explicit `background: var(--card)`, `opacity: 1`, `visibility: visible`, releasing `.chat-topbar.popover-open` (`overflow: visible; isolation: auto; z-index: 120`), and portaling `.project-popover-top`/`.model-popover-top` to `document.body` while open on viewports `<= 820px` ([app.css](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/static/app.css), [app.js](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/static/app.js)).
+  - Extended `GET /api/sync?conv=...` ([routes.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/app/routes.go)) with `conversation`, `active_connection_id`, and `active_model_id`; updated `syncCrossDevice()` to propagate model/project/title changes, remove deleted sidebar items, and proactively sync/recover interrupted SSE streams on `online`, `offline`, `focus`, `pageshow`, `visibilitychange`, and `navigator.connection` `change` events (frontend Test 28, `28/28`, and `TestChatWelcomeUnifiedTopbarEmptyDraftExclusionAndFolderButton`).
+
 - **Attachment Parsing, Execution Runtime Guidance & Mobile Popover Polish (2026-12-01):**
   - Fixed Word XML (`DOCX`) run concatenation in `extractOfficeDetailed` (`internal/attachments/extract.go`) so contiguous `<w:t>` runs no longer inject `\t` between inline runs while preserving `\t` for table cells (`<w:tc>`) and `<w:tab/>`, and added `ExtractTextDetailed` truncation reporting (`TestWordRunConcatenationAndTruncationFlag`).
   - Exposed `truncated`, `file_size_bytes`, and `workspace_path` (`inputs/<safe_name>`) on Capabilities attachment evidence (`internal/capabilities/turn.go`), aligned `Turn.Current` with `ExcerptBytes` (`16 KiB`), and scaled `Turn.History` per-item limits dynamically within the turn budget instead of hard-capping single follow-up attachments at `2048` bytes (`TestLocalTextEvidenceTruncationAndWorkspaceHint`).
