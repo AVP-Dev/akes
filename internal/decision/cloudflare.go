@@ -923,14 +923,41 @@ func (p *CloudflareProvider) TestConnection(ctx context.Context, overrideModelID
 			"ok": {Type: "noul", Instructions: "Is this a valid connectivity check?"},
 		},
 	}
+	if sel := strings.TrimSpace(cfg.ModelSelector); sel != "" && modelID == cfg.ModelID {
+		probe.Model = sel
+	}
 	bodyBytes, _ := json.Marshal(probe)
 	endpoint := fmt.Sprintf("%s/accounts/%s/ai/run/%s", cfg.BaseURL, url.PathEscape(cfg.AccountID), escapeModelPath(modelID))
+
+	tariff, hasTariff := cfg.Tariffs[modelID]
+	var reservation BudgetReservation
+	hasReservation := false
+	if p.budget != nil && strings.TrimSpace(cfg.AccountID) != "" {
+		estNeurons := 0.05
+		if hasTariff && tariff.Known {
+			if n, err := tariff.EstimateNeurons(len(bodyBytes)/3+16, 0); err == nil {
+				estNeurons = n
+			}
+		}
+		res, rErr := p.budget.Reserve(ctx, cfg.AccountID, estNeurons, cfg.BudgetPolicy)
+		if rErr != nil {
+			if errors.Is(rErr, ErrDailyBudgetReached) {
+				p.recordFailure(cfg, StateDailyBudgetReached, rErr.Error(), false)
+			}
+			return 0, rErr
+		}
+		reservation = res
+		hasReservation = true
+	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
+		if hasReservation {
+			_ = p.budget.Release(context.Background(), reservation)
+		}
 		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
@@ -940,6 +967,9 @@ func (p *CloudflareProvider) TestConnection(ctx context.Context, overrideModelID
 	resp, err := client.Do(req)
 	latency := time.Since(start)
 	if err != nil {
+		if hasReservation {
+			_ = p.budget.Release(context.Background(), reservation)
+		}
 		st, _ := classifyCloudflareError(0, nil, err)
 		p.recordFailure(cfg, st, err.Error(), false)
 		return latency, errors.New(p.redact(err.Error()))
@@ -948,6 +978,9 @@ func (p *CloudflareProvider) TestConnection(ctx context.Context, overrideModelID
 	_ = resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if hasReservation {
+			_ = p.budget.Release(context.Background(), reservation)
+		}
 		apiErr := fmt.Errorf("cloudflare HTTP %d: %s", resp.StatusCode, extractCloudflareErrorSummary(raw))
 		st, _ := classifyCloudflareError(resp.StatusCode, raw, apiErr)
 		p.recordFailure(cfg, st, apiErr.Error(), false)
@@ -958,7 +991,11 @@ func (p *CloudflareProvider) TestConnection(ctx context.Context, overrideModelID
 		Profile: "probe", ProfileVersion: 1, Operation: Verify, Question: "ok", State: "Connectivity check.",
 		Candidates: []Candidate{{ID: "false", Description: "no"}, {ID: "true", Description: "yes"}},
 	}}
-	if _, _, parseErr := parseAndValidateSystemOneResponse(raw, resp.Header, dummyReq, []string{"ok"}, modelID, CloudflareTariff{}); parseErr != nil {
+	_, actualNeurons, parseErr := parseAndValidateSystemOneResponse(raw, resp.Header, dummyReq, []string{"ok"}, modelID, tariff)
+	if hasReservation {
+		_ = p.budget.Commit(context.Background(), reservation, actualNeurons)
+	}
+	if parseErr != nil {
 		p.recordFailure(cfg, StateInvalidResponse, parseErr.Error(), false)
 		return latency, parseErr
 	}

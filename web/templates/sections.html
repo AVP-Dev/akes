@@ -970,6 +970,17 @@
         <div class="lm-progress-sub muted" data-cf-budget-sub style="font-size:0.78rem;margin-top:0.25rem">—</div>
       </div>
 
+      <details style="margin-bottom:0.75rem" data-cf-curl-box>
+        <summary class="muted" style="cursor:pointer;font-size:0.84rem">{{if $ru}}Импорт из cURL (из Cloudflare Dashboard){{else}}Import from cURL (from Cloudflare Dashboard){{end}}</summary>
+        <div style="margin-top:0.5rem">
+          <textarea class="input" rows="4" data-cf-curl-input placeholder="curl https://api.cloudflare.com/client/v4/accounts/.../ai/run/@cf/cloudflare/clef-flash -H 'Authorization: Bearer ...' -d '{&quot;model&quot;:&quot;clef-flash&quot;,...}'" style="font-family:monospace;font-size:0.78rem"></textarea>
+          <div class="toolbar-row" style="gap:.5rem;margin-top:0.4rem">
+            <button class="btn btn-sm" type="button" data-cf-curl-import>{{if $ru}}Извлечь параметры{{else}}Extract fields{{end}}</button>
+            <span class="muted" data-cf-curl-status style="font-size:0.78rem"></span>
+          </div>
+        </div>
+      </details>
+
       <form data-cf-form>
         <div class="grid-2">
           <div class="field">

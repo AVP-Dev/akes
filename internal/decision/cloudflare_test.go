@@ -458,4 +458,20 @@ func TestCloudflareChunkingOver64QuestionsJSONStateAndCompaction(t *testing.T) {
 	if !sawCompacted {
 		t.Fatal("expected AKES to compact oversized text state before sending")
 	}
+
+	// 3. TestConnection also accounts for daily budget consumption.
+	beforeStat, err := budget.Status(context.Background(), "acc-1", BudgetPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prov.TestConnection(context.Background(), DefaultCloudflareModelID); err != nil {
+		t.Fatalf("TestConnection failed: %v", err)
+	}
+	afterStat, err := budget.Status(context.Background(), "acc-1", BudgetPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterStat.UsedNeurons <= beforeStat.UsedNeurons {
+		t.Fatalf("expected TestConnection to record daily budget usage: before=%v after=%v", beforeStat.UsedNeurons, afterStat.UsedNeurons)
+	}
 }

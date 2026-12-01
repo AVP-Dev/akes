@@ -3646,6 +3646,108 @@
     var testBtn = root.querySelector("[data-cf-test]");
     var refreshCatBtn = root.querySelector("[data-cf-refresh-catalog]");
     var testResultEl = root.querySelector("[data-cf-test-result]");
+    var curlBox = root.querySelector("[data-cf-curl-box]");
+    var curlInput = root.querySelector("[data-cf-curl-input]");
+    var curlBtn = root.querySelector("[data-cf-curl-import]");
+    var curlStatus = root.querySelector("[data-cf-curl-status]");
+
+    function parseCurlCommand(raw) {
+      var normalized = String(raw || "").replace(/\\\r?\n/g, " ");
+      var tokens = [];
+      var cur = "";
+      var quote = null;
+      for (var i = 0; i < normalized.length; i++) {
+        var ch = normalized[i];
+        if (quote) {
+          if (ch === "\\" && quote === '"' && i + 1 < normalized.length) {
+            cur += normalized[++i];
+          } else if (ch === quote) {
+            quote = null;
+          } else {
+            cur += ch;
+          }
+        } else if (ch === "'" || ch === '"') {
+          quote = ch;
+        } else if (/\s/.test(ch)) {
+          if (cur !== "") {
+            tokens.push(cur);
+            cur = "";
+          }
+        } else {
+          cur += ch;
+        }
+      }
+      if (cur !== "") tokens.push(cur);
+
+      var extracted = { account_id: "", api_token: "", model_id: "", model_selector: "" };
+      for (var j = 0; j < tokens.length; j++) {
+        var tok = tokens[j];
+        var urlMatch = tok.match(/\/accounts\/([^\/\s?]+)\/ai\/run\/([^\s?]+)/);
+        if (urlMatch) {
+          extracted.account_id = decodeURIComponent(urlMatch[1]);
+          extracted.model_id = decodeURIComponent(urlMatch[2]);
+        }
+        if ((tok === "-H" || tok === "--header") && j + 1 < tokens.length) {
+          var hdr = tokens[++j];
+          var authMatch = hdr.match(/^authorization\s*:\s*bearer\s+(.+)$/i);
+          if (authMatch) extracted.api_token = authMatch[1].trim();
+        } else if (/^authorization\s*:\s*bearer\s+/i.test(tok)) {
+          extracted.api_token = tok.replace(/^authorization\s*:\s*bearer\s+/i, "").trim();
+        }
+        if ((tok === "-d" || tok === "--data" || tok === "--data-raw" || tok === "--data-binary") && j + 1 < tokens.length) {
+          var bodyStr = tokens[++j];
+          try {
+            var parsed = JSON.parse(bodyStr);
+            if (parsed && typeof parsed.model === "string" && parsed.model.trim() !== "") {
+              extracted.model_selector = parsed.model.trim();
+            }
+          } catch (_) {}
+        }
+      }
+      return extracted;
+    }
+
+    if (curlBtn && curlInput) {
+      curlBtn.addEventListener("click", function () {
+        var parsed = parseCurlCommand(curlInput.value);
+        curlInput.value = "";
+        var count = 0;
+        if (parsed.account_id && accountEl) {
+          accountEl.value = parsed.account_id;
+          count++;
+        }
+        if (parsed.api_token && tokenEl) {
+          tokenEl.value = parsed.api_token;
+          count++;
+        }
+        if (parsed.model_id) {
+          var matched = false;
+          if (modelSelect) {
+            for (var k = 0; k < modelSelect.options.length; k++) {
+              if (modelSelect.options[k].value === parsed.model_id) {
+                modelSelect.value = parsed.model_id;
+                matched = true;
+                break;
+              }
+            }
+          }
+          if (!matched && customModelEl) {
+            customModelEl.value = parsed.model_id;
+          }
+          count++;
+        }
+        if (parsed.model_selector && selectorEl) {
+          selectorEl.value = parsed.model_selector;
+          count++;
+        }
+        if (curlStatus) {
+          curlStatus.textContent = count > 0
+            ? (ru ? "Параметры перенесены в форму (провайдер не активирован)." : "Fields populated (provider not activated).")
+            : (ru ? "Не удалось извлечь параметры Cloudflare из cURL." : "Could not extract Cloudflare fields from cURL.");
+        }
+        if (count > 0 && curlBox) curlBox.open = false;
+      });
+    }
 
     function formatResetTimes(isoUTC) {
       if (!isoUTC) return "00:00 UTC";
