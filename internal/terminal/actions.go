@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,8 @@ type PendingAction struct {
 	ID                  string    `json:"id"`
 	UserID              string    `json:"user_id"`
 	ConversationID      string    `json:"conversation_id,omitempty"`
+	ExecutionScopeID    string    `json:"execution_scope_id,omitempty"`
+	TaskID              string    `json:"task_id,omitempty"`
 	Command             string    `json:"command"`
 	Args                []string  `json:"args"`
 	Reason              string    `json:"reason"`
@@ -37,6 +40,8 @@ type PendingAction struct {
 	Exclusions          []string  `json:"exclusions,omitempty"`
 	AllowAlwaysEligible bool      `json:"allow_always_eligible"`
 	AlwaysReason        string    `json:"always_reason,omitempty"`
+	SuggestedCommands   []string  `json:"suggested_commands,omitempty"`
+	SuggestedRoots      []string  `json:"suggested_resource_roots,omitempty"`
 	Status              string    `json:"status"` // "pending", "approved", "rejected", "expired"
 	Output              string    `json:"output,omitempty"`
 	ExitCode            int       `json:"exit_code,omitempty"`
@@ -45,17 +50,22 @@ type PendingAction struct {
 
 // PermissionGrant stores a scoped, policy-bounded approval grant (task, session, or always).
 type PermissionGrant struct {
-	ID             string    `json:"id"`
-	UserID         string    `json:"user_id"`
-	ConversationID string    `json:"conversation_id,omitempty"`
-	TaskID         string    `json:"task_id,omitempty"`
-	GrantMode      string    `json:"grant_mode"` // "once", "task", "session", "always"
-	Command        string    `json:"command"`
-	AllowedOps     []string  `json:"allowed_ops,omitempty"`
-	ScopeSummary   string    `json:"scope_summary,omitempty"`
-	Exclusions     []string  `json:"exclusions,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	RevokedAt      string    `json:"revoked_at,omitempty"`
+	ID               string    `json:"id"`
+	UserID           string    `json:"user_id"`
+	ConversationID   string    `json:"conversation_id,omitempty"`
+	TaskID           string    `json:"task_id,omitempty"`
+	ExecutionScopeID string    `json:"execution_scope_id,omitempty"`
+	GrantMode        string    `json:"grant_mode"` // "once", "task", "session", "always"
+	Command          string    `json:"command"`
+	AllowedOps       []string  `json:"allowed_ops,omitempty"`
+	AllowedCommands  []string  `json:"allowed_commands,omitempty"`
+	ResourceRoots    []string  `json:"resource_roots,omitempty"`
+	ScopeSummary     string    `json:"scope_summary,omitempty"`
+	Exclusions       []string  `json:"exclusions,omitempty"`
+	RiskCeiling      string    `json:"risk_ceiling,omitempty"`
+	ExpiresAt        time.Time `json:"expires_at"`
+	CreatedAt        time.Time `json:"created_at"`
+	RevokedAt        string    `json:"revoked_at,omitempty"`
 }
 
 // ActionStore manages pending approval-gated host actions in SQLite.
@@ -94,6 +104,8 @@ func (s *ActionStore) ensureSchema() {
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
 		conversation_id TEXT NOT NULL DEFAULT '',
+		execution_scope_id TEXT NOT NULL DEFAULT '',
+		task_id TEXT NOT NULL DEFAULT '',
 		command TEXT NOT NULL,
 		args TEXT NOT NULL DEFAULT '[]',
 		reason TEXT NOT NULL DEFAULT '',
@@ -115,15 +127,23 @@ func (s *ActionStore) ensureSchema() {
 		user_id TEXT NOT NULL,
 		conversation_id TEXT NOT NULL DEFAULT '',
 		task_id TEXT NOT NULL DEFAULT '',
+		execution_scope_id TEXT NOT NULL DEFAULT '',
 		grant_mode TEXT NOT NULL,
 		command TEXT NOT NULL,
 		allowed_ops_json TEXT NOT NULL DEFAULT '[]',
+		allowed_commands_json TEXT NOT NULL DEFAULT '[]',
+		resource_roots_json TEXT NOT NULL DEFAULT '[]',
 		scope_summary TEXT NOT NULL DEFAULT '',
 		exclusions_json TEXT NOT NULL DEFAULT '[]',
+		risk_ceiling TEXT NOT NULL DEFAULT 'medium',
 		created_at TEXT NOT NULL,
+		expires_at TEXT NOT NULL DEFAULT '',
 		revoked_at TEXT NOT NULL DEFAULT ''
 	);
-	CREATE INDEX IF NOT EXISTS idx_terminal_grants_user_conv ON terminal_permission_grants(user_id, conversation_id, grant_mode);`)
+	CREATE INDEX IF NOT EXISTS idx_terminal_grants_user_conv ON terminal_permission_grants(user_id, conversation_id, grant_mode);
+	CREATE INDEX IF NOT EXISTS idx_terminal_actions_scope ON terminal_pending_actions(user_id, execution_scope_id, status);
+	CREATE INDEX IF NOT EXISTS idx_terminal_grants_scope ON terminal_permission_grants(user_id, execution_scope_id, grant_mode, revoked_at);
+	CREATE INDEX IF NOT EXISTS idx_terminal_grants_task ON terminal_permission_grants(user_id, task_id, grant_mode, revoked_at);`)
 }
 
 // normalizeCommandArgs splits a single-string command line when args is empty,
@@ -258,6 +278,186 @@ func MatchesExclusions(cmd string, args []string, exclusions []string) (bool, st
 	return false, ""
 }
 
+var scopedFileCommands = map[string]bool{"mkdir": true, "touch": true, "rm": true, "rmdir": true, "cp": true, "mv": true}
+
+// suggestedPermissionScope creates a visible, conservative default proposal from the pending action.
+// It never grants access; the user must approve the displayed commands and roots.
+func suggestedPermissionScope(cmd string, args []string, workDir string) ([]string, []string) {
+	commands := []string{cmd}
+	if cmd == "mkdir" || cmd == "touch" {
+		commands = []string{"mkdir", "touch"}
+	}
+	if !scopedFileCommands[cmd] {
+		return commands, nil
+	}
+	paths, err := extractResourcePaths(cmd, args)
+	if err != nil || len(paths) == 0 {
+		return commands, nil
+	}
+	var proposed string
+	for i, p := range paths {
+		abs := p
+		if !filepath.IsAbs(abs) {
+			base := workDir
+			if base == "" {
+				base, _ = os.Getwd()
+			}
+			abs = filepath.Join(base, p)
+		}
+		abs = filepath.Clean(abs)
+		if cmd != "mkdir" || pathExists(abs) {
+			abs = filepath.Dir(abs)
+		}
+		if i == 0 {
+			proposed = abs
+		} else if proposed != abs {
+			return commands, nil
+		}
+	}
+	if proposed == "" || security.IsSensitivePath(proposed) {
+		return commands, nil
+	}
+	return commands, []string{proposed}
+}
+
+func pathExists(path string) bool { _, err := os.Lstat(path); return err == nil }
+
+func extractResourcePaths(cmd string, args []string) ([]string, error) {
+	if !scopedFileCommands[cmd] {
+		return nil, fmt.Errorf("command %q is not eligible for resource-scoped grants", cmd)
+	}
+	var paths []string
+	positionalOnly := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if positionalOnly {
+			paths = append(paths, a)
+			continue
+		}
+		if a == "--" {
+			positionalOnly = true
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			switch cmd {
+			case "mkdir":
+				if a == "-m" || a == "--mode" {
+					i++
+					if i >= len(args) {
+						return nil, errors.New("mkdir mode option needs a value")
+					}
+				} else if a != "-p" && a != "--parents" && a != "-v" && a != "--verbose" && !strings.HasPrefix(a, "--mode=") {
+					return nil, fmt.Errorf("unsupported mkdir option %q", a)
+				}
+			case "touch":
+				if a == "-d" || a == "--date" || a == "-t" || a == "--time" {
+					i++
+					if i >= len(args) {
+						return nil, errors.New("touch time option needs a value")
+					}
+				} else if a != "-a" && a != "-m" && a != "-c" && a != "--no-create" && !strings.HasPrefix(a, "--date=") && !strings.HasPrefix(a, "--time=") {
+					return nil, fmt.Errorf("unsupported touch option %q", a)
+				}
+			default:
+				if strings.Trim(a, "-fFirRvdp") != "" {
+					return nil, fmt.Errorf("unsupported %s option %q", cmd, a)
+				}
+			}
+			continue
+		}
+		paths = append(paths, a)
+	}
+	if cmd == "cp" || cmd == "mv" {
+		if len(paths) < 2 {
+			return nil, fmt.Errorf("%s requires source and destination paths", cmd)
+		}
+	}
+	return paths, nil
+}
+
+func normalizeResourceRoots(roots []string) ([]string, error) {
+	if len(roots) > 8 {
+		return nil, errors.New("at most 8 resource roots may be granted")
+	}
+	out := make([]string, 0, len(roots))
+	seen := make(map[string]bool)
+	for _, raw := range roots {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if !filepath.IsAbs(raw) {
+			return nil, fmt.Errorf("resource root must be an absolute path: %q", raw)
+		}
+		clean := filepath.Clean(raw)
+		if security.IsSensitivePath(clean) {
+			return nil, fmt.Errorf("resource root is a protected sensitive path: %q", clean)
+		}
+		resolved, err := resolvePathWithoutSymlinks(clean)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[resolved] {
+			out = append(out, resolved)
+			seen[resolved] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("resource-scoped permission requires at least one absolute resource root")
+	}
+	return out, nil
+}
+
+func resolvePathWithoutSymlinks(abs string) (string, error) {
+	if !filepath.IsAbs(abs) {
+		return "", errors.New("resource path must be absolute")
+	}
+	clean := filepath.Clean(abs)
+	vol := filepath.VolumeName(clean)
+	rest := strings.TrimPrefix(clean, vol+string(os.PathSeparator))
+	current := vol + string(os.PathSeparator)
+	for _, part := range strings.Split(rest, string(os.PathSeparator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("inspect resource path: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("symlink paths are not eligible for scoped grants: %q", current)
+		}
+	}
+	return clean, nil
+}
+
+func pathWithinRoots(path string, roots []string) bool {
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, path)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func riskRank(level string) int {
+	switch level {
+	case "safe":
+		return 0
+	case "medium":
+		return 1
+	case "high":
+		return 2
+	default:
+		return 3
+	}
+}
+
 func (s *ActionStore) populateActionPolicyFields(act *PendingAction) {
 	if act == nil {
 		return
@@ -276,10 +476,14 @@ func (s *ActionStore) Create(userID, convID, cmd string, args []string, reason s
 }
 
 func (s *ActionStore) CreateWithExclusions(userID, convID, cmd string, args []string, reason string, risk RiskAssessment, exclusions []string) *PendingAction {
+	return s.CreateInScope(userID, convID, "", "", cmd, args, reason, risk, exclusions)
+}
+
+func (s *ActionStore) CreateInScope(userID, convID, scopeID, taskID, cmd string, args []string, reason string, risk RiskAssessment, exclusions []string) *PendingAction {
 	cmd, args = normalizeCommandArgs(cmd, args)
 	// Reuse existing pending action for identical command+args in the same conversation to avoid duplicates.
 	for _, existing := range s.GetPendingForConversation(userID, convID) {
-		if existing.Command == cmd && strings.Join(existing.Args, "\x00") == strings.Join(args, "\x00") && time.Since(existing.CreatedAt) <= 15*time.Minute {
+		if existing.Command == cmd && strings.Join(existing.Args, "\x00") == strings.Join(args, "\x00") && existing.ExecutionScopeID == scopeID && existing.TaskID == taskID && time.Since(existing.CreatedAt) <= 15*time.Minute {
 			s.populateActionPolicyFields(existing)
 			return existing
 		}
@@ -292,6 +496,8 @@ func (s *ActionStore) CreateWithExclusions(userID, convID, cmd string, args []st
 		ID:                  domain.NewID("hact"),
 		UserID:              userID,
 		ConversationID:      convID,
+		ExecutionScopeID:    scopeID,
+		TaskID:              taskID,
 		Command:             cmd,
 		Args:                append([]string(nil), args...),
 		Reason:              strings.TrimSpace(reason),
@@ -304,15 +510,16 @@ func (s *ActionStore) CreateWithExclusions(userID, convID, cmd string, args []st
 		Status:              "pending",
 		CreatedAt:           now,
 	}
+	act.SuggestedCommands, act.SuggestedRoots = suggestedPermissionScope(cmd, args, s.workDir)
 	argsJSON, _ := json.Marshal(act.Args)
 
 	if s.db != nil {
 		cutoff := now.Add(-1 * time.Hour).Format(time.RFC3339)
 		_, _ = s.db.Exec("UPDATE terminal_pending_actions SET status = 'expired' WHERE status = 'pending' AND created_at < ?", cutoff)
 		_, _ = s.db.Exec(`INSERT INTO terminal_pending_actions
-			(id, user_id, conversation_id, command, args, reason, risk, risks, status, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-			act.ID, act.UserID, act.ConversationID, act.Command, string(argsJSON), act.Reason, act.Risk, act.Risks, now.Format(time.RFC3339))
+			(id, user_id, conversation_id, execution_scope_id, task_id, command, args, reason, risk, risks, status, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+			act.ID, act.UserID, act.ConversationID, act.ExecutionScopeID, act.TaskID, act.Command, string(argsJSON), act.Reason, act.Risk, act.Risks, now.Format(time.RFC3339))
 		return act
 	}
 
@@ -330,16 +537,17 @@ func (s *ActionStore) CreateWithExclusions(userID, convID, cmd string, args []st
 
 func (s *ActionStore) Get(id string) *PendingAction {
 	if s.db != nil {
-		row := s.db.QueryRow(`SELECT id, user_id, conversation_id, command, args, reason, risk, risks, status, output, exit_code, created_at
+		row := s.db.QueryRow(`SELECT id, user_id, conversation_id, execution_scope_id, task_id, command, args, reason, risk, risks, status, output, exit_code, created_at
 			FROM terminal_pending_actions WHERE id = ?`, id)
 		var act PendingAction
 		var argsRaw, createdRaw string
-		if err := row.Scan(&act.ID, &act.UserID, &act.ConversationID, &act.Command, &argsRaw, &act.Reason, &act.Risk, &act.Risks, &act.Status, &act.Output, &act.ExitCode, &createdRaw); err != nil {
+		if err := row.Scan(&act.ID, &act.UserID, &act.ConversationID, &act.ExecutionScopeID, &act.TaskID, &act.Command, &argsRaw, &act.Reason, &act.Risk, &act.Risks, &act.Status, &act.Output, &act.ExitCode, &createdRaw); err != nil {
 			return nil
 		}
 		_ = json.Unmarshal([]byte(argsRaw), &act.Args)
 		act.CreatedAt, _ = time.Parse(time.RFC3339, createdRaw)
 		s.populateActionPolicyFields(&act)
+		act.SuggestedCommands, act.SuggestedRoots = suggestedPermissionScope(act.Command, act.Args, s.workDir)
 		return &act
 	}
 
@@ -354,7 +562,7 @@ func (s *ActionStore) Get(id string) *PendingAction {
 
 func (s *ActionStore) GetPendingForConversation(userID, convID string) []*PendingAction {
 	if s.db != nil {
-		rows, err := s.db.Query(`SELECT id, user_id, conversation_id, command, args, reason, risk, risks, status, output, exit_code, created_at
+		rows, err := s.db.Query(`SELECT id, user_id, conversation_id, execution_scope_id, task_id, command, args, reason, risk, risks, status, output, exit_code, created_at
 			FROM terminal_pending_actions
 			WHERE user_id = ? AND conversation_id = ? AND status = 'pending'
 			ORDER BY created_at ASC`, userID, convID)
@@ -366,10 +574,11 @@ func (s *ActionStore) GetPendingForConversation(userID, convID string) []*Pendin
 		for rows.Next() {
 			var act PendingAction
 			var argsRaw, createdRaw string
-			if err := rows.Scan(&act.ID, &act.UserID, &act.ConversationID, &act.Command, &argsRaw, &act.Reason, &act.Risk, &act.Risks, &act.Status, &act.Output, &act.ExitCode, &createdRaw); err == nil {
+			if err := rows.Scan(&act.ID, &act.UserID, &act.ConversationID, &act.ExecutionScopeID, &act.TaskID, &act.Command, &argsRaw, &act.Reason, &act.Risk, &act.Risks, &act.Status, &act.Output, &act.ExitCode, &createdRaw); err == nil {
 				_ = json.Unmarshal([]byte(argsRaw), &act.Args)
 				act.CreatedAt, _ = time.Parse(time.RFC3339, createdRaw)
 				s.populateActionPolicyFields(&act)
+				act.SuggestedCommands, act.SuggestedRoots = suggestedPermissionScope(act.Command, act.Args, s.workDir)
 				out = append(out, &act)
 			}
 		}
@@ -421,6 +630,10 @@ func (s *ActionStore) Reject(ctx context.Context, id string) (*PendingAction, er
 }
 
 func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAction, error) {
+	return s.approveAndRun(ctx, id, nil)
+}
+
+func (s *ActionStore) approveAndRun(ctx context.Context, id string, scopedRoots []string) (*PendingAction, error) {
 	userID := domain.UserIDFromContext(ctx)
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
@@ -472,7 +685,14 @@ func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAct
 	runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	outText, exitCode, runErr := s.execHostCommand(runCtx, cmdName, argv)
+	var outText string
+	var exitCode int
+	var runErr error
+	if len(scopedRoots) > 0 && scopedFileCommands[cmdName] {
+		outText, exitCode, runErr = executeScopedFileCommand(runCtx, cmdName, argv, scopedRoots, s.workDir)
+	} else {
+		outText, exitCode, runErr = s.execHostCommand(runCtx, cmdName, argv)
+	}
 	finalStatus := "completed"
 	if runErr != nil {
 		var exitErr *exec.ExitError
@@ -541,52 +761,232 @@ func (s *ActionStore) execHostCommand(ctx context.Context, cmdName string, argv 
 	return string(outBytes), exitCode, runErr
 }
 
-// GrantPermission persists a scoped approval grant for task, session, or always mode.
-func (s *ActionStore) GrantPermission(ctx context.Context, userID, convID, taskID, grantMode, cmd string, allowedOps []string, scopeSummary string, exclusions []string) (*PermissionGrant, error) {
-	if userID == "" || cmd == "" {
-		return nil, errors.New("user_id and command are required for permission grant")
+type GrantRequest struct {
+	GrantMode       string
+	AllowedCommands []string
+	ResourceRoots   []string
+	Exclusions      []string
+	ExpiryMinutes   int
+}
+
+func grantExpiry(mode string, requestedMinutes int, now time.Time) (time.Time, error) {
+	defaults := map[string]int{"task": 240, "session": 1440, "always": 43200}
+	maxima := map[string]int{"task": 480, "session": 10080, "always": 129600}
+	max, ok := maxima[mode]
+	if !ok {
+		return time.Time{}, fmt.Errorf("unsupported grant_mode %q", mode)
 	}
-	grantMode = strings.ToLower(strings.TrimSpace(grantMode))
-	if grantMode != "task" && grantMode != "session" && grantMode != "always" {
-		return nil, fmt.Errorf("unsupported grant_mode %q", grantMode)
+	if requestedMinutes == 0 {
+		requestedMinutes = defaults[mode]
 	}
-	g := &PermissionGrant{
-		ID:             domain.NewID("pgr"),
-		UserID:         userID,
-		ConversationID: convID,
-		TaskID:         taskID,
-		GrantMode:      grantMode,
-		Command:        cmd,
-		AllowedOps:     append([]string(nil), allowedOps...),
-		ScopeSummary:   strings.TrimSpace(scopeSummary),
-		Exclusions:     append([]string(nil), exclusions...),
-		CreatedAt:      time.Now().UTC(),
+	if requestedMinutes < 15 || requestedMinutes > max {
+		return time.Time{}, fmt.Errorf("expiry for %s grant must be between 15 and %d minutes", mode, max)
 	}
-	if s.db != nil {
-		opsJSON, _ := json.Marshal(g.AllowedOps)
-		exJSON, _ := json.Marshal(g.Exclusions)
-		_, err := s.db.ExecContext(ctx, `INSERT INTO terminal_permission_grants
-			(id, user_id, conversation_id, task_id, grant_mode, command, allowed_ops_json, scope_summary, exclusions_json, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			g.ID, g.UserID, g.ConversationID, g.TaskID, g.GrantMode, g.Command, string(opsJSON), g.ScopeSummary, string(exJSON), g.CreatedAt.Format(time.RFC3339))
+	return now.Add(time.Duration(requestedMinutes) * time.Minute), nil
+}
+
+func (s *ActionStore) grantPermission(ctx context.Context, act *PendingAction, req GrantRequest) (*PermissionGrant, error) {
+	if act == nil || act.UserID == "" {
+		return nil, errors.New("approved action is required for permission grant")
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.GrantMode))
+	if mode == "" || mode == "once" {
+		return nil, errors.New("one-time approvals are not persisted as grants")
+	}
+	if mode != "task" && mode != "session" && mode != "always" {
+		return nil, fmt.Errorf("unsupported grant_mode %q", mode)
+	}
+	if mode == "session" && act.ConversationID == "" {
+		return nil, errors.New("session grant requires a conversation")
+	}
+	if mode == "task" && act.TaskID == "" && act.ExecutionScopeID == "" {
+		return nil, errors.New("task grant requires a task ID or bounded execution scope")
+	}
+	if mode == "always" {
+		if ok, reason := CanAlwaysAllow(act.Command, act.Args); !ok {
+			return nil, errors.New(reason)
+		}
+	}
+	commands := append([]string(nil), req.AllowedCommands...)
+	if len(commands) == 0 {
+		commands = append(commands, act.Command)
+	}
+	if len(commands) > 8 {
+		return nil, errors.New("at most 8 commands may be included in a grant")
+	}
+	seen := make(map[string]bool)
+	for i, command := range commands {
+		command = strings.TrimSpace(command)
+		if command == "" || strings.ContainsAny(command, "/\\\x00 \t\n\r") {
+			return nil, fmt.Errorf("invalid command in grant: %q", command)
+		}
+		if ClassifyCommandRisk(command, nil).Level == "blocked" {
+			return nil, fmt.Errorf("command %q is blocked by deterministic policy", command)
+		}
+		if mode == "always" {
+			if ok, reason := CanAlwaysAllow(command, nil); !ok {
+				return nil, fmt.Errorf("command %q cannot be always allowed: %s", command, reason)
+			}
+		}
+		commands[i] = command
+		if seen[command] {
+			return nil, fmt.Errorf("duplicate command %q", command)
+		}
+		seen[command] = true
+	}
+	if !seen[act.Command] {
+		return nil, errors.New("grant must include the approved command")
+	}
+	riskCeiling := act.Risk
+	for _, command := range commands {
+		if riskRank(ClassifyCommandRisk(command, nil).Level) > riskRank(riskCeiling) {
+			return nil, fmt.Errorf("command %q exceeds approved risk ceiling %q", command, riskCeiling)
+		}
+		if scopedFileCommands[command] && !scopedFileCommands[act.Command] {
+			return nil, errors.New("file commands cannot be added to a non-file operation grant")
+		}
+		if !scopedFileCommands[command] && len(commands) > 1 {
+			return nil, errors.New("multi-command grants are limited to supported file operations")
+		}
+	}
+	var roots []string
+	var err error
+	if len(req.ResourceRoots) > 0 {
+		roots, err = normalizeResourceRoots(req.ResourceRoots)
 		if err != nil {
 			return nil, err
 		}
-		return g, nil
 	}
-	s.mu.Lock()
-	s.grants[g.ID] = g
-	s.mu.Unlock()
+	for _, command := range commands {
+		if scopedFileCommands[command] && len(roots) == 0 {
+			return nil, errors.New("file operation grants require an explicit resource root")
+		}
+		if !scopedFileCommands[command] && len(roots) > 0 {
+			return nil, errors.New("resource roots are only valid for supported file operations")
+		}
+	}
+	if scopedFileCommands[act.Command] {
+		paths, pathErr := extractResourcePaths(act.Command, act.Args)
+		if pathErr != nil {
+			return nil, pathErr
+		}
+		if !pathsWithinRoots(paths, roots, s.workDir) {
+			return nil, errors.New("approved action is outside the proposed resource roots")
+		}
+	}
+	exclusions := make([]string, 0, len(req.Exclusions))
+	if len(req.Exclusions) > 32 {
+		return nil, errors.New("at most 32 exclusions may be added")
+	}
+	for _, ex := range req.Exclusions {
+		ex = strings.TrimSpace(ex)
+		if ex != "" {
+			exclusions = append(exclusions, ex)
+		}
+	}
+	if hit, ex := MatchesExclusions(act.Command, act.Args, exclusions); hit {
+		return nil, fmt.Errorf("approved command targets excluded resource %q", ex)
+	}
+	expires, err := grantExpiry(mode, req.ExpiryMinutes, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	ops := make([]string, 0)
+	for _, command := range commands {
+		cmdOps := []string{command}
+		if command == act.Command {
+			cmdOps, _ = InferOperationScope(command, act.Args)
+		}
+		for _, op := range cmdOps {
+			ops = append(ops, command+":"+op)
+		}
+	}
+	var summary strings.Builder
+	fmt.Fprintf(&summary, "commands=%s", strings.Join(commands, ", "))
+	if len(roots) > 0 {
+		fmt.Fprintf(&summary, "; resources=%s", strings.Join(roots, ", "))
+	}
+	g := &PermissionGrant{
+		ID: domain.NewID("pgr"), UserID: act.UserID, ConversationID: act.ConversationID,
+		TaskID: act.TaskID, ExecutionScopeID: act.ExecutionScopeID, GrantMode: mode,
+		Command: act.Command, AllowedOps: ops, AllowedCommands: commands, ResourceRoots: roots,
+		ScopeSummary: summary.String(), Exclusions: exclusions, RiskCeiling: riskCeiling,
+		CreatedAt: time.Now().UTC(), ExpiresAt: expires,
+	}
+	if mode == "task" && g.TaskID != "" && s.db != nil {
+		var status string
+		if err := s.db.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id=? AND user_id=?`, g.TaskID, g.UserID).Scan(&status); err != nil {
+			return nil, errors.New("task grant must reference an existing task owned by this user")
+		}
+		if status == "completed" || status == "cancelled" || status == "failed" || status == "interrupted" {
+			return nil, errors.New("cannot grant permissions for a terminal task")
+		}
+	}
 	return g, nil
 }
 
-// ListActiveGrants returns active grants applicable to userID and convID.
-func (s *ActionStore) ListActiveGrants(userID, convID string) []*PermissionGrant {
+func (s *ActionStore) persistPermissionGrant(ctx context.Context, g *PermissionGrant) error {
+	if g == nil {
+		return errors.New("permission grant is required")
+	}
 	if s.db != nil {
-		rows, err := s.db.Query(`SELECT id, user_id, conversation_id, task_id, grant_mode, command, allowed_ops_json, scope_summary, exclusions_json, created_at
-			FROM terminal_permission_grants
-			WHERE user_id = ? AND revoked_at = '' AND (grant_mode = 'always' OR conversation_id = ?)
-			ORDER BY created_at DESC`, userID, convID)
+		opsJSON, _ := json.Marshal(g.AllowedOps)
+		commandsJSON, _ := json.Marshal(g.AllowedCommands)
+		rootsJSON, _ := json.Marshal(g.ResourceRoots)
+		exJSON, _ := json.Marshal(g.Exclusions)
+		_, err := s.db.ExecContext(ctx, `INSERT INTO terminal_permission_grants
+			(id,user_id,conversation_id,task_id,execution_scope_id,grant_mode,command,allowed_ops_json,allowed_commands_json,resource_roots_json,scope_summary,exclusions_json,risk_ceiling,created_at,expires_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, g.ID, g.UserID, g.ConversationID, g.TaskID, g.ExecutionScopeID, g.GrantMode, g.Command, string(opsJSON), string(commandsJSON), string(rootsJSON), g.ScopeSummary, string(exJSON), g.RiskCeiling, g.CreatedAt.Format(time.RFC3339Nano), g.ExpiresAt.Format(time.RFC3339Nano))
+		if err != nil {
+			return err
+		}
+	} else {
+		s.mu.Lock()
+		s.grants[g.ID] = g
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+func pathsWithinRoots(paths, roots []string, workDir string) bool {
+	if len(paths) == 0 || len(roots) == 0 {
+		return false
+	}
+	for _, raw := range paths {
+		abs := raw
+		if !filepath.IsAbs(abs) {
+			base := workDir
+			if base == "" {
+				base, _ = os.Getwd()
+			}
+			abs = filepath.Join(base, raw)
+		}
+		resolved, err := resolvePathWithoutSymlinks(filepath.Clean(abs))
+		if err != nil || !pathWithinRoots(resolved, roots) {
+			return false
+		}
+	}
+	return true
+}
+
+// ListActiveGrants filters by grant mode, identity, and expiration. Optional identities are taskID and executionScopeID.
+func (s *ActionStore) ListActiveGrants(userID, convID string, identities ...string) []*PermissionGrant {
+	taskID, scopeID := "", ""
+	if len(identities) > 0 {
+		taskID = identities[0]
+	}
+	if len(identities) > 1 {
+		scopeID = identities[1]
+	}
+	now := time.Now().UTC()
+	if s.db != nil {
+		rows, err := s.db.Query(`SELECT g.id,g.user_id,g.conversation_id,g.task_id,g.execution_scope_id,g.grant_mode,g.command,g.allowed_ops_json,g.allowed_commands_json,g.resource_roots_json,g.scope_summary,g.exclusions_json,g.risk_ceiling,g.created_at,g.expires_at
+			FROM terminal_permission_grants g
+			WHERE g.user_id=? AND g.revoked_at='' AND g.expires_at>? AND (
+			  g.grant_mode='always' OR (g.grant_mode='session' AND g.conversation_id=?) OR
+			  (g.grant_mode='task' AND ((g.task_id<>'' AND g.task_id=?) OR (g.task_id='' AND g.execution_scope_id<>'' AND g.execution_scope_id=?)))
+			)
+			ORDER BY g.created_at DESC`, userID, now.Format(time.RFC3339Nano), convID, taskID, scopeID)
 		if err != nil {
 			return nil
 		}
@@ -594,11 +994,14 @@ func (s *ActionStore) ListActiveGrants(userID, convID string) []*PermissionGrant
 		var out []*PermissionGrant
 		for rows.Next() {
 			var g PermissionGrant
-			var opsRaw, exRaw, createdRaw string
-			if err := rows.Scan(&g.ID, &g.UserID, &g.ConversationID, &g.TaskID, &g.GrantMode, &g.Command, &opsRaw, &g.ScopeSummary, &exRaw, &createdRaw); err == nil {
+			var opsRaw, cmdsRaw, rootsRaw, exRaw, createdRaw, expiresRaw string
+			if err := rows.Scan(&g.ID, &g.UserID, &g.ConversationID, &g.TaskID, &g.ExecutionScopeID, &g.GrantMode, &g.Command, &opsRaw, &cmdsRaw, &rootsRaw, &g.ScopeSummary, &exRaw, &g.RiskCeiling, &createdRaw, &expiresRaw); err == nil {
 				_ = json.Unmarshal([]byte(opsRaw), &g.AllowedOps)
+				_ = json.Unmarshal([]byte(cmdsRaw), &g.AllowedCommands)
+				_ = json.Unmarshal([]byte(rootsRaw), &g.ResourceRoots)
 				_ = json.Unmarshal([]byte(exRaw), &g.Exclusions)
-				g.CreatedAt, _ = time.Parse(time.RFC3339, createdRaw)
+				g.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
+				g.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expiresRaw)
 				out = append(out, &g)
 			}
 		}
@@ -608,33 +1011,39 @@ func (s *ActionStore) ListActiveGrants(userID, convID string) []*PermissionGrant
 	defer s.mu.Unlock()
 	var out []*PermissionGrant
 	for _, g := range s.grants {
-		if g.UserID == userID && g.RevokedAt == "" && (g.GrantMode == "always" || g.ConversationID == convID) {
+		if g.UserID != userID || g.RevokedAt != "" || !g.ExpiresAt.After(now) {
+			continue
+		}
+		if g.GrantMode == "always" || (g.GrantMode == "session" && g.ConversationID == convID) || (g.GrantMode == "task" && ((g.TaskID != "" && g.TaskID == taskID) || (g.TaskID == "" && g.ExecutionScopeID == scopeID))) {
 			out = append(out, g)
 		}
 	}
 	return out
 }
 
-// EvaluatePolicyAndGrants checks deterministic exclusions and active scoped grants.
-func (s *ActionStore) EvaluatePolicyAndGrants(userID, convID, cmd string, args []string) (blocked bool, matched *PermissionGrant, blockReason string) {
+// EvaluatePolicyAndGrants applies exclusions, expiration, risk, operation, and canonical resource scope checks.
+func (s *ActionStore) EvaluatePolicyAndGrants(userID, convID, cmd string, args []string, identities ...string) (blocked bool, matched *PermissionGrant, blockReason string) {
 	cmd, args = normalizeCommandArgs(cmd, args)
-	grants := s.ListActiveGrants(userID, convID)
+	taskID, scopeID := "", ""
+	if len(identities) > 0 {
+		taskID = identities[0]
+	}
+	if len(identities) > 1 {
+		scopeID = identities[1]
+	}
+	grants := s.ListActiveGrants(userID, convID, taskID, scopeID)
 	reqOps, _ := InferOperationScope(cmd, args)
-	reqOp := ""
+	reqOp := cmd
 	if len(reqOps) > 0 {
 		reqOp = reqOps[0]
 	}
-
-	// First pass: check all exclusions across active grants so an excluded resource is always protected.
 	for _, g := range grants {
 		if hit, ex := MatchesExclusions(cmd, args, g.Exclusions); hit {
 			return true, nil, fmt.Sprintf("blocked by exclusion %q in grant %s", ex, g.ID)
 		}
 	}
-
-	// Second pass: find a grant whose command and allowed_ops cover this operation.
 	for _, g := range grants {
-		if g.Command != cmd {
+		if !contains(g.AllowedCommands, cmd) || riskRank(ClassifyCommandRisk(cmd, args).Level) > riskRank(g.RiskCeiling) {
 			continue
 		}
 		if g.GrantMode == "always" {
@@ -642,62 +1051,154 @@ func (s *ActionStore) EvaluatePolicyAndGrants(userID, convID, cmd string, args [
 				continue
 			}
 		}
+		if scopedFileCommands[cmd] && !pathsWithinRootsMustResolve(args, cmd, g.ResourceRoots, s.workDir) {
+			continue
+		}
+		allowed := false
 		for _, allowedOp := range g.AllowedOps {
-			if allowedOp == reqOp {
-				return false, g, ""
+			if allowedOp == cmd+":"+reqOp || allowedOp == reqOp {
+				allowed = true
+				break
 			}
+		}
+		if allowed {
+			return false, g, ""
 		}
 	}
 	return false, nil, ""
 }
 
-// ApproveWithGrant approves and executes a pending action, optionally recording a scoped grant.
+func pathsWithinRootsMustResolve(args []string, cmd string, roots []string, workDir string) bool {
+	paths, err := extractResourcePaths(cmd, args)
+	return err == nil && pathsWithinRoots(paths, roots, workDir)
+}
+
+func contains(values []string, value string) bool {
+	for _, item := range values {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+// ApproveWithGrant preserves the legacy narrow request shape; richer scopes use ApproveWithScope.
 func (s *ActionStore) ApproveWithGrant(ctx context.Context, id, grantMode string, exclusions []string) (*PendingAction, *PermissionGrant, error) {
-	grantMode = strings.ToLower(strings.TrimSpace(grantMode))
-	if grantMode == "" {
-		grantMode = "once"
-	}
-	if grantMode != "once" && grantMode != "task" && grantMode != "session" && grantMode != "always" {
-		return nil, nil, fmt.Errorf("invalid grant_mode %q", grantMode)
-	}
 	act := s.Get(id)
 	if act == nil {
 		return nil, nil, errors.New("action is not pending or unauthorized")
 	}
-	if grantMode == "always" {
-		if ok, reason := CanAlwaysAllow(act.Command, act.Args); !ok {
-			return nil, nil, errors.New(reason)
-		}
+	commands, roots := suggestedPermissionScope(act.Command, act.Args, s.workDir)
+	return s.ApproveWithScope(ctx, id, GrantRequest{GrantMode: grantMode, AllowedCommands: commands, ResourceRoots: roots, Exclusions: exclusions})
+}
+
+func (s *ActionStore) ApproveWithScope(ctx context.Context, id string, req GrantRequest) (*PendingAction, *PermissionGrant, error) {
+	mode := strings.ToLower(strings.TrimSpace(req.GrantMode))
+	if mode == "" {
+		mode = "once"
 	}
-	mergedExclusions := append([]string(nil), act.Exclusions...)
-	for _, ex := range exclusions {
-		ex = strings.TrimSpace(ex)
-		if ex != "" {
-			mergedExclusions = append(mergedExclusions, ex)
-		}
+	req.GrantMode = mode
+	if mode != "once" && mode != "task" && mode != "session" && mode != "always" {
+		return nil, nil, fmt.Errorf("invalid grant_mode %q", mode)
 	}
-	if hit, ex := MatchesExclusions(act.Command, act.Args, mergedExclusions); hit {
+	act := s.Get(id)
+	if act == nil || act.UserID != domain.UserIDFromContext(ctx) {
+		return nil, nil, errors.New("action is not pending or unauthorized")
+	}
+	merged := append(append([]string(nil), act.Exclusions...), req.Exclusions...)
+	req.Exclusions = merged
+	if hit, ex := MatchesExclusions(act.Command, act.Args, merged); hit {
 		return nil, nil, fmt.Errorf("command targets excluded resource %q", ex)
 	}
-
-	approvedAct, err := s.ApproveAndRun(ctx, id)
+	if mode != "once" {
+		if mode == "always" {
+			if ok, reason := CanAlwaysAllow(act.Command, act.Args); !ok {
+				return nil, nil, errors.New(reason)
+			}
+		}
+		if _, err := grantExpiry(mode, req.ExpiryMinutes, time.Now().UTC()); err != nil {
+			return nil, nil, err
+		}
+		if len(req.AllowedCommands) == 0 {
+			req.AllowedCommands = append([]string(nil), act.SuggestedCommands...)
+		}
+		if len(req.ResourceRoots) == 0 {
+			req.ResourceRoots = append([]string(nil), act.SuggestedRoots...)
+		}
+	}
+	var grant *PermissionGrant
+	var err error
+	if mode != "once" {
+		grant, err = s.grantPermission(ctx, act, req)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	var roots []string
+	if grant != nil {
+		roots = grant.ResourceRoots
+	}
+	approved, err := s.approveAndRun(ctx, id, roots)
 	if err != nil {
 		return nil, nil, err
 	}
-	var grant *PermissionGrant
-	if grantMode == "task" || grantMode == "session" || grantMode == "always" {
-		ops, scopeSummary := InferOperationScope(approvedAct.Command, approvedAct.Args)
-		grant, err = s.GrantPermission(ctx, approvedAct.UserID, approvedAct.ConversationID, "", grantMode, approvedAct.Command, ops, scopeSummary, mergedExclusions)
-		if err != nil {
-			return approvedAct, nil, err
+	if mode == "once" || approved.ExitCode != 0 {
+		return approved, nil, nil
+	}
+	grant.CreatedAt = time.Now().UTC()
+	grant.ExpiresAt, err = grantExpiry(mode, req.ExpiryMinutes, grant.CreatedAt)
+	if err != nil {
+		return approved, nil, err
+	}
+	if err = s.persistPermissionGrant(ctx, grant); err != nil {
+		return approved, nil, err
+	}
+	return approved, grant, nil
+}
+
+// CloseExecutionScope revokes ordinary-chat task grants when their agent loop finishes.
+// Pending approvals keep the scope alive so the approval continuation can resume it.
+func (s *ActionStore) CloseExecutionScope(scopeID string) {
+	if scopeID == "" {
+		return
+	}
+	if s.db != nil {
+		var pending int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM terminal_pending_actions WHERE execution_scope_id=? AND status='pending'`, scopeID).Scan(&pending); err != nil || pending > 0 {
+			return
+		}
+		_, _ = s.db.Exec(`UPDATE terminal_permission_grants SET revoked_at=? WHERE execution_scope_id=? AND task_id='' AND grant_mode='task' AND revoked_at=''`, time.Now().UTC().Format(time.RFC3339Nano), scopeID)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.grants {
+		if g.ExecutionScopeID == scopeID && g.TaskID == "" && g.GrantMode == "task" && g.RevokedAt == "" {
+			g.RevokedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		}
 	}
-	return approvedAct, grant, nil
+}
+
+func (s *ActionStore) RevokeTaskGrants(taskID string) {
+	if taskID == "" {
+		return
+	}
+	if s.db != nil {
+		_, _ = s.db.Exec(`UPDATE terminal_permission_grants SET revoked_at=? WHERE task_id=? AND grant_mode='task' AND revoked_at=''`, time.Now().UTC().Format(time.RFC3339Nano), taskID)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.grants {
+		if g.TaskID == taskID && g.GrantMode == "task" && g.RevokedAt == "" {
+			g.RevokedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+	}
 }
 
 // FormatGrantSummaryForContext returns a concise summary of active grants and exclusions for LLM/Decision context.
-func (s *ActionStore) FormatGrantSummaryForContext(userID, convID string) string {
-	grants := s.ListActiveGrants(userID, convID)
+func (s *ActionStore) FormatGrantSummaryForContext(userID, convID string, identities ...string) string {
+	grants := s.ListActiveGrants(userID, convID, identities...)
 	pending := s.GetPendingForConversation(userID, convID)
 	if len(grants) == 0 && len(pending) == 0 {
 		return ""
@@ -706,7 +1207,16 @@ func (s *ActionStore) FormatGrantSummaryForContext(userID, convID string) string
 	if len(grants) > 0 {
 		b.WriteString("Active approved scopes:\n")
 		for _, g := range grants {
-			fmt.Fprintf(&b, "- [%s] %s ops=%v", g.GrantMode, g.Command, g.AllowedOps)
+			fmt.Fprintf(&b, "- [%s] commands=%v ops=%v risk<=%s expires=%s", g.GrantMode, g.AllowedCommands, g.AllowedOps, g.RiskCeiling, g.ExpiresAt.Format(time.RFC3339))
+			if g.TaskID != "" {
+				fmt.Fprintf(&b, " task=%s", g.TaskID)
+			}
+			if g.ExecutionScopeID != "" && g.TaskID == "" {
+				b.WriteString(" current-execution-scope")
+			}
+			if len(g.ResourceRoots) > 0 {
+				fmt.Fprintf(&b, " resources=%v", g.ResourceRoots)
+			}
 			if len(g.Exclusions) > 0 {
 				fmt.Fprintf(&b, " (EXCLUDE: %s)", strings.Join(g.Exclusions, ", "))
 			}
@@ -799,7 +1309,7 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				return nil, errors.New("authenticated user_id required for approval-gated host actions")
 			}
 			convID := domain.ConversationID(ctx)
-			if blocked, matchedGrant, blockReason := store.EvaluatePolicyAndGrants(userID, convID, cmdName, argv); blocked {
+			if blocked, matchedGrant, blockReason := store.EvaluatePolicyAndGrants(userID, convID, cmdName, argv, domain.TaskID(ctx), domain.ExecutionScopeID(ctx)); blocked {
 				return nil, fmt.Errorf("blocked by exclusion policy: %s", blockReason)
 			} else if matchedGrant != nil {
 				pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -823,7 +1333,7 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				}, nil
 			}
 
-			act := store.Create(userID, convID, cmdName, argv, reason, risk)
+			act := store.CreateInScope(userID, convID, domain.ExecutionScopeID(ctx), domain.TaskID(ctx), cmdName, argv, reason, risk, nil)
 			return map[string]any{
 				"status":                "awaiting_user_approval",
 				"action_id":             act.ID,

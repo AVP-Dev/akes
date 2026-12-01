@@ -13,6 +13,8 @@ const (
 	correlationIDKey ctxKey = "correlation_id"
 	userContextKey   ctxKey = "auth_user"
 	convContextKey   ctxKey = "conversation_id"
+	taskContextKey   ctxKey = "task_id"
+	execScopeKey     ctxKey = "execution_scope_id"
 )
 
 // UserRole defines the two human account roles in AKES.
@@ -108,6 +110,32 @@ func ConversationID(ctx context.Context) string {
 		return v
 	}
 	return ""
+}
+
+// WithTaskID binds a request to an actual task state-machine identity.
+func WithTaskID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, taskContextKey, id)
+}
+
+func TaskID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(taskContextKey).(string)
+	return id
+}
+
+// WithExecutionScopeID binds ordinary conversational work to one bounded agent-loop scope.
+func WithExecutionScopeID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, execScopeKey, id)
+}
+
+func ExecutionScopeID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(execScopeKey).(string)
+	return id
 }
 
 // CorrelationID extracts the correlation ID from context or returns empty string.

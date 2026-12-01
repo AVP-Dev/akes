@@ -161,7 +161,7 @@ func TestAgentLoopAppliesToolResultDecisionToNextIteration(t *testing.T) {
 	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
 	mgr.SetProviders(mock, nil, mock)
 	svc := NewService(store, mgr, reg, logger, security.NewRedactor(), 4, 30)
-	svc.SetDecisionStageHook(func(_ context.Context, stage, state string) DecisionHints {
+	svc.SetDecisionStageHook(func(_ context.Context, stage, state string, profiles []string) DecisionHints {
 		if stage != "tool_results" || !strings.Contains(state, "pong") {
 			t.Fatalf("unexpected decision stage input: stage=%q state=%q", stage, state)
 		}

@@ -603,55 +603,53 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			}
 			logger.Info(ctx, "response quality recommendation", "caller", "conversation_quality", "recommendation", result.Choice, "confidence", result.Confidence, "uncertain", result.Uncertain, "status", result.Status, "model", result.ModelID, "duration_ms", result.Duration.Milliseconds())
 		})
-		convSvc.SetDecisionStageHook(func(ctx context.Context, stage, state string) conversation.DecisionHints {
+		convSvc.SetDecisionStageHook(func(ctx context.Context, stage, state string, profiles []string) conversation.DecisionHints {
 			if !decisionService.Enabled() {
 				return conversation.DecisionHints{}
 			}
 			started := time.Now()
 			decideCtx, cancel := context.WithTimeout(ctx, effectiveDecisionTimeout())
 			defer cancel()
-			result, err := appRef.Decide(decideCtx, "execution_strategy", state, "conversation_"+stage)
+			requests := make([]decision.Request, 0, len(profiles))
+			thresholds := make(map[string]float64, len(profiles))
+			for _, name := range profiles {
+				req, reqErr := decision.RequestForProfile(name, state, "conversation_"+stage)
+				if reqErr == nil {
+					requests = append(requests, req)
+					thresholds[name] = req.Threshold
+				}
+			}
+			results, err := decisionService.Decide(decideCtx, requests)
 			elapsed := time.Since(started).Milliseconds()
 			diag := &conversation.DecisionDiagnostics{Stage: stage, TotalLatencyMS: elapsed, Provider: "none"}
 			if err != nil {
 				diag.FallbackReason = redactor.Redact(err.Error())
 				return conversation.DecisionHints{Diagnostics: diag}
 			}
-			diag.Model = result.ModelID
-			if result.ModelVersion == "cloudflare" {
-				diag.Provider = decision.ProviderKindCloud
-			} else if result.ModelVersion != "" {
-				diag.Provider = decision.ProviderKindLocal
-			}
-			applied := result.Status == "ok" && !result.Uncertain && result.Confidence >= decision.Profiles["execution_strategy"].Threshold && result.Choice != ""
-			ignored := ""
-			if !applied {
-				switch {
-				case result.Status == "unavailable":
-					ignored = "provider_unavailable"
-				case result.Confidence < decision.Profiles["execution_strategy"].Threshold:
-					ignored = "below_threshold"
-				case result.Uncertain:
-					ignored = "uncertain"
-				default:
-					ignored = result.Status
+			var hints strings.Builder
+			diag.Profiles = make([]conversation.DecisionProfileDiag, 0, len(results))
+			for _, result := range results {
+				if diag.Model == "" {
+					diag.Model = result.ModelID
+				}
+				if result.ModelVersion == "cloudflare" {
+					diag.Provider = decision.ProviderKindCloud
+				} else if result.ModelVersion != "" {
+					diag.Provider = decision.ProviderKindLocal
+				}
+				threshold := thresholds[result.Profile]
+				applied := result.Status == "ok" && !result.Uncertain && result.Confidence >= threshold && result.Choice != ""
+				ignored := ""
+				if !applied {
+					ignored = "below_threshold_or_unavailable"
+				}
+				diag.Profiles = append(diag.Profiles, conversation.DecisionProfileDiag{Profile: result.Profile, Result: result.Choice, Confidence: result.Confidence, Threshold: threshold, Status: result.Status, Applied: applied, IgnoredReason: ignored, LatencyMS: result.Duration.Milliseconds(), Fallback: result.Fallback})
+				if applied {
+					fmt.Fprintf(&hints, "Latest %s recommendation: %s (confidence %.2f). Treat as advisory; validate against the user's request and existing policy.\n", result.Profile, result.Choice, result.Confidence)
+					logger.Info(ctx, "decision recommendation", "caller", "conversation_"+stage, "profile", result.Profile, "model", result.ModelID, "recommendation", result.Choice, "confidence", result.Confidence, "status", result.Status, "applied", true, "duration_ms", result.Duration.Milliseconds())
 				}
 			}
-			diag.Profiles = []conversation.DecisionProfileDiag{{
-				Profile: result.Profile, Result: result.Choice, Confidence: result.Confidence,
-				Threshold: decision.Profiles["execution_strategy"].Threshold, Status: result.Status,
-				Applied: applied, IgnoredReason: ignored, LatencyMS: result.Duration.Milliseconds(), Fallback: result.Fallback,
-			}}
-			if !applied {
-				return conversation.DecisionHints{Diagnostics: diag}
-			}
-			logger.Info(ctx, "decision recommendation", "caller", "conversation_"+stage, "profile", result.Profile,
-				"model", result.ModelID, "recommendation", result.Choice, "confidence", result.Confidence,
-				"status", result.Status, "applied", true, "duration_ms", result.Duration.Milliseconds())
-			return conversation.DecisionHints{
-				Text:        fmt.Sprintf("Latest tool-result strategy recommendation: %s (confidence %.2f). Treat as advisory; validate against the user's request and existing policy.", result.Choice, result.Confidence),
-				Diagnostics: diag,
-			}
+			return conversation.DecisionHints{Text: strings.TrimSpace(hints.String()), Diagnostics: diag}
 		})
 	}
 	skillStore := skills.NewStore(store)
@@ -965,9 +963,13 @@ func dynamicToolRoutingState(base string, in conversation.DecisionContext) strin
 		b.WriteString("\nActive permission scope summary (informational; Go policy remains authoritative):\n")
 		b.WriteString(in.PermissionSummary)
 	}
-	b.WriteString("\nTools available to this turn after access, user settings, and capability filters:\n")
-	for _, tool := range in.AvailableTools {
-		fmt.Fprintf(&b, "- %s: %s\n", tool.Name, tool.Description)
+	candidates := dynamicToolRoutingCandidates(in.CurrentUserText, in.AvailableTools)
+	b.WriteString(fmt.Sprintf("\nRelevant candidates from %d tools available to this turn after access, user settings, and capability filters:\n", len(in.AvailableTools)))
+	for _, candidate := range candidates {
+		if candidate.ID == "none" || candidate.ID == "primary_model" {
+			continue
+		}
+		fmt.Fprintf(&b, "- %s\n", candidate.Description)
 	}
 	return truncateDecisionText(b.String(), 3200)
 }
@@ -991,11 +993,12 @@ func dynamicToolRoutingCandidates(request string, tools []conversation.DecisionT
 		ranked = append(ranked, rankedTool{tool: tool, score: score})
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
-	if len(ranked) > 19 {
-		ranked = ranked[:19]
+	if len(ranked) > 18 {
+		ranked = ranked[:18]
 	}
-	candidates := make([]decision.Candidate, 0, len(ranked)+1)
+	candidates := make([]decision.Candidate, 0, len(ranked)+2)
 	candidates = append(candidates, decision.Candidate{ID: "none", Description: "No available tool is appropriate; answer directly or ask a question."})
+	candidates = append(candidates, decision.Candidate{ID: "primary_model", Description: "Defer selection to the primary model using the full currently available tool registry."})
 	for _, item := range ranked {
 		description := item.tool.Name
 		if item.tool.Description != "" {

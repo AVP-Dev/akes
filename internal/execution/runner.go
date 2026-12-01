@@ -253,6 +253,7 @@ func (r *Runner) workerLoop(ctx context.Context) {
 
 func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 	runCtx := domain.WithCorrelationID(parentCtx, domain.NewID("run"))
+	runCtx = domain.WithTaskID(runCtx, t.ID)
 	if t.UserID != "" {
 		runCtx = domain.WithUser(runCtx, &domain.User{ID: t.UserID})
 	}

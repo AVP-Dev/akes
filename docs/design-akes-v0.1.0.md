@@ -13,6 +13,8 @@
 5. **Git integrity:** The system never automatically executes `git reset --hard`, `git push --force`, rollback/deletion of user changes, or switching branches on a dirty working tree.
 6. **Memory and history:** `SQLite` is the single source of truth; FTS5 indexes both `memory_entries` and original `messages`; outdated decisions (`superseded`) preserve the `supersedes_id` link and are not presented as current facts; deleted memory is never automatically restored.
 7. **Duplicate execution protection:** A worker claims a task from the SQLite queue in an atomic transaction (`UPDATE ... WHERE status = 'queued'`); on startup after a crash, unfinished `running` runs are transitioned to `interrupted` and are not blindly restarted.
+8. **Scoped host permissions:** `once`, `task`, `session`, and `always` grants have distinct identity and bounded expiry. Group grants are limited to explicit commands and resource roots with exclusions and a risk ceiling; Go Policy Engine is the sole authority, and task grants are revoked when their task or execution scope ends.
+9. **Dynamic capability routing:** Decision profiles receive only currently available, already-filtered tool summaries. Routing may shortlist candidates but cannot authorize them; for large registries, the primary LLM fallback retains access to the full Tool Registry allowed for the turn.
 
 ## 2. Task State Machine (`tasks.status`)
 ```

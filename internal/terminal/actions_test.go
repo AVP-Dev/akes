@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -307,5 +308,50 @@ func TestDockerCleanupScopedGrantWithExclusions(t *testing.T) {
 	// 7. Verify only approved non-excluded commands executed.
 	if len(executed) != 2 || executed[0] != "docker stop old-web" || executed[1] != "docker rm old-web" {
 		t.Fatalf("unexpected executed commands: %v", executed)
+	}
+}
+
+func TestTaskGrantBindsToExecutionScopeAndExpiresOnClose(t *testing.T) {
+	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewActionStore(nil, root)
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "scope-user", Role: domain.RoleUser})
+	ctx = domain.WithConversationID(ctx, "scope-conv")
+	ctx = domain.WithExecutionScopeID(ctx, "scope-one")
+	once := store.CreateInScope("scope-user", "scope-conv", "scope-one", "", "touch", []string{filepath.Join(root, "once.txt")}, "one-time file", RiskAssessment{Level: "medium"}, nil)
+	onceAct, onceGrant, onceErr := store.ApproveWithScope(ctx, once.ID, GrantRequest{GrantMode: "once"})
+	if onceErr != nil || onceAct.Status != "completed" || onceGrant != nil || len(store.ListActiveGrants("scope-user", "scope-conv", "", "scope-one")) != 0 {
+		t.Fatalf("once approval must execute once without persisting a grant: action=%+v grant=%+v err=%v", onceAct, onceGrant, onceErr)
+	}
+	action := store.CreateInScope("scope-user", "scope-conv", "scope-one", "", "touch", []string{filepath.Join(root, "one.txt")}, "create test file", RiskAssessment{Level: "medium"}, nil)
+	approved, grant, err := store.ApproveWithScope(ctx, action.ID, GrantRequest{GrantMode: "task", AllowedCommands: []string{"touch", "mkdir"}, ResourceRoots: []string{root}})
+	if err != nil || approved.Status != "completed" || grant == nil {
+		t.Fatalf("scoped task approval failed: action=%+v grant=%+v err=%v", approved, grant, err)
+	}
+	if len(store.ListActiveGrants("scope-user", "scope-conv", "", "scope-one")) != 1 {
+		t.Fatal("task grant missing from its execution scope")
+	}
+	if len(store.ListActiveGrants("scope-user", "scope-conv", "", "scope-two")) != 0 {
+		t.Fatal("task grant leaked into a different execution scope")
+	}
+	if !grant.ExpiresAt.After(time.Now()) || grant.ExpiresAt.After(time.Now().Add(5*time.Hour)) {
+		t.Fatalf("task grant has invalid default expiry: %s", grant.ExpiresAt)
+	}
+	store.CloseExecutionScope("scope-one")
+	if len(store.ListActiveGrants("scope-user", "scope-conv", "", "scope-one")) != 0 {
+		t.Fatal("task grant remained active after execution scope closed")
+	}
+}
+
+func TestPendingActionsAreNotDeduplicatedAcrossExecutionScopes(t *testing.T) {
+	store := NewActionStore(nil, t.TempDir())
+	risk := RiskAssessment{Level: "medium"}
+	a := store.CreateInScope("user", "conversation", "scope-a", "", "touch", []string{"file"}, "first", risk, nil)
+	b := store.CreateInScope("user", "conversation", "scope-b", "", "touch", []string{"file"}, "second", risk, nil)
+	if a.ID == b.ID || b.ExecutionScopeID != "scope-b" {
+		t.Fatalf("pending action leaked across execution scopes: a=%+v b=%+v", a, b)
 	}
 }

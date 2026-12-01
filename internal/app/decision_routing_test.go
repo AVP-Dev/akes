@@ -26,13 +26,20 @@ func TestDynamicToolRoutingUsesAvailableRelevantTools(t *testing.T) {
 		t.Fatalf("dynamic candidates exceed provider option bound: %d", len(candidates))
 	}
 	foundLinear := false
+	foundFallback := false
 	for _, candidate := range candidates {
 		if candidate.ID == "mcp.linear.create_issue" {
 			foundLinear = true
 		}
+		if candidate.ID == "primary_model" {
+			foundFallback = true
+		}
 	}
 	if !foundLinear {
 		t.Fatalf("relevant dynamically registered integration was not shortlisted: %+v", candidates)
+	}
+	if !foundFallback {
+		t.Fatal("large tool inventory has no explicit full-registry fallback")
 	}
 	state := dynamicToolRoutingState("Current user request: create issue", conversation.DecisionContext{
 		AvailableTools:    []conversation.DecisionTool{{Name: "mcp.linear.create_issue", Description: "Create issue"}},

@@ -2222,3 +2222,6 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
 .pre-wrap { white-space: pre-wrap; }
 .overflow-anywhere { overflow-wrap: anywhere; }
 .cursor-pointer { cursor: pointer; }
+.approval-grant-scope { display: grid; gap: .4rem; margin-top: .55rem; }
+.approval-grant-field, .approval-grant-scope label { display: grid; gap: .2rem; color: var(--text-muted); }
+.approval-grant-scope input { width: 100%; min-width: 0; }

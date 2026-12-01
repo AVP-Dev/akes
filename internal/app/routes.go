@@ -851,7 +851,7 @@ func (a *Application) resolveTerminalActionInConversation(ctx context.Context, a
 	})
 	pending := a.TerminalActions.GetPendingForConversation(domain.UserIDFromContext(ctx), act.ConversationID)
 	if len(pending) == 0 {
-		a.Conversation.ContinueTurnAsync(ctx, act.ConversationID)
+		a.Conversation.ContinueTurnAsync(ctx, act.ConversationID, act.ExecutionScopeID, act.TaskID)
 		return true
 	}
 	return false
@@ -864,13 +864,19 @@ func (a *Application) handleApproveTerminalAction(w http.ResponseWriter, r *http
 	}
 	id := r.PathValue("id")
 	var in struct {
-		GrantMode  string   `json:"grant_mode"`
-		Exclusions []string `json:"exclusions"`
+		GrantMode       string   `json:"grant_mode"`
+		Exclusions      []string `json:"exclusions"`
+		AllowedCommands []string `json:"allowed_commands"`
+		ResourceRoots   []string `json:"resource_roots"`
+		ExpiryMinutes   int      `json:"expiry_minutes"`
 	}
 	if r.Body != nil {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in)
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in)
 	}
-	act, grant, err := a.TerminalActions.ApproveWithGrant(r.Context(), id, in.GrantMode, in.Exclusions)
+	act, grant, err := a.TerminalActions.ApproveWithScope(r.Context(), id, terminal.GrantRequest{
+		GrantMode: in.GrantMode, Exclusions: in.Exclusions, AllowedCommands: in.AllowedCommands,
+		ResourceRoots: in.ResourceRoots, ExpiryMinutes: in.ExpiryMinutes,
+	})
 	if err != nil {
 		writeTermActionJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

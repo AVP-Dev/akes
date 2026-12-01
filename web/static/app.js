@@ -1950,6 +1950,26 @@
       card.appendChild(kDiv);
     }
 
+    function addGrantInput(label, className, value, type) {
+      var wrap = document.createElement("label");
+      wrap.className = "approval-grant-field text-xs";
+      wrap.textContent = label;
+      var input = document.createElement("input");
+      input.className = className;
+      input.type = type || "text";
+      input.value = value || "";
+      input.autocomplete = "off";
+      wrap.appendChild(input);
+      scopeFields.appendChild(wrap);
+    }
+    var scopeFields = document.createElement("div");
+    scopeFields.className = "approval-grant-scope";
+    addGrantInput(ru ? "Команды для группового разрешения (через запятую)" : "Commands in grouped grant (comma separated)", "approval-grant-commands", (act.suggested_commands || []).join(","));
+    addGrantInput(ru ? "Разрешённые корни ресурсов (абсолютные пути)" : "Allowed resource roots (absolute paths)", "approval-grant-roots", (act.suggested_resource_roots || []).join(","));
+    addGrantInput(ru ? "Исключения (через запятую)" : "Exclusions (comma separated)", "approval-grant-exclusions", (act.exclusions || []).join(","));
+    addGrantInput(ru ? "Срок в минутах (0 = предел режима)" : "Expiry in minutes (0 = mode default)", "approval-grant-expiry", "0", "number");
+    card.appendChild(scopeFields);
+
     var btnRow = document.createElement("div");
     btnRow.className = "toolbar-row approval-actions-row";
     btnRow.style.marginTop = "0.6rem";
@@ -2016,7 +2036,17 @@
     };
     if (isOk) {
       fetchOpts.headers["Content-Type"] = "application/json";
-      fetchOpts.body = JSON.stringify({ grant_mode: grantMode });
+      function csvValues(selector) {
+        return card ? Array.from(card.querySelectorAll(selector)).map(function (el) { return el.value; }).join(",").split(",").map(function (v) { return v.trim(); }).filter(Boolean) : [];
+      }
+      var expiryField = card && card.querySelector(".approval-grant-expiry");
+      fetchOpts.body = JSON.stringify({
+        grant_mode: grantMode,
+        allowed_commands: csvValues(".approval-grant-commands"),
+        resource_roots: csvValues(".approval-grant-roots"),
+        exclusions: csvValues(".approval-grant-exclusions"),
+        expiry_minutes: expiryField ? Number(expiryField.value || 0) : 0
+      });
     }
     fetch("/api/terminal/actions/" + encodeURIComponent(aid) + "/" + ep, fetchOpts).then(function (r) {
       return r.json().then(function (d) {

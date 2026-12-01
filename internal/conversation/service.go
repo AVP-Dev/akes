@@ -114,7 +114,8 @@ type TerminalActionStore interface {
 	GetPendingForConversation(userID, convID string) []*terminal.PendingAction
 	ApproveAndRun(ctx context.Context, id string) (*terminal.PendingAction, error)
 	Reject(ctx context.Context, id string) (*terminal.PendingAction, error)
-	FormatGrantSummaryForContext(userID, convID string) string
+	FormatGrantSummaryForContext(userID, convID string, identities ...string) string
+	CloseExecutionScope(scopeID string)
 }
 
 // PromptDiagnostic is an opt-in, short-lived snapshot of the sanitized request context.
@@ -221,7 +222,7 @@ func decisionToolsFromDefinitions(defs []llm.ToolDefinition) []DecisionTool {
 
 type DecisionHintsHook func(ctx context.Context, currentUserText, previousUserText string) DecisionHints
 type DecisionContextHook func(ctx context.Context, input DecisionContext) DecisionHints
-type DecisionStageHook func(ctx context.Context, stage, state string) DecisionHints
+type DecisionStageHook func(ctx context.Context, stage, state string, profiles []string) DecisionHints
 type ResponseVerificationHook func(ctx context.Context, currentUserText, response string)
 
 // TodoItem represents a single checklist item in a conversation's working plan.
@@ -320,9 +321,20 @@ func (s *Service) StartTurnAsync(reqCtx context.Context, convID, userText string
 
 // ContinueTurnAsync resumes the conversation in the background after an out-of-band
 // action approval or rejection without appending a synthetic user chat message.
-func (s *Service) ContinueTurnAsync(reqCtx context.Context, convID string) {
+func (s *Service) ContinueTurnAsync(reqCtx context.Context, convID string, scopeIDs ...string) {
+	scopeID, taskID := "", ""
+	if len(scopeIDs) > 0 {
+		scopeID = scopeIDs[0]
+	}
+	if len(scopeIDs) > 1 {
+		taskID = scopeIDs[1]
+	}
 	s.startAsync(reqCtx, convID, func(ctx context.Context) error {
-		_, err := s.RunContinuationTurn(ctx, convID)
+		ctx = domain.WithExecutionScopeID(ctx, scopeID)
+		if taskID != "" {
+			ctx = domain.WithTaskID(ctx, taskID)
+		}
+		_, err := s.RunContinuationTurn(ctx, convID, scopeID, taskID)
 		return err
 	})
 }
@@ -1217,11 +1229,11 @@ func (s *Service) RunTurn(ctx context.Context, convID, userText string, attachme
 
 // RunContinuationTurn resumes the Core Agent Loop in the background after an out-of-band
 // action approval or rejection, without persisting a synthetic user chat message.
-func (s *Service) RunContinuationTurn(ctx context.Context, convID string) (StoredMessage, error) {
-	return s.runTurnInternal(ctx, convID, "", nil, true)
+func (s *Service) RunContinuationTurn(ctx context.Context, convID string, scopeIDs ...string) (StoredMessage, error) {
+	return s.runTurnInternal(ctx, convID, "", nil, true, scopeIDs...)
 }
 
-func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, attachmentIDs []string, backgroundContinuation bool) (StoredMessage, error) {
+func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, attachmentIDs []string, backgroundContinuation bool, scopeIDs ...string) (StoredMessage, error) {
 	turnStarted := time.Now()
 	conv, err := s.GetConversation(ctx, convID)
 	if err != nil {
@@ -1261,6 +1273,23 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	runCtx, cancel := context.WithTimeout(ctx, s.loopTimeout)
 	defer cancel()
 	runCtx = domain.WithConversationID(runCtx, convID)
+	if len(scopeIDs) > 1 && scopeIDs[1] != "" {
+		runCtx = domain.WithTaskID(runCtx, scopeIDs[1])
+	}
+	scopeID := domain.ExecutionScopeID(runCtx)
+	if len(scopeIDs) > 0 && scopeIDs[0] != "" {
+		scopeID = scopeIDs[0]
+	}
+	if scopeID == "" {
+		scopeID = domain.CorrelationID(runCtx)
+		if scopeID == "" {
+			scopeID = runID
+		}
+	}
+	runCtx = domain.WithExecutionScopeID(runCtx, scopeID)
+	if s.termActions != nil {
+		defer s.termActions.CloseExecutionScope(scopeID)
+	}
 
 	// Check if this turn answers a pending in-chat approval action.
 	if !backgroundContinuation && s.termActions != nil {
@@ -1512,7 +1541,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 		permSummary := ""
 		if s.termActions != nil {
-			permSummary = s.termActions.FormatGrantSummaryForContext(domain.UserIDFromContext(runCtx), convID)
+			permSummary = s.termActions.FormatGrantSummaryForContext(domain.UserIDFromContext(runCtx), convID, domain.TaskID(runCtx), domain.ExecutionScopeID(runCtx))
 		}
 		decisionInput := truncatePreview(queryText, 1200)
 		if s.decisionContext != nil {
@@ -1639,7 +1668,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		todoText := s.FormatTodosForPrompt(runCtx, convID)
 		hintsText := decisionHints.Text
 		if s.termActions != nil {
-			if permSummary := s.termActions.FormatGrantSummaryForContext(domain.UserIDFromContext(runCtx), convID); permSummary != "" {
+			if permSummary := s.termActions.FormatGrantSummaryForContext(domain.UserIDFromContext(runCtx), convID, domain.TaskID(runCtx), domain.ExecutionScopeID(runCtx)); permSummary != "" {
 				if hintsText != "" {
 					hintsText += "\n\n" + permSummary
 				} else {
@@ -1888,7 +1917,11 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		if !repeatBlocked && s.decisionStage != nil && stageResults.Len() > 0 {
 			state := "Original user request:\n" + truncatePreview(queryText, 900) +
 				"\nResults from the latest tool batch:" + stageResults.String()
-			feedback := s.decisionStage(runCtx, "tool_results", truncatePreview(state, 2200))
+			profiles := []string{"execution_strategy"}
+			if len(pendingApprovals) == 0 {
+				profiles = append(profiles, "step_completeness")
+			}
+			feedback := s.decisionStage(runCtx, "tool_results", truncatePreview(state, 2200), profiles)
 			if feedback.Diagnostics != nil {
 				feedback.Diagnostics.Stage = "tool_results"
 				emitRun(StreamEvent{Type: "decision_diag", DecisionDiag: feedback.Diagnostics})

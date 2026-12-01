@@ -15,9 +15,9 @@ Conversation decisions were batched at turn start. The `tool_routing` profile us
 ### Decision
 
 1. Keep the versioned profile catalog, typed request/result contract, provider adapters, confidence thresholds, and fallback behavior provider-neutral.
-2. Build `tool_routing` candidates from the current turn's already-filtered Tool Registry definitions. Rank by lexical relevance to the current request and send at most 19 tools plus `none`, respecting the model adapters' 20-option limit. This shortlist is recomputed per turn, so new tools and MCP integrations need no profile edit.
+2. Build `tool_routing` candidates from the current turn's already-filtered Tool Registry definitions. Rank the complete available inventory by lexical relevance and send at most 18 concrete tools plus `none` and `primary_model`, respecting the model adapters' 20-option limit. The `primary_model` option delegates selection to the normal LLM with its full current tool list when the relevant integration is outside the shortlist. This shortlist is recomputed per turn, so new tools and MCP integrations need no profile edit.
 3. Give this routing request only the bounded current turn context, concise available tool names/descriptions, and existing permission summary. Do not send tool arguments, execution outputs, credentials, or the full registry. Local and Cloudflare providers receive the same typed candidate contract; Cloudflare's existing sensitive-data guard remains active.
-4. After a tool batch, use the existing `execution_strategy` profile once to assess the bounded, redacted result summary. An above-threshold result is exposed as an advisory hint to the next primary-model iteration and as compact stage diagnostics. It does not dispatch tools, authorize actions, or override Go policy.
+4. After an executed tool batch, batch `execution_strategy` with `step_completeness` over the same bounded, redacted result summary. Skip `step_completeness` when approval is still pending. Above-threshold results are exposed as advisory hints to the next primary-model iteration and as compact per-profile stage diagnostics. No additional inference round trip is added.
 5. Tool Registry filtering, server-side authorization, deterministic command checks, task evidence, and completion gates remain authoritative. If the service is unavailable or uncertain, continue through existing primary-model behavior.
 
 ### Consequences
@@ -25,6 +25,35 @@ Conversation decisions were batched at turn start. The `tool_routing` profile us
 (+) Newly registered integrations enter routing automatically when relevant and available to the current turn. Tool-result feedback is visible and can inform continuation.
 (+) Candidate count and context are bounded; ordinary turns without available tools omit tool routing, and no extra post-result inference runs when a tool loop did not execute.
 (-) The Decision Model's recommendation remains advisory; the primary model and deterministic Core still decide whether/how to proceed.
+
+## ADR-023: Scoped Terminal Grants and Execution-Stage Decisions
+
+**Date:** 2026-12-01
+**Status:** Accepted
+
+### Context
+
+Approval modes previously shared insufficiently distinct identity and lifetime semantics, and a single command grant could not safely cover a bounded group of filesystem operations. In addition, `tool_routing` had a fixed candidate catalog cap that could exclude relevant tools, and post-tool feedback did not use the existing step completeness profile.
+
+### Decision
+
+1. Keep final authorization in the Go Policy Engine. Decision Service output may inform the user-facing proposed scope but cannot issue or broaden a grant.
+2. Persist `once` as no grant; scope `task` to an actual task ID or one conversation execution-scope ID; scope `session` to one conversation; scope `always` to the user and only operations accepted by `CanAlwaysAllow`. Persist finite mode-specific expiry, allowed commands, operation keys, resource roots, exclusions, and approved risk ceiling.
+3. Revoke ordinary-chat task grants when their agent execution scope closes. Revoke real-task grants transactionally when the task enters completed, cancelled, failed, or interrupted status.
+4. Support grouped grants only for the existing constrained filesystem command set. Require explicit resource roots, reject protected roots, symlink traversal, unsupported shell options, scope escapes, and attempts to remove the root itself. Execute grouped filesystem operations with `os.Root` without invoking a shell.
+5. Shortlist at most 18 tools plus the `none` and `primary_model` candidates. The latter preserves reachability via the primary LLM's full filtered tool list for arbitrarily large registries.
+6. After executed tool batches, batch `execution_strategy` with `step_completeness`; omit the latter while approval is pending. Both remain advisory and retain threshold/fallback handling and profile-level diagnostics.
+7. Retain other currently unused profile contracts only where they would duplicate deterministic mechanisms or create unsafe authority: `context_relevance` duplicates bounded context selection; `memory_type`/`memory_durability` are unnecessary because memory proposals remain user-reviewed; `task_complexity` has no separate execution path; `approval_recommendation` duplicates shadow risk advice while Go policy decides; `evidence_relevance`/`acceptance_readiness` cannot replace artifact-backed task gates. Their contracts are reserved, not called speculatively on every turn.
+
+### Invariants
+
+Task/user identity, expiry, command set, risk ceiling, exclusions, and canonical resource root checks are evaluated by Go. Neural recommendations never grant permissions, authorize execution, or count as evidence that an action succeeded.
+
+### Consequences
+
+(+) Approval lifetime and scope are explicit, bounded, and distinct; grouped file tasks can continue after one approval while remaining under a no-shell resource root.
+(+) New Tool Registry/MCP entries are considered automatically, and the primary LLM remains a complete fallback for very large inventories.
+(-) Grouped grants intentionally support only the small file-operation set and do not make arbitrary shell commands eligible for batching.
 
 ---
 

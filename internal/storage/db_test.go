@@ -74,6 +74,33 @@ func TestOpenMigrateIntegrityAndFTS5(t *testing.T) {
 	}
 }
 
+func TestTaskCompletionRevokesScopedTerminalGrant(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "grant-trigger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = store.DB().Exec(`INSERT INTO tasks(id,title,description,spec_hash,status,created_at,updated_at) VALUES('task-grant','scoped grant test','test','hash','running',?,?)`, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.DB().Exec(`INSERT INTO terminal_permission_grants(id,user_id,task_id,grant_mode,command,created_at,expires_at) VALUES('grant-task','user-task','task-grant','task','touch',?,?)`, now, time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.DB().Exec(`UPDATE tasks SET status='completed' WHERE id='task-grant'`); err != nil {
+		t.Fatal(err)
+	}
+	var revoked string
+	if err := store.DB().QueryRow(`SELECT revoked_at FROM terminal_permission_grants WHERE id='grant-task'`).Scan(&revoked); err != nil {
+		t.Fatal(err)
+	}
+	if revoked == "" {
+		t.Fatal("task grant was not revoked when its task completed")
+	}
+}
+
 func TestConcurrentWritesAndBackupRestore(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "akes.db")

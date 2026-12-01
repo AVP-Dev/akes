@@ -165,6 +165,20 @@
           {{if .ScopeSummary}}<div class="approval-scope text-sm mt-xs"><strong>Область разрешения:</strong> {{.ScopeSummary}}</div>{{end}}
           {{if .Exclusions}}<div class="approval-exclusions text-sm mt-xs"><strong>Исключения:</strong> {{range $i, $e := .Exclusions}}{{if $i}}, {{end}}{{$e}}{{end}}</div>{{end}}
           {{if .Risks}}<div class="approval-risks muted text-xs mt-xs">{{.Risks}}</div>{{end}}
+          <div class="approval-grant-scope mt-sm">
+            <label class="text-xs">{{call $.T "approval.scope.commands"}}
+              <input class="approval-grant-commands" type="text" value="{{range $i, $c := .SuggestedCommands}}{{if $i}},{{end}}{{$c}}{{end}}" autocomplete="off">
+            </label>
+            <label class="text-xs">{{call $.T "approval.scope.roots"}}
+              <input class="approval-grant-roots" type="text" value="{{range $i, $p := .SuggestedRoots}}{{if $i}},{{end}}{{$p}}{{end}}" autocomplete="off">
+            </label>
+            <label class="text-xs">{{call $.T "approval.scope.exclusions"}}
+              <input class="approval-grant-exclusions" type="text" autocomplete="off">
+            </label>
+            <label class="text-xs">{{call $.T "approval.scope.expiry"}}
+              <input class="approval-grant-expiry" type="number" min="0" max="129600" value="0">
+            </label>
+          </div>
           <div class="toolbar-row approval-actions-row gap-sm mt-sm" style="flex-wrap:wrap;">
             <button type="button" class="btn btn-primary btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="once">Разрешить один раз</button>
             <button type="button" class="btn btn-sm approval-btn-ok" data-action-id="{{.ID}}" data-grant-mode="task">Разрешить для текущей задачи</button>
