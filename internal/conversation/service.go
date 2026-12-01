@@ -1566,11 +1566,16 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			emitRun(StreamEvent{Type: "decision_diag", DecisionDiag: decisionHints.Diagnostics})
 		}
 		// A confident, accepted tool_required=false result keeps tool schemas out of
-		// the primary-model prompt. The model still owns the response; uncertainty or
-		// provider failure leaves the full authorized tool set available as fallback.
+		// an ordinary turn's prompt. An approved action continuation is different:
+		// it must retain the tools covered by the grant so execution can resume.
 		if decisionHints.ToolRequired != nil && !*decisionHints.ToolRequired {
-			toolDefs = nil
-			clear(allowedTools)
+			if backgroundContinuation && s.termActions != nil && s.termActions.HasActiveFileScope(runCtx) {
+				decisionHints.Text = withoutDecisionHint(decisionHints.Text, "tool_required")
+				decisionHints.ToolRequired = nil
+			} else {
+				toolDefs = nil
+				clear(allowedTools)
+			}
 		}
 		if decisionHints.RoutedTool != "" {
 			slices.SortStableFunc(toolDefs, func(a, b llm.ToolDefinition) int {
@@ -2417,6 +2422,18 @@ func truncatePreview(s string, max int) string {
 		return s
 	}
 	return s[:max] + "..."
+}
+
+func withoutDecisionHint(text, profile string) string {
+	lines := strings.Split(text, "\n")
+	kept := lines[:0]
+	prefix := "- " + profile + ":"
+	for _, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), prefix) {
+			kept = append(kept, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
 }
 
 func historySearchQuery(userText, currentMessageID string, prior []StoredMessage) string {

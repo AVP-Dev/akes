@@ -62,6 +62,18 @@ func TestFileTaskEndToEndConversationPipelineUsesOneApproval(t *testing.T) {
 		if len(req.Tools) == 0 && step <= 5 {
 			t.Fatalf("typed file tools were not available to the conversation model at provider call %d", step)
 		}
+		if step == 2 {
+			foundCreate := false
+			for _, tool := range req.Tools {
+				if tool.Function.Name == "file.create" {
+					foundCreate = true
+					break
+				}
+			}
+			if !foundCreate {
+				t.Fatal("approved continuation lost file.create after tool_required=false")
+			}
+		}
 		if step == 1 && (len(req.Tools) == 0 || req.Tools[0].Function.Name != "file.prepare") {
 			t.Fatalf("accepted tool routing result was not applied: first=%+v", req.Tools)
 		}
@@ -99,8 +111,12 @@ func TestFileTaskEndToEndConversationPipelineUsesOneApproval(t *testing.T) {
 	defer svc.Shutdown(context.Background())
 	svc.SetTerminalActionStore(actions)
 	decisionCalls := atomic.Int32{}
+	noToolsRequired := false
 	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
-		decisionCalls.Add(1)
+		call := decisionCalls.Add(1)
+		if call == 2 {
+			return DecisionHints{Text: "- tool_required: false (confidence 0.99)", ToolRequired: &noToolsRequired}
+		}
 		return DecisionHints{Text: "execution_strategy=request_approval", ExecutionStrategy: "request_approval", RoutedTool: "file.prepare"}
 	})
 	svc.SetDecisionStageHook(func(context.Context, string, string, []string) DecisionHints {
