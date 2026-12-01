@@ -813,8 +813,8 @@
   <section class="settings-panel" data-settings-panel="models">
   <div class="page-header" id="providers">
     <div>
-      <h1 class="page-title">{{if $ru}}Подключения к моделям{{else}}Model Connections{{end}}</h1>
-      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">{{if $ru}}Добавьте облачный API (OpenAI, NVIDIA, DeepSeek, OpenRouter) или локальную Ollama.{{else}}Connect a cloud API (OpenAI, NVIDIA, DeepSeek, OpenRouter) or local Ollama.{{end}}</p>
+      <h1 class="page-title">{{if $ru}}Основные модели (LLM){{else}}Main Models (LLM){{end}}</h1>
+      <p class="muted" style="margin:0.15rem 0 0; font-size:0.86rem">{{if $ru}}Подключения и выбор основной модели чата (OpenAI, NVIDIA, DeepSeek, OpenRouter или локальная Ollama).{{else}}Connections and main chat model selection (OpenAI, NVIDIA, DeepSeek, OpenRouter, or local Ollama).{{end}}</p>
     </div>
     <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">{{if $ru}}+ Добавить{{else}}+ Add{{end}}</button>
   </div>
@@ -905,55 +905,73 @@
   </div>
 
   <div class="card" id="local-decision-models" style="margin:1rem 0">
-    <div class="toolbar-row" style="justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.3rem;flex-wrap:wrap">
-      <h2 style="margin:0;font-size:1.05rem">{{if $ru}}Локальные модели решений{{else}}Local Decision Models{{end}}</h2>
-      <span class="badge lm-service-badge" data-local-service-badge>{{if $ru}}Проверка…{{else}}Checking…{{end}}</span>
-    </div>
-    <p class="muted" style="margin:0 0 0.75rem;font-size:0.84rem">{{if $ru}}Одна активная модель используется всеми подсистемами. Runtime и веса скачиваются и проверяются самим AKES; произвольный код из репозитория модели не запускается.{{else}}One active model is shared by all subsystems. AKES downloads and verifies runtimes and weights itself; untrusted repository code is never executed.{{end}}</p>
-    <div class="toolbar-row" style="gap:.5rem;flex-wrap:wrap">
-      <button class="btn btn-sm" type="button" data-local-model-refresh>{{if $ru}}Обновить список{{else}}Refresh list{{end}}</button>
-      <button class="btn btn-sm" type="button" data-local-model-updates>{{if $ru}}Проверить обновления{{else}}Check updates{{end}}</button>
-      <button class="btn btn-primary btn-sm" type="button" data-local-model-catalog>{{if $ru}}Скачать Julia INT8{{else}}Download Julia INT8{{end}}</button>
-      <button class="btn btn-danger btn-sm" type="button" data-local-model-cancel hidden>{{if $ru}}Отменить загрузку{{else}}Cancel download{{end}}</button>
-      <button class="btn btn-sm" type="button" data-local-model-import-toggle>{{if $ru}}Импорт модели{{else}}Import model{{end}}</button>
-      <button class="btn btn-sm" type="button" data-local-model-disable>{{if $ru}}Отключить сервис{{else}}Disable service{{end}}</button>
-    </div>
-    <div class="lm-progress-box" data-local-model-progress hidden>
-      <div class="lm-progress-head">
-        <span class="lm-progress-title" data-local-progress-title>{{if $ru}}Скачивание модели…{{else}}Downloading model…{{end}}</span>
-        <span class="lm-progress-metrics" data-local-progress-metrics></span>
+    <div class="toolbar-row" style="justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.4rem;flex-wrap:wrap">
+      <div>
+        <h2 style="margin:0;font-size:1.05rem">{{if $ru}}Модели решений (Decision Service){{else}}Decision Models (Decision Service){{end}}</h2>
+        <div class="muted" style="font-size:0.82rem;margin-top:0.2rem" data-decision-summary>
+          <span>{{if $ru}}Активная{{else}}Active{{end}}: <strong data-decision-active-label>{{if $ru}}Проверка…{{else}}Checking…{{end}}</strong></span>
+          <span style="margin-left:0.75rem">{{if $ru}}Резервная{{else}}Fallback{{end}}: <strong data-decision-fallback-label>—</strong></span>
+        </div>
       </div>
-      <div class="lm-progress-bar">
-        <div class="lm-progress-fill" data-local-progress-fill style="width:0%"></div>
+      <div class="toolbar-row" style="gap:0.4rem;align-items:center">
+        <span class="badge lm-service-badge" data-local-service-badge>{{if $ru}}Проверка…{{else}}Checking…{{end}}</span>
+        <span class="badge" data-cf-status-badge hidden></span>
       </div>
-      <div class="lm-progress-sub muted" data-local-progress-sub></div>
     </div>
-    <form data-local-model-import hidden style="margin-top:.8rem" enctype="multipart/form-data">
-      <div class="grid-2">
-        <div class="field"><label>{{if $ru}}ID модели{{else}}Model ID{{end}}</label><input class="input" name="model_id" value="local/julia-1.5" required></div>
-        <div class="field"><label>{{if $ru}}Версия{{else}}Version{{end}}</label><input class="input" name="version" value="onnx-int8-import-1" required></div>
-      </div>
-      <div class="field"><label>{{if $ru}}Файл ONNX и tokenizer.json{{else}}ONNX model and tokenizer.json{{end}}</label><input class="input" name="files" type="file" multiple required></div>
-      <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Проверить и импортировать{{else}}Validate and import{{end}}</button>
-    </form>
-    <div data-local-model-status class="lm-status-banner muted" style="margin:.65rem 0;font-size:.82rem" aria-live="polite"></div>
-    <div data-local-model-list class="lm-model-list"></div>
-    <div data-local-runtime-list class="lm-runtime-list muted" style="margin-top:.55rem;font-size:.8rem"></div>
-    <details style="margin-top:.75rem"><summary class="muted" style="cursor:pointer">{{if $ru}}Расширенные настройки Decision Service{{else}}Advanced Decision Service settings{{end}}</summary>
-      <form data-local-decision-settings class="toolbar-row" style="gap:.5rem;margin-top:.55rem;flex-wrap:wrap">
-        <label class="muted">{{if $ru}}Потоки CPU{{else}}CPU threads{{end}} <input class="input" name="cpu_threads" type="number" min="1" max="64" value="2" style="width:5rem"></label>
-        <label class="muted">{{if $ru}}Таймаут (мс){{else}}Timeout ms{{end}} <input class="input" name="timeout_ms" type="number" min="100" max="30000" value="750" style="width:7rem"></label>
-        <button class="btn btn-sm" type="submit">{{if $ru}}Сохранить{{else}}Save{{end}}</button>
-      </form>
-    </details>
 
-    <hr style="margin:1rem 0;border:0;border-top:1px solid var(--border)">
-    <div id="cloudflare-decision-settings" data-cf-decision>
-      <div class="toolbar-row" style="justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.4rem;flex-wrap:wrap">
-        <h3 style="margin:0;font-size:0.98rem">{{if $ru}}Облачный Decision Provider (Cloudflare Workers AI · Clef){{else}}Cloud Decision Provider (Cloudflare Workers AI · Clef){{end}}</h3>
-        <span class="badge" data-cf-status-badge>{{if $ru}}Проверка…{{else}}Checking…{{end}}</span>
+    <div class="field" style="margin:0.6rem 0 0.85rem;max-width:28rem">
+      <label>{{if $ru}}Режим работы{{else}}Mode{{end}}</label>
+      <select class="select" data-decision-ui-mode>
+        <option value="disabled">{{if $ru}}Отключено{{else}}Disabled{{end}}</option>
+        <option value="local_only">{{if $ru}}Локальная модель{{else}}Local model{{end}}</option>
+        <option value="cloud_only">{{if $ru}}Облачная модель (Cloudflare){{else}}Cloud model (Cloudflare){{end}}</option>
+        <option value="cloud_first">{{if $ru}}Автоматический fallback (Облако → Локальная){{else}}Automatic fallback (Cloud → Local){{end}}</option>
+      </select>
+    </div>
+
+    <div data-decision-disabled-note class="muted" style="font-size:0.84rem;margin:0.25rem 0" hidden>
+      {{if $ru}}Decision Service отключён. AKES использует стандартную логику без моделей решений.{{else}}Decision Service is disabled. AKES uses standard deterministic and LLM defaults.{{end}}
+    </div>
+
+    <div data-decision-local-section hidden style="padding-top:0.65rem;border-top:1px solid var(--border)">
+      <div class="toolbar-row" style="justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.5rem;flex-wrap:wrap">
+        <strong style="font-size:0.92rem">{{if $ru}}Локальная модель{{else}}Local Model{{end}}</strong>
+        <div class="toolbar-row" style="gap:.45rem;flex-wrap:wrap">
+          <button class="btn btn-sm" type="button" data-local-model-refresh>{{if $ru}}Обновить{{else}}Refresh{{end}}</button>
+          <button class="btn btn-sm" type="button" data-local-model-updates>{{if $ru}}Обновления{{else}}Updates{{end}}</button>
+          <button class="btn btn-primary btn-sm" type="button" data-local-model-catalog>{{if $ru}}Скачать Julia INT8{{else}}Download Julia INT8{{end}}</button>
+          <button class="btn btn-danger btn-sm" type="button" data-local-model-cancel hidden>{{if $ru}}Отмена{{else}}Cancel{{end}}</button>
+          <button class="btn btn-sm" type="button" data-local-model-import-toggle>{{if $ru}}Импорт{{else}}Import{{end}}</button>
+          <button class="btn btn-sm" type="button" data-local-model-disable>{{if $ru}}Отключить локальную{{else}}Disable local{{end}}</button>
+        </div>
       </div>
-      <p class="muted" style="margin:0 0 0.6rem;font-size:0.82rem">{{if $ru}}Рекомендуемая модель — Clef Flash. Учётные данные шифруются в Vault; конфиденциальные данные не отправляются во внешний облачный API. Для строгого бесплатного режима рекомендуется Cloudflare Workers Free.{{else}}Recommended model is Clef Flash. Credentials are encrypted in the Vault; sensitive data is never sent to external cloud APIs. Workers Free is recommended for strict free-tier usage.{{end}}</p>
+      <div class="lm-progress-box" data-local-model-progress hidden>
+        <div class="lm-progress-head">
+          <span class="lm-progress-title" data-local-progress-title>{{if $ru}}Скачивание модели…{{else}}Downloading model…{{end}}</span>
+          <span class="lm-progress-metrics" data-local-progress-metrics></span>
+        </div>
+        <div class="lm-progress-bar">
+          <div class="lm-progress-fill" data-local-progress-fill style="width:0%"></div>
+        </div>
+        <div class="lm-progress-sub muted" data-local-progress-sub></div>
+      </div>
+      <form data-local-model-import hidden style="margin-top:.7rem" enctype="multipart/form-data">
+        <div class="grid-2">
+          <div class="field"><label>{{if $ru}}ID модели{{else}}Model ID{{end}}</label><input class="input" name="model_id" value="local/julia-1.5" required></div>
+          <div class="field"><label>{{if $ru}}Версия{{else}}Version{{end}}</label><input class="input" name="version" value="onnx-int8-import-1" required></div>
+        </div>
+        <div class="field"><label>{{if $ru}}Файл ONNX и tokenizer.json{{else}}ONNX model and tokenizer.json{{end}}</label><input class="input" name="files" type="file" multiple required></div>
+        <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Проверить и импортировать{{else}}Validate and import{{end}}</button>
+      </form>
+      <div data-local-model-status class="lm-status-banner muted" style="margin:.55rem 0;font-size:.82rem" aria-live="polite"></div>
+      <div data-local-model-list class="lm-model-list"></div>
+    </div>
+
+    <div id="cloudflare-decision-settings" data-cf-decision data-decision-cloud-section hidden style="padding-top:0.75rem;margin-top:0.75rem;border-top:1px solid var(--border)">
+      <div class="toolbar-row" style="justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.45rem;flex-wrap:wrap">
+        <strong style="font-size:0.92rem">{{if $ru}}Облачная модель (Cloudflare Workers AI · Clef){{else}}Cloud Model (Cloudflare Workers AI · Clef){{end}}</strong>
+        <span class="muted" style="font-size:0.78rem">{{if $ru}}Рекомендуется Clef Flash · Workers Free{{else}}Clef Flash recommended · Workers Free{{end}}</span>
+      </div>
 
       <div data-cf-warning class="lm-status-banner" hidden style="margin:0 0 0.6rem;padding:0.5rem 0.7rem;border:1px solid var(--warn, #d97706);border-radius:6px;font-size:0.82rem"></div>
       <div data-cf-error class="muted" hidden style="margin:0 0 0.5rem;font-size:0.82rem;color:var(--danger, #dc2626)"></div>
@@ -961,7 +979,7 @@
 
       <div class="lm-progress-box" data-cf-budget-box style="margin-bottom:0.75rem">
         <div class="lm-progress-head">
-          <span class="lm-progress-title">{{if $ru}}Дневной бюджет Neurons{{else}}Daily Neuron Budget{{end}}</span>
+          <span class="lm-progress-title">{{if $ru}}Квота Neurons (сутки){{else}}Daily Neuron Quota{{end}}</span>
           <span class="lm-progress-metrics" data-cf-budget-metrics>—</span>
         </div>
         <div class="lm-progress-bar">
@@ -973,7 +991,7 @@
       <details style="margin-bottom:0.75rem" data-cf-curl-box>
         <summary class="muted" style="cursor:pointer;font-size:0.84rem">{{if $ru}}Импорт из cURL (из Cloudflare Dashboard){{else}}Import from cURL (from Cloudflare Dashboard){{end}}</summary>
         <div style="margin-top:0.5rem">
-          <textarea class="input" rows="4" data-cf-curl-input placeholder="curl https://api.cloudflare.com/client/v4/accounts/.../ai/run/@cf/cloudflare/clef-flash -H 'Authorization: Bearer ...' -d '{&quot;model&quot;:&quot;clef-flash&quot;,...}'" style="font-family:monospace;font-size:0.78rem"></textarea>
+          <textarea class="input" rows="3" data-cf-curl-input placeholder="curl https://api.cloudflare.com/client/v4/accounts/.../ai/run/@cf/cloudflare/clef-flash -H 'Authorization: Bearer ...' -d '{&quot;model&quot;:&quot;clef-flash&quot;,...}'" style="font-family:monospace;font-size:0.78rem"></textarea>
           <div class="toolbar-row" style="gap:.5rem;margin-top:0.4rem">
             <button class="btn btn-sm" type="button" data-cf-curl-import>{{if $ru}}Извлечь параметры{{else}}Extract fields{{end}}</button>
             <span class="muted" data-cf-curl-status style="font-size:0.78rem"></span>
@@ -984,33 +1002,6 @@
       <form data-cf-form>
         <div class="grid-2">
           <div class="field">
-            <label class="checkbox-row"><input type="checkbox" name="enabled" data-cf-enabled> <span>{{if $ru}}Включить Cloudflare Decision Provider{{else}}Enable Cloudflare Decision Provider{{end}}</span></label>
-          </div>
-          <div class="field">
-            <label>{{if $ru}}Режим работы{{else}}Routing Mode{{end}}</label>
-            <select class="select" name="mode" data-cf-mode>
-              <option value="local_only">{{if $ru}}Только локальная модель (Local only){{else}}Local only{{end}}</option>
-              <option value="cloud_only">{{if $ru}}Только облако (Cloud only){{else}}Cloud only{{end}}</option>
-              <option value="local_first">{{if $ru}}Сначала локальная, затем облако (Local first){{else}}Local first{{end}}</option>
-              <option value="cloud_first">{{if $ru}}Сначала облако, затем локальная (Cloud first){{else}}Cloud first{{end}}</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>{{if $ru}}Основной провайдер{{else}}Primary Provider{{end}}</label>
-            <select class="select" name="primary" data-cf-primary>
-              <option value="cloud">Cloudflare (Clef)</option>
-              <option value="local">{{if $ru}}Локальный (Julia){{else}}Local (Julia){{end}}</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>{{if $ru}}Резервный провайдер{{else}}Fallback Provider{{end}}</label>
-            <select class="select" name="fallback" data-cf-fallback-sel>
-              <option value="local">{{if $ru}}Локальный (Julia){{else}}Local (Julia){{end}}</option>
-              <option value="cloud">Cloudflare (Clef)</option>
-              <option value="none">{{if $ru}}Без резерва (штатный fallback AKES){{else}}None (AKES default fallback){{end}}</option>
-            </select>
-          </div>
-          <div class="field">
             <label>Cloudflare Account ID</label>
             <input class="input" type="text" name="account_id" data-cf-account-id placeholder="32-char Cloudflare Account ID">
           </div>
@@ -1019,12 +1010,80 @@
             <input class="input" type="password" name="api_token" data-cf-token autocomplete="off" placeholder="{{if $ru}}Оставьте пустым, чтобы сохранить текущий{{else}}Leave blank to keep existing token{{end}}">
           </div>
           <div class="field">
-            <label>{{if $ru}}Модель из каталога{{else}}Catalog Model{{end}}</label>
+            <label>{{if $ru}}Модель решений{{else}}Decision Model{{end}}</label>
             <select class="select" name="model_id" data-cf-model-select></select>
           </div>
+        </div>
+        <div class="toolbar-row" style="gap:.5rem;margin-top:0.5rem;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Сохранить настройки Cloudflare{{else}}Save Cloudflare Settings{{end}}</button>
+          <button class="btn btn-sm" type="button" data-cf-test>{{if $ru}}Проверить соединение{{else}}Test Connection{{end}}</button>
+        </div>
+        <div data-cf-test-result class="muted" style="margin-top:0.45rem;font-size:0.82rem" aria-live="polite"></div>
+      </form>
+    </div>
+  </div>
+
+  <details class="card">
+    <summary style="cursor:pointer; font-weight:600">{{if $ru}}Расширенные настройки{{else}}Advanced Settings{{end}}</summary>
+    <div style="margin-top:0.85rem">
+      <h3 style="margin:0 0 0.25rem; font-size:0.95rem">{{if $ru}}Модели по ролям{{else}}Per-role model overrides{{end}}</h3>
+      <p class="muted" style="margin:0 0 0.75rem; font-size:0.84rem">{{if $ru}}Необязательно. По умолчанию везде используется основная модель из чата.{{else}}Optional. By default, your main chat model is used for everything.{{end}}</p>
+      <form method="post" action="/settings/roles">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="grid-2">
+          <div class="field"><label>{{if $ru}}Для чего (роль){{else}}Role{{end}}</label>
+            <select class="select" name="role_name">
+              <option value="conversation">{{if $ru}}Чат — основной диалог{{else}}Chat — main conversation{{end}}</option>
+              <option value="memory">{{if $ru}}Память — фоновый отбор фактов{{else}}Memory — background fact extraction{{end}}</option>
+              <option value="vision">{{if $ru}}Vision — анализ картинок{{else}}Vision — image analysis{{end}}</option>
+              <option value="asr">{{if $ru}}Речь — расшифровка аудио{{else}}ASR — speech transcription{{end}}</option>
+              <option value="supervisor">{{if $ru}}Супервизор — планирование задач{{else}}Supervisor — task planning{{end}}</option>
+              <option value="writer">{{if $ru}}Код — написание правок{{else}}Writer — code edits{{end}}</option>
+              <option value="critic">{{if $ru}}Ревью — проверка кода{{else}}Critic — code review{{end}}</option>
+              <option value="text_norm">{{if $ru}}Нормализация текста{{else}}Text normalization{{end}}</option>
+              <option value="executor">{{if $ru}}Исполнитель задач (встроенный или CLI){{else}}Executor (native or CLI){{end}}</option>
+            </select>
+          </div>
+          <div class="field"><label>{{if $ru}}Подключение{{else}}Connection{{end}}</label>
+            <select class="select" name="connection_id">
+              <option value="">{{if $ru}}(как в основном чате){{else}}(same as main chat){{end}}</option>
+              {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
+            </select>
+          </div>
+          <div class="field"><label>{{if $ru}}Другая модель из этого подключения (необязательно){{else}}Override model ID (optional){{end}}</label><input class="input" name="model_id" placeholder="{{if $ru}}Оставьте пустым, чтобы взять модель подключения{{else}}Leave empty to use connection model{{end}}"></div>
+          <div class="field"><label>{{if $ru}}Внешний CLI-агент (только для роли «Исполнитель»){{else}}External CLI agent (Executor role only){{end}}</label><input class="input" name="executor_name" placeholder="auto, native, codex, opencode, agy"></div>
+        </div>
+        <button type="submit" class="btn btn-sm">{{if $ru}}Сохранить роль{{else}}Save role{{end}}</button>
+      </form>
+      {{if $d.RoleProfiles}}
+        <div style="margin-top:0.6rem">
+          {{range $d.RoleProfiles}}{{if eq .ScopeType "user"}}<span class="badge">{{.RoleName}} → {{if .ModelID}}{{.ModelID}}{{else}}default{{end}}{{if .ExecutorName}} ({{.ExecutorName}}){{end}}</span> {{end}}{{end}}
+        </div>
+      {{end}}
+
+      <hr style="margin:1rem 0;border:0;border-top:1px solid var(--border)">
+      <h3 style="margin:0 0 0.5rem; font-size:0.95rem">{{if $ru}}Дополнительные параметры Decision Service{{else}}Decision Service advanced parameters{{end}}</h3>
+
+      <div style="margin-bottom:0.85rem">
+        <div class="muted" style="font-size:0.82rem;margin-bottom:0.35rem">{{if $ru}}Локальный runtime{{else}}Local runtime{{end}}</div>
+        <form data-local-decision-settings class="toolbar-row" style="gap:.5rem;flex-wrap:wrap">
+          <label class="muted">{{if $ru}}Потоки CPU{{else}}CPU threads{{end}} <input class="input" name="cpu_threads" type="number" min="1" max="64" value="2" style="width:5rem"></label>
+          <label class="muted">{{if $ru}}Таймаут (мс){{else}}Timeout ms{{end}} <input class="input" name="timeout_ms" type="number" min="100" max="30000" value="750" style="width:7rem"></label>
+          <button class="btn btn-sm" type="submit">{{if $ru}}Сохранить{{else}}Save{{end}}</button>
+        </form>
+        <div data-local-runtime-list class="lm-runtime-list muted" style="margin-top:.45rem;font-size:.8rem"></div>
+      </div>
+
+      <div>
+        <div class="muted" style="font-size:0.82rem;margin-bottom:0.35rem">{{if $ru}}Cloudflare: таймаут, лимит бюджета, ручная модель и тарифы{{else}}Cloudflare: timeout, budget limit, manual model &amp; tariffs{{end}}</div>
+        <div class="grid-2">
           <div class="field">
             <label>{{if $ru}}Ручной Model ID (необязательно){{else}}Manual Model ID (optional){{end}}</label>
             <input class="input" type="text" name="custom_model_add" data-cf-custom-model placeholder="@cf/cloudflare/clef-flash-v2">
+          </div>
+          <div class="field">
+            <label>Model Selector</label>
+            <input class="input" type="text" name="model_selector" data-cf-model-selector placeholder="clef-flash">
           </div>
           <div class="field">
             <label>{{if $ru}}Лимит дневного бюджета (%){{else}}Daily Budget Limit (%){{end}}</label>
@@ -1034,73 +1093,25 @@
             <label>{{if $ru}}Таймаут облачного запроса (мс){{else}}Cloud Timeout (ms){{end}}</label>
             <input class="input" type="number" name="timeout_ms" data-cf-timeout-ms min="200" max="60000" value="5000">
           </div>
-        </div>
-        <details style="margin-top:.5rem">
-          <summary class="muted" style="cursor:pointer;font-size:0.82rem">{{if $ru}}Метаданные и тариф модели (для совместимых/ручных моделей){{else}}Model metadata &amp; pricing (for compatible/manual models){{end}}</summary>
-          <div class="grid-2" style="margin-top:0.5rem">
-            <div class="field">
-              <label>Model Selector</label>
-              <input class="input" type="text" name="model_selector" data-cf-model-selector placeholder="clef-flash">
-            </div>
-            <div class="field">
-              <label>Context Window (tokens)</label>
-              <input class="input" type="number" name="context_window" data-cf-context-window min="512" max="1000000" placeholder="24576">
-            </div>
-            <div class="field">
-              <label>Max Questions / State</label>
-              <input class="input" type="number" name="max_questions" data-cf-max-questions min="1" max="64" placeholder="64">
-            </div>
-            <div class="field">
-              <label>Neurons / 1K Input Tokens</label>
-              <input class="input" type="number" name="neurons_per_1k_input" data-cf-neurons-in min="0" step="0.0001" placeholder="3.4545">
-            </div>
+          <div class="field">
+            <label>Context Window (tokens)</label>
+            <input class="input" type="number" name="context_window" data-cf-context-window min="512" max="1000000" placeholder="24576">
           </div>
-        </details>
-        <div class="toolbar-row" style="gap:.5rem;margin-top:0.6rem;flex-wrap:wrap">
-          <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Сохранить настройки Cloudflare{{else}}Save Cloudflare Settings{{end}}</button>
-          <button class="btn btn-sm" type="button" data-cf-test>{{if $ru}}Проверить соединение (Test Connection){{else}}Test Connection{{end}}</button>
-          <button class="btn btn-sm" type="button" data-cf-refresh-catalog>{{if $ru}}Обновить каталог{{else}}Refresh Catalog{{end}}</button>
+          <div class="field">
+            <label>Max Questions / State</label>
+            <input class="input" type="number" name="max_questions" data-cf-max-questions min="1" max="64" placeholder="64">
+          </div>
+          <div class="field">
+            <label>Neurons / 1K Input Tokens</label>
+            <input class="input" type="number" name="neurons_per_1k_input" data-cf-neurons-in min="0" step="0.0001" placeholder="3.4545">
+          </div>
         </div>
-        <div data-cf-test-result class="muted" style="margin-top:0.45rem;font-size:0.82rem" aria-live="polite"></div>
-      </form>
+        <div class="toolbar-row" style="gap:.5rem;margin-top:0.5rem;flex-wrap:wrap">
+          <button class="btn btn-sm" type="button" data-cf-adv-save>{{if $ru}}Сохранить параметры Cloudflare{{else}}Save Cloudflare parameters{{end}}</button>
+          <button class="btn btn-sm" type="button" data-cf-refresh-catalog>{{if $ru}}Обновить каталог моделей{{else}}Refresh model catalog{{end}}</button>
+        </div>
+      </div>
     </div>
-  </div>
-
-  <details class="card">
-    <summary style="cursor:pointer; font-weight:600">{{if $ru}}Для продвинутых: отдельные модели по ролям{{else}}Advanced: per-role model overrides{{end}}</summary>
-    <p class="muted" style="margin:0.5rem 0 0.75rem; font-size:0.84rem">{{if $ru}}Необязательно. По умолчанию везде используется основная модель из чата.{{else}}Optional. By default, your main chat model is used for everything.{{end}}</p>
-    <form method="post" action="/settings/roles">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <div class="grid-2">
-        <div class="field"><label>Для чего (роль)</label>
-          <select class="select" name="role_name">
-            <option value="conversation">Чат — основной диалог</option>
-            <option value="memory">Память — фоновый отбор фактов</option>
-            <option value="vision">Vision — анализ картинок</option>
-            <option value="asr">Речь — расшифровка аудио</option>
-            <option value="supervisor">Супервизор — планирование задач</option>
-            <option value="writer">Код — написание правок</option>
-            <option value="critic">Ревью — проверка кода</option>
-            <option value="text_norm">Нормализация текста</option>
-            <option value="executor">Исполнитель задач (встроенный или CLI)</option>
-          </select>
-        </div>
-        <div class="field"><label>Подключение</label>
-          <select class="select" name="connection_id">
-            <option value="">(как в основном чате)</option>
-            {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
-          </select>
-        </div>
-        <div class="field"><label>Другая модель из этого подключения (необязательно)</label><input class="input" name="model_id" placeholder="Оставьте пустым, чтобы взять модель подключения"></div>
-        <div class="field"><label>Внешний CLI-агент (только для роли «Исполнитель»)</label><input class="input" name="executor_name" placeholder="auto, native, codex, opencode, agy"></div>
-      </div>
-      <button type="submit" class="btn btn-sm">Сохранить роль</button>
-    </form>
-    {{if $d.RoleProfiles}}
-      <div style="margin-top:0.6rem">
-        {{range $d.RoleProfiles}}<span class="badge">{{.ScopeType}}:{{.RoleName}} → {{.ModelID}} {{.ExecutorName}}</span> {{end}}
-      </div>
-    {{end}}
   </details>
   </section>
 
