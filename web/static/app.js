@@ -1003,7 +1003,16 @@
           var fullText = (el.textContent || "").trim();
           var colonIdx = fullText.indexOf(":");
           var preview = colonIdx >= 0 ? fullText.slice(colonIdx + 1).trim() : fullText;
-          var isErr = preview.indexOf("ERROR") === 0 || el.classList.contains("tool-error");
+          var execMeta = null;
+          if (toolName === "code_execute" && preview.indexOf("{") === 0) {
+            try {
+              execMeta = JSON.parse(preview);
+            } catch (_) {
+              execMeta = null;
+            }
+          }
+          var isExecErr = !!(execMeta && ((execMeta.status && execMeta.status !== "completed") || (Number.isFinite(execMeta.exit_code) && execMeta.exit_code !== 0)));
+          var isErr = preview.indexOf("ERROR") === 0 || el.classList.contains("tool-error") || isExecErr;
 
           var opItem = document.createElement("div");
           opItem.className = "activity-op-item " + (isErr ? "status-err" : "status-ok");
@@ -1021,21 +1030,16 @@
 
           var desc = document.createElement("span");
           desc.className = "activity-op-desc";
-          if (toolName === "code_execute" && preview.indexOf("{") === 0) {
-            try {
-              var execMeta = JSON.parse(preview);
-              var langLabel = execMeta.language ? "[" + execMeta.language + "] " : "";
-              var stLabel = execMeta.status || (isErr ? "failed" : "completed");
-              var exitLabel = Number.isFinite(execMeta.exit_code) ? " · exit=" + execMeta.exit_code : "";
-              var durLabel = Number.isFinite(execMeta.duration_ms) ? " · " + execMeta.duration_ms + " ms" : "";
-              var errHint = execMeta.error ? " — " + execMeta.error : (execMeta.stderr ? " — " + String(execMeta.stderr).split("\n")[0] : "");
-              var artHint = Array.isArray(execMeta.generated_artifacts) && execMeta.generated_artifacts.length > 0
-                ? " · " + execMeta.generated_artifacts.length + (isRU() ? " артеф." : " artifact(s)")
-                : "";
-              desc.textContent = langLabel + stLabel + exitLabel + durLabel + artHint + errHint;
-            } catch (_) {
-              desc.textContent = preview.length > 90 ? preview.slice(0, 90) + "…" : preview;
-            }
+          if (execMeta) {
+            var langLabel = execMeta.language ? "[" + execMeta.language + "] " : "";
+            var stLabel = execMeta.status || (isErr ? "failed" : "completed");
+            var exitLabel = Number.isFinite(execMeta.exit_code) ? " · exit=" + execMeta.exit_code : "";
+            var durLabel = Number.isFinite(execMeta.duration_ms) ? " · " + execMeta.duration_ms + " ms" : "";
+            var errHint = execMeta.error ? " — " + execMeta.error : (isErr && execMeta.stderr ? " — " + String(execMeta.stderr).split("\n")[0] : "");
+            var artHint = Array.isArray(execMeta.generated_artifacts) && execMeta.generated_artifacts.length > 0
+              ? " · " + execMeta.generated_artifacts.length + (isRU() ? " артеф." : " artifact(s)")
+              : "";
+            desc.textContent = langLabel + stLabel + exitLabel + durLabel + artHint + errHint;
           } else {
             desc.textContent = preview.length > 90 ? preview.slice(0, 90) + "…" : preview;
           }
@@ -2354,21 +2358,25 @@
           if (rows[ri].dataset.tool === (ev.tool || "")) { pendingRow = rows[ri]; break; }
         }
         var rDiv = pendingRow || document.createElement("div");
-        rDiv.className = "tool-step";
         delete rDiv.dataset.pending;
         var resText = (ev.content || ev.error || "").replace(/\s+/g, " ").trim();
         if (resText.length > 160) resText = resText.slice(0, 160) + "…";
         var durStr = Number.isFinite(ev.duration_ms) ? " · " + ev.duration_ms + " " + msUnit : "";
+        var isToolOK = Boolean(ev.ok);
         if (ev.tool === "code_execute") {
+          var stTag = ev.status || (isToolOK ? "completed" : "failed");
+          if (stTag !== "completed" || (Number.isFinite(ev.exit_code) && ev.exit_code !== 0)) {
+            isToolOK = false;
+          }
           var langTag = ev.language ? "[" + ev.language + "] " : "";
-          var stTag = ev.status || (ev.ok ? "completed" : "failed");
           var exitTag = Number.isFinite(ev.exit_code) ? " · exit=" + ev.exit_code : "";
           var artTag = Array.isArray(ev.artifacts) && ev.artifacts.length > 0 ? " · " + ev.artifacts.length + (ru ? " артеф." : " artifact(s)") : "";
           var errTag = ev.error ? " — " + ev.error : "";
-          rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + " " + langTag + stTag + exitTag + durStr + artTag + errTag;
+          rDiv.textContent = (isToolOK ? "✓ " : "✕ ") + ev.tool + " " + langTag + stTag + exitTag + durStr + artTag + errTag;
         } else {
-          rDiv.textContent = (ev.ok ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
+          rDiv.textContent = (isToolOK ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
         }
+        rDiv.className = "tool-step " + (isToolOK ? "status-ok" : "status-err");
         if (Array.isArray(ev.artifacts) && ev.artifacts.length > 0) {
           appendArtifactChips(aDiv, aBody, ev.artifacts);
         }

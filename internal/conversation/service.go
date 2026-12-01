@@ -1972,6 +1972,8 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			var execArtifacts []execruntime.Artifact
 			var execLang string
 			var execExitCode *int
+			toolOK := res.OK
+			toolErr := res.Error
 			if tc.Function.Name == "code_execute" && res.OK {
 				var parsedExec execruntime.ExecuteResult
 				if jErr := json.Unmarshal([]byte(outContent), &parsedExec); jErr == nil && parsedExec.ExecutionID != "" {
@@ -1981,20 +1983,44 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 					execExitCode = &code
 					if parsedExec.Status != "" {
 						status = string(parsedExec.Status)
+						if parsedExec.Status != execruntime.ExecCompleted {
+							toolOK = false
+							if toolErr == "" {
+								if parsedExec.Error != "" {
+									toolErr = parsedExec.Error
+								} else if firstLine := strings.TrimSpace(strings.SplitN(parsedExec.Stderr, "\n", 2)[0]); firstLine != "" {
+									toolErr = firstLine
+								} else if parsedExec.ExitCode != 0 {
+									toolErr = fmt.Sprintf("exit=%d", parsedExec.ExitCode)
+								}
+							}
+						}
+					} else if parsedExec.ExitCode != 0 {
+						toolOK = false
+						status = string(execruntime.ExecFailed)
+					}
+				}
+			}
+			// Modifying workspace files or switching workspace invalidates stale execution/read signatures so
+			// iterative edit -> test -> fix -> rerun cycles do not trip the identical-call loop guard.
+			if res.OK && (tc.Function.Name == "file_write" || tc.Function.Name == "workspace_create") {
+				for k := range seenCalls {
+					if strings.HasPrefix(k, "code_execute:") || strings.HasPrefix(k, "file_read:") {
+						delete(seenCalls, k)
 					}
 				}
 			}
 			emitRun(StreamEvent{
 				Type:       "tool_result",
 				Tool:       tc.Function.Name,
-				OK:         res.OK,
+				OK:         toolOK,
 				Content:    truncatePreview(outContent, 400),
 				RawPayload: outContent,
 				Approval:   approval,
 				Language:   execLang,
 				ExitCode:   execExitCode,
 				Artifacts:  execArtifacts,
-				Error:      res.Error,
+				Error:      toolErr,
 				Duration:   res.Duration,
 				Status:     status,
 			})

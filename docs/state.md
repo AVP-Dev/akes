@@ -100,7 +100,12 @@
 ## Open Platform / Live Verification Items
 
 - Live cloud LLM APIs, external ASR APIs, GitHub API (`GITHUB_TOKEN`), real mobile iOS/Android HTTPS testing, and live paid CLI agent sessions remain environment-dependent (`NOT RUN / BLOCKED` without live credentials).
-- Live Linux `bwrap` verification on target `nyxos` host pending VPN/SSH availability.
+- Live Linux AMD64 and Linux ARM64 (Orange Pi) `bwrap`/`systemd-run` runtime verification and live external LLM tool-calling smoke tests for `execruntime` remain `NOT VERIFIED` on this macOS host (`bwrap`, `systemd-run`, Docker daemon, and a live Ollama/LLM endpoint were unavailable in this environment; cross-compiled `linux/amd64` and `linux/arm64` binaries succeeded).
+- **Execution Runtime Audit Remediation (`work3`, 2026-12-01):**
+  - Hardened `internal/security/sandbox.go` to eliminate `--ro-bind / /` (`bwrap`) and `(allow default)` (Seatbelt), replacing them with default-deny policies and explicit OS/toolchain allowlists (`F1`), tested against adversarial outside-workspace/empty-`$HOME` file probes (`TestSecurityAdversarialOutsideFileReadAndEmptyHome`).
+  - Implemented `internal/execruntime/limits_unix.go` + `SandboxRunner` 100ms descendant RSS/process-count watchdog, Linux `systemd-run --user --scope` probing/wrapping, and Docker `--memory-swap` caps (`F2`, verified by `TestSecurityResourceLimitsMemoryAndProcesses`).
+  - Fixed Tool Loop `file_write` -> `code_execute` edit-rerun false loop blocking (`F4`), live SSE & reloaded history failed/non-zero-exit status UI rendering (`F5`), reserved `akes_exec_*`/`.akes_exec_*` prefix validation (`F3`), Registry timeout alignment with `MaxTimeoutSeconds` (`F6`), duplicate attachment SHA-256 disambiguation (`F7`), and macOS `xcrun --find python3` path resolution.
+  - Known pre-existing failure outside `work3` scope: `internal/terminal` `TestConversationFileToolsAutoGrantExplicitBoundedPermission` (`actions_test.go:515`, fails identically on base `master` commit `4a71a7a` due to `/var` -> `/private/var` macOS symlink mismatch).
 - **Unified Parallel Line Merge (v0.3.1-dev):**
   - Combined `feat/chat-approvals-and-turn` and Julia 1.5 line on `master` (`f789d31`).
   - Terminal pending actions migrated to SQLite `terminal_pending_actions` (`migrations/017_terminal_pending_actions.sql`) with atomic execution state transitions (`executing` -> `completed`/`failed`), 15-minute universal TTL, crash recovery, and Docker read-only safety hardening (`inspect` -> `medium`).

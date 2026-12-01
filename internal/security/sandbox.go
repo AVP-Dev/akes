@@ -38,6 +38,7 @@ type SandboxSpec struct {
 	DockerImage       string
 	AllowedEnvVars    []string
 	ExtraEnv          map[string]string
+	ExtraROPaths      []string // Optional additional read-only host paths (e.g. non-standard GOROOT toolchain)
 	ExtraRWPaths      []string // Optional additional read-write host paths (e.g. isolated per-user Go build cache)
 	UserCLIHome       string   // Per-user isolated CLI HOME directory (never shared with host $HOME or other users)
 	AllowedHomePaths  []string // Explicit relative subpaths under UserCLIHome (or real $HOME when UserCLIHome is empty)
@@ -147,33 +148,106 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 			return nil, err
 		}
 
+		realHome := ""
+		if h := os.Getenv("HOME"); h != "" {
+			realHome = resolveRealPath(h)
+		}
+		realData := ""
+		if spec.DataDir != "" {
+			if absData, dErr := filepath.Abs(spec.DataDir); dErr == nil {
+				realData = resolveRealPath(absData)
+			}
+		}
+		realCfg := ""
+		if spec.ConfigPath != "" {
+			if absCfg, cErr := filepath.Abs(spec.ConfigPath); cErr == nil {
+				realCfg = resolveRealPath(absCfg)
+			}
+		}
+
 		args := []string{
 			"--die-with-parent",
 			"--new-session",
 			"--unshare-pid",
 			"--unshare-ipc",
 			"--cap-drop", "ALL",
-			"--ro-bind", "/", "/",
 			"--dev", "/dev",
 			"--proc", "/proc",
 			"--tmpfs", "/tmp",
+			"--tmpfs", "/var/tmp",
 		}
-		// Hide the host user's real $HOME completely, then mount only explicit workspace & adapter auth paths.
-		realHome := ""
-		if h := os.Getenv("HOME"); h != "" {
-			realHome = resolveRealPath(h)
-			args = append(args, "--tmpfs", realHome)
-		}
-		if spec.DataDir != "" {
-			if absData, dErr := filepath.Abs(spec.DataDir); dErr == nil {
-				args = append(args, "--tmpfs", resolveRealPath(absData))
+		// Mount only explicit OS binaries/libraries (no broad "--ro-bind / /"),
+		// preserving merged-usr root symlinks (/bin -> usr/bin, /lib -> usr/lib, etc.).
+		for _, sysRoot := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/libx32"} {
+			info, lErr := os.Lstat(sysRoot)
+			if lErr != nil {
+				continue
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				if target, rErr := os.Readlink(sysRoot); rErr == nil {
+					args = append(args, "--symlink", target, sysRoot)
+				}
+				continue
+			}
+			if info.IsDir() {
+				args = append(args, "--ro-bind", sysRoot, sysRoot)
 			}
 		}
-		if spec.ConfigPath != "" {
-			if absCfg, cErr := filepath.Abs(spec.ConfigPath); cErr == nil {
-				if _, stErr := os.Stat(absCfg); stErr == nil {
-					args = append(args, "--ro-bind", "/dev/null", resolveRealPath(absCfg))
+		// Bind only minimal non-secret /etc configuration files/dirs needed for dynamic linking, TLS, NSS, and Python.
+		etcAllow := []string{
+			"/etc/alternatives",
+			"/etc/ld.so.cache",
+			"/etc/ld.so.conf",
+			"/etc/ld.so.conf.d",
+			"/etc/ssl",
+			"/etc/ca-certificates",
+			"/etc/ca-certificates.conf",
+			"/etc/pki",
+			"/etc/nsswitch.conf",
+			"/etc/hosts",
+			"/etc/resolv.conf",
+			"/etc/localtime",
+			"/etc/timezone",
+			"/etc/passwd",
+			"/etc/group",
+			"/etc/os-release",
+		}
+		if pyEtc, gErr := filepath.Glob("/etc/python*"); gErr == nil {
+			etcAllow = append(etcAllow, pyEtc...)
+		}
+		for _, p := range etcAllow {
+			if _, stErr := os.Stat(p); stErr == nil {
+				args = append(args, "--ro-bind", p, p)
+			}
+		}
+		// Mount explicitly allowed read-only toolchain paths after filtering out sensitive directories.
+		for _, extra := range spec.ExtraROPaths {
+			if strings.TrimSpace(extra) == "" {
+				continue
+			}
+			realExtra := resolveRealPath(extra)
+			if !isAllowedExtraROPath(realExtra, realData, realCfg, realHome) {
+				continue
+			}
+			if _, stErr := os.Stat(realExtra); stErr == nil {
+				args = append(args, "--ro-bind", realExtra, realExtra)
+			}
+		}
+		// If the host target binary lives outside standard OS paths and outside sensitive dirs, bind just that binary.
+		if resolvedBin := resolveExecutablePath(targetBinary); resolvedBin != "" {
+			if isOutsideStandardOSRoots(resolvedBin) && isAllowedExtraROPath(resolvedBin, realData, realCfg, realHome) {
+				if _, stErr := os.Stat(resolvedBin); stErr == nil {
+					args = append(args, "--ro-bind", resolvedBin, resolvedBin)
 				}
+			}
+		}
+		// Defense-in-depth: hide DataDir/ConfigPath if they ever resided inside an allowlisted prefix.
+		if realData != "" && isWithin("/usr", realData) {
+			args = append(args, "--tmpfs", realData)
+		}
+		if realCfg != "" && isWithin("/usr", realCfg) {
+			if _, stErr := os.Stat(realCfg); stErr == nil {
+				args = append(args, "--ro-bind", "/dev/null", realCfg)
 			}
 		}
 		// Bind isolated per-execution HOME and only explicitly allowed per-user CLI auth subpaths (never host $HOME).
@@ -196,10 +270,14 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		}
 		args = append(args, "--bind", realWS, realWS, "--chdir", absWorkDir)
 		for _, extra := range spec.ExtraRWPaths {
-			if strings.TrimSpace(extra) != "" {
-				realExtra := resolveRealPath(extra)
-				args = append(args, "--bind", realExtra, realExtra)
+			if strings.TrimSpace(extra) == "" {
+				continue
 			}
+			realExtra := resolveRealPath(extra)
+			if isSensitiveRoot(realExtra, realData, realCfg, realHome) {
+				continue
+			}
+			args = append(args, "--bind", realExtra, realExtra)
 		}
 		if !spec.AllowNetwork {
 			args = append(args, "--unshare-net")
@@ -207,6 +285,7 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		args = append(args, "--", targetBinary)
 		args = append(args, targetArgs...)
 		sbEnv := replaceOrAddEnv(env, "HOME", sbHome)
+		sbEnv = replaceOrAddEnv(sbEnv, "TMPDIR", "/tmp")
 		sbEnv = replaceOrAddEnv(sbEnv, "XDG_CONFIG_HOME", filepath.Join(sbHome, ".config"))
 		sbEnv = replaceOrAddEnv(sbEnv, "XDG_DATA_HOME", filepath.Join(sbHome, ".local", "share"))
 		sbEnv = replaceOrAddEnv(sbEnv, "XDG_CACHE_HOME", filepath.Join(sbHome, ".cache"))
@@ -236,14 +315,49 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		}
 		realTmp := resolveRealPath(sbTmpDir)
 		realSBHome := resolveRealPath(sbHomeDir)
+		realHome := ""
+		if h := os.Getenv("HOME"); h != "" {
+			realHome = resolveRealPath(h)
+		}
+		realData := ""
+		if spec.DataDir != "" {
+			if absData, dErr := filepath.Abs(spec.DataDir); dErr == nil {
+				realData = resolveRealPath(absData)
+			}
+		}
+		realCfg := ""
+		if spec.ConfigPath != "" {
+			if absCfg, cErr := filepath.Abs(spec.ConfigPath); cErr == nil {
+				realCfg = resolveRealPath(absCfg)
+			}
+		}
 		allowedAuth := sanitizeHomeSubpaths(spec.AllowedHomePaths)
 		var extraRW []string
 		for _, extra := range spec.ExtraRWPaths {
-			if strings.TrimSpace(extra) != "" {
-				extraRW = append(extraRW, resolveRealPath(extra))
+			if strings.TrimSpace(extra) == "" {
+				continue
+			}
+			realExtra := resolveRealPath(extra)
+			if isSensitiveRoot(realExtra, realData, realCfg, realHome) {
+				continue
+			}
+			extraRW = append(extraRW, realExtra)
+		}
+		var extraRO []string
+		for _, extra := range spec.ExtraROPaths {
+			if strings.TrimSpace(extra) == "" {
+				continue
+			}
+			realExtra := resolveRealPath(extra)
+			if isAllowedExtraROPath(realExtra, realData, realCfg, realHome) {
+				extraRO = append(extraRO, realExtra)
 			}
 		}
-		profilePath, err := writeSeatbeltProfile(realWS, realTmp, realSBHome, spec.DataDir, spec.ConfigPath, spec.UserCLIHome, spec.AllowNetwork, allowedAuth, extraRW)
+		resolvedBin := ""
+		if b := resolveExecutablePath(targetBinary); b != "" && isAllowedExtraROPath(b, realData, realCfg, realHome) {
+			resolvedBin = b
+		}
+		profilePath, err := writeSeatbeltProfile(realWS, realTmp, realSBHome, realData, realCfg, realHome, spec.UserCLIHome, spec.AllowNetwork, allowedAuth, extraRW, extraRO, resolvedBin)
 		if err != nil {
 			_ = os.RemoveAll(sbRoot)
 			return nil, fmt.Errorf("create seatbelt profile: %w", err)
@@ -330,7 +444,7 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 			args = append(args, "--network=none")
 		}
 		if spec.MaxMemoryMB > 0 {
-			args = append(args, fmt.Sprintf("--memory=%dm", spec.MaxMemoryMB))
+			args = append(args, fmt.Sprintf("--memory=%dm", spec.MaxMemoryMB), fmt.Sprintf("--memory-swap=%dm", spec.MaxMemoryMB))
 		}
 		args = append(args, image, targetBinary)
 		args = append(args, targetArgs...)
@@ -422,7 +536,7 @@ func replaceOrAddEnv(env []string, key, value string) []string {
 	return append(out, prefix+value)
 }
 
-func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath, userCLIHome string, allowNetwork bool, allowedHomePaths, extraRWPaths []string) (string, error) {
+func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, realData, realCfg, realHome, userCLIHome string, allowNetwork bool, allowedHomePaths, extraRWPaths, extraROPaths []string, resolvedBin string) (string, error) {
 	esc := func(p string) string {
 		return strings.ReplaceAll(p, `"`, `\"`)
 	}
@@ -432,10 +546,9 @@ func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath, u
 	}
 	var denyRules strings.Builder
 	var allowRules strings.Builder
-	if home := os.Getenv("HOME"); home != "" {
-		realHome := resolveRealPath(home)
-		// Deny reading the entire real $HOME by default so arbitrary dotfiles/credentials are inaccessible.
-		fmt.Fprintf(&denyRules, "(deny file-read* (subpath \"%s\"))\n", esc(realHome))
+	if realHome != "" {
+		// Deny reading/writing the host user's real $HOME even if a subpath were otherwise matched.
+		fmt.Fprintf(&denyRules, "(deny file-read* file-write* (subpath \"%s\"))\n", esc(realHome))
 		if userCLIHome == "" {
 			for _, relAuth := range allowedHomePaths {
 				hostAuth := resolveRealPath(filepath.Join(realHome, relAuth))
@@ -454,29 +567,66 @@ func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath, u
 			}
 		}
 	}
-	if dataDir != "" {
-		realData := resolveRealPath(dataDir)
-		fmt.Fprintf(&denyRules, "(deny file-read* (subpath \"%s\"))\n", esc(realData))
-		fmt.Fprintf(&denyRules, "(deny file-write* (subpath \"%s\"))\n", esc(realData))
+	if realData != "" {
+		fmt.Fprintf(&denyRules, "(deny file-read* file-write* (subpath \"%s\"))\n", esc(realData))
 	}
-	if configPath != "" {
-		realCfg := resolveRealPath(configPath)
-		fmt.Fprintf(&denyRules, "(deny file-read* (literal \"%s\"))\n", esc(realCfg))
-		fmt.Fprintf(&denyRules, "(deny file-write* (literal \"%s\"))\n", esc(realCfg))
+	if realCfg != "" {
+		fmt.Fprintf(&denyRules, "(deny file-read* file-write* (literal \"%s\"))\n", esc(realCfg))
+	}
+	for _, extraRO := range extraROPaths {
+		fmt.Fprintf(&allowRules, "(allow file-read* (subpath \"%s\"))\n", esc(extraRO))
+	}
+	if resolvedBin != "" {
+		fmt.Fprintf(&allowRules, "(allow file-read* (literal \"%s\"))\n", esc(resolvedBin))
 	}
 	for _, extra := range extraRWPaths {
 		fmt.Fprintf(&allowRules, "(allow file-read* file-write* (subpath \"%s\"))\n", esc(extra))
 	}
+	// Fail-closed macOS Seatbelt policy: deny everything by default and explicitly allow lightweight
+	// OS libraries, toolchains, and authorized workspace/cache/temp subpaths.
+	// Note: ordering places explicit deny rules for $HOME, DataDir, and ConfigPath before
+	// more specific subpath allow rules (realWS, extraRWPaths, allowedHomePaths).
+	// `(literal "/")` is required by macOS dyld initialization and only permits `/` itself, not any subdirectories.
 	profile := fmt.Sprintf(`(version 1)
-(allow default)
-(deny file-write*)
-%s(allow file-write*
+(deny default)
+(allow process-exec)
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow sysctl-read)
+(allow mach-lookup)
+(allow ipc-posix-shm*)
+(allow file-read-metadata)
+(allow file-ioctl
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/random")
+  (literal "/dev/urandom")
+  (literal "/dev/dtracehelper"))
+(allow file-read*
+  (literal "/")
+  (subpath "/System")
+  (subpath "/usr")
+  (subpath "/bin")
+  (subpath "/sbin")
+  (subpath "/dev")
+  (subpath "/etc")
+  (subpath "/private/etc")
+  (subpath "/Library/Apple")
+  (subpath "/Library/Developer/CommandLineTools")
+  (subpath "/Library/Frameworks")
+  (subpath "/Applications/Xcode.app/Contents/Developer")
+  (subpath "/opt/homebrew")
+  (subpath "/private/var/db/timezone")
+  (subpath "/private/var/select"))
+%s(allow file-read* file-write*
   (subpath "%s")
   (subpath "%s")
-  (subpath "%s")
-  (literal "/dev/null"))
-%s(allow file-read* file-write* (subpath "%s"))
-%s`, denyRules.String(), esc(realWS), esc(realTmpDir), esc(realSBHome), allowRules.String(), esc(realWS), netRule)
+  (subpath "%s"))
+(allow file-write*
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/dtracehelper"))
+%s%s`, denyRules.String(), esc(realWS), esc(realTmpDir), esc(realSBHome), allowRules.String(), netRule)
 
 	f, err := os.CreateTemp("", "akes-seatbelt-*.sb")
 	if err != nil {
@@ -493,6 +643,65 @@ func writeSeatbeltProfile(realWS, realTmpDir, realSBHome, dataDir, configPath, u
 		return "", err
 	}
 	return path, nil
+}
+
+func resolveExecutablePath(binary string) string {
+	trimmed := strings.TrimSpace(binary)
+	if trimmed == "" {
+		return ""
+	}
+	if !filepath.IsAbs(trimmed) {
+		lookedUp, err := exec.LookPath(trimmed)
+		if err != nil {
+			return ""
+		}
+		trimmed = lookedUp
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return ""
+	}
+	return resolveRealPath(abs)
+}
+
+func isOutsideStandardOSRoots(p string) bool {
+	for _, root := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32"} {
+		if p == root || isWithin(root, p) {
+			return false
+		}
+	}
+	return true
+}
+
+func isSensitiveRoot(p, realData, realCfg, realHome string) bool {
+	switch p {
+	case "", "/", "/home", "/Users", "/root", "/etc", "/private/etc",
+		"/tmp", "/private/tmp", "/var", "/private/var", "/var/tmp", "/private/var/tmp":
+		return true
+	}
+	if realData != "" && (p == realData || isWithin(p, realData)) {
+		return true
+	}
+	if realCfg != "" && (p == realCfg || isWithin(p, realCfg)) {
+		return true
+	}
+	if realHome != "" && (p == realHome || isWithin(p, realHome)) {
+		return true
+	}
+	return false
+}
+
+func isAllowedExtraROPath(p, realData, realCfg, realHome string) bool {
+	if isSensitiveRoot(p, realData, realCfg, realHome) {
+		return false
+	}
+	if realData != "" && isWithin(realData, p) {
+		return false
+	}
+	if realHome != "" && isWithin(realHome, p) {
+		return false
+	}
+	return true
 }
 
 var dangerousEnvVars = map[string]bool{

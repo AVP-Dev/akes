@@ -669,3 +669,8 @@ AKES needed native local Python 3, Go, and Bash code execution directly inside t
 
 (+) The primary model can run Python, Go, and Bash locally with zero extra LLM calls, inspect errors, process attachments, and return downloadable artifacts. Existing G8 routing, task runner, and `file.*` workflows remain intact.
 (-) Live `bwrap` execution on Linux AMD64 and Linux ARM64 (Orange Pi) depends on host kernel user-namespace/AppArmor configuration and remains to be verified on target Linux hardware (cross-compilation and macOS `sandbox-exec` runtime verification are confirmed).
+
+**Audit Remediation Update (2026-12-01, `work3`):**
+- Replaced `bwrap --ro-bind / /` and macOS Seatbelt `(allow default)` with explicit OS/toolchain read allowlists and `(deny default)` Seatbelt isolation (eliminating empty-`$HOME` bypasses and host file/temp exposure).
+- Added Linux `systemd-run --user --scope` cgroup wrapping (when available), Docker `--memory-swap` hardening, and a cross-platform 100ms descendant RSS & process-count watchdog (`limits_unix.go`), clarifying `GOMEMLIMIT` as a soft GC hint only.
+- Fixed Tool Loop false loop-guard blocking across `file_write` + repeated `code_execute(script_path)` cycles (`conversation/service.go`), consistent failed/timed-out UI status propagation in live SSE + reloaded history (`web/static/app.js`), reserved `akes_exec_*`/`.akes_exec_*` prefix validation, `Registry` timeout alignment with `MaxTimeoutSeconds`, duplicate attachment filename disambiguation, and macOS `xcrun --find python3` shim resolution.

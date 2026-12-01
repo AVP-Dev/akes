@@ -46,6 +46,8 @@ var (
 	ErrWorkspaceNotFound    = errors.New("workspace not found")
 	ErrWorkspaceInactive    = errors.New("workspace is expired or deleted")
 	ErrWorkspaceSizeLimit   = errors.New("workspace size limit exceeded")
+	ErrMemoryLimit          = errors.New("memory limit exceeded")
+	ErrProcessLimit         = errors.New("process limit exceeded")
 	ErrArtifactSizeLimit    = errors.New("artifact size limit exceeded")
 	ErrArtifactNotFound     = errors.New("artifact not found")
 	ErrUnsupportedLanguage  = errors.New("unsupported execution language")
@@ -144,6 +146,7 @@ type CapabilityReport struct {
 	SandboxBackend     string                         `json:"sandbox_backend"`
 	SandboxVerified    bool                           `json:"sandbox_verified"`
 	SandboxError       string                         `json:"sandbox_error,omitempty"`
+	CgroupBackend      string                         `json:"cgroup_backend,omitempty"`
 	NetworkAccess      bool                           `json:"network_access"`
 	Languages          map[Language]RuntimeCapability `json:"languages"`
 }

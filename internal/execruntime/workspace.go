@@ -3,6 +3,7 @@ package execruntime
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -768,17 +769,33 @@ func (m *WorkspaceManager) stageConversationAttachmentsLocked(ctx context.Contex
 		if gErr != nil {
 			continue
 		}
+		raw, rErr := m.attachments.ReadOriginal(att)
+		if rErr != nil {
+			continue
+		}
+		rawSum := sha256.Sum256(raw)
+
 		rel := filepath.Join("inputs", att.SafeName)
 		if security.IsSensitivePath(rel) {
 			continue
 		}
 		if _, stErr := root.Lstat(rel); stErr == nil {
-			staged = append(staged, filepath.ToSlash(rel))
-			continue
-		}
-		raw, rErr := m.attachments.ReadOriginal(att)
-		if rErr != nil {
-			continue
+			if existingBytes, exErr := root.ReadFile(rel); exErr == nil && sha256.Sum256(existingBytes) == rawSum {
+				staged = append(staged, filepath.ToSlash(rel))
+				continue
+			}
+			// Preserve both files when duplicate attachment filenames have different contents.
+			disambiguated := sanitizePathSegment(att.ID) + "_" + att.SafeName
+			rel = filepath.Join("inputs", disambiguated)
+			if security.IsSensitivePath(rel) {
+				continue
+			}
+			if _, stErr2 := root.Lstat(rel); stErr2 == nil {
+				if existingBytes, exErr := root.ReadFile(rel); exErr == nil && sha256.Sum256(existingBytes) == rawSum {
+					staged = append(staged, filepath.ToSlash(rel))
+					continue
+				}
+			}
 		}
 		if curSize+int64(len(raw)) > m.maxWorkspaceBytes {
 			continue
@@ -848,6 +865,11 @@ func validateWorkspaceRelPath(wsRoot, relPath string) (string, error) {
 	}
 	if security.IsSensitivePath(cleaned) {
 		return "", ErrSensitiveAccess
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(cleaned), "/") {
+		if strings.HasPrefix(seg, "akes_exec_") || strings.HasPrefix(seg, ".akes_exec_") {
+			return "", errors.New("reserved execution filename prefix: akes_exec_")
+		}
 	}
 	if _, err := security.SafeJoin(wsRoot, cleaned); err != nil {
 		return "", err

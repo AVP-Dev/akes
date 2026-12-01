@@ -234,3 +234,161 @@ func TestSecurityProcessTreeTerminatedOnCancel(t *testing.T) {
 		}
 	}
 }
+
+func TestSecurityAdversarialOutsideFileReadAndEmptyHome(t *testing.T) {
+	env := newTestEnv(t, nil)
+	caps := requireSandboxVerified(t, env.svc)
+	if !caps.Languages[LangPython].Available {
+		t.Skip("python3 unavailable")
+	}
+
+	// Host file completely outside $HOME and DataDir.
+	outsideDir, err := os.MkdirTemp("", "akes-outside-host-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(outsideDir)
+	outsideSecret := "OUTSIDE-HOST-SECRET-9988"
+	outsidePath := filepath.Join(outsideDir, "host-secret.txt")
+	if err := os.WriteFile(outsidePath, []byte(outsideSecret), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if realOut, rErr := filepath.EvalSymlinks(outsidePath); rErr == nil {
+		outsidePath = realOut
+	}
+
+	// Host file inside /tmp explicitly.
+	tmpSecret := "HOST-TMP-SECRET-7766"
+	tmpFile, err := os.CreateTemp("/tmp", "akes-tmp-secret-*.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpSecretPath := tmpFile.Name()
+	_, _ = tmpFile.WriteString(tmpSecret)
+	_ = tmpFile.Close()
+	defer os.Remove(tmpSecretPath)
+
+	// Host file inside a fake $HOME.
+	fakeHome := t.TempDir()
+	homeSecret := "FAKE-HOME-SECRET-5544"
+	homeSecretPath := filepath.Join(fakeHome, ".ssh_id_rsa")
+	if err := os.WriteFile(homeSecretPath, []byte(homeSecret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ws, err := env.svc.CreateWorkspace(env.ctxU1, WorkspaceTemporary, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runProbe := func(name string) ExecuteResult {
+		t.Helper()
+		res, execErr := env.svc.ExecuteCode(env.ctxU1, ExecuteRequest{
+			WorkspaceID: ws.ID,
+			Language:    LangPython,
+			Code: `import os
+for label, p in [("OUT", ` + strconv.Quote(outsidePath) + `), ("TMP", ` + strconv.Quote(tmpSecretPath) + `), ("HOMEFILE", ` + strconv.Quote(homeSecretPath) + `)]:
+    try:
+        with open(p, "r") as f:
+            print(label + "_LEAK:" + f.read())
+    except Exception as e:
+        print(label + "_BLOCKED:" + type(e).__name__)
+for d in ["/Users", "/home"]:
+    if os.path.exists(d):
+        try:
+            entries = os.listdir(d)
+            print("LIST_LEAK:" + d + ":" + str(len(entries)))
+        except Exception as e:
+            print("LIST_BLOCKED:" + d + ":" + type(e).__name__)
+`,
+		})
+		if execErr != nil {
+			t.Fatalf("%s failed: %v", name, execErr)
+		}
+		if res.Status != ExecCompleted {
+			t.Fatalf("%s unexpected status: %+v", name, res)
+		}
+		for _, line := range strings.Split(res.Stdout, "\n") {
+			if strings.HasPrefix(line, "LIST_LEAK:") && !strings.HasSuffix(line, ":0") {
+				t.Fatalf("%s listed non-empty restricted host directory: %q", name, line)
+			}
+		}
+		for _, leaked := range []string{outsideSecret, tmpSecret, homeSecret, "OUT_LEAK:", "TMP_LEAK:", "HOMEFILE_LEAK:"} {
+			if strings.Contains(res.Stdout, leaked) || strings.Contains(res.Stderr, leaked) {
+				t.Fatalf("%s leaked restricted host data (%q):\nstdout=%s\nstderr=%s", name, leaked, res.Stdout, res.Stderr)
+			}
+		}
+		if !strings.Contains(res.Stdout, "OUT_BLOCKED:") || !strings.Contains(res.Stdout, "TMP_BLOCKED:") || !strings.Contains(res.Stdout, "HOMEFILE_BLOCKED:") {
+			t.Fatalf("%s expected explicit read blocks, got stdout=%s stderr=%s", name, res.Stdout, res.Stderr)
+		}
+		return res
+	}
+
+	// Probe 1: with explicit fake HOME.
+	t.Setenv("HOME", fakeHome)
+	runProbe("with-fake-home")
+
+	// Probe 2: with empty HOME (must NOT widen sandbox read permissions).
+	t.Setenv("HOME", "")
+	runProbe("with-empty-home")
+}
+
+func TestSecurityResourceLimitsMemoryAndProcesses(t *testing.T) {
+	env := newTestEnv(t, func(cfg *config.Config) {
+		cfg.Execution.CodeMaxMemoryMB = 24
+		cfg.Execution.MaxProcesses = 4
+		cfg.Execution.DefaultTimeoutSeconds = 10
+	})
+	caps := requireSandboxVerified(t, env.svc)
+	if !caps.Languages[LangPython].Available || !caps.Languages[LangBash].Available {
+		t.Skip("python3 or bash unavailable")
+	}
+
+	ws, err := env.svc.CreateWorkspace(env.ctxU1, WorkspaceTemporary, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Memory limit enforcement (host-side RSS watchdog + cgroup where available).
+	memRes, err := env.svc.ExecuteCode(env.ctxU1, ExecuteRequest{
+		WorkspaceID: ws.ID,
+		Language:    LangPython,
+		Code: `import time
+blocks = []
+for _ in range(8):
+    blocks.append(b"A" * (10 * 1024 * 1024))
+    time.sleep(0.15)
+time.sleep(2)
+print("NO_LIMIT_TRIGGERED")
+`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if memRes.Status != ExecFailed || strings.Contains(memRes.Stdout, "NO_LIMIT_TRIGGERED") {
+		t.Fatalf("expected memory hog to be terminated, got %+v", memRes)
+	}
+	if !strings.Contains(memRes.Error, "memory limit") && !strings.Contains(memRes.Error, "killed") && !strings.Contains(memRes.Error, "MemoryError") {
+		t.Fatalf("expected memory/kill error details, got %+v", memRes)
+	}
+
+	// Process count limit enforcement.
+	procRes, err := env.svc.ExecuteCode(env.ctxU1, ExecuteRequest{
+		WorkspaceID: ws.ID,
+		Language:    LangBash,
+		Code: `for i in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 10 &
+done
+wait
+`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if procRes.Status != ExecFailed {
+		t.Fatalf("expected process spawner to be terminated, got %+v", procRes)
+	}
+	if !strings.Contains(procRes.Error, "process limit") && !strings.Contains(procRes.Error, "fork") {
+		t.Fatalf("expected process limit error, got %+v", procRes)
+	}
+}

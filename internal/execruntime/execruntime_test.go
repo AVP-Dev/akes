@@ -557,3 +557,81 @@ func TestTimeoutAndOutputTruncation(t *testing.T) {
 		t.Fatalf("expected ExecTimedOut, got %+v", toRes)
 	}
 }
+
+func TestReservedExecutionFilenamePrefixRejected(t *testing.T) {
+	env := newTestEnv(t, nil)
+	ws, err := env.svc.CreateWorkspace(env.ctxU1, WorkspaceTemporary, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reserved := range []string{"akes_exec_evil.py", "sub/akes_exec_tmp.sh", ".akes_exec_hidden"} {
+		if _, err := env.svc.WriteFile(env.ctxU1, ws.ID, reserved, "print(1)", ""); err == nil {
+			t.Fatalf("expected WriteFile to reject reserved filename %q", reserved)
+		}
+		if _, err := env.svc.ReadFile(env.ctxU1, ws.ID, reserved, 1, 10); err == nil {
+			t.Fatalf("expected ReadFile to reject reserved filename %q", reserved)
+		}
+		res, execErr := env.svc.ExecuteCode(env.ctxU1, ExecuteRequest{
+			WorkspaceID: ws.ID,
+			Language:    LangPython,
+			ScriptPath:  reserved,
+		})
+		if execErr != nil {
+			t.Fatal(execErr)
+		}
+		if res.Status != ExecFailed || !strings.Contains(res.Error, "reserved execution filename") {
+			t.Fatalf("expected reserved filename error for %q, got %+v", reserved, res)
+		}
+	}
+}
+
+func TestRegistryTimeoutAlignedWithMaxTimeoutSeconds(t *testing.T) {
+	env := newTestEnv(t, func(cfg *config.Config) {
+		cfg.Execution.MaxTimeoutSeconds = 420
+	})
+	got := codeExecuteTimeout(env.svc)
+	want := 425 * time.Second
+	if got != want {
+		t.Fatalf("expected code_execute tool timeout %v when MaxTimeoutSeconds=420, got %v", want, got)
+	}
+}
+
+func TestDuplicateAttachmentFilenamesPreserved(t *testing.T) {
+	env := newTestEnv(t, nil)
+
+	att1, err := env.attStore.Save(env.ctxU1, env.convU1, "", "sales.csv", strings.NewReader("v1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	att2, err := env.attStore.Save(env.ctxU1, env.convU1, "", "sales.csv", strings.NewReader("v2\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	att3Same, err := env.attStore.Save(env.ctxU1, env.convU1, "", "sales.csv", strings.NewReader("v1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for i, id := range []string{att1.ID, att2.ID, att3Same.ID} {
+		if _, err := env.store.DB().Exec(`INSERT INTO messages(id, conversation_id, role, content, attachment_ids_json, created_at) VALUES (?, ?, 'user', 'upload', ?, ?)`,
+			"msg_dup_"+string(rune('1'+i)), env.convU1, `["`+id+`"]`, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ws, err := env.svc.CreateWorkspace(env.ctxU1, WorkspaceConversation, env.convU1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws.StagedFiles) != 2 || ws.StagedFiles[0] != "inputs/sales.csv" || ws.StagedFiles[1] != "inputs/"+att2.ID+"_sales.csv" {
+		t.Fatalf("unexpected staged duplicate files: %v", ws.StagedFiles)
+	}
+	r1, err := env.svc.ReadFile(env.ctxU1, ws.ID, "inputs/sales.csv", 1, 10)
+	if err != nil || strings.TrimSpace(r1.Content) != "v1" {
+		t.Fatalf("expected v1 in inputs/sales.csv, got %+v (err=%v)", r1, err)
+	}
+	r2, err := env.svc.ReadFile(env.ctxU1, ws.ID, "inputs/"+att2.ID+"_sales.csv", 1, 10)
+	if err != nil || strings.TrimSpace(r2.Content) != "v2" {
+		t.Fatalf("expected v2 in disambiguated duplicate file, got %+v (err=%v)", r2, err)
+	}
+}

@@ -212,6 +212,13 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 	}
 
 	var extraRW []string
+	var extraRO []string
+	// Set GOMEMLIMIT to 80% of MaxMemoryMB as a cooperative Go runtime GC soft target;
+	// hard enforcement comes from cgroups/Docker and the host-side RSS watchdog below.
+	goMemSoftMB := r.cfg.MaxMemoryMB
+	if goMemSoftMB > 16 {
+		goMemSoftMB = (goMemSoftMB * 4) / 5
+	}
 	extraEnv := map[string]string{
 		"LANG":                    "C.UTF-8",
 		"LC_ALL":                  "C.UTF-8",
@@ -220,7 +227,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 		"PYTHONNOUSERSITE":        "1",
 		"PYTHONUNBUFFERED":        "1",
 		"CGO_ENABLED":             "0",
-		"GOMEMLIMIT":              fmt.Sprintf("%dMiB", r.cfg.MaxMemoryMB),
+		"GOMEMLIMIT":              fmt.Sprintf("%dMiB", goMemSoftMB),
 	}
 	if !r.cfg.NetworkAccess {
 		extraEnv["GOPROXY"] = "off"
@@ -236,12 +243,14 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 
 	if req.Language == LangGo {
 		extraEnv["GOTOOLCHAIN"] = "local"
+		extraEnv["GOMAXPROCS"] = "2"
 		if caps.SandboxBackend != string(security.SandboxDocker) {
 			grCmd := exec.CommandContext(ctx, langCap.Binary, "env", "GOROOT")
 			grCmd.Env = []string{"PATH=" + filepath.Dir(langCap.Binary) + ":/usr/local/bin:/usr/bin:/bin", "GOTOOLCHAIN=local"}
 			if grOut, grErr := grCmd.Output(); grErr == nil {
 				if gr := strings.TrimSpace(string(grOut)); gr != "" {
 					extraEnv["GOROOT"] = gr
+					extraRO = append(extraRO, gr)
 				}
 			}
 		}
@@ -273,6 +282,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 		DockerImage:       r.cfg.DockerImage,
 		AllowedEnvVars:    []string{}, // never inherit arbitrary host env vars or secrets
 		ExtraEnv:          extraEnv,
+		ExtraROPaths:      extraRO,
 		ExtraRWPaths:      extraRW,
 	}
 
@@ -285,7 +295,8 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(execCtx, sbRes.Binary, sbRes.Args...)
+	launchBin, launchArgs := wrapWithLinuxCgroup(caps.CgroupBackend, sbRes.Binary, sbRes.Args, r.cfg.MaxMemoryMB, r.cfg.MaxProcesses)
+	cmd := exec.CommandContext(execCtx, launchBin, launchArgs...)
 	if sbRes.Kind == security.SandboxSandboxExec || sbRes.Kind == security.SandboxNone {
 		cmd.Dir = sbRes.WorkDir
 	}
@@ -302,27 +313,46 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 		return runOutcome{Status: ExecFailed, ExitCode: -1, SandboxBackend: string(sbRes.Kind), Error: r.redactor.Redact(err.Error())}
 	}
 
-	// Watch context cancellation/timeout and workspace size limit to kill entire process tree.
+	// Watch context cancellation/timeout, workspace size, and descendant RSS/process count
+	// so resource limits are actively enforced even on platforms without cgroups (e.g. macOS).
 	watchDone := make(chan struct{})
-	var sizeExceededMu sync.Mutex
-	sizeExceeded := false
+	var limitMu sync.Mutex
+	var limitReason string
+	maxMemBytes := int64(r.cfg.MaxMemoryMB) * 1024 * 1024
 	go func() {
-		ticker := time.NewTicker(200 * time.Millisecond)
+		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-execCtx.Done():
-				killProcessGroup(cmd)
+				killProcessTree(cmd)
 				return
 			case <-watchDone:
 				return
 			case <-ticker.C:
-				if storage.DirSize(ws.RootPath) > r.cfg.MaxWorkspaceBytes {
-					sizeExceededMu.Lock()
-					sizeExceeded = true
-					sizeExceededMu.Unlock()
-					killProcessGroup(cmd)
+				if r.cfg.MaxWorkspaceBytes > 0 && storage.DirSize(ws.RootPath) > r.cfg.MaxWorkspaceBytes {
+					limitMu.Lock()
+					limitReason = ErrWorkspaceSizeLimit.Error()
+					limitMu.Unlock()
+					killProcessTree(cmd)
 					return
+				}
+				if (maxMemBytes > 0 || r.cfg.MaxProcesses > 0) && cmd.Process != nil && cmd.Process.Pid > 0 {
+					procs, rss := measureProcessTree(cmd.Process.Pid)
+					if maxMemBytes > 0 && rss > maxMemBytes {
+						limitMu.Lock()
+						limitReason = fmt.Sprintf("%s (%d MiB limit)", ErrMemoryLimit.Error(), r.cfg.MaxMemoryMB)
+						limitMu.Unlock()
+						killProcessTree(cmd)
+						return
+					}
+					if r.cfg.MaxProcesses > 0 && procs > r.cfg.MaxProcesses {
+						limitMu.Lock()
+						limitReason = fmt.Sprintf("%s (%d processes limit)", ErrProcessLimit.Error(), r.cfg.MaxProcesses)
+						limitMu.Unlock()
+						killProcessTree(cmd)
+						return
+					}
 				}
 			}
 		}
@@ -350,9 +380,9 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 	outStr, outTotal, outTrunc := stdoutBuf.Snapshot()
 	errStr, errTotal, errTrunc := stderrBuf.Snapshot()
 
-	sizeExceededMu.Lock()
-	wasSizeExceeded := sizeExceeded
-	sizeExceededMu.Unlock()
+	limitMu.Lock()
+	exceededReason := limitReason
+	limitMu.Unlock()
 
 	outcome := runOutcome{
 		ExitCode:       0,
@@ -366,10 +396,10 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 	}
 
 	switch {
-	case wasSizeExceeded:
+	case exceededReason != "":
 		outcome.Status = ExecFailed
 		outcome.ExitCode = -1
-		outcome.Error = ErrWorkspaceSizeLimit.Error()
+		outcome.Error = exceededReason
 	case errors.Is(execCtx.Err(), context.DeadlineExceeded):
 		outcome.Status = ExecTimedOut
 		outcome.ExitCode = -1

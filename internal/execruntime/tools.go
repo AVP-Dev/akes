@@ -111,7 +111,7 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 		Name:        "code_execute",
 		Description: "Execute a Python 3, Go, or Bash program locally inside a sandboxed workspace without extra LLM calls. Provide either inline code or a workspace-relative script_path. Generated files are automatically registered as downloadable artifacts.",
 		AccessLevel: domain.AccessPrepare,
-		Timeout:     5 * time.Minute,
+		Timeout:     codeExecuteTimeout(svc),
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -173,6 +173,14 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 			}, nil
 		},
 	})
+}
+
+func codeExecuteTimeout(svc *Service) time.Duration {
+	if svc != nil && svc.cfg != nil && svc.cfg.Execution.MaxTimeoutSeconds > 0 {
+		// Give SandboxRunner headroom to emit a structured ExecTimedOut before Registry cancels ctx.
+		return time.Duration(svc.cfg.Execution.MaxTimeoutSeconds)*time.Second + 5*time.Second
+	}
+	return 5 * time.Minute
 }
 
 func strArg(args map[string]any, key string) string {

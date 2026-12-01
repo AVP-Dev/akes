@@ -65,6 +65,14 @@ func ProbeCapabilities(ctx context.Context, opts ProbeOptions) CapabilityReport 
 	} else {
 		report.ExecutionAvailable = verified || (backend == string(security.SandboxNone) && opts.AllowUnisolated)
 	}
+	switch {
+	case backend == string(security.SandboxDocker) && verified:
+		report.CgroupBackend = "docker"
+	case runtime.GOOS == "linux" && verified && probeSystemdCgroup(ctx):
+		report.CgroupBackend = "systemd-user-scope"
+	case report.ExecutionAvailable:
+		report.CgroupBackend = "host-watchdog"
+	}
 	return report
 }
 
@@ -188,6 +196,19 @@ func probePython(ctx context.Context) RuntimeCapability {
 	bin, err := resolveToolBinary("python3", "/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3")
 	if err != nil {
 		return RuntimeCapability{Available: false, Error: err.Error()}
+	}
+	// On macOS, /usr/bin/python3 is an xcrun shim that logs cache warnings inside a strict
+	// Seatbelt profile; resolve directly to the underlying CommandLineTools/Xcode binary when possible.
+	if runtime.GOOS == "darwin" && bin == "/usr/bin/python3" {
+		xCtx, xCancel := context.WithTimeout(ctx, 3*time.Second)
+		if xcOut, xErr := exec.CommandContext(xCtx, "xcrun", "--find", "python3").Output(); xErr == nil {
+			if resolved := strings.TrimSpace(string(xcOut)); resolved != "" {
+				if st, stErr := os.Stat(resolved); stErr == nil && !st.IsDir() {
+					bin = resolved
+				}
+			}
+		}
+		xCancel()
 	}
 	pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
