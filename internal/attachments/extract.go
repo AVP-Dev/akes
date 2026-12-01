@@ -53,21 +53,29 @@ func (s *Store) ReadOriginal(att Attachment) ([]byte, error) {
 }
 
 func ExtractText(att Attachment, data []byte) (string, error) {
+	text, _, err := ExtractTextDetailed(att, data)
+	return text, err
+}
+
+// ExtractTextDetailed extracts bounded local text and reports whether the output
+// was truncated at ExcerptBytes.
+func ExtractTextDetailed(att Attachment, data []byte) (string, bool, error) {
 	switch att.Kind {
 	case "text":
-		return extractTextFile(att.SafeName, data), nil
+		return extractTextFile(att.SafeName, data), len(data) > ExcerptBytes, nil
 	case "document":
 		switch strings.ToLower(filepath.Ext(att.SafeName)) {
 		case ".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm",
 			".pptx", ".pptm", ".potx", ".potm", ".odt", ".ods", ".odp":
-			return extractOffice(data, filepath.Ext(strings.ToLower(att.SafeName)))
+			return extractOfficeDetailed(data, filepath.Ext(strings.ToLower(att.SafeName)))
 		case ".rtf":
-			return extractRTF(data), nil
+			text, trunc := extractRTFDetailed(data)
+			return text, trunc, nil
 		case ".zip", ".epub", ".pages", ".numbers", ".key":
-			return extractArchiveText(data)
+			return extractArchiveTextDetailed(data)
 		}
 	}
-	return "", ErrNoLocalText
+	return "", false, ErrNoLocalText
 }
 
 func PDFPageCount(ctx context.Context, data []byte) (int, error) {
@@ -128,13 +136,14 @@ func runExtractor(ctx context.Context, input io.Reader, limit int, name string, 
 	return b, readErr
 }
 
-func extractOffice(data []byte, ext string) (string, error) {
+func extractOfficeDetailed(data []byte, ext string) (string, bool, error) {
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil || len(z.File) > 4096 {
-		return "", ErrUnsupportedType
+		return "", false, ErrUnsupportedType
 	}
 	var out strings.Builder
 	var shared []string
+	wordDoc := isWordXML(ext)
 	for _, f := range z.File {
 		if (ext == ".xlsx" || ext == ".xlsm" || ext == ".xltx" || ext == ".xltm") && strings.EqualFold(f.Name, "xl/sharedStrings.xml") {
 			err := officeXML(f, func(n string, text string) {
@@ -143,13 +152,14 @@ func extractOffice(data []byte, ext string) (string, error) {
 				}
 			})
 			if err != nil {
-				return "", err
+				return "", false, err
 			}
 		}
 	}
 	sheets := 0
+	truncated := false
 	for _, f := range z.File {
-		word := isWordXML(ext) && (strings.EqualFold(f.Name, "word/document.xml") || strings.EqualFold(f.Name, "word/document2.xml"))
+		word := wordDoc && (strings.EqualFold(f.Name, "word/document.xml") || strings.EqualFold(f.Name, "word/document2.xml"))
 		presentation := isPresentationXML(ext) && strings.HasPrefix(strings.ToLower(f.Name), "ppt/slides/slide") && strings.HasSuffix(strings.ToLower(f.Name), ".xml")
 		odf := (ext == ".odt" || ext == ".ods" || ext == ".odp") && strings.EqualFold(f.Name, "content.xml")
 		sheet := isSpreadsheetXML(ext) && strings.HasPrefix(strings.ToLower(f.Name), "xl/worksheets/sheet") && strings.HasSuffix(strings.ToLower(f.Name), ".xml")
@@ -158,45 +168,69 @@ func extractOffice(data []byte, ext string) (string, error) {
 		}
 		sheets++
 		if sheets > 8 || out.Len() >= ExcerptBytes {
+			truncated = true
 			break
 		}
 		if sheet {
 			out.WriteString(f.Name + "\n")
 		}
 		if odf {
-			text, err := extractOpenDocument(f, ExcerptBytes-out.Len())
+			text, odfTrunc, err := extractOpenDocumentDetailed(f, ExcerptBytes-out.Len())
 			if err != nil {
-				return "", err
+				return "", false, err
 			}
 			out.WriteString(text)
+			if odfTrunc {
+				truncated = true
+			}
 			continue
 		}
 		err := officeXML(f, func(n, value string) {
 			if out.Len() >= ExcerptBytes {
+				truncated = true
 				return
 			}
 			switch n {
-			case "p", "row":
-				out.WriteByte('\n')
+			case "p", "row", "br":
+				if out.Len() > 0 {
+					out.WriteByte('\n')
+				}
+			case "tc", "tab":
+				if out.Len() > 0 {
+					out.WriteByte('\t')
+				}
 			case "t", "v":
-				out.WriteString(Excerpt(value, ExcerptBytes-out.Len()))
-				out.WriteByte('\t')
+				clipped := Excerpt(value, ExcerptBytes-out.Len())
+				if len(clipped) < len(value) {
+					truncated = true
+				}
+				out.WriteString(clipped)
+				if !wordDoc && out.Len() < ExcerptBytes {
+					out.WriteByte('\t')
+				}
 			case "shared":
 				i := parseIndex(value)
 				if i >= 0 && i < len(shared) {
-					out.WriteString(Excerpt(shared[i], ExcerptBytes-out.Len()))
-					out.WriteByte('\t')
+					clipped := Excerpt(shared[i], ExcerptBytes-out.Len())
+					if len(clipped) < len(shared[i]) {
+						truncated = true
+					}
+					out.WriteString(clipped)
+					if out.Len() < ExcerptBytes {
+						out.WriteByte('\t')
+					}
 				}
 			}
 		})
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	if strings.TrimSpace(out.String()) == "" {
-		return "", ErrNoLocalText
+		return "", false, ErrNoLocalText
 	}
-	return Excerpt(out.String(), ExcerptBytes), nil
+	res := Excerpt(out.String(), ExcerptBytes)
+	return res, truncated || len(res) < out.Len(), nil
 }
 
 func isWordXML(ext string) bool {
@@ -211,30 +245,31 @@ func isPresentationXML(ext string) bool {
 	return ext == ".pptx" || ext == ".pptm" || ext == ".potx" || ext == ".potm"
 }
 
-func extractOpenDocument(f *zip.File, limit int) (string, error) {
+func extractOpenDocumentDetailed(f *zip.File, limit int) (string, bool, error) {
 	const xmlLimit = 16 << 20
 	if f.UncompressedSize64 > xmlLimit {
-		return "", ErrTooLarge
+		return "", false, ErrTooLarge
 	}
 	r, err := f.Open()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer r.Close()
 	b, err := io.ReadAll(io.LimitReader(r, xmlLimit+1))
 	if err != nil || len(b) > xmlLimit {
-		return "", ErrTooLarge
+		return "", false, ErrTooLarge
 	}
 	d := xml.NewDecoder(bytes.NewReader(b))
 	var out strings.Builder
 	paragraphDepth, cellDepth, rowDepth := 0, 0, 0
+	truncated := false
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return "", ErrUnsupportedType
+			return "", false, ErrUnsupportedType
 		}
 		switch tok := tok.(type) {
 		case xml.StartElement:
@@ -271,14 +306,17 @@ func extractOpenDocument(f *zip.File, limit int) (string, error) {
 			}
 		}
 		if out.Len() >= limit {
+			truncated = true
 			break
 		}
 	}
-	return Excerpt(out.String(), limit), nil
+	res := Excerpt(out.String(), limit)
+	return res, truncated || len(res) < out.Len(), nil
 }
 
-func extractRTF(data []byte) string {
+func extractRTFDetailed(data []byte) (string, bool) {
 	var out strings.Builder
+	truncated := false
 	for i := 0; i < len(data); {
 		c := data[i]
 		switch c {
@@ -326,6 +364,7 @@ func extractRTF(data []byte) string {
 						out.WriteByte(control)
 					}
 					if out.Len() >= ExcerptBytes {
+						truncated = true
 						break
 					}
 					continue
@@ -370,28 +409,31 @@ func extractRTF(data []byte) string {
 			i++
 		}
 		if out.Len() >= ExcerptBytes {
+			truncated = true
 			break
 		}
 	}
-	return strings.TrimSpace(strings.ToValidUTF8(out.String(), "�"))
+	return strings.TrimSpace(strings.ToValidUTF8(out.String(), "�")), truncated
 }
 
-func extractArchiveText(data []byte) (string, error) {
+func extractArchiveTextDetailed(data []byte) (string, bool, error) {
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil || len(z.File) > 4096 {
-		return "", ErrUnsupportedType
+		return "", false, ErrUnsupportedType
 	}
 	var out strings.Builder
+	truncated := false
 	for _, f := range z.File {
 		if f.FileInfo().IsDir() || f.UncompressedSize64 > 2<<20 || !isTextArchiveMember(f.Name) {
 			continue
 		}
 		if out.Len() >= ExcerptBytes {
+			truncated = true
 			break
 		}
 		r, err := f.Open()
 		if err != nil {
-			return "", ErrUnsupportedType
+			return "", false, ErrUnsupportedType
 		}
 		b, readErr := io.ReadAll(io.LimitReader(r, (2<<20)+1))
 		_ = r.Close()
@@ -405,16 +447,23 @@ func extractArchiveText(data []byte) (string, error) {
 		out.WriteString(Excerpt(f.Name+"\n", remaining))
 		remaining = ExcerptBytes - out.Len()
 		if remaining > 0 {
-			out.WriteString(Excerpt(extractTextFile(f.Name, b), remaining))
+			extracted := extractTextFile(f.Name, b)
+			clipped := Excerpt(extracted, remaining)
+			if len(clipped) < len(extracted) || len(b) > ExcerptBytes {
+				truncated = true
+			}
+			out.WriteString(clipped)
 		}
 		if out.Len() >= ExcerptBytes {
+			truncated = true
 			break
 		}
 	}
 	if strings.TrimSpace(out.String()) == "" {
-		return "", ErrNoLocalText
+		return "", false, ErrNoLocalText
 	}
-	return Excerpt(out.String(), ExcerptBytes), nil
+	res := Excerpt(out.String(), ExcerptBytes)
+	return res, truncated || len(res) < out.Len(), nil
 }
 
 func isTextArchiveMember(name string) bool {
@@ -474,6 +523,8 @@ func officeXML(f *zip.File, visit func(string, string)) error {
 			case "t", "v":
 				current = t.Name.Local
 				value.Reset()
+			case "tab", "br", "cr":
+				visit(t.Name.Local, "")
 			}
 		case xml.CharData:
 			if current != "" {
@@ -494,7 +545,7 @@ func officeXML(f *zip.File, visit func(string, string)) error {
 			case "si":
 				visit("si", entry.String())
 				inEntry = false
-			case "p", "row":
+			case "p", "row", "tc":
 				visit(t.Name.Local, "")
 			}
 		}

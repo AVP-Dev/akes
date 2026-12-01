@@ -2800,6 +2800,7 @@
       if (pop === except) return;
       pop.hidden = true;
       pop.style.top = "";
+      pop.style.maxHeight = "";
       var wrap = pop.closest(".popover-wrap");
       var trig = wrap ? wrap.querySelector("[aria-expanded]") : null;
       if (trig) trig.setAttribute("aria-expanded", "false");
@@ -2810,9 +2811,12 @@
     if (!trig || !pop) return;
     if (window.innerWidth <= 820) {
       var rect = trig.getBoundingClientRect();
-      pop.style.top = Math.max(52, Math.round(rect.bottom + 6)) + "px";
+      var topPx = Math.max(52, Math.round(rect.bottom + 6));
+      pop.style.top = topPx + "px";
+      pop.style.maxHeight = Math.max(180, Math.round(window.innerHeight - topPx - 14)) + "px";
     } else {
       pop.style.top = "";
+      pop.style.maxHeight = "";
     }
   }
 
@@ -3002,7 +3006,9 @@
         if (searchEl && modelSel && modelSel.options.length > 6) {
           searchEl.hidden = false;
           searchEl.value = "";
-          setTimeout(function () { searchEl.focus(); }, 20);
+          if (window.innerWidth > 820) {
+            setTimeout(function () { searchEl.focus(); }, 20);
+          }
         } else if (searchEl) {
           searchEl.hidden = true;
         }
@@ -3140,7 +3146,7 @@
     if (!convId) {
       evt.preventDefault();
       var firstText = msgInput ? msgInput.value.trim() : "";
-      if (!firstText) return;
+      if (!firstText && !(attHidden && attHidden.value)) return;
       if (sendBtn) sendBtn.disabled = true;
       var projSel = document.getElementById("akes-welcome-project");
       var connSel = document.getElementById("akes-welcome-conn");

@@ -1661,10 +1661,11 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		if decisionHints.Diagnostics != nil {
 			emitRun(StreamEvent{Type: "decision_diag", DecisionDiag: decisionHints.Diagnostics})
 		}
-		// Self-contained file tasks always need their typed tools. Active task grants
-		// also keep those tools available on both same-turn and background continuation.
+		// Self-contained file tasks, attachment conversations, and explicit script/file inspection requests
+		// always keep their tools even if an advisory tool_required classification returns false.
 		if decisionHints.ToolRequired != nil && !*decisionHints.ToolRequired {
-			if simpleFileWorkflow || (s.termActions != nil && s.termActions.HasActiveFileScope(runCtx)) {
+			hasAttachments := len(attachmentIDs) > 0 || (pipeline != nil && len(pipeline.Allowed) > 0)
+			if simpleFileWorkflow || hasAttachments || (s.termActions != nil && s.termActions.HasActiveFileScope(runCtx)) || looksLikeScriptOrFileRequest(queryText) {
 				decisionHints.Text = withoutDecisionHint(decisionHints.Text, "tool_required")
 				decisionHints.ToolRequired = nil
 			} else {
@@ -2584,7 +2585,7 @@ Priorities: Answer the latest user request directly. Short follow-ups refer to t
 8. Inspect only through read-only tools supplied for this turn. For terminal tools, command is only the executable name and args contains argv exactly once; never repeat arguments in both fields. Prefer typed tools over terminal commands whenever available.
 9. For a direct code implementation request, use the task workflow. Follow server-side approval flows.
 10. Treat attached images as evidence. Describe what is visible.
-11. For computation, data analysis, scripting, or generating files/charts/reports, use the local Execution Runtime (workspace_create, file_write, file_read, workspace_list, code_execute) with Python 3, Go, or Bash. Inspect stdout, stderr, and exit codes to fix errors directly; never claim execution results or generated artifacts unless code_execute confirmed them.
+11. For computation, data analysis, scripting, checking/parsing attached files, or generating files/charts/reports, use the local Execution Runtime (workspace_create, file_write, file_read, workspace_list, code_execute) with Python 3, Go, or Bash. When the user asks to write or run a script to inspect, parse, or verify data or an attached file, execute it in the sandbox yourself rather than only printing code in chat (unless the user explicitly asks for code only without running it). Conversation attachments are staged into inputs/ on workspace_create; if attachment evidence has truncated=true or needs full/exact inspection (e.g. DOCX, XLSX, CSV, JSON, archives), use workspace_create and a Python stdlib script (zipfile, xml.etree.ElementTree, csv, json — do not assume third-party packages like python-docx or network access) via code_execute, or parse_document for PDF pages. Inspect stdout, stderr, and exit codes to fix errors directly; if code_execute is unavailable or blocked, report the exact reason and fall back to available read-only evidence; never claim execution results or generated artifacts unless code_execute confirmed them.
 12. Present answers with crisp, ChatGPT-grade visual hierarchy: start with a clear summary or direct answer, organize sections with ## / ### headings, use bullet/numbered lists for steps and takeaways, use valid Markdown tables (| Col 1 | Col 2 |\n|---|---|) for structured comparisons, use > [!NOTE]/[!WARNING]/[!TIP] callouts for key alerts, and use fenced blocks (metrics, status_list, chart, bar_chart, breakdown, diagram, progress, checklist with valid JSON) when presenting quantitative dashboards, trends, or architecture. Never output pseudo-XML (<callout>, <status>) and never invent metrics.`
 	if lang == "ru" {
 		return base + "\nRespond in Russian unless the user writes in another language."
@@ -2624,6 +2625,24 @@ func historySearchQuery(userText, currentMessageID string, prior []StoredMessage
 		return strings.TrimSpace(query + " " + truncatePreview(m.Content, 160))
 	}
 	return query
+}
+
+func looksLikeScriptOrFileRequest(text string) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if lower == "" {
+		return false
+	}
+	for _, kw := range []string{
+		"скрипт", "script", "python", "питон", "bash",
+		"парс", "распарс", "parse", "файл", "file",
+		"docx", "xlsx", "csv", "pdf", "sandbox", "песочниц",
+		"выполн", "запуст", "execute", "проверь",
+	} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func isExplicitConfirmation(text string) bool {

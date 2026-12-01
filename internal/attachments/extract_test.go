@@ -139,3 +139,52 @@ func TestExpandedCommonMediaSignatures(t *testing.T) {
 		}
 	}
 }
+
+func TestWordRunConcatenationAndTruncationFlag(t *testing.T) {
+	pack := func(xml string) []byte {
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		w, err := z.Create("word/document.xml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(xml)); err != nil {
+			t.Fatal(err)
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	shortDoc := pack(`<w:document><w:body>` +
+		`<w:p><w:r><w:t>Окт </w:t></w:r><w:r><w:t>2026 — н.в.</w:t></w:r></w:p>` +
+		`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Role</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Architect</w:t></w:r></w:p></w:tc></w:tr></w:tbl>` +
+		`</w:body></w:document>`)
+	mime, kind, err := detectSafeType("cv.docx", shortDoc)
+	if err != nil || kind != "document" {
+		t.Fatalf("detect docx: %q %v", kind, err)
+	}
+	got, truncated, err := ExtractTextDetailed(Attachment{SafeName: "cv.docx", MimeType: mime, Kind: kind}, shortDoc)
+	if err != nil {
+		t.Fatalf("extract docx: %v", err)
+	}
+	if truncated {
+		t.Fatalf("expected short docx not to be truncated")
+	}
+	if !strings.Contains(got, "Окт 2026 — н.в.") {
+		t.Fatalf("expected contiguous Word runs without spurious tabs, got %q", got)
+	}
+	if !strings.Contains(got, "Role") || !strings.Contains(got, "\tArchitect") {
+		t.Fatalf("expected table cell separator, got %q", got)
+	}
+
+	longDoc := pack(`<w:document><w:body><w:p><w:r><w:t>` + strings.Repeat("Б", ExcerptBytes+200) + `</w:t></w:r></w:p></w:body></w:document>`)
+	_, truncated, err = ExtractTextDetailed(Attachment{SafeName: "long.docx", MimeType: mime, Kind: kind}, longDoc)
+	if err != nil {
+		t.Fatalf("extract long docx: %v", err)
+	}
+	if !truncated {
+		t.Fatalf("expected oversized docx to report truncated=true")
+	}
+}

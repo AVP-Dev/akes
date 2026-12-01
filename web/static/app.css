@@ -2115,6 +2115,12 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
     max-height: 62dvh;
     z-index: 120;
   }
+  .project-popover-top .model-list,
+  .model-popover-top .model-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
 }
 
 .chat-related-tasks {

@@ -839,3 +839,65 @@ func TestApprovalEventOrderingAndDecisionDiagnostics(t *testing.T) {
 		t.Fatalf("expected delta (%d) < approval_required (%d) < done (%d), events=%v", deltaIdx, apprIdx, doneIdx, events)
 	}
 }
+
+func TestScriptOrFileRequestRetainsToolsDespiteToolRequiredFalse(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	reg := tools.NewRegistry(32*1024, nil, security.NewRedactor(), store)
+	if err := reg.Register(tools.Tool{
+		Name:        "workspace_create",
+		Description: "create workspace",
+		AccessLevel: domain.AccessPrepare,
+		Parameters:  map[string]any{"type": "object"},
+		Handler:     func(context.Context, map[string]any) (any, error) { return map[string]any{"ok": true}, nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var seenToolCount int
+	var seenSystem string
+	prof := config.Default().LLM.Chat
+	prof.SupportsTools = true
+	mock := &mockLLM{
+		profile: prof,
+		handler: func(req llm.ChatRequest, step int) (llm.ChatResponse, error) {
+			seenToolCount = len(req.Tools)
+			for _, m := range req.Messages {
+				if m.Role == "system" {
+					seenSystem = m.Content
+				}
+			}
+			return llm.ChatResponse{Model: "mock", Content: "Checked."}, nil
+		},
+	}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, reg, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+
+	noTools := false
+	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
+		return DecisionHints{
+			Text:         "- tool_required: false (confidence 0.96)",
+			ToolRequired: &noTools,
+		}
+	})
+
+	conv, err := svc.CreateConversation(context.Background(), "", "Script test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTurn(context.Background(), conv.ID, "напиши скрипт проверь ещё раз файл", nil); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if seenToolCount == 0 {
+		t.Fatalf("expected tools to remain available on script/file request even when tool_required=false")
+	}
+	if !strings.Contains(seenSystem, "truncated=true") || !strings.Contains(seenSystem, "inputs/") {
+		t.Fatalf("expected system prompt to mention truncated=true and inputs/ guidance, got: %s", seenSystem)
+	}
+}

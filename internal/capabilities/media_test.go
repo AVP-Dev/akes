@@ -228,3 +228,31 @@ func TestVideoTimestampAndFrameCache(t *testing.T) {
 		t.Fatalf("past end of clip: %+v %+v calls=%d", got, res, calls)
 	}
 }
+
+func TestLocalTextEvidenceTruncationAndWorkspaceHint(t *testing.T) {
+	ctx, turn, _ := testTurn(t)
+	fullBody := strings.Repeat("Line of CV text with details.\n", 260) // ~7.8 KB (>6000 bytes, <16 KB)
+	att, err := turn.Attachments.Save(ctx, turn.ConversationID, "", "cv.txt", strings.NewReader(fullBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn.Allow(ctx, []string{att.ID})
+
+	cur := turn.Current(ctx, []string{att.ID}, "review", 16000)
+	if !strings.Contains(cur, `"workspace_path":"inputs/cv.txt"`) {
+		t.Fatalf("expected workspace_path hint, got %s", cur)
+	}
+	if strings.Contains(cur, `"truncated":true`) {
+		t.Fatalf("expected ~7.8 KB document not to be truncated inside 16 KB budget, got %s", cur)
+	}
+
+	histFull := turn.History(ctx, []string{att.ID}, 8192)
+	if strings.Contains(histFull, `"truncated":true`) {
+		t.Fatalf("expected ~7.8 KB history document not to truncate when budget is 8192, got %s", histFull)
+	}
+
+	histClipped := turn.History(ctx, []string{att.ID}, 1000)
+	if !strings.Contains(histClipped, `"truncated":true`) {
+		t.Fatalf("expected clipped history document to set truncated=true, got %s", histClipped)
+	}
+}

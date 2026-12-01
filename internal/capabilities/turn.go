@@ -147,25 +147,38 @@ func Register(reg *tools.Registry) error {
 }
 
 type result struct {
-	ID        string `json:"attachment_id"`
-	Name      string `json:"name"`
-	MIME      string `json:"mime"`
-	Operation string `json:"operation,omitempty"`
-	Text      string `json:"text,omitempty"`
-	Status    string `json:"status,omitempty"`
+	ID            string `json:"attachment_id"`
+	Name          string `json:"name"`
+	MIME          string `json:"mime"`
+	FileSizeBytes int64  `json:"file_size_bytes,omitempty"`
+	WorkspacePath string `json:"workspace_path,omitempty"`
+	Operation     string `json:"operation,omitempty"`
+	Text          string `json:"text,omitempty"`
+	Status        string `json:"status,omitempty"`
 	mediaMetadata
 }
 
 type mediaMetadata struct {
 	PDF           *pdfCoverage `json:"pdf,omitempty"`
+	Truncated     bool         `json:"truncated,omitempty"`
 	Scope         string       `json:"scope,omitempty"`
 	RequestedTime *float64     `json:"requested_timestamp_seconds,omitempty"`
 }
 
+func workspaceInputHint(att attachments.Attachment) string {
+	if strings.TrimSpace(att.SafeName) == "" {
+		return ""
+	}
+	return "inputs/" + att.SafeName
+}
+
 func (r *result) excerpt(limit int) {
 	text := attachments.Excerpt(r.Text, limit)
-	if r.PDF != nil && len(text) != len(r.Text) {
-		r.PDF.TextTruncated, r.PDF.Complete = true, false
+	if len(text) != len(r.Text) {
+		r.Truncated = true
+		if r.PDF != nil {
+			r.PDF.TextTruncated, r.PDF.Complete = true, false
+		}
 	}
 	r.Text = text
 }
@@ -183,7 +196,7 @@ func (t *Turn) Current(ctx context.Context, ids []string, question string, budge
 		if err != nil {
 			r.Status = t.status(false)
 		}
-		r.excerpt(min(remaining, 6000))
+		r.excerpt(min(remaining, attachments.ExcerptBytes))
 		remaining -= len(r.Text)
 		out = append(out, r)
 	}
@@ -193,6 +206,10 @@ func (t *Turn) Current(ctx context.Context, ids []string, question string, budge
 func (t *Turn) History(ctx context.Context, ids []string, budget int) string {
 	var out []result
 	seen := map[string]bool{}
+	perItem := min(budget, attachments.ExcerptBytes)
+	if n := len(ids); n > 1 {
+		perItem = min(perItem, max(2048, budget/min(n, 4)))
+	}
 	for _, id := range ids {
 		if seen[id] || len(out) >= 4 {
 			continue
@@ -202,7 +219,7 @@ func (t *Turn) History(ctx context.Context, ids []string, budget int) string {
 		if err != nil {
 			continue
 		}
-		r := result{ID: id, Name: att.SafeName, MIME: att.MimeType}
+		r := result{ID: id, Name: att.SafeName, MIME: att.MimeType, FileSizeBytes: att.SizeBytes, WorkspacePath: workspaceInputHint(att)}
 		// Historical evidence remains available when the slot or pipeline is disabled.
 		var raw string
 		_ = t.Store.DB().QueryRowContext(ctx, `SELECT operation,content,metadata_json FROM capability_results
@@ -215,7 +232,7 @@ func (t *Turn) History(ctx context.Context, ids []string, budget int) string {
 			r.Text = ""
 			r.Status = "Page coverage unavailable for the previous extraction"
 		}
-		r.excerpt(min(2048, budget))
+		r.excerpt(min(perItem, budget))
 		budget -= len(r.Text)
 		out = append(out, r)
 	}
@@ -253,6 +270,8 @@ func (t *Turn) process(ctx context.Context, id, op, query string, timestamp floa
 		return r, err
 	}
 	r.Name, r.MIME = att.SafeName, att.MimeType
+	r.FileSizeBytes = att.SizeBytes
+	r.WorkspacePath = workspaceInputHint(att)
 	if op == "" {
 		switch att.Kind {
 		case "image":
@@ -305,8 +324,9 @@ func (t *Turn) process(ctx context.Context, id, op, query string, timestamp floa
 		if att.Kind == "document" && t.Progress != nil {
 			t.Progress(Document)
 		}
-		extracted, err := attachments.ExtractText(att, data)
+		extracted, truncated, err := attachments.ExtractTextDetailed(att, data)
 		if err == nil {
+			r.Truncated = truncated
 			return t.save(ctx, r, localKey, extracted)
 		}
 	}

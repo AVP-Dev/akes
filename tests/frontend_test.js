@@ -483,6 +483,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   const composerWelcome = chatHtml.slice(chatHtml.indexOf('class="composer composer-welcome"'));
   assert(!composerWelcome.includes('id="akes-welcome-project"') && !composerWelcome.includes('id="akes-welcome-model-btn"') && composerWelcome.includes('id="akes-voice-btn"'), "Welcome composer must match active composer (+ left, mic and send right)");
   assert(appJsSource.includes('initProjectPicker()') && appJsSource.includes('positionTopbarPopover('), "app.js must wire project folder popover and mobile fixed positioning");
+  assert(appJsSource.includes('pop.style.maxHeight') && appJsSource.includes('window.innerWidth > 820') && appJsSource.includes('!firstText && !(attHidden && attHidden.value)'), "app.js must clamp mobile popover height, avoid mobile search auto-focus jump, and allow welcome attachment submit");
   assert(appJsSource.includes('navigateTo("/", { syncSidebar: true })') && !appJsSource.includes('fetch("/conversations", {'), "Sidebar New chat must open / lazily without posting /conversations");
   console.log("✔ Test 27: Unified welcome, folder trigger, mobile fixed popovers, and lazy new chat passed");
 })();
