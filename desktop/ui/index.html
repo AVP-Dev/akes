@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AKES Desktop</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111416;
+      --surface: #1b1f23;
+      --border: #323940;
+      --text: #e8ecef;
+      --muted: #98a2ad;
+      --accent: #9ecbf5;
+      --accent-ink: #003351;
+      --ok: #5cd69d;
+      --warn: #f4bf4f;
+      --err: #f27474;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .panel {
+      width: 100%;
+      max-width: 560px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+    }
+    .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px; }
+    h1 { margin: 0; font-size: 1.25rem; }
+    .meta { color: var(--muted); font-size: 0.85rem; }
+    .status-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--border);
+      margin-bottom: 18px;
+      font-size: 0.92rem;
+    }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--err); }
+    .profiles { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+    .profile {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .profile-title { font-weight: 600; font-size: 0.95rem; }
+    .profile-url { color: var(--muted); font-size: 0.8rem; word-break: break-all; }
+    .actions { display: flex; gap: 8px; }
+    button {
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+    button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    form.add-remote {
+      display: grid;
+      grid-template-columns: 1fr 1.6fr auto;
+      gap: 8px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    input {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.88rem;
+      min-width: 0;
+    }
+    .error-msg { color: var(--err); font-size: 0.85rem; margin-top: 10px; min-height: 1.1em; }
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <div class="head">
+      <h1>AKES Desktop</h1>
+      <span id="sys-meta" class="meta">Starting…</span>
+    </div>
+
+    <div class="status-row">
+      <span id="core-dot" class="dot"></span>
+      <span id="core-status">Starting local AKES Core…</span>
+      <button id="restart-btn" type="button" style="margin-left:auto">Restart</button>
+    </div>
+
+    <section id="profiles" class="profiles"></section>
+
+    <form id="add-form" class="add-remote">
+      <input id="srv-name" type="text" placeholder="Server name" required>
+      <input id="srv-url" type="url" placeholder="https://akes.example.com" required>
+      <button type="submit">Add Server</button>
+    </form>
+    <div id="err-box" class="error-msg"></div>
+  </main>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+    let autoConnected = false;
+
+    function setError(msg) {
+      document.getElementById("err-box").textContent = msg || "";
+    }
+
+    async function refresh() {
+      try {
+        const st = await invoke("get_desktop_state");
+        document.getElementById("sys-meta").textContent = `v${st.version} · ${st.os}/${st.arch}`;
+        const dot = document.getElementById("core-dot");
+        const statusEl = document.getElementById("core-status");
+        dot.className = "dot" + (st.local_status === "running" ? " ok" : st.local_status === "failed" ? " err" : "");
+        if (st.local_status === "running") {
+          statusEl.textContent = `Local Core ready (${st.local_url})`;
+        } else if (st.local_status === "failed") {
+          statusEl.textContent = `Local Core failed: ${st.local_error || "unknown error"}`;
+        } else {
+          statusEl.textContent = "Starting local AKES Core…";
+        }
+
+        const list = document.getElementById("profiles");
+        list.innerHTML = "";
+        for (const p of st.profiles) {
+          const row = document.createElement("div");
+          row.className = "profile";
+          const info = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "profile-title";
+          title.textContent = p.name;
+          const url = document.createElement("div");
+          url.className = "profile-url";
+          url.textContent = p.kind === "local" ? (st.local_url || "Managed local sidecar") : p.url;
+          info.appendChild(title);
+          info.appendChild(url);
+
+          const acts = document.createElement("div");
+          acts.className = "actions";
+          const connBtn = document.createElement("button");
+          connBtn.className = "primary";
+          connBtn.textContent = "Open";
+          connBtn.disabled = p.kind === "local" && st.local_status !== "running";
+          connBtn.addEventListener("click", async () => {
+            setError("");
+            try { await invoke("connect_profile", { profileId: p.id }); }
+            catch (e) { setError(String(e)); }
+          });
+          acts.appendChild(connBtn);
+
+          if (p.kind !== "local") {
+            const rmBtn = document.createElement("button");
+            rmBtn.textContent = "Remove";
+            rmBtn.addEventListener("click", async () => {
+              setError("");
+              try {
+                await invoke("remove_profile", { profileId: p.id });
+                await refresh();
+              } catch (e) { setError(String(e)); }
+            });
+            acts.appendChild(rmBtn);
+          }
+
+          row.appendChild(info);
+          row.appendChild(acts);
+          list.appendChild(row);
+        }
+
+        if (!autoConnected && st.active_profile_id === "local" && st.local_status === "running") {
+          autoConnected = true;
+          await invoke("connect_profile", { profileId: "local" });
+        }
+      } catch (e) {
+        setError(String(e));
+      }
+    }
+
+    document.getElementById("restart-btn").addEventListener("click", async () => {
+      autoConnected = false;
+      setError("");
+      try { await invoke("restart_local_core"); } catch (e) { setError(String(e)); }
+      setTimeout(refresh, 400);
+    });
+
+    document.getElementById("add-form").addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      setError("");
+      const name = document.getElementById("srv-name").value;
+      const url = document.getElementById("srv-url").value;
+      try {
+        await invoke("add_remote_profile", { name, url });
+        document.getElementById("srv-name").value = "";
+        document.getElementById("srv-url").value = "";
+        await refresh();
+      } catch (e) {
+        setError(String(e));
+      }
+    });
+
+    listen("akes-core-ready", () => refresh());
+    listen("akes-core-error", () => refresh());
+    refresh();
+    setInterval(refresh, 1500);
+  </script>
+</body>
+</html>

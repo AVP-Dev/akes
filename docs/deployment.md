@@ -2,7 +2,11 @@
 
 ## Target Platforms
 
-The binary builds without CGO (`CGO_ENABLED=0`) for `linux/amd64`, `linux/arm64` (including Orange Pi / Raspberry Pi / VPS), and `darwin/arm64`.
+The Go Core binary builds without CGO (`CGO_ENABLED=0`) for `linux/amd64`, `linux/arm64` (including Orange Pi / Raspberry Pi / VPS), `darwin/arm64`, `darwin/amd64`, and `windows/amd64`.
+
+The Tauri 2 Desktop Shell (`desktop/`) embeds the same Go Core binary as a managed `externalBin` sidecar for macOS (`.app`/`.dmg`), Linux (`.deb`, `.rpm`, `AppImage`), and Windows (`.msi`, NSIS installer). See [desktop/README.md](../desktop/README.md).
+
+Desktop mode (`akes serve --mode desktop`) stores user configuration and SQLite state in OS-standard user directories (`~/Library/Application Support/AKES` on macOS, `$XDG_CONFIG_HOME/akes` + `$XDG_DATA_HOME/akes` on Linux, `%APPDATA%\AKES` + `%LOCALAPPDATA%\AKES` on Windows). Server upgrades run an automatic `VACUUM INTO` pre-migration snapshot in `<db_dir>/backups/` before applying pending SQLite migrations.
 
 ## Linux Installation
 
