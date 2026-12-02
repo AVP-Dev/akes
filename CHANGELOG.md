@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.4.11] - 2026-12-02
+
+### Added & Fixed
+- **Unified Top-Right Update Circle, Floating Popover & PJAX Version Sync ([layout.html](web/templates/layout.html), [settings.html](web/templates/settings.html), [app.css](web/static/app.css), [app.js](web/static/app.js)):** Replaced `#akes-update-pill` navigation link with a top-right circular progress ring button (`#akes-update-corner` / `#akes-update-pill`) and floating update popover (`#akes-update-popover`) showing live download percentage/MB, stages, background auto-update toggle, and one-click update/restart right over the active view without leaving Chat. Fixed PJAX partial navigation leaving stale sidebar footer versions (`v0.4.9` vs `v0.4.10`) by embedding `data-app-version` + `?v={{.Version}}` static asset cache-busting, performing full reloads when the server binary updates, syncing `[data-app-version-label]` / `[data-version-current]`, adding focus-throttled version checks, and reloading cleanly on completion. Expanded frontend Test 33 ([frontend_test.js](tests/frontend_test.js)) and bumped `sw.js` cache to `akes-static-v14`.
+
 ## [0.4.10] - 2026-12-02
 
 ### Added

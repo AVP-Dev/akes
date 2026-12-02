@@ -597,9 +597,34 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
 
   assert(!layoutHtml.includes('<span class="brand-version mono">v{{.Version}}</span>'), "Sidebar header must not show redundant version badge");
   assert(
+    layoutHtml.includes('data-app-version="{{.Version}}"') &&
+      layoutHtml.includes('/static/app.css?v={{.Version}}') &&
+      layoutHtml.includes('/static/app.js?v={{.Version}}'),
+    "Layout must carry app version attribute and cache-busted static assets"
+  );
+  assert(
     layoutHtml.includes('<div class="brand-credit sidebar-collapsible">') &&
-      layoutHtml.includes('AKES v{{.Version}}</a>'),
+      layoutHtml.includes('AKES v{{.Version}}</a>') &&
+      layoutHtml.includes('data-app-version-label'),
     "Sidebar footer credit must display linked AKES version"
+  );
+  assert(
+    settingsHtml.includes('data-version-current') &&
+      appJsSource.includes("syncShellVersionOrReload") &&
+      appJsSource.includes("syncRenderedAppVersion"),
+    "PJAX navigation and version checks must keep sidebar and settings versions synced"
+  );
+  assert(
+    layoutHtml.includes('id="akes-update-corner"') &&
+      layoutHtml.includes('class="akes-update-circle"') &&
+      layoutHtml.includes('id="akes-update-popover"') &&
+      layoutHtml.includes('class="akes-update-ring-fill"') &&
+      appCssSource.includes(".akes-update-circle") &&
+      appCssSource.includes("akes-has-update") &&
+      appJsSource.includes("initUpdateCornerPopover") &&
+      appJsSource.includes("setAutoUpdatePreference") &&
+      appJsSource.includes("startInteractiveSelfUpdate"),
+    "Top-right circular update ring and floating progress popover must be wired cleanly"
   );
   assert(
     layoutHtml.includes('href="/settings#updates"') &&

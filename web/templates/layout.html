@@ -39,7 +39,7 @@
 
 {{define "layout.html"}}
 <!DOCTYPE html>
-<html lang="{{.Lang}}" data-theme="{{if eq .Theme "light"}}light{{else}}dark{{end}}" data-theme-mode="{{.Theme}}">
+<html lang="{{.Lang}}" data-app-version="{{.Version}}" data-theme="{{if eq .Theme "light"}}light{{else}}dark{{end}}" data-theme-mode="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -55,8 +55,8 @@
   <link rel="alternate icon" href="/static/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png">
   <title>{{.PageTitle}} — {{.AppName}}</title>
-  <link rel="stylesheet" href="/static/app.css">
-  <script src="/static/app.js" defer></script>
+  <link rel="stylesheet" href="/static/app.css?v={{.Version}}">
+  <script src="/static/app.js?v={{.Version}}" defer></script>
 </head>
 <body>
 {{template "icon_sprite"}}
@@ -169,7 +169,7 @@
           </button>
         </form>
       </div>
-      <div class="brand-credit sidebar-collapsible"><a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer">AVPdev</a> · <a href="https://github.com/AVP-Dev/akes" target="_blank" rel="noopener noreferrer" class="tabular-nums">AKES v{{.Version}}</a></div>
+      <div class="brand-credit sidebar-collapsible"><a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer">AVPdev</a> · <a href="https://github.com/AVP-Dev/akes" target="_blank" rel="noopener noreferrer" class="tabular-nums" data-app-version-label>AKES v{{.Version}}</a></div>
     </div>
   </aside>
 
@@ -209,10 +209,39 @@
 </div>
 {{template "modals_shared" .}}
 <div id="akes-toast-stack" class="akes-toast-stack" role="region" aria-label="Notifications" aria-live="polite"></div>
-<a id="akes-update-pill" class="akes-update-pill" href="/settings#updates" hidden title="{{if eq .Lang "ru"}}Доступно обновление AKES{{else}}AKES update available{{end}}">
-  <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-download"/></svg>
-  <span class="akes-update-pill-text"></span>
-</a>
+<div id="akes-update-corner" class="akes-update-corner" hidden>
+  <button type="button" id="akes-update-pill" class="akes-update-circle" aria-expanded="false" aria-haspopup="dialog" aria-controls="akes-update-popover" title="{{if eq .Lang "ru"}}Доступно обновление AKES{{else}}AKES update available{{end}}">
+    <svg class="akes-update-ring" viewBox="0 0 36 36" aria-hidden="true">
+      <circle class="akes-update-ring-track" cx="18" cy="18" r="15"></circle>
+      <circle class="akes-update-ring-fill" cx="18" cy="18" r="15"></circle>
+    </svg>
+    <span class="akes-update-dot" aria-hidden="true"></span>
+    <svg class="ico ico-xs akes-update-ico" aria-hidden="true"><use href="#ico-download"/></svg>
+  </button>
+  <div id="akes-update-popover" class="akes-update-popover" hidden role="dialog" aria-labelledby="akes-upd-pop-title">
+    <div class="akes-upd-pop-head">
+      <strong id="akes-upd-pop-title">{{if eq .Lang "ru"}}Обновление AKES{{else}}AKES Update{{end}}</strong>
+      <button type="button" class="icon-btn akes-upd-pop-close" data-upd-pop-close aria-label="{{if eq .Lang "ru"}}Закрыть{{else}}Close{{end}}">×</button>
+    </div>
+    <div class="akes-upd-pop-meta">
+      <span class="mono tabular-nums text-xs" data-upd-pop-versions>v{{.Version}}</span>
+      <span class="status-pill" data-upd-pop-badge></span>
+    </div>
+    <div class="akes-upd-pop-progress" data-upd-pop-progress-wrap hidden>
+      <div class="akes-upd-pop-bar"><div class="akes-upd-pop-bar-fill" data-upd-pop-bar-fill></div></div>
+      <div class="muted text-xs mt-xs" data-upd-pop-stage></div>
+    </div>
+    <label class="akes-upd-pop-auto">
+      <input type="checkbox" data-upd-pop-auto>
+      <span>{{if eq .Lang "ru"}}Автообновление в фоне{{else}}Auto-update in background{{end}}</span>
+    </label>
+    <div class="akes-upd-pop-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-upd-pop-apply hidden>{{if eq .Lang "ru"}}Обновить и перезапустить{{else}}Update &amp; restart{{end}}</button>
+      <a class="btn btn-sm" data-upd-pop-release hidden target="_blank" rel="noopener noreferrer">{{if eq .Lang "ru"}}Релиз{{else}}Release{{end}}</a>
+      <a class="btn btn-sm" href="/settings#updates" data-upd-pop-settings>{{if eq .Lang "ru"}}Настройки{{else}}Settings{{end}}</a>
+    </div>
+  </div>
+</div>
 <div id="akes-ui-modal" class="akes-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="akes-modal-title">
   <div class="akes-modal-card">
     <h3 id="akes-modal-title" class="akes-modal-title"></h3>

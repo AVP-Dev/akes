@@ -1,8 +1,13 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.10 — Background Server Auto-Update & Live Progress
+## Current Release: v0.4.11 — Unified Update Indicator, Popover & Version Sync
 
-- **Background Server Auto-Update & Live Progress (`v0.4.10`, 2026-12-02):**
+- **Unified Update Indicator, Popover & Version Sync (`v0.4.11`, 2026-12-02):**
+  - Fixed PJAX version desync between sidebar footer (`v0.4.9`) and Settings body (`v0.4.10`) via `data-app-version`, `?v={{.Version}}` cache busting for `/static/app.css` & `/static/app.js`, full reload on cross-version PJAX/background updates (`syncShellVersionOrReload`), and `[data-app-version-label]` / `[data-version-current]` DOM syncing ([layout.html](web/templates/layout.html), [settings.html](web/templates/settings.html), [app.js](web/static/app.js)).
+  - Replaced the `#akes-update-pill` link with a top-right circular SVG progress ring button (`#akes-update-corner`) and in-place floating progress/action popover (`#akes-update-popover`) sharing unified handlers with Settings → Updates, plus focus-throttled live checks and `akes-static-v14` cache bump ([app.css](web/static/app.css), [sw.js](web/static/sw.js), [frontend_test.js](tests/frontend_test.js)).
+  - Added background macOS self-updater module (`updater.rs`, SHA-256 verification + local ad-hoc re-sign + atomic `.app` swap/relaunch) and release packager (`package-darwin-release.sh`) in `akes-cross-platform/desktop`.
+
+- **Background Server Auto-Update & Live Progress Tracking (`v0.4.10`, 2026-12-02):**
   - Added admin `updates.auto_update` setting (`POST /api/version/auto-update`), 15-minute release check loop with graceful idle waiting (`Conversation.ActiveRunCount()`, `Runner.ActiveTaskCount()`), shared `performSelfUpdate` helper, and live `UpdateProgress` stage/byte reporting in `GET /api/version/check` ([version_check.go](internal/app/version_check.go), [routes.go](internal/app/routes.go), [version_check_test.go](internal/app/version_check_test.go)).
   - Added the **Auto-update in background** toggle to Settings → Updates ([settings.html](web/templates/settings.html)), live stage/MB/% polling in [app.js](web/static/app.js), and `akes-static-v13` cache bump in [sw.js](web/static/sw.js).
 

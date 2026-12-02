@@ -5524,6 +5524,37 @@
     });
   }
 
+  function readDocAppVersion(doc) {
+    var htmlEl = doc && doc.documentElement;
+    var attrVer = htmlEl ? (htmlEl.getAttribute("data-app-version") || "").trim() : "";
+    if (attrVer) return attrVer.replace(/^v/, "");
+    var creditLink = doc ? doc.querySelector("[data-app-version-label], .brand-credit a:last-child") : null;
+    var m = creditLink ? (creditLink.textContent || "").match(/AKES\s+v([^\s]+)/i) : null;
+    return m ? m[1].trim() : "";
+  }
+
+  function syncRenderedAppVersion(ver) {
+    var cleanVer = String(ver || "").replace(/^v/, "").trim();
+    if (!cleanVer) return;
+    var label = document.querySelector("[data-app-version-label]") || document.querySelector(".brand-credit a:last-child");
+    if (label && (label.hasAttribute("data-app-version-label") || /^AKES\s+v/i.test(label.textContent.trim()))) {
+      label.textContent = "AKES v" + cleanVer;
+    }
+    var curCode = document.querySelector("[data-version-current]");
+    if (curCode) curCode.textContent = "v" + cleanVer;
+  }
+
+  function syncShellVersionOrReload(doc, targetUrl) {
+    var liveVer = readDocAppVersion(document);
+    var nextVer = readDocAppVersion(doc);
+    if (liveVer && nextVer && liveVer !== nextVer) {
+      window.location.href = targetUrl;
+      return true;
+    }
+    if (nextVer) syncRenderedAppVersion(nextVer);
+    return false;
+  }
+
   // Cross-platform theme engine (dark / light / auto) + background PJAX single-window navigation
   var syncThemeUI = function () {};
   (function initThemeAndNavigationShell() {
@@ -5724,6 +5755,10 @@
             return;
           }
 
+          var finalWithHash = res.finalUrl;
+          if (target.hash && finalWithHash.indexOf("#") === -1) finalWithHash += target.hash;
+          if (syncShellVersionOrReload(doc, finalWithHash)) return;
+
           runPageCleanups();
 
           document.title = doc.title || document.title;
@@ -5737,9 +5772,6 @@
           var curMobActs = document.querySelector(".mobile-header-actions");
           var nextMobActs = doc.querySelector(".mobile-header-actions");
           if (curMobActs && nextMobActs) curMobActs.innerHTML = nextMobActs.innerHTML;
-
-          var finalWithHash = res.finalUrl;
-          if (target.hash && finalWithHash.indexOf("#") === -1) finalWithHash += target.hash;
 
           if (!opts.skipHistory) {
             if (opts.replaceState) {
@@ -5838,6 +5870,11 @@
           window.location.href = res.finalUrl;
           return;
         }
+        var finalObj = new URL(res.finalUrl, window.location.origin);
+        if (!finalObj.hash && savedHash && finalObj.pathname === window.location.pathname) {
+          finalObj.hash = savedHash;
+        }
+        if (syncShellVersionOrReload(doc, finalObj.href)) return;
         var openDetailsKeys = [];
         mainContent.querySelectorAll("details[open]").forEach(function (d) {
           var key = d.getAttribute("data-details-key") || d.id || "";
@@ -5849,10 +5886,6 @@
         var nextCsrf = doc.querySelector('meta[name="csrf-token"]');
         if (curCsrf && nextCsrf) curCsrf.setAttribute("content", nextCsrf.getAttribute("content") || "");
 
-        var finalObj = new URL(res.finalUrl, window.location.origin);
-        if (!finalObj.hash && savedHash && finalObj.pathname === window.location.pathname) {
-          finalObj.hash = savedHash;
-        }
         if (window.history && window.history.replaceState) {
           window.history.replaceState({ akesPjax: true }, "", finalObj.href);
         }
@@ -5950,6 +5983,7 @@
           .then(function (html) {
             if (!html) return;
             var doc = new DOMParser().parseFromString(html, "text/html");
+            if (syncShellVersionOrReload(doc, window.location.href)) return;
             syncSidebarRowsFromDoc(doc, window.location.href);
             uiToast(isRU() ? "Закрепление обновлено" : "Pin updated", "info");
           })
@@ -5995,19 +6029,140 @@
     });
   })();
 
+  var lastVersionCheckPayload = null;
+  var lastVersionCheckAt = 0;
+  var activeUpdatePolling = false;
+  var updateProgressTimer = null;
+
+  function setUpdatePopoverOpen(open) {
+    var pop = document.getElementById("akes-update-popover");
+    var pill = document.getElementById("akes-update-pill");
+    if (!pop) return;
+    pop.hidden = !open;
+    if (pill) pill.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
   function renderVersionCheckUI(data) {
     var ru = isRU();
-    var pill = document.getElementById("akes-update-pill");
-    if (pill) {
-      var pillText = pill.querySelector(".akes-update-pill-text");
-      if (data && data.update_available && data.latest_version) {
-        pill.hidden = false;
-        if (pillText) pillText.textContent = "v" + data.latest_version;
-        pill.title = (ru ? "Доступно обновление AKES v" : "AKES update available: v") + data.latest_version;
-      } else {
-        pill.hidden = true;
+    if (data && data.current_version) {
+      var cleanServerVer = String(data.current_version).replace(/^v/, "").trim();
+      if (cleanServerVer) {
+        var pageVer = readDocAppVersion(document);
+        syncRenderedAppVersion(cleanServerVer);
+        if (pageVer && pageVer !== cleanServerVer && !activeUpdatePolling) {
+          var chatInp = document.getElementById("chat-input");
+          var hasDraft = Boolean(chatInp && chatInp.value && chatInp.value.trim());
+          var streaming = Boolean(document.querySelector(".msg-streaming"));
+          if (!hasDraft && !streaming) {
+            window.location.reload();
+            return;
+          }
+        }
       }
     }
+    var prog = data && data.update_progress;
+    var activeStages = { checking: true, downloading: true, verifying: true, waiting_idle: true, installing: true, restarting: true };
+    var isActiveStage = Boolean(prog && activeStages[prog.stage]);
+    var isProgErr = Boolean(prog && prog.stage === "error" && prog.message);
+    var progLabel = (isActiveStage || isProgErr) ? formatUpdateProgressLabel(prog, ru) : "";
+    var dlPct = (prog && prog.bytes_downloaded > 0 && prog.total_bytes > 0)
+      ? Math.min(100, Math.round((prog.bytes_downloaded * 100) / prog.total_bytes))
+      : 0;
+
+    var corner = document.getElementById("akes-update-corner");
+    var pill = document.getElementById("akes-update-pill");
+    var showCorner = Boolean(isActiveStage || isProgErr || (data && data.update_available && data.latest_version));
+    if (document.body) {
+      document.body.classList.toggle("akes-has-update", showCorner);
+    }
+    if (corner) {
+      corner.hidden = !showCorner;
+    }
+    if (pill && showCorner) {
+      var stateKind = "available";
+      if (prog && prog.stage === "restarting") {
+        stateKind = "restarting";
+      } else if (isActiveStage) {
+        stateKind = dlPct > 0 ? "downloading" : "busy";
+      } else if (isProgErr) {
+        stateKind = "error";
+      }
+      pill.dataset.updState = stateKind;
+      pill.style.setProperty("--akes-ring-pct", stateKind === "downloading" ? String(dlPct) : "0");
+      if (progLabel) {
+        pill.title = progLabel;
+      } else if (data && data.latest_version) {
+        pill.title = (ru ? "Доступно обновление AKES v" : "AKES update available: v") + data.latest_version;
+      }
+    } else if (!showCorner) {
+      setUpdatePopoverOpen(false);
+    }
+
+    var pop = document.getElementById("akes-update-popover");
+    if (pop && data) {
+      var popVers = pop.querySelector("[data-upd-pop-versions]");
+      var popBadge = pop.querySelector("[data-upd-pop-badge]");
+      var popProgWrap = pop.querySelector("[data-upd-pop-progress-wrap]");
+      var popBarFill = pop.querySelector("[data-upd-pop-bar-fill]");
+      var popStage = pop.querySelector("[data-upd-pop-stage]");
+      var popAuto = pop.querySelector("[data-upd-pop-auto]");
+      var popApply = pop.querySelector("[data-upd-pop-apply]");
+      var popRel = pop.querySelector("[data-upd-pop-release]");
+      var targetVer = (prog && prog.target_version) || data.latest_version || "";
+      if (popVers) {
+        var curStr = "v" + (data.current_version || readDocAppVersion(document));
+        popVers.textContent = (targetVer && targetVer !== data.current_version) ? (curStr + " → v" + targetVer) : curStr;
+      }
+      if (popBadge) {
+        if (prog && prog.stage === "restarting") {
+          popBadge.textContent = ru ? "Перезапуск…" : "Restarting…";
+          popBadge.className = "status-pill status-warning";
+        } else if (isActiveStage) {
+          popBadge.textContent = dlPct > 0 ? (dlPct + "%") : (ru ? "Обновление…" : "Updating…");
+          popBadge.className = "status-pill status-info";
+        } else if (isProgErr) {
+          popBadge.textContent = ru ? "Ошибка" : "Error";
+          popBadge.className = "status-pill status-error";
+        } else if (data.update_available) {
+          popBadge.textContent = ru ? "Доступно" : "Available";
+          popBadge.className = "status-pill status-warning";
+        } else {
+          popBadge.textContent = ru ? "Актуальная" : "Up to date";
+          popBadge.className = "status-pill status-success";
+        }
+      }
+      if (popProgWrap) {
+        popProgWrap.hidden = !(isActiveStage || isProgErr);
+      }
+      if (popBarFill) {
+        popBarFill.classList.toggle("indeterminate", isActiveStage && dlPct <= 0);
+        popBarFill.style.width = isActiveStage ? (dlPct > 0 ? (dlPct + "%") : "38%") : (isProgErr ? "100%" : "0%");
+      }
+      if (popStage) {
+        popStage.textContent = progLabel;
+      }
+      if (popAuto && typeof data.auto_update === "boolean") {
+        popAuto.checked = Boolean(data.auto_update);
+        popAuto.disabled = data.install_kind === "homebrew";
+      }
+      if (popApply) {
+        var canPopApply = Boolean(data.update_available && data.latest_version && data.can_self_update && !isActiveStage);
+        popApply.hidden = !canPopApply;
+        popApply.disabled = isActiveStage;
+        if (canPopApply) {
+          popApply.textContent = (ru ? "Обновить до v" : "Update to v") + data.latest_version;
+        }
+      }
+      if (popRel) {
+        if (data.release_url) {
+          popRel.href = data.release_url;
+          popRel.hidden = false;
+        } else {
+          popRel.hidden = true;
+        }
+      }
+    }
+
     var statusEl = document.querySelector("[data-version-status]");
     var relLink = document.querySelector("[data-version-release-link]");
     var applyBtn = document.querySelector("[data-version-apply-btn]");
@@ -6020,18 +6175,11 @@
       var autoSupported = data.install_kind !== "homebrew";
       autoCb.disabled = !autoSupported;
     }
-    var prog = data && data.update_progress;
-    var activeStages = { checking: true, downloading: true, verifying: true, waiting_idle: true, installing: true, restarting: true };
-    if (prog && activeStages[prog.stage]) {
-      var label = formatUpdateProgressLabel(prog, ru);
-      if (pill && pillText && label) {
-        pill.hidden = false;
-        pillText.textContent = label;
-      }
-      if (progressEl && label) {
+    if (isActiveStage) {
+      if (progressEl && progLabel) {
         progressEl.hidden = false;
         progressEl.className = "status-pill " + (prog.stage === "restarting" ? "status-warning" : "status-info") + " mt-sm";
-        progressEl.textContent = label;
+        progressEl.textContent = progLabel;
       }
       if (prog.stage === "restarting" && prog.target_version && !activeUpdatePolling) {
         activeUpdatePolling = true;
@@ -6058,6 +6206,7 @@
     if (applyBtn) {
       var canApply = Boolean(data && data.update_available && data.latest_version && data.can_self_update);
       applyBtn.hidden = !canApply;
+      applyBtn.disabled = isActiveStage;
       if (canApply) {
         applyBtn.textContent = (ru ? "Скачать и обновить до v" : "Download & update to v") + data.latest_version;
       }
@@ -6083,10 +6232,6 @@
       cmdWrap.hidden = !showCmd;
     }
   }
-
-  var lastVersionCheckPayload = null;
-  var activeUpdatePolling = false;
-  var updateProgressTimer = null;
 
   function formatUpdateProgressLabel(prog, ru) {
     if (!prog) return "";
@@ -6134,6 +6279,7 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         if (data) {
+          lastVersionCheckAt = Date.now();
           lastVersionCheckPayload = data;
           renderVersionCheckUI(data);
         }
@@ -6157,8 +6303,10 @@
               progressEl.textContent = (ru ? "Готово! Запущена версия v" : "Updated! Running v") + (d.version || targetVer);
               progressEl.className = "status-pill status-success mt-sm";
             }
+            var popStage = document.querySelector("[data-upd-pop-stage]");
+            if (popStage) popStage.textContent = (ru ? "Готово! Перезагружаю v" : "Ready! Reloading v") + (d.version || targetVer);
             uiToast((ru ? "AKES обновлён до v" : "AKES updated to v") + (d.version || targetVer), "success");
-            setTimeout(function () { window.location.href = "/settings#updates"; window.location.reload(); }, 600);
+            setTimeout(function () { window.location.reload(); }, 600);
             return;
           }
           if (attempts < 45) setTimeout(tick, 700);
@@ -6179,40 +6327,140 @@
     setTimeout(tick, 900);
   }
 
+  function setAutoUpdatePreference(nextVal, sourceEl) {
+    var ru = isRU();
+    var cbs = document.querySelectorAll("[data-version-auto-update], [data-upd-pop-auto]");
+    cbs.forEach(function (cb) { cb.disabled = true; });
+    return fetch("/api/version/auto-update", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Accept": "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+      body: JSON.stringify({ enabled: Boolean(nextVal) })
+    }).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+        return d;
+      });
+    }).then(function (d) {
+      var applied = Boolean(d && d.auto_update);
+      cbs.forEach(function (cb) { cb.checked = applied; });
+      if (lastVersionCheckPayload) lastVersionCheckPayload.auto_update = applied;
+      uiToast(applied
+        ? (ru ? "Автообновление в фоне включено" : "Background auto-update enabled")
+        : (ru ? "Автообновление в фоне выключено" : "Background auto-update disabled"), "success");
+    }).catch(function (err) {
+      cbs.forEach(function (cb) { cb.checked = !nextVal; });
+      if (sourceEl) sourceEl.checked = !nextVal;
+      uiToast((ru ? "Ошибка сохранения: " : "Save failed: ") + (err ? err.message : "unknown"), "error");
+    }).finally(function () {
+      cbs.forEach(function (cb) { cb.disabled = false; });
+    });
+  }
+
+  function startInteractiveSelfUpdate() {
+    var ru = isRU();
+    var btn = document.querySelector("[data-version-check-btn]");
+    var applyBtn = document.querySelector("[data-version-apply-btn]");
+    var popApply = document.querySelector("[data-upd-pop-apply]");
+    var progressEl = document.querySelector("[data-version-progress]");
+    var ver = (lastVersionCheckPayload && lastVersionCheckPayload.latest_version) ? ("v" + lastVersionCheckPayload.latest_version) : "";
+    akesConfirm(
+      ru ? ("Скачать " + ver + " с GitHub, проверить SHA-256 и перезапустить AKES?") : ("Download " + ver + " from GitHub, verify SHA-256, and restart AKES?"),
+      { title: ru ? "Обновление AKES" : "Update AKES", confirmLabel: ru ? "Обновить" : "Update" }
+    ).then(function (ok) {
+      if (!ok) return;
+      if (applyBtn) { applyBtn.disabled = true; applyBtn.classList.add("is-busy"); }
+      if (popApply) { popApply.disabled = true; popApply.classList.add("is-busy"); }
+      if (btn) btn.disabled = true;
+      setUpdatePopoverOpen(true);
+      if (progressEl) {
+        progressEl.hidden = false;
+        progressEl.className = "status-pill status-info mt-sm";
+        progressEl.textContent = ru ? "Проверяю релиз и скачиваю обновление…" : "Checking release and downloading update…";
+      }
+      scheduleUpdateProgressPoll();
+      fetch("/api/version/update", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() }
+      }).then(function (r) {
+        return r.json().then(function (d) {
+          if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+          return d;
+        });
+      }).then(function (d) {
+        if (d && d.status === "up_to_date") {
+          if (applyBtn) { applyBtn.disabled = false; applyBtn.classList.remove("is-busy"); }
+          if (popApply) { popApply.disabled = false; popApply.classList.remove("is-busy"); }
+          if (btn) btn.disabled = false;
+          if (progressEl) {
+            progressEl.hidden = false;
+            progressEl.className = "status-pill status-success mt-sm";
+            progressEl.textContent = (ru ? "Уже установлена актуальная версия v" : "Already up to date: v") + d.current_version;
+          }
+          return;
+        }
+        if (d && d.status === "restarting") {
+          if (progressEl) {
+            progressEl.hidden = false;
+            progressEl.className = "status-pill status-warning mt-sm";
+            progressEl.textContent = (ru ? "Перезапуск на v" : "Restarting into v") + d.to_version + (ru ? "… Ожидаю ответа сервера" : "… Waiting for server");
+          }
+          uiToast((ru ? "Установлена v" : "Installed v") + d.to_version + (ru ? ", перезапуск…" : ", restarting…"), "info");
+          pollUntilUpdatedVersion(d.to_version, progressEl, applyBtn, btn);
+        }
+      }).catch(function (err) {
+        if (applyBtn) { applyBtn.disabled = false; applyBtn.classList.remove("is-busy"); }
+        if (popApply) { popApply.disabled = false; popApply.classList.remove("is-busy"); }
+        if (btn) btn.disabled = false;
+        if (progressEl) {
+          progressEl.hidden = false;
+          progressEl.className = "status-pill status-error mt-sm";
+          progressEl.textContent = (ru ? "Ошибка обновления: " : "Update error: ") + (err ? err.message : "unknown");
+        }
+        uiToast((ru ? "Ошибка обновления: " : "Update failed: ") + (err ? err.message : "unknown"), "error");
+      });
+    });
+  }
+
+  function initUpdateCornerPopover() {
+    var corner = document.getElementById("akes-update-corner");
+    var pill = document.getElementById("akes-update-pill");
+    var pop = document.getElementById("akes-update-popover");
+    if (!corner || !pill || !pop || corner.dataset.bound) return;
+    corner.dataset.bound = "1";
+    pill.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var opening = pop.hidden;
+      setUpdatePopoverOpen(opening);
+      if (opening) fetchVersionCheck(false, null, true);
+    });
+    var closeBtn = pop.querySelector("[data-upd-pop-close]");
+    if (closeBtn) closeBtn.addEventListener("click", function () { setUpdatePopoverOpen(false); });
+    var settingsLink = pop.querySelector("[data-upd-pop-settings]");
+    if (settingsLink) settingsLink.addEventListener("click", function () { setUpdatePopoverOpen(false); });
+    var popAuto = pop.querySelector("[data-upd-pop-auto]");
+    if (popAuto) popAuto.addEventListener("change", function () { setAutoUpdatePreference(popAuto.checked, popAuto); });
+    var popApply = pop.querySelector("[data-upd-pop-apply]");
+    if (popApply) popApply.addEventListener("click", function () { startInteractiveSelfUpdate(); });
+    document.addEventListener("click", function (e) {
+      if (!pop.hidden && !corner.contains(e.target)) setUpdatePopoverOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !pop.hidden) setUpdatePopoverOpen(false);
+    });
+  }
+
   function initVersionUpdates() {
+    initUpdateCornerPopover();
     var btn = document.querySelector("[data-version-check-btn]");
     var applyBtn = document.querySelector("[data-version-apply-btn]");
     var autoCb = document.querySelector("[data-version-auto-update]");
-    var progressEl = document.querySelector("[data-version-progress]");
-    fetchVersionCheck(false);
+    fetchVersionCheck(false, null, true);
     if (autoCb && !autoCb.dataset.bound) {
       autoCb.dataset.bound = "1";
       autoCb.addEventListener("change", function () {
-        var ru = isRU();
-        var nextVal = Boolean(autoCb.checked);
-        autoCb.disabled = true;
-        fetch("/api/version/auto-update", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Accept": "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
-          body: JSON.stringify({ enabled: nextVal })
-        }).then(function (r) {
-          return r.json().then(function (d) {
-            if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
-            return d;
-          });
-        }).then(function (d) {
-          autoCb.checked = Boolean(d && d.auto_update);
-          if (lastVersionCheckPayload) lastVersionCheckPayload.auto_update = autoCb.checked;
-          uiToast(autoCb.checked
-            ? (ru ? "Автообновление в фоне включено" : "Background auto-update enabled")
-            : (ru ? "Автообновление в фоне выключено" : "Background auto-update disabled"), "success");
-        }).catch(function (err) {
-          autoCb.checked = !nextVal;
-          uiToast((ru ? "Ошибка сохранения: " : "Save failed: ") + (err ? err.message : "unknown"), "error");
-        }).finally(function () {
-          autoCb.disabled = false;
-        });
+        setAutoUpdatePreference(autoCb.checked, autoCb);
       });
     }
     if (btn && !btn.dataset.bound) {
@@ -6234,66 +6482,7 @@
     }
     if (applyBtn && !applyBtn.dataset.bound) {
       applyBtn.dataset.bound = "1";
-      applyBtn.addEventListener("click", function () {
-        var ru = isRU();
-        var ver = (lastVersionCheckPayload && lastVersionCheckPayload.latest_version) ? ("v" + lastVersionCheckPayload.latest_version) : "";
-        akesConfirm(
-          ru ? ("Скачать " + ver + " с GitHub, проверить SHA-256 и перезапустить AKES?") : ("Download " + ver + " from GitHub, verify SHA-256, and restart AKES?"),
-          { title: ru ? "Обновление AKES" : "Update AKES", confirmLabel: ru ? "Обновить" : "Update" }
-        ).then(function (ok) {
-          if (!ok) return;
-          applyBtn.disabled = true;
-          if (btn) btn.disabled = true;
-          applyBtn.classList.add("is-busy");
-          if (progressEl) {
-            progressEl.hidden = false;
-            progressEl.className = "status-pill status-info mt-sm";
-            progressEl.textContent = ru ? "Проверяю релиз и скачиваю обновление…" : "Checking release and downloading update…";
-          }
-          scheduleUpdateProgressPoll();
-          fetch("/api/version/update", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() }
-          }).then(function (r) {
-            return r.json().then(function (d) {
-              if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
-              return d;
-            });
-          }).then(function (d) {
-            if (d && d.status === "up_to_date") {
-              applyBtn.disabled = false;
-              if (btn) btn.disabled = false;
-              applyBtn.classList.remove("is-busy");
-              if (progressEl) {
-                progressEl.hidden = false;
-                progressEl.className = "status-pill status-success mt-sm";
-                progressEl.textContent = (ru ? "Уже установлена актуальная версия v" : "Already up to date: v") + d.current_version;
-              }
-              return;
-            }
-            if (d && d.status === "restarting") {
-              if (progressEl) {
-                progressEl.hidden = false;
-                progressEl.className = "status-pill status-warning mt-sm";
-                progressEl.textContent = (ru ? "Перезапуск на v" : "Restarting into v") + d.to_version + (ru ? "… Ожидаю ответа сервера" : "… Waiting for server");
-              }
-              uiToast((ru ? "Установлена v" : "Installed v") + d.to_version + (ru ? ", перезапуск…" : ", restarting…"), "info");
-              pollUntilUpdatedVersion(d.to_version, progressEl, applyBtn, btn);
-            }
-          }).catch(function (err) {
-            applyBtn.disabled = false;
-            if (btn) btn.disabled = false;
-            applyBtn.classList.remove("is-busy");
-            if (progressEl) {
-              progressEl.hidden = false;
-              progressEl.className = "status-pill status-error mt-sm";
-              progressEl.textContent = (ru ? "Ошибка обновления: " : "Update error: ") + (err ? err.message : "unknown");
-            }
-            uiToast((ru ? "Ошибка обновления: " : "Update failed: ") + (err ? err.message : "unknown"), "error");
-          });
-        });
-      });
+      applyBtn.addEventListener("click", startInteractiveSelfUpdate);
     }
   }
 
@@ -6311,4 +6500,7 @@
 
   initPageModules();
   setInterval(function () { fetchVersionCheck(false, null, true); }, 15 * 60 * 1000);
+  window.addEventListener("focus", function () {
+    if (Date.now() - lastVersionCheckAt > 45 * 1000) fetchVersionCheck(false, null, true);
+  });
 })();

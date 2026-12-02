@@ -417,7 +417,7 @@
       <div>
         <h2 class="card-title m-0">{{if $ru}}Обновления приложения{{else}}Application Updates{{end}}</h2>
         <div class="muted text-xs mt-xs">
-          {{if $ru}}Текущая версия{{else}}Installed{{end}}: <code class="mono tabular-nums">v{{.Version}}</code>
+          {{if $ru}}Текущая версия{{else}}Installed{{end}}: <code class="mono tabular-nums" data-version-current>v{{.Version}}</code>
           <span class="ml-sm" data-version-status></span>
         </div>
       </div>
