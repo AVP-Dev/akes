@@ -416,10 +416,11 @@ func main() {
 }
 `
 		res, err := env.svc.ExecuteCode(env.ctxU1, ExecuteRequest{
-			WorkspaceID: ws.ID,
-			Language:    LangGo,
-			Code:        goSrc,
-			Arguments:   []string{"arg42"},
+			WorkspaceID:    ws.ID,
+			Language:       LangGo,
+			Code:           goSrc,
+			TimeoutSeconds: 90,
+			Arguments:      []string{"arg42"},
 		})
 		if err != nil {
 			t.Fatal(err)
