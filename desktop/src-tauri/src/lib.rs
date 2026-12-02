@@ -1,6 +1,7 @@
 mod bridge;
 mod profiles;
 mod sidecar;
+mod updater;
 
 use bridge::{load_bridge_token, save_bridge_token, BridgeManager};
 use profiles::{
@@ -39,6 +40,7 @@ pub struct DesktopStatePayload {
     pub bridge_error: Option<String>,
     pub profiles: Vec<ServerProfile>,
     pub active_profile_id: String,
+    pub profiles_configured: bool,
     pub os: String,
     pub arch: String,
     pub version: String,
@@ -112,6 +114,7 @@ fn get_desktop_state(app: AppHandle, state: tauri::State<'_, AppState>) -> Deskt
         bridge_error,
         profiles: store.profiles,
         active_profile_id: store.active_profile_id,
+        profiles_configured: state.profiles_path.exists(),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         version: app.package_info().version.to_string(),
@@ -380,15 +383,17 @@ pub fn run() {
                 .items(&[&show_i, &local_i, &switcher_i, &quit_i])
                 .build()?;
 
-            // Application menu bar ("Servers -> Switch Server... / Open Local Core")
+            // Application menu bar ("Servers -> Switch Server... / Open Local Core / Check for Updates")
             if let Ok(app_menu) = Menu::default(app.handle()) {
                 let win_switcher = MenuItemBuilder::with_id("launcher", "Switch Server...")
                     .accelerator("CmdOrCtrl+Shift+L")
                     .build(app)?;
                 let win_local = MenuItemBuilder::with_id("connect_local", "Open Local AKES Core")
                     .build(app)?;
+                let win_update = MenuItemBuilder::with_id("check_desktop_update", "Check Desktop Update...")
+                    .build(app)?;
                 if let Ok(ws_sub) = SubmenuBuilder::new(app, "Servers")
-                    .items(&[&win_switcher, &win_local])
+                    .items(&[&win_switcher, &win_local, &win_update])
                     .build()
                 {
                     let _ = app_menu.append(&ws_sub);
@@ -408,6 +413,12 @@ pub fn run() {
                         let _ = win.navigate(Url::parse("tauri://localhost/index.html?launcher=1").unwrap());
                     }
                     focus_main_window(app);
+                }
+                "check_desktop_update" => {
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        let _ = updater::check_and_apply_update(&handle, true);
+                    });
                 }
                 _ => {}
             });
@@ -457,6 +468,7 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyA);
             let _ = app.global_shortcut().register(shortcut);
+            updater::spawn_background_updater(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

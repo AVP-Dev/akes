@@ -37,10 +37,16 @@ pub struct ServerProfile {
     pub bridge: HybridBridgeConfig,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProfileStoreData {
     pub active_profile_id: String,
     pub profiles: Vec<ServerProfile>,
+    #[serde(default = "default_true")]
+    pub desktop_auto_update: bool,
 }
 
 pub fn default_local_profile() -> ServerProfile {
@@ -138,6 +144,7 @@ pub fn load_profiles(path: &PathBuf) -> ProfileStoreData {
     ProfileStoreData {
         active_profile_id: "local".to_string(),
         profiles: vec![default_local_profile()],
+        desktop_auto_update: true,
     }
 }
 

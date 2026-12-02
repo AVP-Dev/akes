@@ -316,6 +316,8 @@
     let lang = localStorage.getItem("akes_desktop_lang") || detectSystemLanguage();
     if (!I18N[lang]) lang = "en";
 
+    const stayOnLauncher = new URLSearchParams(window.location.search).get("launcher") === "1";
+    let autoConnected = false;
     let expandedProfileId = null;
 
     function t() { return I18N[lang]; }
@@ -447,6 +449,15 @@
             card.appendChild(renderBridgeDrawer(p, st));
           }
           list.appendChild(card);
+        }
+
+        if (!stayOnLauncher && !autoConnected) {
+          const activeTarget = (st.profiles || []).find((p) => p.id === st.active_profile_id);
+          if (activeTarget && (activeTarget.kind === "remote" || (activeTarget.kind === "local" && st.profiles_configured && st.local_status === "running"))) {
+            autoConnected = true;
+            await invoke("connect_profile", { profileId: activeTarget.id, lang });
+            return;
+          }
         }
       } catch (e) {
         setError(String(e));
