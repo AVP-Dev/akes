@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -117,6 +118,35 @@ func TestOpenAIStreamAndToolCalls(t *testing.T) {
 	}
 	if res.Usage.TotalTokens != 15 {
 		t.Fatalf("expected 15 total tokens, got %d", res.Usage.TotalTokens)
+	}
+}
+
+func TestOpenAIStreamCanOutliveConfiguredWholeRequestTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, ": stream opened\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(1100 * time.Millisecond)
+		_, _ = fmt.Fprint(w, "data: {\"model\":\"test-model\",\"choices\":[{\"delta\":{\"content\":\"completed\"},\"finish_reason\":\"stop\"}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	profile := config.Default().LLM.Chat
+	profile.BaseURL = srv.URL
+	profile.APIKey = "mock-key"
+	profile.TimeoutSeconds = 1
+	profile.SupportsStream = true
+	profile.AllowPrivateNetwork = true
+	client := NewOpenAIClient(profile, security.NewRedactor("mock-key"))
+	res, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "take your time"}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("stream exceeding the whole-request timeout should complete: %v", err)
+	}
+	if res.Content != "completed" {
+		t.Fatalf("expected completed streamed content, got %q", res.Content)
 	}
 }
 

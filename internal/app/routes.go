@@ -881,7 +881,33 @@ func (a *Application) handleSyncState(w http.ResponseWriter, r *http.Request) {
 	}
 	convID := strings.TrimSpace(r.URL.Query().Get("conv"))
 	if convID != "" {
-		if _, err := a.Conversation.GetConversation(ctx, convID); err == nil {
+		if conv, err := a.Conversation.GetConversation(ctx, convID); err == nil {
+			resp["conversation"] = conv
+			activeRole, _, _ := a.Providers.ResolveEffectiveRole(ctx, "conversation", conv.ProjectID, conv.ID, "")
+			activeConnID := activeRole.ConnectionID
+			activeModelID := activeRole.ModelID
+			if conns, cErr := a.Providers.ListConnections(ctx); cErr == nil {
+				if activeConnID == "" {
+					for _, c := range conns {
+						if c.Enabled {
+							activeConnID = c.ID
+							if activeModelID == "" {
+								activeModelID = c.ModelID
+							}
+							break
+						}
+					}
+				} else if activeModelID == "" {
+					for _, c := range conns {
+						if c.ID == activeConnID {
+							activeModelID = c.ModelID
+							break
+						}
+					}
+				}
+			}
+			resp["active_connection_id"] = activeConnID
+			resp["active_model_id"] = activeModelID
 			msgs, mErr := a.Conversation.ListMessages(ctx, convID, 120)
 			if mErr == nil {
 				resp["messages"] = msgs
