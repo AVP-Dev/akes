@@ -4,11 +4,37 @@ use std::path::PathBuf;
 use url::Url;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BridgeRoot {
+    pub alias: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct HybridBridgeConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub fs_read: bool,
+    #[serde(default)]
+    pub fs_write: bool,
+    #[serde(default)]
+    pub cli_exec: bool,
+    #[serde(default)]
+    pub roots: Vec<BridgeRoot>,
+    #[serde(default)]
+    pub allowed_commands: Vec<String>,
+    #[serde(default)]
+    pub token_configured: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServerProfile {
     pub id: String,
     pub name: String,
     pub kind: String, // "local" or "remote"
     pub url: String,
+    #[serde(default)]
+    pub bridge: HybridBridgeConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -23,6 +49,7 @@ pub fn default_local_profile() -> ServerProfile {
         name: "Local AKES Core".to_string(),
         kind: "local".to_string(),
         url: String::new(),
+        bridge: HybridBridgeConfig::default(),
     }
 }
 

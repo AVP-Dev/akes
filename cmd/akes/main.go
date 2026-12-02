@@ -25,6 +25,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/execruntime"
+	"github.com/AVP-Dev/akes/internal/hybrid"
 	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
@@ -44,6 +45,9 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
 		sub = args[0]
 		args = args[1:]
+	}
+	if sub == "bridge" {
+		return runBridge(args)
 	}
 
 	fs := flag.NewFlagSet("akes "+sub, flag.ContinueOnError)
@@ -95,6 +99,17 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	modeClean := strings.ToLower(strings.TrimSpace(*appMode))
+	if modeClean != "desktop" {
+		modeClean = "server"
+	}
+	cfg.Server.RuntimeMode = modeClean
+	if sub == "serve" && modeClean == "desktop" {
+		if tok := strings.TrimSpace(os.Getenv("AKES_DESKTOP_HANDOFF_TOKEN")); tok != "" {
+			cfg.Server.DesktopHandoffToken = tok
+			_ = os.Unsetenv("AKES_DESKTOP_HANDOFF_TOKEN")
+		}
+	}
 	if desktopDataDir != "" && cfg.Storage.DataDir == "./data" {
 		cfg.Storage.DataDir = desktopDataDir
 		cfg.Storage.DBPath = ""
@@ -132,7 +147,7 @@ func run(args []string) error {
 	case "cli-login":
 		return runCLILogin(cfg, userFlag, fs.Args())
 	default:
-		return fmt.Errorf("unknown command %q (supported: serve, health, backup, restore, doctor, set-password, cli-login)", sub)
+		return fmt.Errorf("unknown command %q (supported: serve, bridge, health, backup, restore, doctor, set-password, cli-login)", sub)
 	}
 }
 
@@ -659,4 +674,117 @@ func runCLILogin(cfg *config.Config, targetUsername string, args []string) error
 	st := agents.CheckUserCLIAuth(context.Background(), store, cfg.Storage.DataDir, u.ID, agentName, true)
 	fmt.Printf("cli-login complete: user=%s agent=%s status=%s cli_home=%s\n", u.Username, agentName, st.AuthStatus, st.CLIHomeDir)
 	return nil
+}
+
+type stringListFlag []string
+
+func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringListFlag) Set(val string) error {
+	val = strings.TrimSpace(val)
+	if val != "" {
+		*s = append(*s, val)
+	}
+	return nil
+}
+
+func runBridge(args []string) error {
+	fs := flag.NewFlagSet("akes bridge", flag.ContinueOnError)
+	serverURL := fs.String("server", "", "remote AKES server URL (https://... or loopback http://...)")
+	clientName := fs.String("name", "", "human-readable client bridge name")
+	enableFSRead := fs.Bool("enable-fs-read", false, "explicitly enable read-only client.fs.* access (default false)")
+	enableFSWrite := fs.Bool("enable-fs-write", false, "explicitly enable write client.fs.write access (default false)")
+	enableCLIExec := fs.Bool("enable-cli-exec", false, "explicitly enable allowlisted client.cli.exec access (default false)")
+	confirmStdioJSON := fs.Bool("confirm-stdio-json", false, "exchange local Confirmation Gate prompts as JSON lines over stdout/stdin (desktop shell mode)")
+	var rootPairs stringListFlag
+	var allowCmds stringListFlag
+	fs.Var(&rootPairs, "root", "allowed local filesystem root as alias=/abs/path (repeatable)")
+	fs.Var(&allowCmds, "allow-cmd", "explicit allowed CLI executable name (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	token := strings.TrimSpace(os.Getenv("AKES_BRIDGE_TOKEN"))
+	_ = os.Unsetenv("AKES_BRIDGE_TOKEN")
+	if token == "" {
+		return errors.New("AKES_BRIDGE_TOKEN environment variable is required")
+	}
+
+	roots := make(map[string]string, len(rootPairs))
+	for _, pair := range rootPairs {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok || strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+			return fmt.Errorf("invalid --root %q (expected alias=/path)", pair)
+		}
+		roots[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+
+	var confirmFn hybrid.ConfirmFunc
+	if *confirmStdioJSON {
+		dec := json.NewDecoder(os.Stdin)
+		confirmFn = func(ctx context.Context, req hybrid.CapabilityRequest) (bool, error) {
+			promptID := domain.NewID("cfm")
+			promptLine, _ := json.Marshal(map[string]any{
+				"event":      "confirm_request",
+				"id":         promptID,
+				"operation":  req.Operation,
+				"root_alias": req.RootAlias,
+				"rel_path":   req.RelPath,
+				"command":    req.Command,
+				"args":       req.Args,
+				"cwd_alias":  req.CwdAlias,
+				"reason":     req.Reason,
+			})
+			fmt.Println(string(promptLine))
+			type ackMsg struct {
+				ID       string `json:"id"`
+				Approved bool   `json:"approved"`
+			}
+			for {
+				var ack ackMsg
+				if err := dec.Decode(&ack); err != nil {
+					return false, err
+				}
+				if ack.ID == promptID {
+					return ack.Approved, nil
+				}
+			}
+		}
+	} else {
+		confirmFn = func(ctx context.Context, req hybrid.CapabilityRequest) (bool, error) {
+			fi, err := os.Stdin.Stat()
+			if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+				return false, errors.New("non-interactive bridge requires --confirm-stdio-json (fail closed)")
+			}
+			fmt.Fprintf(os.Stderr, "\n[AKES Hybrid Confirmation] op=%s root=%s path=%s cmd=%s args=%v reason=%q\nApprove? [y/N]: ",
+				req.Operation, req.RootAlias, req.RelPath, req.Command, req.Args, req.Reason)
+			reader := bufio.NewReader(os.Stdin)
+			ans, err := reader.ReadString('\n')
+			if err != nil {
+				return false, err
+			}
+			ans = strings.ToLower(strings.TrimSpace(ans))
+			return ans == "y" || ans == "yes", nil
+		}
+	}
+
+	agent, err := hybrid.NewBridgeAgent(hybrid.AgentConfig{
+		ServerURL:       *serverURL,
+		BridgeToken:     token,
+		ClientName:      *clientName,
+		Capabilities:    hybrid.CapabilitySet{FSRead: *enableFSRead, FSWrite: *enableFSWrite, CLIExec: *enableCLIExec},
+		Roots:           roots,
+		AllowedCommands: allowCmds,
+		ConfirmFunc:     confirmFn,
+	})
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *confirmStdioJSON {
+		ready, _ := json.Marshal(map[string]any{"event": "bridge_connecting", "server": *serverURL})
+		fmt.Println(string(ready))
+	}
+	return agent.Run(ctx)
 }

@@ -1,7 +1,12 @@
+mod bridge;
 mod profiles;
 mod sidecar;
 
-use profiles::{load_profiles, save_profiles, validate_server_url, ServerProfile};
+use bridge::{load_bridge_token, save_bridge_token, BridgeManager};
+use profiles::{
+    load_profiles, save_profiles, validate_server_url, BridgeRoot, HybridBridgeConfig,
+    ServerProfile,
+};
 use serde::Serialize;
 use sidecar::{SidecarManager, SidecarStatus};
 use std::path::PathBuf;
@@ -10,6 +15,7 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::plugin::Builder as PluginBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
@@ -17,6 +23,8 @@ use url::Url;
 
 pub struct AppState {
     pub sidecar: SidecarManager,
+    pub bridge: BridgeManager,
+    pub config_dir: PathBuf,
     pub profiles_path: PathBuf,
     pub active_origin: Arc<Mutex<Option<String>>>,
 }
@@ -26,6 +34,9 @@ pub struct DesktopStatePayload {
     pub local_status: String,
     pub local_url: Option<String>,
     pub local_error: Option<String>,
+    pub bridge_status: String,
+    pub bridge_profile_id: Option<String>,
+    pub bridge_error: Option<String>,
     pub profiles: Vec<ServerProfile>,
     pub active_profile_id: String,
     pub os: String,
@@ -57,11 +68,17 @@ fn toggle_main_window(app: &AppHandle) {
     }
 }
 
-fn navigate_window(app: &AppHandle, state: &AppState, raw_url: &str) -> Result<(), String> {
-    let validated = validate_server_url(raw_url)?;
-    let parsed = Url::parse(&validated).map_err(|e| format!("Invalid URL: {e}"))?;
+fn navigate_window(
+    app: &AppHandle,
+    state: &AppState,
+    origin_url: &str,
+    target_url: &str,
+) -> Result<(), String> {
+    let validated_origin = validate_server_url(origin_url)?;
+    let _validated_target = validate_server_url(target_url)?;
+    let parsed = Url::parse(target_url).map_err(|e| format!("Invalid URL: {e}"))?;
     if let Ok(mut origin) = state.active_origin.lock() {
-        *origin = Some(validated.clone());
+        *origin = Some(validated_origin);
     }
     if let Some(win) = app.get_webview_window("main") {
         win.navigate(parsed)
@@ -84,10 +101,15 @@ fn get_desktop_state(app: AppHandle, state: tauri::State<'_, AppState>) -> Deskt
         ("failed".to_string(), None, Some("sidecar state unavailable".to_string()))
     };
 
+    let (bridge_status, bridge_profile_id, bridge_error) = state.bridge.status_snapshot();
+
     DesktopStatePayload {
         local_status: status_str,
         local_url,
         local_error: local_err,
+        bridge_status,
+        bridge_profile_id,
+        bridge_error,
         profiles: store.profiles,
         active_profile_id: store.active_profile_id,
         os: std::env::consts::OS.to_string(),
@@ -110,23 +132,25 @@ fn connect_profile(
         .cloned()
         .ok_or_else(|| format!("Profile {profile_id:?} not found"))?;
 
-    let target_url = if target.kind == "local" {
-        let guard = state
-            .sidecar
-            .inner
-            .lock()
-            .map_err(|_| "sidecar lock poisoned".to_string())?;
-        guard
-            .local_url
-            .clone()
-            .ok_or_else(|| "Local AKES Core is still starting".to_string())?
+    let (origin_url, target_url) = if target.kind == "local" {
+        state.sidecar.take_local_navigation_url()?
     } else {
-        target.url.clone()
+        (target.url.clone(), target.url.clone())
     };
+
+    if target.kind == "local" {
+        state.bridge.stop();
+    } else if target.bridge.enabled {
+        if let Some(tok) = load_bridge_token(&state.config_dir, &target.id) {
+            let _ = state.bridge.start_for_profile(&app, &target, &tok);
+        }
+    } else {
+        state.bridge.stop();
+    }
 
     store.active_profile_id = profile_id;
     save_profiles(&state.profiles_path, &store)?;
-    navigate_window(&app, &state, &target_url)
+    navigate_window(&app, &state, &origin_url, &target_url)
 }
 
 #[tauri::command]
@@ -159,10 +183,98 @@ fn add_remote_profile(
         name: clean_name.to_string(),
         kind: "remote".to_string(),
         url: clean_url,
+        bridge: HybridBridgeConfig::default(),
     };
     store.profiles.push(profile.clone());
     save_profiles(&state.profiles_path, &store)?;
     Ok(profile)
+}
+
+#[tauri::command]
+fn configure_profile_bridge(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    profile_id: String,
+    enabled: bool,
+    fs_read: bool,
+    fs_write: bool,
+    cli_exec: bool,
+    roots: Vec<BridgeRoot>,
+    allowed_commands: Vec<String>,
+    bridge_token: Option<String>,
+) -> Result<ServerProfile, String> {
+    if profile_id == "local" {
+        return Err("Local AKES Core does not use a Hybrid bridge".to_string());
+    }
+    let mut store = load_profiles(&state.profiles_path);
+    let idx = store
+        .profiles
+        .iter()
+        .position(|p| p.id == profile_id)
+        .ok_or_else(|| format!("Profile {profile_id:?} not found"))?;
+
+    if let Some(tok) = bridge_token.as_deref() {
+        let trimmed = tok.trim();
+        if !trimmed.is_empty() {
+            save_bridge_token(&state.config_dir, &profile_id, trimmed)?;
+        }
+    }
+    let token_present = load_bridge_token(&state.config_dir, &profile_id).is_some();
+
+    store.profiles[idx].bridge = HybridBridgeConfig {
+        enabled,
+        fs_read,
+        fs_write,
+        cli_exec,
+        roots,
+        allowed_commands,
+        token_configured: token_present,
+    };
+    let updated = store.profiles[idx].clone();
+    save_profiles(&state.profiles_path, &store)?;
+
+    if !enabled {
+        state.bridge.stop();
+    } else if token_present {
+        if let Some(tok) = load_bridge_token(&state.config_dir, &profile_id) {
+            state.bridge.start_for_profile(&app, &updated, &tok)?;
+        }
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+fn start_profile_bridge(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    profile_id: String,
+) -> Result<(), String> {
+    let store = load_profiles(&state.profiles_path);
+    let target = store
+        .profiles
+        .iter()
+        .find(|p| p.id == profile_id)
+        .cloned()
+        .ok_or_else(|| format!("Profile {profile_id:?} not found"))?;
+    let tok = load_bridge_token(&state.config_dir, &profile_id)
+        .ok_or_else(|| "Bridge token is not saved for this profile".to_string())?;
+    state.bridge.start_for_profile(&app, &target, &tok)
+}
+
+#[tauri::command]
+fn stop_profile_bridge(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.bridge.stop();
+    Ok(())
+}
+
+#[tauri::command]
+async fn pick_directory(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("directory picker failed: {e}"))?;
+    Ok(picked.map(|fp| fp.to_string()))
 }
 
 #[tauri::command]
@@ -250,6 +362,8 @@ pub fn run() {
 
             app.manage(AppState {
                 sidecar,
+                bridge: BridgeManager::default(),
+                config_dir: cfg_dir,
                 profiles_path,
                 active_origin: active_origin.clone(),
             });
@@ -272,9 +386,8 @@ pub fn run() {
                     "show" => focus_main_window(app),
                     "connect_local" => {
                         let st = app.state::<AppState>();
-                        let url_opt = st.sidecar.inner.lock().ok().and_then(|g| g.local_url.clone());
-                        if let Some(url) = url_opt {
-                            let _ = navigate_window(app, &st, &url);
+                        if let Ok((origin_url, target_url)) = st.sidecar.take_local_navigation_url() {
+                            let _ = navigate_window(app, &st, &origin_url, &target_url);
                         }
                         focus_main_window(app);
                     }
@@ -286,6 +399,7 @@ pub fn run() {
                     }
                     "quit" => {
                         let st = app.state::<AppState>();
+                        st.bridge.stop();
                         st.sidecar.shutdown();
                         app.exit(0);
                     }
@@ -315,6 +429,10 @@ pub fn run() {
             connect_profile,
             add_remote_profile,
             remove_profile,
+            configure_profile_bridge,
+            start_profile_bridge,
+            stop_profile_bridge,
+            pick_directory,
             restart_local_core,
             notify_user,
         ]);
@@ -326,6 +444,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             let st = app_handle.state::<AppState>();
+            st.bridge.stop();
             st.sidecar.shutdown();
         }
     });

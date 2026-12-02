@@ -32,7 +32,7 @@
     }
     .panel {
       width: 100%;
-      max-width: 560px;
+      max-width: 660px;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 16px;
@@ -56,26 +56,34 @@
     .dot.ok { background: var(--ok); }
     .dot.err { background: var(--err); }
     .profiles { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+    .profile-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
     .profile {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 12px;
-      padding: 12px 14px;
-      border: 1px solid var(--border);
-      border-radius: 10px;
     }
     .profile-title { font-weight: 600; font-size: 0.95rem; }
     .profile-url { color: var(--muted); font-size: 0.8rem; word-break: break-all; }
-    .actions { display: flex; gap: 8px; }
+    .bridge-badge {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
     button {
       border: 1px solid var(--border);
       background: transparent;
       color: var(--text);
-      padding: 8px 12px;
+      padding: 7px 11px;
       border-radius: 8px;
       cursor: pointer;
-      font-size: 0.88rem;
+      font-size: 0.85rem;
       font-weight: 600;
     }
     button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
@@ -93,8 +101,29 @@
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 8px 10px;
-      font-size: 0.88rem;
+      font-size: 0.85rem;
       min-width: 0;
+    }
+    .bridge-drawer {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 0.84rem;
+    }
+    .caps-row { display: flex; gap: 14px; flex-wrap: wrap; }
+    .caps-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .roots-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .root-chip {
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.78rem;
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
     }
     .error-msg { color: var(--err); font-size: 0.85rem; margin-top: 10px; min-height: 1.1em; }
   </style>
@@ -126,6 +155,7 @@
     const { invoke } = window.__TAURI__.core;
     const { listen } = window.__TAURI__.event;
     let autoConnected = false;
+    let expandedProfileId = null;
 
     function setError(msg) {
       document.getElementById("err-box").textContent = msg || "";
@@ -149,6 +179,9 @@
         const list = document.getElementById("profiles");
         list.innerHTML = "";
         for (const p of st.profiles) {
+          const card = document.createElement("div");
+          card.className = "profile-card";
+
           const row = document.createElement("div");
           row.className = "profile";
           const info = document.createElement("div");
@@ -160,6 +193,14 @@
           url.textContent = p.kind === "local" ? (st.local_url || "Managed local sidecar") : p.url;
           info.appendChild(title);
           info.appendChild(url);
+
+          if (p.kind !== "local") {
+            const badge = document.createElement("div");
+            badge.className = "bridge-badge";
+            const activeBridge = st.bridge_profile_id === p.id ? st.bridge_status : (p.bridge?.enabled ? "enabled" : "disabled (zero-trust default)");
+            badge.textContent = `Hybrid Bridge: ${activeBridge}`;
+            info.appendChild(badge);
+          }
 
           const acts = document.createElement("div");
           acts.className = "actions";
@@ -175,12 +216,21 @@
           acts.appendChild(connBtn);
 
           if (p.kind !== "local") {
+            const cfgBtn = document.createElement("button");
+            cfgBtn.textContent = expandedProfileId === p.id ? "Close Bridge" : "Bridge";
+            cfgBtn.addEventListener("click", () => {
+              expandedProfileId = expandedProfileId === p.id ? null : p.id;
+              refresh();
+            });
+            acts.appendChild(cfgBtn);
+
             const rmBtn = document.createElement("button");
             rmBtn.textContent = "Remove";
             rmBtn.addEventListener("click", async () => {
               setError("");
               try {
                 await invoke("remove_profile", { profileId: p.id });
+                if (expandedProfileId === p.id) expandedProfileId = null;
                 await refresh();
               } catch (e) { setError(String(e)); }
             });
@@ -189,7 +239,12 @@
 
           row.appendChild(info);
           row.appendChild(acts);
-          list.appendChild(row);
+          card.appendChild(row);
+
+          if (p.kind !== "local" && expandedProfileId === p.id) {
+            card.appendChild(renderBridgeDrawer(p, st));
+          }
+          list.appendChild(card);
         }
 
         if (!autoConnected && st.active_profile_id === "local" && st.local_status === "running") {
@@ -199,6 +254,114 @@
       } catch (e) {
         setError(String(e));
       }
+    }
+
+    function renderBridgeDrawer(profile, st) {
+      const b = profile.bridge || {};
+      const roots = Array.isArray(b.roots) ? [...b.roots] : [];
+      const wrap = document.createElement("div");
+      wrap.className = "bridge-drawer";
+
+      const caps = document.createElement("div");
+      caps.className = "caps-row";
+      const mkCheck = (id, label, checked) => {
+        const lbl = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.id = id;
+        cb.checked = !!checked;
+        lbl.appendChild(cb);
+        lbl.append(" " + label);
+        return { lbl, cb };
+      };
+      const en = mkCheck("br-en-" + profile.id, "Enable Bridge", b.enabled);
+      const fr = mkCheck("br-fr-" + profile.id, "fs.read", b.fs_read);
+      const fw = mkCheck("br-fw-" + profile.id, "fs.write (Confirm Gate)", b.fs_write);
+      const ce = mkCheck("br-ce-" + profile.id, "cli.exec (Confirm Gate)", b.cli_exec);
+      caps.append(en.lbl, fr.lbl, fw.lbl, ce.lbl);
+      wrap.appendChild(caps);
+
+      const rootsBox = document.createElement("div");
+      rootsBox.className = "roots-row";
+      const renderRoots = () => {
+        rootsBox.innerHTML = "";
+        for (let i = 0; i < roots.length; i++) {
+          const r = roots[i];
+          const chip = document.createElement("span");
+          chip.className = "root-chip";
+          chip.textContent = `${r.alias}=${r.path}`;
+          const del = document.createElement("button");
+          del.type = "button";
+          del.textContent = "×";
+          del.addEventListener("click", () => { roots.splice(i, 1); renderRoots(); });
+          chip.appendChild(del);
+          rootsBox.appendChild(chip);
+        }
+        const addRootBtn = document.createElement("button");
+        addRootBtn.type = "button";
+        addRootBtn.textContent = "+ Add Folder Root";
+        addRootBtn.addEventListener("click", async () => {
+          const picked = await invoke("pick_directory");
+          if (picked) {
+            const alias = "root" + (roots.length + 1);
+            roots.push({ alias, path: picked });
+            renderRoots();
+          }
+        });
+        rootsBox.appendChild(addRootBtn);
+      };
+      renderRoots();
+      wrap.appendChild(rootsBox);
+
+      const cmdsInput = document.createElement("input");
+      cmdsInput.type = "text";
+      cmdsInput.placeholder = "Allowed commands (comma-separated, e.g. git,python3)";
+      cmdsInput.value = (b.allowed_commands || []).join(",");
+      wrap.appendChild(cmdsInput);
+
+      const tokInput = document.createElement("input");
+      tokInput.type = "password";
+      tokInput.placeholder = b.token_configured ? "Bridge token saved (enter new to replace)" : "Paste bridge token (akes_br_...)";
+      wrap.appendChild(tokInput);
+
+      const btnRow = document.createElement("div");
+      btnRow.className = "actions";
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "primary";
+      saveBtn.type = "button";
+      saveBtn.textContent = "Save Bridge";
+      saveBtn.addEventListener("click", async () => {
+        setError("");
+        try {
+          const cmds = cmdsInput.value.split(",").map(s => s.trim()).filter(Boolean);
+          await invoke("configure_profile_bridge", {
+            profileId: profile.id,
+            enabled: en.cb.checked,
+            fsRead: fr.cb.checked,
+            fsWrite: fw.cb.checked,
+            cliExec: ce.cb.checked,
+            roots,
+            allowedCommands: cmds,
+            bridgeToken: tokInput.value.trim() || null,
+          });
+          tokInput.value = "";
+          await refresh();
+        } catch (e) { setError(String(e)); }
+      });
+      btnRow.appendChild(saveBtn);
+
+      if (st.bridge_profile_id === profile.id && (st.bridge_status === "connected" || st.bridge_status === "connecting")) {
+        const stopBtn = document.createElement("button");
+        stopBtn.type = "button";
+        stopBtn.textContent = "Disconnect Bridge";
+        stopBtn.addEventListener("click", async () => {
+          await invoke("stop_profile_bridge");
+          await refresh();
+        });
+        btnRow.appendChild(stopBtn);
+      }
+      wrap.appendChild(btnRow);
+      return wrap;
     }
 
     document.getElementById("restart-btn").addEventListener("click", async () => {
@@ -225,8 +388,11 @@
 
     listen("akes-core-ready", () => refresh());
     listen("akes-core-error", () => refresh());
+    listen("akes-bridge-status", () => refresh());
     refresh();
-    setInterval(refresh, 1500);
+    setInterval(() => {
+      if (!expandedProfileId) refresh();
+    }, 2000);
   </script>
 </body>
 </html>

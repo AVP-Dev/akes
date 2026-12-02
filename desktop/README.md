@@ -31,6 +31,7 @@ AKES Desktop wraps the single `CGO_ENABLED=0` Go `akes` Core binary as a managed
 
 ## Architecture Notes
 
-- **Sidecar lifecycle:** Launches `akes-core serve --mode desktop --listen 127.0.0.1:0 --ready-json --shutdown-on-stdin-eof`. Dropping the stdin handle on app quit triggers graceful HTTP shutdown and SQLite WAL checkpointing.
+- **Sidecar lifecycle:** Launches `akes-core serve --mode desktop --listen 127.0.0.1:0 --ready-json --shutdown-on-stdin-eof` with a per-launch `AKES_DESKTOP_HANDOFF_TOKEN` passed exclusively to the local sidecar environment (never to remote profiles). Dropping the stdin handle on app quit triggers graceful HTTP shutdown and SQLite WAL checkpointing.
+- **Hybrid Mode bridge:** Remote server profiles keep all local capabilities (`fs.read`, `fs.write`, `cli.exec`) disabled by default. When explicitly enabled per profile with folder roots, allowed commands, and a pairing token (`akes_br_...`), Tauri supervises `akes-core bridge --confirm-stdio-json` and displays a native OS Confirmation Gate dialog before any remote file write or CLI execution.
 - **OS data directories:** `--mode desktop` stores config and SQLite data in OS-standard user directories (`~/Library/Application Support/AKES`, `$XDG_DATA_HOME/akes`, `%LOCALAPPDATA%\AKES`).
 - **Security isolation:** Tauri capabilities in `src-tauri/capabilities/default.json` are restricted to the local launcher window (`tauri://localhost`); remote AKES servers never receive direct Tauri shell/filesystem IPC access.
