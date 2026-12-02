@@ -10,6 +10,7 @@ use profiles::{
 };
 use serde::Serialize;
 use sidecar::{SidecarManager, SidecarStatus};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
@@ -28,6 +29,7 @@ pub struct AppState {
     pub config_dir: PathBuf,
     pub profiles_path: PathBuf,
     pub active_origin: Arc<Mutex<Option<String>>>,
+    pub granted_notify_origins: Arc<Mutex<HashSet<String>>>,
 }
 
 #[derive(Serialize)]
@@ -71,6 +73,45 @@ fn toggle_main_window(app: &AppHandle) {
     }
 }
 
+fn origin_capability_pattern(origin_url: &str) -> Result<(String, String), String> {
+    let clean = validate_server_url(origin_url)?;
+    let parsed = Url::parse(&clean).map_err(|e| format!("Invalid origin URL: {e}"))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "Origin URL missing host".to_string())?;
+    let formatted_host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    let mut base = format!("{}://{}", parsed.scheme(), formatted_host);
+    if let Some(port) = parsed.port() {
+        base.push(':');
+        base.push_str(&port.to_string());
+    }
+    let pattern = format!("{base}/*");
+    Ok((base, pattern))
+}
+
+fn grant_origin_notifications(app: &AppHandle, state: &AppState, origin_url: &str) {
+    let Ok((origin_key, pattern)) = origin_capability_pattern(origin_url) else {
+        return;
+    };
+    if let Ok(mut granted) = state.granted_notify_origins.lock() {
+        if !granted.insert(origin_key) {
+            return;
+        }
+        let cap_id = format!("notify-origin-{}", granted.len());
+        let cap = tauri::ipc::CapabilityBuilder::new(cap_id)
+            .window("main")
+            .remote(pattern)
+            .permission("notification:default");
+        if let Err(err) = app.add_capability(cap) {
+            eprintln!("akes-desktop: failed to register notification capability: {err}");
+        }
+    }
+}
+
 fn navigate_window(
     app: &AppHandle,
     state: &AppState,
@@ -80,6 +121,7 @@ fn navigate_window(
     let validated_origin = validate_server_url(origin_url)?;
     let _validated_target = validate_server_url(target_url)?;
     let parsed = Url::parse(target_url).map_err(|e| format!("Invalid URL: {e}"))?;
+    grant_origin_notifications(app, state, &validated_origin);
     if let Ok(mut origin) = state.active_origin.lock() {
         *origin = Some(validated_origin);
     }
@@ -399,6 +441,7 @@ pub fn run() {
                 config_dir: cfg_dir,
                 profiles_path,
                 active_origin: active_origin.clone(),
+                granted_notify_origins: Arc::new(Mutex::new(HashSet::new())),
             });
 
             // System Tray / macOS Menu Bar
@@ -532,4 +575,35 @@ pub fn run() {
             st.sidecar.shutdown();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin_capability_pattern;
+
+    #[test]
+    fn builds_exact_origin_capability_patterns_for_loopback_and_remote_hosts() {
+        assert_eq!(
+            origin_capability_pattern("http://127.0.0.1:54321/auth/desktop-handoff?token=abc").unwrap(),
+            (
+                "http://127.0.0.1:54321".to_string(),
+                "http://127.0.0.1:54321/*".to_string()
+            )
+        );
+        assert_eq!(
+            origin_capability_pattern("https://nyxos.tailnet.ts.net:8443/settings").unwrap(),
+            (
+                "https://nyxos.tailnet.ts.net:8443".to_string(),
+                "https://nyxos.tailnet.ts.net:8443/*".to_string()
+            )
+        );
+        assert_eq!(
+            origin_capability_pattern("http://192.168.1.50:8080").unwrap(),
+            (
+                "http://192.168.1.50:8080".to_string(),
+                "http://192.168.1.50:8080/*".to_string()
+            )
+        );
+        assert!(origin_capability_pattern("javascript:alert(1)").is_err());
+    }
 }

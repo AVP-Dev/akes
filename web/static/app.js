@@ -52,12 +52,26 @@
       else localStorage.setItem("akes_desktop_notify", "on");
     } catch (_) {}
   }
-  function canFireDesktopNotify(force) {
-    if (typeof window === "undefined" || !("Notification" in window)) return false;
-    if (Notification.permission !== "granted" || isDesktopNotifyMuted()) return false;
+  function getTauriNotifyInvoke() {
+    if (typeof window === "undefined") return null;
+    if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function") {
+      return window.__TAURI__.core.invoke;
+    }
+    if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === "function") {
+      return window.__TAURI_INTERNALS__.invoke;
+    }
+    return null;
+  }
+  function isDesktopNotifyUnfocused(force) {
     if (force) return true;
     var unfocused = document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
     return Boolean(unfocused);
+  }
+  function canFireDesktopNotify(force) {
+    if (isDesktopNotifyMuted() || !isDesktopNotifyUnfocused(force)) return false;
+    if (getTauriNotifyInvoke()) return true;
+    if (typeof window === "undefined" || !("Notification" in window)) return false;
+    return Notification.permission === "granted";
   }
   function stripMarkdownSnippet(text, maxLen) {
     var s = String(text || "")
@@ -73,9 +87,28 @@
   }
   function sendDesktopNotification(title, body, tag, force) {
     if (!canFireDesktopNotify(force)) return;
+    var cleanTitle = title || "AKES";
+    var cleanBody = stripMarkdownSnippet(body, 140);
+    var tauriInvoke = getTauriNotifyInvoke();
+    if (tauriInvoke) {
+      tauriInvoke("plugin:notification|notify", {
+        options: {
+          title: cleanTitle,
+          body: cleanBody,
+        },
+      }).catch(function () {
+        if (force) {
+          var ru = isRU();
+          uiToast(ru
+            ? "Обновите приложение AKES Desktop (Servers → Check Desktop Update…), чтобы включить системные уведомления."
+            : "Update AKES Desktop (Servers → Check Desktop Update…) to enable native OS notifications.", "warning");
+        }
+      });
+      return;
+    }
     try {
-      var n = new Notification(title || "AKES", {
-        body: stripMarkdownSnippet(body, 140),
+      var n = new Notification(cleanTitle, {
+        body: cleanBody,
         tag: tag || "akes-event",
         icon: "/static/icon-192.png",
       });
@@ -92,7 +125,58 @@
     var testBtn = document.querySelector("[data-desktop-notify-test]");
     if (!btn || !statusEl) return;
     var ru = isRU();
+    var tauriReady = false;
+    var tauriBlockedLegacy = false;
+
     function syncState() {
+      var tauriInvoke = getTauriNotifyInvoke();
+      if (tauriInvoke) {
+        statusEl.textContent = ru ? "Проверка…" : "Checking…";
+        statusEl.className = "meta-chip";
+        tauriInvoke("plugin:notification|is_permission_granted").then(function (granted) {
+          tauriBlockedLegacy = false;
+          tauriReady = granted !== false;
+          var muted = isDesktopNotifyMuted();
+          if (!tauriReady) {
+            statusEl.textContent = ru ? "Не настроено" : "Not enabled";
+            statusEl.className = "meta-chip";
+            btn.disabled = false;
+            btn.textContent = ru ? "Разрешить уведомления" : "Enable notifications";
+            if (testBtn) testBtn.hidden = true;
+          } else if (!muted) {
+            statusEl.textContent = ru ? "Включено (Desktop)" : "Enabled (Desktop)";
+            statusEl.className = "status-pill status-success";
+            btn.disabled = false;
+            btn.textContent = ru ? "Выключить" : "Mute";
+            if (testBtn) testBtn.hidden = false;
+          } else {
+            statusEl.textContent = ru ? "Приостановлено" : "Muted";
+            statusEl.className = "meta-chip";
+            btn.disabled = false;
+            btn.textContent = ru ? "Включить" : "Enable";
+            if (testBtn) testBtn.hidden = true;
+          }
+        }).catch(function () {
+          tauriBlockedLegacy = true;
+          tauriReady = false;
+          statusEl.textContent = ru ? "Обновите AKES Desktop" : "Update AKES Desktop";
+          statusEl.className = "status-pill status-danger";
+          btn.disabled = true;
+          btn.textContent = ru ? "Servers → Check Desktop Update…" : "Servers → Check Desktop Update…";
+          if (testBtn) testBtn.hidden = true;
+        });
+        return;
+      }
+
+      if (window.isSecureContext === false) {
+        statusEl.textContent = ru ? "Нужен HTTPS или AKES Desktop" : "Requires HTTPS or AKES Desktop";
+        statusEl.className = "status-pill status-danger";
+        btn.disabled = true;
+        btn.textContent = ru ? "Браузер блокирует HTTP" : "Blocked on plain HTTP";
+        if (testBtn) testBtn.hidden = true;
+        return;
+      }
+
       var supported = typeof window !== "undefined" && ("Notification" in window);
       if (!supported) {
         statusEl.textContent = ru ? "Не поддерживается" : "Unsupported";
@@ -129,27 +213,63 @@
         if (testBtn) testBtn.hidden = true;
       }
     }
-    btn.addEventListener("click", function () {
-      if (!("Notification" in window)) return;
-      if (Notification.permission === "granted") {
-        setDesktopNotifyMuted(!isDesktopNotifyMuted());
-        syncState();
-        uiToast(isDesktopNotifyMuted()
-          ? (ru ? "Уведомления рабочего стола отключены" : "Desktop notifications muted")
-          : (ru ? "Уведомления рабочего стола включены" : "Desktop notifications enabled"), "info");
-        return;
-      }
-      Notification.requestPermission().then(function (perm) {
-        if (perm === "granted") {
-          setDesktopNotifyMuted(false);
-          uiToast(ru ? "Системные уведомления включены" : "Desktop notifications enabled", "success");
-        } else if (perm === "denied") {
-          uiToast(ru ? "Браузер запретил уведомления для этого сайта" : "Browser blocked notifications for this site", "error");
+
+    if (!btn.dataset.bound) {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", function () {
+        var tauriInvoke = getTauriNotifyInvoke();
+        if (tauriInvoke) {
+          if (tauriBlockedLegacy) return;
+          if (tauriReady) {
+            setDesktopNotifyMuted(!isDesktopNotifyMuted());
+            syncState();
+            uiToast(isDesktopNotifyMuted()
+              ? (ru ? "Уведомления рабочего стола отключены" : "Desktop notifications muted")
+              : (ru ? "Уведомления рабочего стола включены" : "Desktop notifications enabled"), "info");
+            return;
+          }
+          tauriInvoke("plugin:notification|request_permission").then(function (state) {
+            if (state === "granted") {
+              setDesktopNotifyMuted(false);
+              uiToast(ru ? "Системные уведомления включены" : "Desktop notifications enabled", "success");
+            } else {
+              uiToast(ru ? "Разрешите уведомления для AKES в Системных настройках macOS" : "Allow AKES notifications in OS settings", "error");
+            }
+            syncState();
+          }).catch(function () { syncState(); });
+          return;
         }
-        syncState();
-      }).catch(function () {});
-    });
-    if (testBtn) {
+        if (!("Notification" in window)) return;
+        if (Notification.permission === "granted") {
+          setDesktopNotifyMuted(!isDesktopNotifyMuted());
+          syncState();
+          uiToast(isDesktopNotifyMuted()
+            ? (ru ? "Уведомления рабочего стола отключены" : "Desktop notifications muted")
+            : (ru ? "Уведомления рабочего стола включены" : "Desktop notifications enabled"), "info");
+          return;
+        }
+        var handled = false;
+        function onPerm(perm) {
+          if (handled) return;
+          handled = true;
+          if (perm === "granted") {
+            setDesktopNotifyMuted(false);
+            uiToast(ru ? "Системные уведомления включены" : "Desktop notifications enabled", "success");
+          } else if (perm === "denied") {
+            uiToast(ru ? "Браузер запретил уведомления для этого сайта" : "Browser blocked notifications for this site", "error");
+          }
+          syncState();
+        }
+        try {
+          var p = Notification.requestPermission(onPerm);
+          if (p && typeof p.then === "function") {
+            p.then(onPerm).catch(function () {});
+          }
+        } catch (_) {}
+      });
+    }
+    if (testBtn && !testBtn.dataset.bound) {
+      testBtn.dataset.bound = "1";
       testBtn.addEventListener("click", function () {
         sendDesktopNotification(
           ru ? "AKES · Проверка уведомлений" : "AKES · Notification check",

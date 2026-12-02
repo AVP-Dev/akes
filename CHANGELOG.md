@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-03
+
+### Fixed
+- **Native macOS / Desktop Notifications & Browser Diagnostics (`desktop/src-tauri/src/lib.rs`, `desktop/src-tauri/Cargo.toml`, `web/static/app.js`, `web/static/sw.js`)**:
+  - Enabled Tauri `dynamic-acl` in `desktop/src-tauri` to grant `"notification:default"` exclusively to the validated active server origin upon navigation (`grant_origin_notifications` + `origin_capability_pattern`), leaving all sensitive launcher capabilities locked to `tauri://localhost`.
+  - Wired `sendDesktopNotification` and `initDesktopNotificationsUI` in `web/static/app.js` to invoke `plugin:notification|notify` / `plugin:notification|is_permission_granted` / `plugin:notification|request_permission` when running inside AKES Desktop, added clear status messaging when a browser runs on a non-HTTPS LAN/Tailscale URL (`!window.isSecureContext`) or inside a legacy Desktop bundle, and bumped PWA static cache to `akes-static-v20`.
+
 ## [0.5.1] - 2026-12-03
 
 ### Fixed & Changed

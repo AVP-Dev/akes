@@ -518,6 +518,12 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(settingsHtml.includes("data-desktop-notify-btn") && appJsSource.includes("function sendDesktopNotification(") && appJsSource.includes("function initDesktopNotificationsUI("), "UI must support opt-in unfocused OS desktop notifications");
   assert(appJsSource.includes("function flushStreamPaint()") && appJsSource.includes("programmaticScroll") && appJsSource.includes("window.akesSubmitForm = submitFormPjax"), "app.js must batch stream markdown renders, preserve manual upward scroll, and handle PJAX forms");
   assert(!appJsSource.includes('document.body.appendChild(t);'), "showToast must route through unified #akes-toast-stack instead of appending raw nodes to body");
+  assert(
+    appJsSource.includes('plugin:notification|notify') &&
+      appJsSource.includes('plugin:notification|is_permission_granted') &&
+      appJsSource.includes('window.isSecureContext === false'),
+    "Desktop notifications must bridge to Tauri native notifications and surface HTTP secure-context requirement"
+  );
   console.log("✔ Test 29: Smooth UX, top-right toasts, unfocused OS notifications, and PJAX forms passed");
 })();
 
