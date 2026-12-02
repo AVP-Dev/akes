@@ -136,8 +136,19 @@ func TestSemverCompareAndVersionCheckEndpoint(t *testing.T) {
 
 func TestAutoUpdateSettingAndBackgroundExecution(t *testing.T) {
 	a := newTestApp(t)
+	if !a.isAutoUpdateEnabled(context.Background()) {
+		t.Fatal("expected server auto_update enabled by default")
+	}
+
+	disableReq := httptest.NewRequest(http.MethodPost, "/api/version/auto-update", strings.NewReader(`{"enabled":false}`))
+	disableReq.Header.Set("Content-Type", "application/json")
+	disableRec := httptest.NewRecorder()
+	a.handleSetAutoUpdate(disableRec, disableReq)
+	if disableRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 disabling auto-update, got %d (%s)", disableRec.Code, disableRec.Body.String())
+	}
 	if a.isAutoUpdateEnabled(context.Background()) {
-		t.Fatal("expected auto_update disabled by default")
+		t.Fatal("expected auto_update persisted as false after explicit opt-out")
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/version/auto-update", strings.NewReader(`{"enabled":true}`))
@@ -150,6 +161,15 @@ func TestAutoUpdateSettingAndBackgroundExecution(t *testing.T) {
 	if !a.isAutoUpdateEnabled(context.Background()) {
 		t.Fatal("expected auto_update persisted as true")
 	}
+
+	// Desktop .app bundles delegate updates to AKES Desktop and must disable sidecar self-overwrite.
+	prevMode := a.Config.Server.RuntimeMode
+	a.Config.Server.RuntimeMode = "desktop"
+	desktopSt := a.getVersionStatus()
+	if desktopSt.InstallKind != "desktop_bundle" || desktopSt.CanSelfUpdate || desktopSt.AutoUpdate {
+		t.Fatalf("expected desktop_bundle mode to disable server self-update, got %+v", desktopSt)
+	}
+	a.Config.Server.RuntimeMode = prevMode
 
 	assetName := expectedReleaseAssetName()
 	newBin := []byte("#!/bin/sh\necho akes-bg-9.9.9\n")

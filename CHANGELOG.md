@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.4.14] - 2026-12-02
+
+### Changed
+- **Standalone Server Auto-Update Enabled by Default (`internal/app/version_check.go`, `internal/app/version_check_test.go`)**: Enabled `updates.auto_update` by default for standalone server installations (while honoring explicit opt-out via `/api/version/auto-update`).
+- **Desktop Sidecar Update Isolation (`internal/app/version_check.go`, `web/static/app.js`)**: Detected `desktop_bundle` mode (macOS `.app/Contents/MacOS` and `--mode desktop`) so bundled `akes-core` never overwrites itself inside a signed `.app` bundle, delegating updates cleanly to `AKES Desktop`.
+
 ## [0.4.13] - 2026-12-02
 
 ### Added

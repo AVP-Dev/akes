@@ -6189,7 +6189,7 @@
       }
       if (popAuto && typeof data.auto_update === "boolean") {
         popAuto.checked = Boolean(data.auto_update);
-        popAuto.disabled = data.install_kind === "homebrew";
+        popAuto.disabled = data.install_kind === "homebrew" || data.install_kind === "desktop_bundle";
       }
       if (popApply) {
         var canPopApply = Boolean(data.update_available && data.latest_version && data.can_self_update && !isActiveStage);
@@ -6218,7 +6218,7 @@
     var cmdWrap = document.querySelector("[data-version-cmd-wrap]");
     if (autoCb && data && typeof data.auto_update === "boolean") {
       autoCb.checked = Boolean(data.auto_update);
-      var autoSupported = data.install_kind !== "homebrew";
+      var autoSupported = data.install_kind !== "homebrew" && data.install_kind !== "desktop_bundle";
       autoCb.disabled = !autoSupported;
     }
     if (isActiveStage) {
@@ -6261,7 +6261,9 @@
       installEl.hidden = false;
       var modeLabel = data.install_kind === "homebrew"
         ? "Homebrew"
-        : (data.can_self_update ? (ru ? "Прямое самообновление (SHA-256)" : "Direct self-update (SHA-256)") : (ru ? "Только чтение" : "Read-only"));
+        : (data.install_kind === "desktop_bundle"
+          ? (ru ? "Управляется AKES Desktop (.app)" : "Managed by AKES Desktop (.app)")
+          : (data.can_self_update ? (ru ? "Прямое самообновление (SHA-256)" : "Direct self-update (SHA-256)") : (ru ? "Только чтение" : "Read-only")));
       installEl.textContent = modeLabel + " · " + data.binary_path;
       installEl.className = "muted text-xs mt-sm mono";
     }
@@ -6274,7 +6276,7 @@
       }
     }
     if (cmdWrap) {
-      var showCmd = Boolean(data && (data.install_kind === "homebrew" || (data.update_available && !data.can_self_update)));
+      var showCmd = Boolean(data && (data.install_kind === "homebrew" || (data.install_kind !== "desktop_bundle" && data.update_available && !data.can_self_update)));
       cmdWrap.hidden = !showCmd;
     }
   }

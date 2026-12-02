@@ -118,14 +118,17 @@ func (a *Application) inspectSelfUpdateCapability(assetURL, checksumsURL string)
 	}
 
 	lower := strings.ToLower(filepath.ToSlash(resolved))
+	base := filepath.Base(resolved)
+	switch {
+	case a.isDesktopRuntimeMode() || strings.Contains(lower, ".app/contents/macos/"):
+		return resolved, "desktop_bundle", false, "managed by AKES Desktop app bundle; update through AKES Desktop"
+	case strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe"):
+		return resolved, "test", false, "self-update is disabled for test binaries"
+	}
+
 	installKind = "binary"
 	if strings.Contains(lower, "/cellar/") || strings.Contains(lower, "/homebrew/") {
 		installKind = "homebrew"
-	}
-
-	base := filepath.Base(resolved)
-	if strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe") {
-		return resolved, "test", false, "self-update is disabled for test binaries"
 	}
 
 	dirInfo, err := os.Stat(filepath.Dir(resolved))
@@ -176,14 +179,23 @@ func (a *Application) getUpdateProgress() *UpdateProgress {
 	return &cp
 }
 
+func (a *Application) isDesktopRuntimeMode() bool {
+	return a.Config != nil && strings.EqualFold(strings.TrimSpace(a.Config.Server.RuntimeMode), "desktop")
+}
+
 func (a *Application) isAutoUpdateEnabled(ctx context.Context) bool {
 	if a.Store == nil || a.Store.DB() == nil {
+		return false
+	}
+	_, installKind, _, _ := a.inspectSelfUpdateCapability("", "")
+	if installKind == "homebrew" || installKind == "desktop_bundle" {
 		return false
 	}
 	var raw string
 	err := a.Store.DB().QueryRowContext(ctx, `SELECT value_json FROM settings WHERE key = ?`, autoUpdateSettingKey).Scan(&raw)
 	if err != nil {
-		return false
+		// Standalone server binaries default to auto-update enabled unless explicitly disabled.
+		return true
 	}
 	var enabled bool
 	if json.Unmarshal([]byte(raw), &enabled) == nil {
@@ -353,7 +365,7 @@ func (a *Application) maybeAutoUpdate(ctx context.Context, st VersionCheckStatus
 	if ctx.Err() != nil || !a.isAutoUpdateEnabled(ctx) {
 		return
 	}
-	if !st.UpdateAvailable || !st.CanSelfUpdate || st.InstallKind == "homebrew" {
+	if !st.UpdateAvailable || !st.CanSelfUpdate || st.InstallKind == "homebrew" || st.InstallKind == "desktop_bundle" {
 		return
 	}
 	a.verCache.mu.RLock()

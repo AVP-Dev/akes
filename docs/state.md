@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.13 — Unified Desktop & Independent App Updater
+## Current Release: v0.4.14 — Default Server Auto-Update & Desktop Bundle Isolation
+- **Server Auto-Update Defaults (`internal/app/version_check.go`, `internal/app/version_check_test.go`):** Enabled `updates.auto_update` by default for standalone servers with explicit opt-out support.
+- **Desktop Bundle Sidecar Isolation (`internal/app/version_check.go`, `web/static/app.js`):** Classified `--mode desktop` / `.app/Contents/MacOS` binaries as `install_kind = "desktop_bundle"` so server-side auto-update skips sidecar self-overwrite cleanly and delegates updates to `AKES Desktop`.
+
+## Previous Release: v0.4.13 — Unified Desktop & Independent App Updater
 - **Repository Unification:** Merged `feat/cross-platform` into `master` with bridge schema migration `migrations/022_client_bridges.sql` and ADR-028/029/030 alignment.
 - **Independent Desktop Updater (`desktop/src-tauri/src/updater.rs`, `desktop/src-tauri/src/lib.rs`, `desktop/ui/index.html`):** Added `#app-update-card` UI, `check_desktop_update` / `apply_desktop_update` / `set_desktop_auto_update` commands, native menu/tray dialogs, and explicit missing-asset error reporting.
 - **Web UI Disambiguation (`web/templates/settings.html`, `web/templates/layout.html`, `web/static/app.js`):** Labeled server update controls as `AKES Core` vs `AKES Desktop` and triggered a one-shot `?refresh=1` version check when cached release data is empty.
