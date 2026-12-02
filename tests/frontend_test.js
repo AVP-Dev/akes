@@ -663,6 +663,95 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 34: Resumable SSE reconnect, seq deduplication, and loop timeout setting passed");
 })();
 
+// TEST 35: Settings restructuring, admin gating, assistant privacy/rules/budget, and sub-pages
+(function testRestructuredSettingsArchitecture() {
+  const layoutHtml = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
+  const settingsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/settings.html"), "utf-8");
+  const agentsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/agents.html"), "utf-8");
+  const accountHtml = fs.readFileSync(path.join(__dirname, "../web/templates/account.html"), "utf-8");
+  const adminHtml = fs.readFileSync(path.join(__dirname, "../web/templates/admin.html"), "utf-8");
+
+  // Sidebar nav includes /memory while settings_subnav excludes /memory
+  const sidebarNav = layoutHtml.slice(layoutHtml.indexOf('<nav class="nav-links">'), layoutHtml.indexOf("</nav>"));
+  assert(sidebarNav.includes('href="/memory"'), "Sidebar nav must include /memory link");
+  const subnavStart = settingsHtml.indexOf('{{define "settings_subnav"}}');
+  const subnavEnd = settingsHtml.indexOf("{{end}}", subnavStart);
+  const subnavBlock = settingsHtml.slice(subnavStart, subnavEnd);
+  assert(!subnavBlock.includes("/memory"), "settings_subnav must exclude /memory");
+
+  // Tabs: models, assistant, interface, updates, and system gated by IsAdmin
+  for (const tab of ["models", "assistant", "interface", "updates"]) {
+    assert(settingsHtml.includes(`data-settings-tab="${tab}"`), `Settings must have ${tab} tab`);
+  }
+  assert(
+    settingsHtml.includes('{{if $.IsAdmin}}<button type="button" class="settings-tab" data-settings-tab="system"'),
+    "System settings tab must be gated by {{if $.IsAdmin}}"
+  );
+
+  // #local-decision-models and POST /settings panel inside {{if $.IsAdmin}}
+  const adminSectionMarker = '{{if $.IsAdmin}}\n  <section class="settings-panel" data-settings-panel="system"';
+  const adminSectionIdx = settingsHtml.indexOf(adminSectionMarker);
+  assert(adminSectionIdx > 0, "System panel must be gated inside {{if $.IsAdmin}}");
+  const adminSection = settingsHtml.slice(adminSectionIdx, settingsHtml.indexOf("</section>\n  {{end}}", adminSectionIdx));
+  assert(
+    adminSection.includes('<form method="post" action="/settings"') &&
+      adminSection.includes('id="local-decision-models"'),
+    "POST /settings form and #local-decision-models must live inside admin-gated system panel"
+  );
+
+  // assistant panel has action="privacy" (local_only), Personal Rules, and Budgets
+  const assistantStart = settingsHtml.indexOf('<section class="settings-panel" data-settings-panel="assistant"');
+  const assistantEnd = settingsHtml.indexOf("</section>", assistantStart);
+  const assistantPanel = settingsHtml.slice(assistantStart, assistantEnd);
+  assert(
+    assistantPanel.includes('name="action" value="privacy"') &&
+      assistantPanel.includes('name="local_only"') &&
+      assistantPanel.includes('action="/settings/rules"') &&
+      assistantPanel.includes('action="/settings/budget"'),
+    "Assistant panel must contain privacy (local_only), Personal Rules, and Budgets"
+  );
+
+  // Unsupported capability slots hidden
+  assert(
+    settingsHtml.includes('{{if ne .Status "unsupported"}}'),
+    'Unsupported capability slots must be hidden with {{if ne .Status "unsupported"}}'
+  );
+
+  // app.js legacy hash mappings and sidebar /settings highlight exclusion of /memory
+  const tabsFnMatch = appJsSource.match(/function initSettingsTabs\(\)\s*\{[\s\S]*?\n  \}/);
+  assert(tabsFnMatch, "Must find initSettingsTabs in app.js");
+  assert(
+    tabsFnMatch[0].includes('initial === "capabilities" || initial === "providers") initial = "models"') &&
+      tabsFnMatch[0].includes('initial === "budget" || initial === "privacy" || initial === "rules") initial = "assistant"') &&
+      tabsFnMatch[0].includes('initial === "appearance") initial = "interface"') &&
+      tabsFnMatch[0].includes('initial === "version") initial = "updates"'),
+    "initSettingsTabs must map legacy hashes to models, assistant, interface, and updates"
+  );
+  const sidebarMatch = appJsSource.match(/else if \(href === "\/settings"\) active = \([^\n]+\);/);
+  assert(
+    sidebarMatch && !sidebarMatch[0].includes('"/memory"'),
+    "Sidebar active link check for /settings must exclude /memory"
+  );
+
+  // agents.html Default Executor selector
+  assert(
+    agentsHtml.includes('name="role_name" value="executor"') &&
+      agentsHtml.includes('name="executor_name"'),
+    "agents.html must include Default Executor selector"
+  );
+
+  // account.html and admin.html alert banners for .Notice and .Error
+  for (const [name, html] of [["account.html", accountHtml], ["admin.html", adminHtml]]) {
+    assert(
+      html.includes('{{if .Error}}<div class="alert alert-error">{{.Error}}</div>{{end}}') &&
+        html.includes('{{if .Notice}}<div class="alert alert-success">{{.Notice}}</div>{{end}}'),
+      `${name} must render .Notice and .Error alert banners`
+    );
+  }
+
+  console.log("✔ Test 35: Restructured settings architecture, admin gating, and sub-pages passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 34 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 35 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

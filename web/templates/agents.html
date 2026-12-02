@@ -1,45 +1,72 @@
 {{define "agents_body"}}
 {{template "settings_subnav" .}}
 {{$d := .Data}}
+{{$exec := "auto"}}
+{{if $d.UserExecutor}}{{$exec = $d.UserExecutor}}{{else if $d.DefaultExecutor}}{{$exec = $d.DefaultExecutor}}{{end}}
 <div class="page-wrap">
+  {{if .Error}}<div class="alert alert-error">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="alert alert-success">{{.Notice}}</div>{{end}}
+
   <div class="page-header">
     <div>
       <h1 class="page-title">{{call .T "agents.title"}}</h1>
       <p class="muted page-subtitle">
-        Песочница ОС/контейнера: <strong class="mono">{{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}не обнаружена (неизолированный запуск заблокирован){{end}}</strong>
-        · Исполнитель по умолчанию: <strong class="mono">{{if $d.DefaultExecutor}}{{$d.DefaultExecutor}}{{else}}auto{{end}}</strong>
+        {{call .T "agents.sandbox"}}: <strong class="mono">{{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}{{call .T "agents.sandbox_none"}}{{end}}</strong>
+        · {{call .T "agents.default_executor"}}: <strong class="mono">{{$exec}}</strong>
       </p>
     </div>
+  </div>
+
+  <div class="card mb-md">
+    <form method="post" action="/settings/roles" class="row-between row-wrap gap-sm">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="role_name" value="executor">
+      <input type="hidden" name="next" value="/agents?notice=executor_saved">
+      <div class="row-wrap gap-sm flex-1 min-w-0">
+        <label for="agents-default-executor" class="text-sm font-medium">{{call .T "agents.executor_select_label"}}</label>
+        <select id="agents-default-executor" class="select w-auto min-w-200" name="executor_name">
+          <option value="auto" {{if eq $exec "auto"}}selected{{end}}>{{call .T "agents.executor_auto"}}</option>
+          <option value="native" {{if eq $exec "native"}}selected{{end}}>{{call .T "agents.executor_native"}}</option>
+          {{range $d.Agents}}
+            <option value="{{.Name}}" {{if eq $exec .Name}}selected{{end}}>{{.DisplayName}}{{if not .Available}} ({{call $.T "agents.status.not_found"}}){{end}}</option>
+          {{end}}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">{{call .T "agents.executor_save"}}</button>
+    </form>
   </div>
 
   <div class="list-stack">
     <div class="card mb-0">
       <div class="row-between gap-sm">
         <div class="row-wrap gap-xs">
-          <strong>Встроенный исполнитель (Native)</strong>
-          <span class="status-pill {{if and $d.HasLLMKey $d.NativeToolsOK}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span>{{if and $d.HasLLMKey $d.NativeToolsOK}}доступен{{else}}нужен ключ LLM/инструменты{{end}}</span>
+          <strong>{{call .T "agents.native_title"}}</strong>
+          <span class="status-pill {{if and $d.HasLLMKey $d.NativeToolsOK}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span>{{if and $d.HasLLMKey $d.NativeToolsOK}}{{call .T "agents.status.available"}}{{else}}{{call .T "agents.status.needs_llm"}}{{end}}</span>
           {{if $d.NativeModel}}<span class="meta-chip mono">{{$d.NativeModel}}</span>{{end}}
         </div>
       </div>
-      <div class="muted text-sm mt-xs">Встроенный цикл LLM с инструментами рабочей области и изолированным запуском команд; не требует внешних CLI-утилит.</div>
+      <div class="muted text-sm mt-xs">{{call .T "agents.native_desc"}}</div>
     </div>
     {{range $d.Agents}}
       <div class="card mb-0">
         <div class="row-between gap-sm">
           <div class="row-wrap gap-xs">
             <strong>{{.DisplayName}}</strong>
-            <span class="status-pill {{if .Available}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span>{{if .Available}}доступен{{else}}не найден{{end}}</span>
+            <span class="status-pill {{if .Available}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span>{{if .Available}}{{call $.T "agents.status.available"}}{{else}}{{call $.T "agents.status.not_found"}}{{end}}</span>
             {{if .Version}}<span class="meta-chip mono">{{.Version}}</span>{{end}}
           </div>
           <form method="post" action="/agents/{{.Name}}/check" class="form-inline">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <button type="submit" class="btn btn-sm">Проверить</button>
+            <button type="submit" class="btn btn-sm">{{call $.T "agents.check"}}</button>
           </form>
         </div>
         <div class="muted text-sm mt-xs">{{if .CommandPath}}<code class="mono">{{.CommandPath}}</code> · {{end}}{{.Capabilities.Notes}}</div>
-        <div class="muted text-xs mono mt-xs">
-          Обнаружен: {{.Matrix.Detected}} · Версия: {{.Matrix.VersionVerified}} · Возможности: {{.Matrix.CapabilitiesVerified}} · Mock: {{.Matrix.MockTested}} · Live: {{.Matrix.LiveTested}}{{if .Matrix.PlatformVerified}} ({{.Matrix.PlatformVerified}}){{end}}
-        </div>
+        <details class="mt-xs">
+          <summary class="muted text-xs cursor-pointer">{{call $.T "agents.matrix.capabilities"}}</summary>
+          <div class="muted text-xs mono mt-xs">
+            {{call $.T "agents.matrix.detected"}}: {{.Matrix.Detected}} · {{call $.T "agents.matrix.version"}}: {{.Matrix.VersionVerified}} · {{call $.T "agents.matrix.capabilities"}}: {{.Matrix.CapabilitiesVerified}} · {{call $.T "agents.matrix.mock"}}: {{.Matrix.MockTested}} · {{call $.T "agents.matrix.live"}}: {{.Matrix.LiveTested}}{{if .Matrix.PlatformVerified}} ({{.Matrix.PlatformVerified}}){{end}}
+          </div>
+        </details>
       </div>
     {{end}}
   </div>

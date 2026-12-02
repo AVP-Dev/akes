@@ -7,6 +7,10 @@ on:
     branches: [ master ]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -37,6 +41,9 @@ jobs:
       - name: Go test (with race detector)
         run: go test -race -count=1 ./...
 
+      - name: Frontend automated tests
+        run: node tests/frontend_test.js
+
       - name: Dependency vulnerability check
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
@@ -66,7 +73,7 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=true -ldflags="-X=github.com/AVP-Dev/akes/internal/buildinfo.BuildCommit=${build_commit} -X=github.com/AVP-Dev/akes/internal/buildinfo.BuildDate=${build_date}" -o /tmp/akes-windows-amd64.exe ./cmd/akes
 
   verify-macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,7 +81,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - name: Go test on macOS ARM64 (Seatbelt sandbox)
+      - name: Go test on macOS (Seatbelt sandbox)
         run: CGO_ENABLED=0 go test -count=1 ./...
 
   verify-windows:
@@ -105,8 +112,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-15
-            target: aarch64-apple-darwin
+          - platform: macos-15-intel
+            target: x86_64-apple-darwin
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
           - platform: windows-latest

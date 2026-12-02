@@ -33,6 +33,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/tasks"
 	"github.com/AVP-Dev/akes/internal/terminal"
 	"github.com/AVP-Dev/akes/internal/usage"
+	"github.com/AVP-Dev/akes/internal/web"
 )
 
 func (a *Application) mountWebRoutes() {
@@ -464,6 +465,10 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			hasLLMKey = true
 		}
 		cfgSnap := a.currentConfig()
+		userExecutor := ""
+		if rp, ok, err := a.Providers.ResolveEffectiveRole(ctx, "executor", "", "", ""); err == nil && ok {
+			userExecutor = rp.ExecutorName
+		}
 		return map[string]any{
 			"Agents":              agentsList,
 			"UserCLIStatuses":     cliStatuses,
@@ -473,6 +478,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"NativeToolsOK":       nativeToolsOK,
 			"HasLLMKey":           hasLLMKey,
 			"DefaultExecutor":     cfgSnap.Execution.DefaultExecutor,
+			"UserExecutor":        userExecutor,
 		}
 
 	case "settings":
@@ -497,6 +503,12 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		userBudget, _, _ := a.Usage.GetBudget(ctx, "")
 		quotas, _ := a.Usage.ListQuotas(ctx, "")
 		userRules, _ := a.Providers.GetUserRules(ctx)
+		lang := resolveRequestLang(ctx, r, cfgSnap.UI.DefaultLanguage)
+		var rawNotice, rawError string
+		if r != nil && r.URL != nil {
+			rawNotice = r.URL.Query().Get("notice")
+			rawError = strings.TrimSpace(r.URL.Query().Get("error"))
+		}
 		return map[string]any{
 			"Config":            &cfgSnap,
 			"Connections":       conns,
@@ -516,8 +528,8 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"HasLLMKey":         cfgSnap.LLM.Chat.APIKey != "" || os.Getenv(cfgSnap.LLM.Chat.APIKeyEnv) != "",
 			"HasGitHubToken":    cfgSnap.GitHub.Token != "" || os.Getenv(cfgSnap.GitHub.TokenEnv) != "",
 			"HasASRKey":         cfgSnap.ASR.APIKey != "" || os.Getenv(cfgSnap.ASR.APIKeyEnv) != "",
-			"Notice":            r.URL.Query().Get("notice"),
-			"Error":             r.URL.Query().Get("error"),
+			"Notice":            web.TranslateNotice(lang, rawNotice),
+			"Error":             rawError,
 		}
 
 	case "onboarding":
@@ -1925,5 +1937,40 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	a.GitHub = github.NewClient(a.Config.GitHub, a.Redactor)
 	a.Runner.SetGitHubClient(a.GitHub)
 	a.Redactor.AddSecrets(a.Config.KnownSecrets()...)
-	http.Redirect(w, r, "/settings?notice=saved", http.StatusSeeOther)
+	http.Redirect(w, r, safeInternalRedirect(r.FormValue("next"), "/settings?notice=saved"), http.StatusSeeOther)
+}
+
+func resolveRequestLang(ctx context.Context, r *http.Request, defaultLang string) domain.Language {
+	if r != nil {
+		if c, err := r.Cookie("akes_lang"); err == nil {
+			if c.Value == string(domain.LangEN) {
+				return domain.LangEN
+			}
+			if c.Value == string(domain.LangRU) {
+				return domain.LangRU
+			}
+		}
+	}
+	if u := domain.UserFromContext(ctx); u != nil {
+		if u.Language == string(domain.LangEN) {
+			return domain.LangEN
+		}
+		if u.Language == string(domain.LangRU) {
+			return domain.LangRU
+		}
+	}
+	if r != nil {
+		if u := domain.UserFromContext(r.Context()); u != nil {
+			if u.Language == string(domain.LangEN) {
+				return domain.LangEN
+			}
+			if u.Language == string(domain.LangRU) {
+				return domain.LangRU
+			}
+		}
+	}
+	if defaultLang == string(domain.LangEN) {
+		return domain.LangEN
+	}
+	return domain.LangRU
 }

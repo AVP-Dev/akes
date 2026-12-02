@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/capabilities"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -657,5 +658,180 @@ func TestStreamConversationLastEventIDReplay(t *testing.T) {
 	}
 	if !strings.Contains(body2, `"type":"done"`) {
 		t.Fatalf("expected resumed SSE stream to still deliver terminal done event, got:\n%s", body2)
+	}
+}
+
+func TestSettingsAdminGatingAndTranslatedNotices(t *testing.T) {
+	app := newTestApp(t)
+	adminUser, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "en", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	regularUser, err := app.Users.CreateUser(context.Background(), "alice", domain.RoleUser, "hash", false, "en", "dark")
+	if err != nil {
+		t.Fatalf("create regular user: %v", err)
+	}
+
+	adminSess, err := app.Web.Sessions().Create(context.Background(), adminUser.ID, "test", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("create admin session: %v", err)
+	}
+	userSess, err := app.Web.Sessions().Create(context.Background(), regularUser.ID, "test", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("create user session: %v", err)
+	}
+
+	h := app.Web.Handler()
+	doGet := func(tok, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: "akes_session", Value: tok})
+		req.AddCookie(&http.Cookie{Name: "akes_lang", Value: "en"})
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+
+	userSettings := doGet(userSess.Token, "/settings")
+	if userSettings.Code != http.StatusOK {
+		t.Fatalf("non-admin GET /settings expected 200, got %d", userSettings.Code)
+	}
+	userBody := userSettings.Body.String()
+	if strings.Contains(userBody, `data-settings-panel="system"`) || strings.Contains(userBody, `id="local-decision-models"`) {
+		t.Fatalf("non-admin GET /settings must omit system panel and #local-decision-models")
+	}
+
+	adminSettings := doGet(adminSess.Token, "/settings")
+	if adminSettings.Code != http.StatusOK {
+		t.Fatalf("admin GET /settings expected 200, got %d", adminSettings.Code)
+	}
+	adminBody := adminSettings.Body.String()
+	if !strings.Contains(adminBody, `data-settings-panel="system"`) || !strings.Contains(adminBody, `id="local-decision-models"`) {
+		t.Fatalf("admin GET /settings must include system panel and #local-decision-models")
+	}
+
+	for _, tc := range []struct {
+		path    string
+		rawKey  string
+		wantMsg string
+	}{
+		{"/settings?notice=provider_created", "provider_created", "Provider connection created."},
+		{"/account?notice=password_updated", "password_updated", "Password updated."},
+		{"/admin?notice=user_created", "user_created", "User created."},
+	} {
+		rr := doGet(adminSess.Token, tc.path)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", tc.path, rr.Code)
+		}
+		body := rr.Body.String()
+		wantBanner := `<div class="alert alert-success">` + tc.wantMsg + `</div>`
+		rawBanner := `<div class="alert alert-success">` + tc.rawKey + `</div>`
+		if !strings.Contains(body, wantBanner) {
+			t.Fatalf("GET %s missing translated notice banner %q", tc.path, wantBanner)
+		}
+		if strings.Contains(body, rawBanner) {
+			t.Fatalf("GET %s leaked raw notice key %q", tc.path, tc.rawKey)
+		}
+	}
+}
+
+func TestCapabilityPrivacyActionPreservesControls(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "en", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+	sess, err := app.Web.Sessions().Create(ctx, u.ID, "test", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := capabilities.Change(ctx, app.Store.DB(), func(s *capabilities.Settings) {
+		s.Enabled = true
+		s.DefaultOff = false
+		s.LocalOnly = false
+	}); err != nil {
+		t.Fatalf("seed capabilities: %v", err)
+	}
+
+	h := app.Web.Handler()
+	postCap := func(vals url.Values) *httptest.ResponseRecorder {
+		vals.Set("csrf_token", sess.CSRFToken)
+		req := httptest.NewRequest(http.MethodPost, "/settings/capabilities", strings.NewReader(vals.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: "akes_session", Value: sess.Token})
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+
+	rr1 := postCap(url.Values{"action": {"privacy"}, "local_only": {"on"}})
+	if rr1.Code != http.StatusSeeOther {
+		t.Fatalf("privacy enable expected 303, got %d (%s)", rr1.Code, rr1.Body.String())
+	}
+	s1, err := capabilities.Load(ctx, app.Store.DB())
+	if err != nil || !s1.LocalOnly || !s1.Enabled || s1.DefaultOff {
+		t.Fatalf("expected LocalOnly=true with Enabled=true DefaultOff=false preserved, got %+v (err=%v)", s1, err)
+	}
+
+	rr2 := postCap(url.Values{"action": {"privacy"}})
+	if rr2.Code != http.StatusSeeOther {
+		t.Fatalf("privacy disable expected 303, got %d (%s)", rr2.Code, rr2.Body.String())
+	}
+	s2, err := capabilities.Load(ctx, app.Store.DB())
+	if err != nil || s2.LocalOnly || !s2.Enabled || s2.DefaultOff {
+		t.Fatalf("expected LocalOnly=false with Enabled=true DefaultOff=false preserved, got %+v (err=%v)", s2, err)
+	}
+}
+
+func TestUpdateProviderRotatesAPIKeyInSameRequest(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "en", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+	sess, err := app.Web.Sessions().Create(ctx, u.ID, "test", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	conn, err := app.Providers.CreateConnection(ctx, providers.CreateConnectionInput{
+		Name:        "Cloud Provider",
+		Kind:        "cloud_api",
+		BaseURL:     "https://api.example.org/v1",
+		ModelID:     "model-a",
+		SecretValue: "sk-initial-key-1",
+	})
+	if err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+
+	form := url.Values{
+		"csrf_token": {sess.CSRFToken},
+		"name":       {"Cloud Provider Updated"},
+		"base_url":   {"https://api.example.org/v1"},
+		"model_id":   {"model-b"},
+		"auth_mode":  {"vault_secret"},
+		"api_key":    {"sk-rotated-key-2"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/providers/"+conn.ID+"/update", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "akes_session", Value: sess.Token})
+	rr := httptest.NewRecorder()
+	app.Web.Handler().ServeHTTP(rr, req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 redirect, got %d (%s)", rr.Code, rr.Body.String())
+	}
+
+	gotConn, err := app.Providers.GetConnection(ctx, conn.ID)
+	if err != nil {
+		t.Fatalf("get connection: %v", err)
+	}
+	if gotConn.Name != "Cloud Provider Updated" || gotConn.ModelID != "model-b" {
+		t.Fatalf("unexpected updated connection: %+v", gotConn)
+	}
+	gotKey, err := app.Providers.ResolveAPIKey(ctx, gotConn)
+	if err != nil || gotKey != "sk-rotated-key-2" {
+		t.Fatalf("expected rotated API key sk-rotated-key-2, got %q (err=%v)", gotKey, err)
 	}
 }

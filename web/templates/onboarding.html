@@ -2,45 +2,47 @@
 {{$d := .Data}}
 <div class="card onboarding-card">
   <div class="row-between gap-md mb-xs">
-    <h2 class="card-title m-0">Setup Wizard — Step {{$d.Step}} of 6</h2>
+    <h2 class="card-title m-0">{{call .T "onboarding.title"}} — {{call .T "onboarding.step_of"}} {{$d.Step}} {{call .T "onboarding.of_6"}}</h2>
     <form method="post" action="/onboarding/skip" class="form-inline">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <button type="submit" class="btn btn-sm">{{call .T "onboarding.skip"}}</button>
     </form>
   </div>
-  <p class="muted text-sm mb-md">1. Аккаунт → 2. Подключение → 3. Модель → 4. Исполнитель → 5. Профили → 6. Готово</p>
+  <p class="muted text-sm mb-md">{{call .T "onboarding.progress"}}</p>
 
   {{if eq $d.Step 1}}
-    <p>Вы вошли как <strong>{{$d.User.Username}}</strong> (<span class="meta-chip mono">{{$d.User.Role}}</span>).</p>
-    <a href="/onboarding?step=2" class="btn btn-primary">Далее: подключить модель</a>
+    <p>{{call .T "onboarding.step1.signed_in_as"}} <strong>{{$d.User.Username}}</strong> (<span class="meta-chip mono">{{$d.User.Role}}</span>).</p>
+    <a href="/onboarding?step=2" class="btn btn-primary">{{call .T "onboarding.step1.next"}}</a>
   {{else if eq $d.Step 2}}
     <form method="post" action="/providers">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="next" value="/onboarding?step=3">
       <input type="hidden" name="make_default" value="1">
       <div class="field">
-        <label>Провайдер (Preset)</label>
+        <label>{{call .T "onboarding.step2.provider_preset"}}</label>
         <select id="wiz-preset" class="select" name="provider_preset" onchange="akesApplyPreset(this)">
-          <option value="" data-kind="cloud_api" data-url="" data-model="">Свой OpenAI-совместимый API</option>
+          <option value="" data-kind="cloud_api" data-url="" data-model="" data-notes="">{{call .T "onboarding.step2.custom_api"}}</option>
           {{range $d.Presets}}
-            <option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}" data-model="">{{.DisplayName}}</option>
+            <option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}" data-model="" data-notes="{{.Notes}}">{{.DisplayName}}</option>
           {{end}}
         </select>
+        <div id="wiz-preset-note" class="muted text-xs mt-xs" hidden></div>
+        <div id="wiz-local-hint" class="muted text-xs mt-xs" hidden>{{call .T "providers.local_allowlist_hint"}}</div>
       </div>
       <div class="grid-2">
-        <div class="field"><label>Название</label><input class="input" type="text" id="wiz-name" name="name" value="My Provider" required></div>
-        <div class="field"><label>Тип</label><select class="select" id="wiz-kind" name="kind"><option value="cloud_api">Cloud API</option><option value="local">Local (Ollama / vLLM)</option></select></div>
+        <div class="field"><label>{{call .T "onboarding.step2.name"}}</label><input class="input" type="text" id="wiz-name" name="name" value="My Provider" required></div>
+        <div class="field"><label>{{call .T "onboarding.step2.kind"}}</label><select class="select" id="wiz-kind" name="kind"><option value="cloud_api">{{call .T "onboarding.step2.kind_cloud"}}</option><option value="local">{{call .T "onboarding.step2.kind_local"}}</option></select></div>
       </div>
-      <div class="field"><label>Base URL</label><input class="input" type="text" id="wiz-url" name="base_url" placeholder="https://api.openai.com/v1 или http://127.0.0.1:11434/v1"></div>
+      <div class="field"><label>{{call .T "onboarding.step2.base_url"}}</label><input class="input" type="text" id="wiz-url" name="base_url" placeholder="{{call .T "onboarding.step2.base_url_placeholder"}}"></div>
       <div class="grid-2">
-        <div class="field"><label>Модель (Model ID)</label><input class="input" type="text" id="wiz-model" name="model_id" placeholder="gpt-4o-mini / llama3.1:8b"></div>
-        <div class="field"><label>API Key (для Local не нужен)</label><input class="input" type="password" name="api_key" placeholder="sk-... (шифруется в Vault)"></div>
+        <div class="field"><label>{{call .T "onboarding.step2.model_id"}}</label><input class="input" type="text" id="wiz-model" name="model_id" placeholder="gpt-4o-mini / llama3.1:8b"></div>
+        <div class="field"><label>{{call .T "onboarding.step2.api_key"}}</label><input class="input" type="password" name="api_key" placeholder="{{call .T "onboarding.step2.api_key_placeholder"}}"></div>
       </div>
       <div class="row-between mt-md">
-        <a href="/onboarding?step=1" class="btn btn-sm">Назад</a>
+        <a href="/onboarding?step=1" class="btn btn-sm">{{call .T "onboarding.back"}}</a>
         <div class="toolbar-row">
-          <a href="/onboarding?step=3" class="btn btn-sm">Пропустить шаг</a>
-          <button type="submit" class="btn btn-primary">Сохранить и далее</button>
+          <a href="/onboarding?step=3" class="btn btn-sm">{{call .T "onboarding.skip_step"}}</a>
+          <button type="submit" class="btn btn-primary">{{call .T "onboarding.save_continue"}}</button>
         </div>
       </div>
     </form>
@@ -51,7 +53,12 @@
         var url = opt.getAttribute('data-url') || '';
         var model = opt.getAttribute('data-model') || '';
         var kind = opt.getAttribute('data-kind') || 'cloud_api';
+        var notes = opt.getAttribute('data-notes') || '';
         var urlEl = document.getElementById('wiz-url');
+        var noteEl = document.getElementById('wiz-preset-note');
+        var localHint = document.getElementById('wiz-local-hint');
+        if (noteEl) { noteEl.textContent = notes; noteEl.hidden = !notes; }
+        if (localHint) { localHint.hidden = kind !== 'local'; }
         if (urlEl) {
           var prevUrl = sel.dataset.lastPresetUrl || '';
           if (url) {
@@ -68,58 +75,58 @@
     </script>
   {{else if eq $d.Step 3}}
     {{template "pipeline_preset_offer" .}}
-    <h3>Step 3: Select Primary Conversation Model</h3>
+    <h3>{{call .T "onboarding.step3.title"}}</h3>
     <form method="post" action="/settings/roles">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="role_name" value="conversation">
       <input type="hidden" name="next" value="/onboarding?step=4">
       <div class="grid-2">
-        <div class="field"><label>Connection</label><select class="select" name="connection_id">{{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}</select></div>
-        <div class="field"><label>Model Override (optional)</label><input class="input" type="text" name="model_id" placeholder="Leave blank for connection default"></div>
+        <div class="field"><label>{{call .T "onboarding.step3.connection"}}</label><select class="select" name="connection_id">{{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}</select></div>
+        <div class="field"><label>{{call .T "onboarding.step3.model_override"}}</label><input class="input" type="text" name="model_id" placeholder="{{call .T "onboarding.step3.model_placeholder"}}"></div>
       </div>
       <div class="toolbar-row gap-sm mt-sm">
-        <a href="/onboarding?step=2" class="btn btn-sm">Back</a>
-        <button type="submit" class="btn btn-primary">Save &amp; Continue</button>
-        <a href="/onboarding?step=4" class="btn btn-sm">Next</a>
+        <a href="/onboarding?step=2" class="btn btn-sm">{{call .T "onboarding.back"}}</a>
+        <button type="submit" class="btn btn-primary">{{call .T "onboarding.save_continue"}}</button>
+        <a href="/onboarding?step=4" class="btn btn-sm">{{call .T "onboarding.next"}}</a>
       </div>
     </form>
   {{else if eq $d.Step 4}}
-    <h3>Step 4: Select Default Executor</h3>
+    <h3>{{call .T "onboarding.step4.title"}}</h3>
     <form method="post" action="/settings/roles">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="role_name" value="executor">
       <input type="hidden" name="next" value="/onboarding?step=5">
-      <div class="field"><label>Default Executor</label><select class="select" name="executor_name"><option value="auto">auto</option><option value="native">native</option>{{range $d.Agents}}<option value="{{.Name}}">{{.Name}}{{if not .Available}} (unavailable){{end}}</option>{{end}}</select></div>
+      <div class="field"><label>{{call .T "onboarding.step4.executor"}}</label><select class="select" name="executor_name"><option value="auto">{{call .T "agents.executor_auto"}}</option><option value="native">{{call .T "agents.executor_native"}}</option>{{range $d.Agents}}<option value="{{.Name}}">{{.Name}}{{if not .Available}} ({{call $.T "onboarding.step4.unavailable"}}){{end}}</option>{{end}}</select></div>
       <div class="toolbar-row gap-sm mt-sm">
-        <a href="/onboarding?step=3" class="btn btn-sm">Back</a>
-        <button type="submit" class="btn btn-primary">Save &amp; Continue</button>
-        <a href="/onboarding?step=5" class="btn btn-sm">Next</a>
+        <a href="/onboarding?step=3" class="btn btn-sm">{{call .T "onboarding.back"}}</a>
+        <button type="submit" class="btn btn-primary">{{call .T "onboarding.save_continue"}}</button>
+        <a href="/onboarding?step=5" class="btn btn-sm">{{call .T "onboarding.next"}}</a>
       </div>
     </form>
   {{else if eq $d.Step 5}}
-    <h3>Step 5: Additional Role Profiles (Optional)</h3>
-    <p class="muted">Supervisor, Native Writer, Critic, Memory, Vision, ASR, and Text Normalization inherit your Conversation profile by default.</p>
+    <h3>{{call .T "onboarding.step5.title"}}</h3>
+    <p class="muted">{{call .T "onboarding.step5.desc"}}</p>
     <form method="post" action="/settings/roles">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="next" value="/onboarding?step=6">
       <div class="grid-2">
-        <div class="field"><label>Role</label><select class="select" name="role_name"><option value="supervisor">supervisor</option><option value="writer">writer</option><option value="critic">critic</option><option value="memory">memory</option><option value="vision">vision</option><option value="asr">asr</option><option value="text_norm">text_norm</option></select></div>
-        <div class="field"><label>Connection</label><select class="select" name="connection_id">{{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}</select></div>
+        <div class="field"><label>{{call .T "onboarding.step5.role"}}</label><select class="select" name="role_name"><option value="supervisor">{{call .T "roles.name.supervisor"}}</option><option value="writer">{{call .T "roles.name.writer"}}</option><option value="critic">{{call .T "roles.name.critic"}}</option><option value="memory">{{call .T "roles.name.memory"}}</option><option value="vision">{{call .T "roles.name.vision"}}</option><option value="asr">{{call .T "roles.name.asr"}}</option><option value="text_norm">{{call .T "roles.name.text_norm"}}</option></select></div>
+        <div class="field"><label>{{call .T "onboarding.step5.connection"}}</label><select class="select" name="connection_id">{{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}</select></div>
       </div>
       <div class="toolbar-row gap-sm mt-sm">
-        <a href="/onboarding?step=4" class="btn btn-sm">Back</a>
-        <button type="submit" class="btn btn-primary">Save Role &amp; Continue</button>
-        <a href="/onboarding?step=6" class="btn btn-sm">Next: Finish</a>
+        <a href="/onboarding?step=4" class="btn btn-sm">{{call .T "onboarding.back"}}</a>
+        <button type="submit" class="btn btn-primary">{{call .T "onboarding.step5.save_continue"}}</button>
+        <a href="/onboarding?step=6" class="btn btn-sm">{{call .T "onboarding.step5.next_finish"}}</a>
       </div>
     </form>
   {{else}}
-    <h3>Step 6: Setup Complete</h3>
-    <p>Configured connections: <strong>{{len $d.Connections}}</strong> · Role profiles: <strong>{{len $d.RoleProfiles}}</strong>.</p>
+    <h3>{{call .T "onboarding.step6.title"}}</h3>
+    <p>{{call .T "onboarding.step6.connections"}}: <strong>{{len $d.Connections}}</strong> · {{call .T "onboarding.step6.profiles"}}: <strong>{{len $d.RoleProfiles}}</strong>.</p>
     <div class="toolbar-row gap-sm">
-      <a href="/onboarding?step=5" class="btn btn-sm">Back</a>
+      <a href="/onboarding?step=5" class="btn btn-sm">{{call .T "onboarding.back"}}</a>
       <form method="post" action="/onboarding/skip" class="form-inline">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <button type="submit" class="btn btn-primary">Finish &amp; Open Chat</button>
+        <button type="submit" class="btn btn-primary">{{call .T "onboarding.step6.finish"}}</button>
       </form>
     </div>
   {{end}}

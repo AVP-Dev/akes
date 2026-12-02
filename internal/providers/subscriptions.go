@@ -56,7 +56,7 @@ var BuiltinSubscriptions = []SubscriptionSupport{
 	{
 		ID:                  "kimi_sub",
 		DisplayName:         "Kimi Subscription",
-		OfficialAuthMethod:  "Official Moonshot API key (`api.moonshot.cn/v1`) for API access",
+		OfficialAuthMethod:  "Official Moonshot API key (`api.moonshot.ai/v1` or `api.moonshot.cn/v1`) for API access",
 		SupportsExternalCLI: false,
 		SupportsControlLLM:  false,
 		QuotaVisibility:     "unsupported",
@@ -67,7 +67,7 @@ var BuiltinSubscriptions = []SubscriptionSupport{
 	{
 		ID:                  "glm_sub",
 		DisplayName:         "GLM Subscription",
-		OfficialAuthMethod:  "Official Zhipu AI API key (`open.bigmodel.cn/api/paas/v4`) for API access",
+		OfficialAuthMethod:  "Official Z.AI / Zhipu AI API key (`api.z.ai/api/paas/v4` or `open.bigmodel.cn/api/paas/v4`) for API access",
 		SupportsExternalCLI: false,
 		SupportsControlLLM:  false,
 		QuotaVisibility:     "unsupported",

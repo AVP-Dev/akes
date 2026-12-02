@@ -377,6 +377,11 @@ func (a *Application) handlePipelineSettings(w http.ResponseWriter, r *http.Requ
 				}
 			}
 		}
+	case "privacy":
+		localOnly := r.FormValue("local_only") == "on" || r.FormValue("local_only") == "1"
+		change = func(s *capabilities.Settings) {
+			s.LocalOnly = localOnly
+		}
 	case "preset", "reset_profile":
 		p := capabilities.NVIDIAFree()
 		conn, err := a.Providers.GetConnection(ctx, r.FormValue("connection_id"))
@@ -460,11 +465,11 @@ func (a *Application) handlePipelineSettings(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "failed to save pipeline settings", http.StatusInternalServerError)
 		return
 	}
+	fallback := "/settings?notice=saved#interface"
 	if r.FormValue("onboarding") == "1" {
-		http.Redirect(w, r, "/onboarding?step=3", http.StatusSeeOther)
-		return
+		fallback = "/onboarding?step=3"
 	}
-	http.Redirect(w, r, "/settings?notice=saved#interface", http.StatusSeeOther)
+	http.Redirect(w, r, safeInternalRedirect(r.FormValue("next"), fallback), http.StatusSeeOther)
 }
 
 func (a *Application) handleConversationPipeline(w http.ResponseWriter, r *http.Request) {

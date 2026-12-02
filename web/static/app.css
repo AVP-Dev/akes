@@ -1204,7 +1204,7 @@ code { padding: 0.1rem 0.3rem; font-size: 0.88em; }
 }
 .settings-tab {
   padding: 0.42rem 0.8rem;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   border: 1px solid var(--border);
   background: transparent;
   color: var(--muted-foreground);
@@ -1212,9 +1212,10 @@ code { padding: 0.1rem 0.3rem; font-size: 0.88em; }
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.12s ease;
 }
-.settings-tab:hover { background: var(--muted); color: var(--foreground); }
+.settings-tab:hover { background: var(--surface-low); color: var(--foreground); }
 .settings-tab.active {
   background: var(--primary);
   color: var(--primary-foreground);
@@ -2341,25 +2342,38 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
 .theme-segmented {
   display: inline-flex;
   align-items: center;
-  background: var(--muted);
+  background: var(--surface-low);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   padding: 2px;
   gap: 2px;
 }
+.theme-segmented .form-inline {
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+}
 .theme-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
   color: var(--muted-foreground);
+  font-family: inherit;
   font-size: 0.82rem;
   font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
   padding: 0.32rem 0.78rem;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease;
 }
 .theme-seg-btn:hover { color: var(--foreground); }
-.theme-seg-btn.active {
+.theme-seg-btn.active,
+.theme-seg-btn.active:hover {
   background: var(--primary);
   color: var(--primary-foreground);
   font-weight: 600;
@@ -2684,6 +2698,12 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
   border-radius: var(--radius);
   background: var(--background);
   padding: 0.75rem 0.9rem;
+}
+.panel-item > .field:last-child,
+.panel-item > .grid-2:last-child .field,
+.panel-subitem > .field:last-child,
+.panel-subitem > .grid-2:last-child .field {
+  margin-bottom: 0;
 }
 
 /* About, Auth, Onboarding, Image Color Swatches */

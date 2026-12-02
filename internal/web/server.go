@@ -453,6 +453,7 @@ type pageData struct {
 	Lang               domain.Language
 	Theme              string
 	CSRFToken          string
+	Notice             string
 	Error              string
 	IsSetup            bool
 	BootstrapTokenPath string
@@ -488,15 +489,23 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 	s.bootstrapMu.Lock()
 	bootPath := s.bootstrapPath
 	s.bootstrapMu.Unlock()
+	var currentPath, notice, errMsg string
+	if r != nil && r.URL != nil {
+		currentPath = r.URL.RequestURI()
+		notice = TranslateNotice(lang, r.URL.Query().Get("notice"))
+		errMsg = strings.TrimSpace(r.URL.Query().Get("error"))
+	}
 	return pageData{
 		AppName:            s.cfg.UI.AppName,
 		Version:            Version,
 		PageTitle:          T(lang, titleKey),
 		ActiveNav:          activeNav,
-		CurrentPath:        r.URL.RequestURI(),
+		CurrentPath:        currentPath,
 		Lang:               lang,
 		Theme:              theme,
 		CSRFToken:          csrf,
+		Notice:             notice,
+		Error:              errMsg,
 		Username:           username,
 		UserID:             userID,
 		IsAdmin:            isAdmin,

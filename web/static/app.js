@@ -1532,9 +1532,9 @@
     }
     function applyFromHash() {
       var initial = (window.location.hash || "").replace(/^#/, "");
-      if (initial === "capabilities" || initial === "appearance") initial = "interface";
-      if (initial === "budget") initial = "system";
-      if (initial === "providers") initial = "models";
+      if (initial === "capabilities" || initial === "providers") initial = "models";
+      if (initial === "budget" || initial === "privacy" || initial === "rules") initial = "assistant";
+      if (initial === "appearance") initial = "interface";
       if (initial === "version") initial = "updates";
       if (initial && document.querySelector('[data-settings-panel="' + initial + '"]')) {
         activate(initial);
@@ -5719,7 +5719,7 @@
         var href = lnk.getAttribute("href") || "";
         var active = false;
         if (href === "/") active = (path === "/");
-        else if (href === "/settings") active = (path === "/settings" || path === "/memory" || path === "/agents" || path === "/account" || path === "/admin" || path === "/onboarding");
+        else if (href === "/settings") active = (path === "/settings" || path === "/agents" || path === "/account" || path === "/admin" || path === "/onboarding");
         else active = (path === href || path.indexOf(href + "/") === 0);
         lnk.classList.toggle("active", active);
       });

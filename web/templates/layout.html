@@ -99,6 +99,10 @@
         <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-tasks"/></svg>
         <span class="sidebar-collapsible">{{call .T "nav.tasks"}}</span>
       </a>
+      <a class="nav-link sidebar-rail-center {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory" title="{{call .T "nav.memory"}}">
+        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-memory"/></svg>
+        <span class="sidebar-collapsible">{{call .T "nav.memory"}}</span>
+      </a>
     </nav>
     {{$activeConvID := ""}}
     {{if eq .ActiveNav "chat"}}{{$activeConvID = .Data.ActiveConv.ID}}{{end}}
@@ -141,7 +145,7 @@
         <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-download"/></svg>
         <span class="sidebar-collapsible">{{call .T "pwa.install"}}</span>
       </button>
-      <a class="nav-link sidebar-rail-center {{if or (eq .ActiveNav "settings") (eq .ActiveNav "memory") (eq .ActiveNav "agents") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "onboarding") (eq .ActiveNav "about")}}active{{end}}" href="/settings" title="{{call .T "nav.settings"}}">
+      <a class="nav-link sidebar-rail-center {{if or (eq .ActiveNav "settings") (eq .ActiveNav "agents") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "onboarding") (eq .ActiveNav "about")}}active{{end}}" href="/settings" title="{{call .T "nav.settings"}}">
         <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-settings"/></svg>
         <span class="sidebar-collapsible">{{call .T "nav.settings"}}</span>
       </a>

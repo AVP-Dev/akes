@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
+### Changed
+- **Settings Architecture, Role Boundaries & Full RU/EN Localization (`web/templates/settings.html`, `web/templates/layout.html`, `web/templates/agents.html`, `web/templates/account.html`, `web/templates/admin.html`, `web/templates/onboarding.html`, `internal/web/i18n.go`, `internal/web/server.go`, `internal/app/routes.go`, `internal/app/capability_handlers.go`, `internal/app/providers_handlers.go`)**:
+  - Reorganized `/settings` into 4 user-facing tabs (`models`, `assistant`, `interface`, `updates`) and a strictly `IsAdmin`-gated `system` tab matching backend `RequireAdmin` enforcement.
+  - Moved `/memory` from `settings_subnav` to the primary sidebar navigation (`#ico-memory`) and eliminated duplicate ASR/Vision/Executor controls by consolidating role overrides and supported capability slots under `models`, isolating `local_only` privacy (`action=privacy`), Personal Rules, and Usage & Budgets under `assistant`, and making Default Executor configurable on `/agents`.
+  - Unified provider editing and optional key rotation in `handleUpdateProvider`, added `TranslateNotice` for localized `notice.*` alerts across `/settings`, `/agents`, `/account`, and `/admin`, and bumped PWA static cache to `akes-static-v18` (`web/static/sw.js`).
+- **Verified Provider Presets & Local Onboarding Hints (`internal/providers/presets.go`, `internal/providers/presets_test.go`, `internal/providers/subscriptions.go`)**:
+  - Updated OpenAI-compatible preset URLs to verified current endpoints (`GLM` → `https://api.z.ai/api/paas/v4`, `Kimi` → `https://api.moonshot.ai/v1`, `MiniMax` → `https://api.minimax.io/v1`, `TokenRouter` → `https://tokenrouter.me/v1`, `llama.cpp` → `http://127.0.0.1:9931/v1`), added `vLLM Server` (`http://127.0.0.1:8000/v1`), and surfaced preset notes and local allowlist hints in the Add Provider forms.
+- **GitHub Actions macOS Runner Reliability (`.github/workflows/ci.yml`, `.github/workflows/release.yml`)**:
+  - Routed macOS CI and release packaging jobs onto `macos-15-intel` (cross-compiling `aarch64-apple-darwin` alongside `x86_64-apple-darwin` in `release.yml`), added `concurrency` cancellation on branch CI, and wired `node tests/frontend_test.js` into the `verify` job to eliminate `macos-15` arm64 queue-acquisition timeouts.
+
 ## [0.4.15] - 2026-12-02
 
 ### Fixed

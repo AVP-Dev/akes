@@ -122,11 +122,15 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 	if r.FormValue("make_default") == "1" || r.FormValue("make_default") == "on" {
 		_ = a.Providers.SetRoleProfile(r.Context(), "user", "", "conversation", conn.ID, conn.ModelID, "")
 	}
-	next := strings.TrimSpace(r.FormValue("next"))
-	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		next = "/settings?notice=provider_created"
+	http.Redirect(w, r, safeInternalRedirect(r.FormValue("next"), "/settings?notice=provider_created"), http.StatusSeeOther)
+}
+
+func safeInternalRedirect(raw, fallback string) string {
+	next := strings.TrimSpace(raw)
+	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\r\n\\") {
+		return fallback
 	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	return next
 }
 
 func (a *Application) resolveProviderConnectionName(ctx context.Context, explicitName, presetID, presetDisplayName, baseURL string) string {
@@ -254,8 +258,16 @@ func (a *Application) handleUpdateProvider(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "failed to update provider connection: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	apiKey := strings.TrimSpace(r.FormValue("api_key"))
+	apiKeyEnv := strings.TrimSpace(r.FormValue("api_key_env"))
+	if r.FormValue("quick_model_switch") != "1" && (apiKey != "" || apiKeyEnv != "") {
+		if err := a.Providers.RotateCredential(r.Context(), id, apiKeyEnv, apiKey); err != nil {
+			http.Error(w, "failed to rotate credential: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	a.syncModelSelection(r.Context(), updated.ID, updated.ModelID)
-	http.Redirect(w, r, "/settings?notice=provider_updated", http.StatusSeeOther)
+	http.Redirect(w, r, safeInternalRedirect(r.FormValue("next"), "/settings?notice=provider_updated"), http.StatusSeeOther)
 }
 
 // syncModelSelection keeps the user's default conversation role and existing conversation overrides
@@ -639,11 +651,7 @@ func (a *Application) handleSaveRoleProfile(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "failed to save role profile: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	next := strings.TrimSpace(r.FormValue("next"))
-	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		next = "/settings?notice=role_saved"
-	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	http.Redirect(w, r, safeInternalRedirect(r.FormValue("next"), "/settings?notice=role_saved"), http.StatusSeeOther)
 }
 
 func (a *Application) handleSwitchConversationModel(w http.ResponseWriter, r *http.Request) {
@@ -957,7 +965,7 @@ func (a *Application) handleSaveBudget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to save budget: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	http.Redirect(w, r, "/settings?notice=budget_saved", http.StatusSeeOther)
+	http.Redirect(w, r, safeInternalRedirect(r.FormValue("next"), "/settings?notice=budget_saved"), http.StatusSeeOther)
 }
 
 func (a *Application) handleSaveUserRules(w http.ResponseWriter, r *http.Request) {
@@ -968,5 +976,5 @@ func (a *Application) handleSaveUserRules(w http.ResponseWriter, r *http.Request
 		http.Error(w, "failed to save user rules: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	http.Redirect(w, r, "/settings?notice=rules_saved#interface", http.StatusSeeOther)
+	http.Redirect(w, r, safeInternalRedirect(r.FormValue("next"), "/settings?notice=rules_saved#interface"), http.StatusSeeOther)
 }

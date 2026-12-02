@@ -97,7 +97,8 @@ func TestG7FinalWizardAsyncSupervisorMemoryAndEditE2E(t *testing.T) {
 	wPage, _ := cli.Get(ts.URL + "/onboarding?step=2")
 	wBody, _ := io.ReadAll(wPage.Body)
 	_ = wPage.Body.Close()
-	if wPage.StatusCode != http.StatusOK || !strings.Contains(string(wBody), "Setup Wizard — Step 2 of 6") {
+	hasWizardStep2 := strings.Contains(string(wBody), "Setup Wizard — Step 2 of 6") || strings.Contains(string(wBody), "Мастер настройки — Шаг 2 из 6")
+	if wPage.StatusCode != http.StatusOK || !hasWizardStep2 {
 		t.Fatalf("expected Setup Wizard step 2, got status=%d", wPage.StatusCode)
 	}
 	csrfTok := extractCSRF(t, wBody)
