@@ -71,7 +71,6 @@
           <path d="M72 44 H86 V92 H72 V76 H54 V62 H72 V44 Z" class="logo-accent"/>
         </svg>
         <span class="brand-title">{{.AppName}}</span>
-        <span class="brand-version mono">v{{.Version}}</span>
       </a>
       <button type="button" id="akes-sidebar-toggle" class="icon-btn sidebar-toggle-btn" aria-label="Toggle sidebar" aria-expanded="true">
         <svg class="ico" aria-hidden="true"><use href="#ico-sidebar"/></svg>
@@ -170,7 +169,7 @@
           </button>
         </form>
       </div>
-      <div class="brand-credit sidebar-collapsible"><a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer">AVPdev</a> · AKES</div>
+      <div class="brand-credit sidebar-collapsible"><a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer">AVPdev</a> · <a href="https://github.com/AVP-Dev/akes" target="_blank" rel="noopener noreferrer" class="tabular-nums">AKES v{{.Version}}</a></div>
     </div>
   </aside>
 
@@ -210,7 +209,7 @@
 </div>
 {{template "modals_shared" .}}
 <div id="akes-toast-stack" class="akes-toast-stack" role="region" aria-label="Notifications" aria-live="polite"></div>
-<a id="akes-update-pill" class="akes-update-pill" href="/settings#system" hidden title="{{if eq .Lang "ru"}}Доступно обновление AKES{{else}}AKES update available{{end}}">
+<a id="akes-update-pill" class="akes-update-pill" href="/settings#updates" hidden title="{{if eq .Lang "ru"}}Доступно обновление AKES{{else}}AKES update available{{end}}">
   <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-download"/></svg>
   <span class="akes-update-pill-text"></span>
 </a>

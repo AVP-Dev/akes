@@ -22,6 +22,7 @@
   <div class="settings-tabs" role="tablist" aria-label="Settings sections">
     <button type="button" class="settings-tab active" data-settings-tab="models" role="tab" aria-selected="true">{{if $ru}}Модели{{else}}Models{{end}}</button>
     <button type="button" class="settings-tab" data-settings-tab="interface" role="tab" aria-selected="false">{{if $ru}}Интерфейс{{else}}Interface{{end}}</button>
+    <button type="button" class="settings-tab" data-settings-tab="updates" role="tab" aria-selected="false">{{if $ru}}Обновления{{else}}Updates{{end}}</button>
     <button type="button" class="settings-tab" data-settings-tab="system" role="tab" aria-selected="false">{{if $ru}}Папки и лимиты{{else}}Folders &amp; Limits{{end}}</button>
   </div>
 
@@ -410,25 +411,34 @@
   {{template "capabilities_settings" .}}
   </section>
 
-  <section class="settings-panel" data-settings-panel="system" hidden>
+  <section class="settings-panel" data-settings-panel="updates" hidden>
   <div class="card mb-md" id="akes-updates-card">
-    <div class="row-between row-wrap gap-sm mb-xs">
+    <div class="row-between row-wrap gap-sm mb-sm">
       <div>
-        <h2 class="card-title m-0">{{if $ru}}Версия и обновления{{else}}Version &amp; Updates{{end}}</h2>
+        <h2 class="card-title m-0">{{if $ru}}Обновления приложения{{else}}Application Updates{{end}}</h2>
         <div class="muted text-xs mt-xs">
-          {{if $ru}}Установлена{{else}}Installed{{end}}: <code class="mono tabular-nums">v{{.Version}}</code>
+          {{if $ru}}Текущая версия{{else}}Installed{{end}}: <code class="mono tabular-nums">v{{.Version}}</code>
           <span class="ml-sm" data-version-status></span>
         </div>
       </div>
       <div class="toolbar-row row-wrap gap-xs">
         <button type="button" class="btn btn-sm" data-version-check-btn>{{if $ru}}Проверить обновления{{else}}Check for updates{{end}}</button>
-        <a class="btn btn-primary btn-sm" data-version-release-link hidden target="_blank" rel="noopener noreferrer">{{if $ru}}Открыть релиз{{else}}Open release{{end}}</a>
+        {{if $.IsAdmin}}
+        <button type="button" class="btn btn-primary btn-sm" data-version-apply-btn hidden>{{if $ru}}Скачать и обновить{{else}}Download &amp; update{{end}}</button>
+        {{end}}
+        <a class="btn btn-sm" data-version-release-link hidden target="_blank" rel="noopener noreferrer">{{if $ru}}Открыть релиз{{else}}Open release{{end}}</a>
       </div>
     </div>
+    <p class="muted text-xs m-0">{{if $ru}}При нажатии «Скачать и обновить» AKES скачивает бинарный файл релиза с GitHub, проверяет SHA-256 контрольную сумму, сохраняет резервную копию и перезапускается на новой версии.{{else}}Clicking Download &amp; Update fetches the GitHub Release binary, verifies its SHA-256 checksum, creates a rollback copy, and restarts AKES in place.{{end}}</p>
+    <div class="text-xs mt-sm" data-version-install-kind hidden></div>
+    <div class="status-pill status-info mt-sm" data-version-progress hidden></div>
     <div class="muted text-xs mt-xs" data-version-cmd-wrap hidden>
       Homebrew / CLI: <code class="mono">brew update &amp;&amp; brew upgrade akes</code>
     </div>
   </div>
+  </section>
+
+  <section class="settings-panel" data-settings-panel="system" hidden>
 
   <div class="card">
     <h2 class="card-title mb-xs">{{if $ru}}Папки на сервере{{else}}Server Folders{{end}}</h2>

@@ -1530,13 +1530,19 @@
         t.setAttribute("aria-selected", active ? "true" : "false");
       });
     }
-    var initial = (window.location.hash || "").replace(/^#/, "");
-    if (initial === "capabilities" || initial === "appearance") initial = "interface";
-    if (initial === "budget") initial = "system";
-    if (initial === "providers") initial = "models";
-    if (initial && document.querySelector('[data-settings-panel="' + initial + '"]')) {
-      activate(initial);
+    function applyFromHash() {
+      var initial = (window.location.hash || "").replace(/^#/, "");
+      if (initial === "capabilities" || initial === "appearance") initial = "interface";
+      if (initial === "budget") initial = "system";
+      if (initial === "providers") initial = "models";
+      if (initial === "version") initial = "updates";
+      if (initial && document.querySelector('[data-settings-panel="' + initial + '"]')) {
+        activate(initial);
+      }
     }
+    applyFromHash();
+    window.addEventListener("hashchange", applyFromHash);
+    registerCleanup(function () { window.removeEventListener("hashchange", applyFromHash); });
     tabs.forEach(function (t) {
       t.addEventListener("click", function () {
         var name = t.getAttribute("data-settings-tab");
@@ -5933,6 +5939,8 @@
     }
     var statusEl = document.querySelector("[data-version-status]");
     var relLink = document.querySelector("[data-version-release-link]");
+    var applyBtn = document.querySelector("[data-version-apply-btn]");
+    var installEl = document.querySelector("[data-version-install-kind]");
     var cmdWrap = document.querySelector("[data-version-cmd-wrap]");
     if (statusEl && data) {
       if (data.error && !data.latest_version) {
@@ -5949,6 +5957,21 @@
         statusEl.className = "ml-sm muted";
       }
     }
+    if (applyBtn) {
+      var canApply = Boolean(data && data.update_available && data.latest_version && data.can_self_update);
+      applyBtn.hidden = !canApply;
+      if (canApply) {
+        applyBtn.textContent = (ru ? "Скачать и обновить до v" : "Download & update to v") + data.latest_version;
+      }
+    }
+    if (installEl && data && data.binary_path) {
+      installEl.hidden = false;
+      var modeLabel = data.install_kind === "homebrew"
+        ? "Homebrew"
+        : (data.can_self_update ? (ru ? "Прямое самообновление (SHA-256)" : "Direct self-update (SHA-256)") : (ru ? "Только чтение" : "Read-only"));
+      installEl.textContent = modeLabel + " · " + data.binary_path;
+      installEl.className = "muted text-xs mt-sm mono";
+    }
     if (relLink) {
       if (data && data.release_url) {
         relLink.href = data.release_url;
@@ -5958,7 +5981,8 @@
       }
     }
     if (cmdWrap) {
-      cmdWrap.hidden = !(data && data.update_available);
+      var showCmd = Boolean(data && (data.install_kind === "homebrew" || (data.update_available && !data.can_self_update)));
+      cmdWrap.hidden = !showCmd;
     }
   }
 
@@ -5984,8 +6008,45 @@
       });
   }
 
+  function pollUntilUpdatedVersion(targetVer, progressEl, applyBtn, checkBtn) {
+    var ru = isRU();
+    var attempts = 0;
+    function tick() {
+      attempts++;
+      fetch("/healthz", { cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (d && d.status === "ok" && (d.version === targetVer || attempts >= 4)) {
+            if (progressEl) {
+              progressEl.textContent = (ru ? "Готово! Запущена версия v" : "Updated! Running v") + (d.version || targetVer);
+              progressEl.className = "status-pill status-success mt-sm";
+            }
+            uiToast((ru ? "AKES обновлён до v" : "AKES updated to v") + (d.version || targetVer), "success");
+            setTimeout(function () { window.location.href = "/settings#updates"; window.location.reload(); }, 600);
+            return;
+          }
+          if (attempts < 45) setTimeout(tick, 700);
+        })
+        .catch(function () {
+          if (attempts < 45) {
+            setTimeout(tick, 700);
+          } else {
+            if (progressEl) {
+              progressEl.textContent = ru ? "Сервер перезапускается — обновите страницу вручную через пару секунд." : "Server is restarting — reload the page in a few seconds.";
+              progressEl.className = "status-pill status-warning mt-sm";
+            }
+            if (applyBtn) applyBtn.disabled = false;
+            if (checkBtn) checkBtn.disabled = false;
+          }
+        });
+    }
+    setTimeout(tick, 900);
+  }
+
   function initVersionUpdates() {
     var btn = document.querySelector("[data-version-check-btn]");
+    var applyBtn = document.querySelector("[data-version-apply-btn]");
+    var progressEl = document.querySelector("[data-version-progress]");
     fetchVersionCheck(false);
     if (btn && !btn.dataset.bound) {
       btn.dataset.bound = "1";
@@ -6001,6 +6062,68 @@
           } else if (data && data.latest_version) {
             uiToast((ru ? "У вас актуальная версия v" : "You are on the latest version v") + data.current_version, "success");
           }
+        });
+      });
+    }
+    if (applyBtn && !applyBtn.dataset.bound) {
+      applyBtn.dataset.bound = "1";
+      applyBtn.addEventListener("click", function () {
+        var ru = isRU();
+        var ver = (lastVersionCheckPayload && lastVersionCheckPayload.latest_version) ? ("v" + lastVersionCheckPayload.latest_version) : "";
+        akesConfirm(
+          ru ? ("Скачать " + ver + " с GitHub, проверить SHA-256 и перезапустить AKES?") : ("Download " + ver + " from GitHub, verify SHA-256, and restart AKES?"),
+          { title: ru ? "Обновление AKES" : "Update AKES", confirmLabel: ru ? "Обновить" : "Update" }
+        ).then(function (ok) {
+          if (!ok) return;
+          applyBtn.disabled = true;
+          if (btn) btn.disabled = true;
+          applyBtn.classList.add("is-busy");
+          if (progressEl) {
+            progressEl.hidden = false;
+            progressEl.className = "status-pill status-info mt-sm";
+            progressEl.textContent = ru ? "Скачиваю релиз и проверяю SHA-256…" : "Downloading release and verifying SHA-256…";
+          }
+          fetch("/api/version/update", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() }
+          }).then(function (r) {
+            return r.json().then(function (d) {
+              if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+              return d;
+            });
+          }).then(function (d) {
+            if (d && d.status === "up_to_date") {
+              applyBtn.disabled = false;
+              if (btn) btn.disabled = false;
+              applyBtn.classList.remove("is-busy");
+              if (progressEl) {
+                progressEl.hidden = false;
+                progressEl.className = "status-pill status-success mt-sm";
+                progressEl.textContent = (ru ? "Уже установлена актуальная версия v" : "Already up to date: v") + d.current_version;
+              }
+              return;
+            }
+            if (d && d.status === "restarting") {
+              if (progressEl) {
+                progressEl.hidden = false;
+                progressEl.className = "status-pill status-warning mt-sm";
+                progressEl.textContent = (ru ? "Перезапуск на v" : "Restarting into v") + d.to_version + (ru ? "… Ожидаю ответа сервера" : "… Waiting for server");
+              }
+              uiToast((ru ? "Установлена v" : "Installed v") + d.to_version + (ru ? ", перезапуск…" : ", restarting…"), "info");
+              pollUntilUpdatedVersion(d.to_version, progressEl, applyBtn, btn);
+            }
+          }).catch(function (err) {
+            applyBtn.disabled = false;
+            if (btn) btn.disabled = false;
+            applyBtn.classList.remove("is-busy");
+            if (progressEl) {
+              progressEl.hidden = false;
+              progressEl.className = "status-pill status-error mt-sm";
+              progressEl.textContent = (ru ? "Ошибка обновления: " : "Update error: ") + (err ? err.message : "unknown");
+            }
+            uiToast((ru ? "Ошибка обновления: " : "Update failed: ") + (err ? err.message : "unknown"), "error");
+          });
         });
       });
     }

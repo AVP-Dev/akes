@@ -243,7 +243,7 @@ func (c *Client) ensureStdioLocked(ctx context.Context) error {
 	if _, err := c.roundTripStdioLocked(initCtx, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "akes", "version": "0.4.5"},
+		"clientInfo":      map[string]any{"name": "akes", "version": "0.4.6"},
 	}); err != nil {
 		_ = c.closeStdioLocked()
 		return fmt.Errorf("mcp %s initialize: %w", c.cfg.Name, err)

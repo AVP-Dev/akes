@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.5 — Live Chat Scroll-Pinning & Sticky Composer Clearance
+## Current Release: v0.4.6 — Native Self-Update, Dedicated Updates Tab & Footer Version
+
+- **Native Self-Update, Updates Tab & Sidebar Footer Version (`v0.4.6`, 2026-12-02):**
+  - Added admin-protected `POST /api/version/update` ([version_check.go](internal/app/version_check.go), [routes.go](internal/app/routes.go), [main.go](cmd/akes/main.go)) with `SHA256SUMS.txt` verification, rollback backup, atomic executable swap, clean shutdown + `syscall.Exec` in-place restart, and frontend `/healthz` readiness polling (`app.js`).
+  - Moved `v{{.Version}}` from the sidebar header into the linked `.brand-credit` footer ([layout.html](web/templates/layout.html)) and promoted Updates to a top-level Settings tab (`#updates`, [settings.html](web/templates/settings.html)) (`node tests/frontend_test.js` `33/33`, `internal/app` focused + `internal/web` + `cmd/akes` build `ok`).
 
 - **Chat Scroll-Pinning & Sticky Composer Clearance (`v0.4.5`, 2026-12-02):**
   - Prevented live `.turn-status-pill` status indicators and `user_saved` actions from tucking behind the sticky `.composer` input bar: tracked upward scroll direction via `lastScrollTop`, added `ResizeObserver` bottom pinning on `#akes-messages` and `#akes-chat-form`, added explicit `scrollMsgListIfPinned()` triggers in `attachStream`, `user_saved`, `decision_diag`, `progress`, post-submit cleanup, and `syncCrossDevice`, and set `.content:has(.chat-main) { padding-bottom: 0; }` (`node tests/frontend_test.js` `32/32`, `go test -count=1 ./internal/web/...` `ok`).

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-02
+
+### Added
+- **In-App Self-Update with SHA-256 Verification & In-Place Restart ([version_check.go](internal/app/version_check.go), [main.go](cmd/akes/main.go), [settings.html](web/templates/settings.html)):** Added admin-only, CSRF-protected `POST /api/version/update` endpoint that fetches the matching `akes-<os>-<arch>` asset and `SHA256SUMS.txt` from GitHub Releases over SSRF-safe HTTPS (`security.NewSafeHTTPClient`), verifies SHA-256 before writing, creates a `.rollback-pre-v...` backup, swaps the executable atomically, shuts down HTTP/SQLite/lock cleanly, and execs the new binary in place (`syscall.Exec` on Unix) while the UI polls `/healthz` until the new version is live.
+
+### Improved
+- **Dedicated Updates Settings Tab & Sidebar Version Placement ([layout.html](web/templates/layout.html), [settings.html](web/templates/settings.html), [app.js](web/static/app.js)):** Moved the app version badge out of the sidebar header brand into the clickable bottom footer (`AVPdev · AKES v...`) and promoted Version & Updates into its own top-level **Settings → Updates** tab (`#updates`) linked from the top-right `#akes-update-pill`.
+
 ## [0.4.5] - 2026-12-02
 
 ### Fixed

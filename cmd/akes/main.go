@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -120,10 +121,14 @@ func runServe(cfg *config.Config, cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
-	}()
+	releaseLock := func() {
+		if lockFile != nil {
+			_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+			_ = lockFile.Close()
+			lockFile = nil
+		}
+	}
+	defer releaseLock()
 
 	application, err := app.New(cfg, cfgPath)
 	if err != nil {
@@ -133,6 +138,15 @@ func runServe(cfg *config.Config, cfgPath string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	var restartMu sync.Mutex
+	var restartExecPath string
+	application.SetRestartHook(func(execPath string) {
+		restartMu.Lock()
+		restartExecPath = execPath
+		restartMu.Unlock()
+		stop()
+	})
 
 	if err := application.Start(ctx); err != nil {
 		return err
@@ -171,6 +185,16 @@ func runServe(cfg *config.Config, cfgPath string) error {
 		defer cancel()
 		err := httpServer.Shutdown(shutdownCtx)
 		application.Close()
+		releaseLock()
+		restartMu.Lock()
+		targetExec := restartExecPath
+		restartMu.Unlock()
+		if targetExec != "" {
+			application.Logger.Info(context.Background(), "restarting updated binary in place", "exec_path", targetExec)
+			if execErr := execUpdatedBinary(targetExec, os.Args, os.Environ()); execErr != nil {
+				return fmt.Errorf("restart updated binary %s: %w", targetExec, execErr)
+			}
+		}
 		return err
 	}
 }

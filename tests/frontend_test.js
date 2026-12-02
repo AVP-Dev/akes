@@ -590,6 +590,32 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 32: Chat scroll-pinning, ResizeObserver, and sticky composer clearance passed");
 })();
 
+// TEST 33: Sidebar footer version link, dedicated Updates settings tab, and native self-update UI
+(function testSidebarFooterVersionAndSelfUpdateUI() {
+  const layoutHtml = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
+  const settingsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/settings.html"), "utf-8");
+
+  assert(!layoutHtml.includes('<span class="brand-version mono">v{{.Version}}</span>'), "Sidebar header must not show redundant version badge");
+  assert(
+    layoutHtml.includes('<div class="brand-credit sidebar-collapsible">') &&
+      layoutHtml.includes('AKES v{{.Version}}</a>'),
+    "Sidebar footer credit must display linked AKES version"
+  );
+  assert(
+    layoutHtml.includes('href="/settings#updates"') &&
+      settingsHtml.includes('data-settings-tab="updates"') &&
+      settingsHtml.includes('data-settings-panel="updates"'),
+    "Settings must provide a dedicated Updates tab linked from #akes-update-pill"
+  );
+  assert(
+    settingsHtml.includes("data-version-apply-btn") &&
+      appJsSource.includes('"/api/version/update"') &&
+      appJsSource.includes("pollUntilUpdatedVersion"),
+    "Updates tab must support one-click self-update and post-restart readiness polling"
+  );
+  console.log("✔ Test 33: Sidebar footer version, Updates tab, and native self-update UI passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 32 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 33 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

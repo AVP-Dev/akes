@@ -1,10 +1,14 @@
 package app
 
 import (
-	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/buildinfo"
@@ -18,15 +22,54 @@ func TestSemverCompareAndVersionCheckEndpoint(t *testing.T) {
 		t.Fatal("expected equal/older semvers to return false")
 	}
 
+	assetName := expectedReleaseAssetName()
+	newBin := []byte("#!/bin/sh\necho akes-9.9.9\n")
+	sum := sha256.Sum256(newBin)
+	sumHex := hex.EncodeToString(sum[:])
+	sumsBody := fmt.Sprintf("%s  %s\n", sumHex, assetName)
+
+	var baseURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","name":"AKES v9.9.9","html_url":"https://github.com/AVP-Dev/akes/releases/tag/v9.9.9"}`))
+		switch r.URL.Path {
+		case "/latest":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{
+				"tag_name":"v9.9.9",
+				"name":"AKES v9.9.9",
+				"html_url":"https://github.com/AVP-Dev/akes/releases/tag/v9.9.9",
+				"assets":[
+					{"name":"%s","browser_download_url":"%s/dl/%s"},
+					{"name":"SHA256SUMS.txt","browser_download_url":"%s/dl/SHA256SUMS.txt"}
+				]
+			}`, assetName, baseURL, assetName, baseURL)
+		case "/dl/" + assetName:
+			_, _ = w.Write(newBin)
+		case "/dl/SHA256SUMS.txt":
+			_, _ = w.Write([]byte(sumsBody))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer srv.Close()
+	baseURL = srv.URL
+
+	dir := t.TempDir()
+	binPath := filepath.Join(dir, "akes")
+	origBin := []byte("original-binary-payload")
+	if err := os.WriteFile(binPath, origBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	a := &Application{}
-	a.verCache.apiURL = srv.URL
+	a.verCache.apiURL = srv.URL + "/latest"
 	a.verCache.client = srv.Client()
+	a.verCache.execPathFn = func() (string, error) { return binPath, nil }
+
+	var restartedPath string
+	restartedCh := make(chan string, 1)
+	a.SetRestartHook(func(p string) {
+		restartedCh <- p
+	})
 
 	// Cached read before refresh stays read-only and matches current build version.
 	rec := httptest.NewRecorder()
@@ -42,14 +85,49 @@ func TestSemverCompareAndVersionCheckEndpoint(t *testing.T) {
 		t.Fatalf("unexpected initial cached status: %+v", st)
 	}
 
-	// Explicit ?refresh=1 fetches release metadata cleanly.
+	// Explicit ?refresh=1 fetches release metadata cleanly and detects self-update capability.
 	rec2 := httptest.NewRecorder()
 	a.handleVersionCheck(rec2, httptest.NewRequest(http.MethodGet, "/api/version/check?refresh=1", nil))
 	if err := json.Unmarshal(rec2.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if !st.UpdateAvailable || st.LatestVersion != "9.9.9" || st.ReleaseURL == "" {
-		t.Fatalf("expected update_available=true with v9.9.9, got %+v", st)
+	if !st.UpdateAvailable || st.LatestVersion != "9.9.9" || st.ReleaseURL == "" || !st.CanSelfUpdate || !st.ChecksumAvailable {
+		t.Fatalf("expected update_available & can_self_update=true with v9.9.9, got %+v", st)
 	}
-	_ = context.Background()
+
+	// Mismatched SHA-256 fails closed without modifying the binary on disk.
+	sumsBody = fmt.Sprintf("0000000000000000000000000000000000000000000000000000000000000000  %s\n", assetName)
+	badRec := httptest.NewRecorder()
+	a.handleVersionUpdate(badRec, httptest.NewRequest(http.MethodPost, "/api/version/update", nil))
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on SHA mismatch, got %d (%s)", badRec.Code, badRec.Body.String())
+	}
+	gotAfterBad, err := os.ReadFile(binPath)
+	if err != nil || string(gotAfterBad) != string(origBin) {
+		t.Fatalf("binary must remain untouched on checksum mismatch")
+	}
+
+	// Valid SHA-256 downloads, verifies, saves rollback, swaps binary atomically, and schedules restart.
+	sumsBody = fmt.Sprintf("%s  %s\n", sumHex, assetName)
+	okRec := httptest.NewRecorder()
+	a.handleVersionUpdate(okRec, httptest.NewRequest(http.MethodPost, "/api/version/update", nil))
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on self-update, got %d (%s)", okRec.Code, okRec.Body.String())
+	}
+	gotNew, err := os.ReadFile(binPath)
+	if err != nil || string(gotNew) != string(newBin) {
+		t.Fatalf("expected binary replaced with v9.9.9 payload, got %q (err=%v)", string(gotNew), err)
+	}
+	rollbackBytes, err := os.ReadFile(binPath + ".rollback-pre-v" + buildinfo.Version)
+	if err != nil || string(rollbackBytes) != string(origBin) {
+		t.Fatalf("expected rollback backup of original binary")
+	}
+	wantRestartPath, err := filepath.EvalSymlinks(binPath)
+	if err != nil {
+		wantRestartPath = binPath
+	}
+	restartedPath = <-restartedCh
+	if restartedPath != wantRestartPath {
+		t.Fatalf("expected restart hook called with %s, got %s", wantRestartPath, restartedPath)
+	}
 }
