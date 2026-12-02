@@ -186,7 +186,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		var modelOptions []string
 		for _, conn := range conns {
 			if activeConnID == conn.ID {
-				modelOptions = a.chatModelOptions(ctx, conn, a.cachedProviderModels(conn.ID), activeModelID)
+				modelOptions = a.chatModelOptions(ctx, conn, a.cachedProviderModelsCtx(ctx, conn.ID), activeModelID)
 				break
 			}
 		}
@@ -362,6 +362,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		usageSum, _ := a.Usage.Summarize(ctx, "")
 		userBudget, _, _ := a.Usage.GetBudget(ctx, "")
 		quotas, _ := a.Usage.ListQuotas(ctx, "")
+		userRules, _ := a.Providers.GetUserRules(ctx)
 		return map[string]any{
 			"Config":            &cfgSnap,
 			"Connections":       conns,
@@ -373,6 +374,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Pipeline":          a.capabilitySettingsView(ctx, conns),
 			"UsageSummary":      usageSum,
 			"UserBudget":        userBudget,
+			"UserRules":         userRules,
 			"Quotas":            quotas,
 			"Agents":            a.Agents.DetectAll(ctx),
 			"StorageBytes":      storage.DirSize(cfgSnap.Storage.DataDir),

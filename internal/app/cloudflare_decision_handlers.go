@@ -549,6 +549,14 @@ func (a *Application) handleCloudflareDecisionTest(w http.ResponseWriter, r *htt
 	}
 
 	useSaved := strings.TrimSpace(in.AccountID) == "" && strings.TrimSpace(in.APIToken) == "" && strings.TrimSpace(in.BaseURL) == ""
+	testModel := strings.TrimSpace(in.ModelID)
+	if testModel == "" {
+		testModel = rec.ModelID
+	}
+	tariffKnown := false
+	if t, ok := rec.Tariffs[testModel]; ok && t.Known && (t.NeuronsPer1KInput > 0 || t.NeuronsPer1KOutput > 0 || t.NeuronsPerRequestBase > 0) {
+		tariffKnown = true
+	}
 	if useSaved && a.CloudflareDecision != nil {
 		latency, testErr := a.CloudflareDecision.TestConnection(r.Context(), strings.TrimSpace(in.ModelID))
 		st := a.CloudflareDecision.Status()
@@ -560,10 +568,11 @@ func (a *Application) handleCloudflareDecisionTest(w http.ResponseWriter, r *htt
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":         testErr == nil,
-			"latency_ms": latency.Milliseconds(),
-			"state":      st.State,
-			"error":      errMsg,
+			"ok":           testErr == nil,
+			"latency_ms":   latency.Milliseconds(),
+			"state":        st.State,
+			"tariff_known": tariffKnown,
+			"error":        errMsg,
 		})
 		return
 	}
@@ -593,10 +602,11 @@ func (a *Application) handleCloudflareDecisionTest(w http.ResponseWriter, r *htt
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":         testErr == nil,
-		"latency_ms": latency.Milliseconds(),
-		"state":      st.State,
-		"error":      errMsg,
+		"ok":           testErr == nil,
+		"latency_ms":   latency.Milliseconds(),
+		"state":        st.State,
+		"tariff_known": tariffKnown,
+		"error":        errMsg,
 	})
 }
 

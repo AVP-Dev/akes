@@ -39,13 +39,19 @@ func TestFinalPatchConcurrentMaxTokensViaMockLLM(t *testing.T) {
 	gate := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
-			Tools []json.RawMessage `json:"tools"`
+			Stream bool              `json:"stream"`
+			Tools  []json.RawMessage `json:"tools"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err == nil && len(payload.Tools) != 0 {
 			t.Errorf("tool_required=false still sent %d tool schemas", len(payload.Tools))
 		}
 		hits.Add(1)
 		<-gate
+		if payload.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":50,\"total_tokens\":100}}\n\ndata: [DONE]\n\n")
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"model":   "m",
 			"choices": []map[string]any{{"message": map[string]any{"content": "ok"}, "finish_reason": "stop"}},
@@ -94,17 +100,18 @@ func TestFinalPatchConcurrentMaxTokensViaMockLLM(t *testing.T) {
 	c1, _ := application.Conversation.CreateConversation(aliceCtx, "", "C1", "en")
 	c2, _ := application.Conversation.CreateConversation(aliceCtx, "", "C2", "en")
 
+	payloadPad := strings.Repeat("context ", 630)
 	var wg sync.WaitGroup
 	turnErrors := make(chan error, 2)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, runErr := application.Conversation.RunTurn(aliceCtx, c1.ID, "hello one", nil)
+		_, runErr := application.Conversation.RunTurn(aliceCtx, c1.ID, "hello one "+payloadPad, nil)
 		turnErrors <- runErr
 	}()
 	go func() {
 		defer wg.Done()
-		_, runErr := application.Conversation.RunTurn(aliceCtx, c2.ID, "hello two", nil)
+		_, runErr := application.Conversation.RunTurn(aliceCtx, c2.ID, "hello two "+payloadPad, nil)
 		turnErrors <- runErr
 	}()
 

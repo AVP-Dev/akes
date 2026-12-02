@@ -216,3 +216,84 @@ func TestCleanInstallNoDefaultProvider(t *testing.T) {
 		t.Fatalf("clean install config.Default() must not pre-activate any provider, got %+v", cfg.LLM.Chat)
 	}
 }
+
+func TestCheckConnectionCatalogFreeAndPaid(t *testing.T) {
+	ps, _, u1, _ := setupProvidersTest(t)
+	ctx := domain.WithUser(context.Background(), u1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"meta-llama/llama-3.3-70b-instruct:free","name":"Llama 3.3 (free)","context_length":131072,"pricing":{"prompt":"0","completion":"0"}},
+				{"id":"openai/gpt-4o-mini","name":"GPT-4o mini","context_length":128000,"pricing":{"prompt":"0.00000015","completion":"0.0000006"}},
+				{"id":"custom-no-price","name":"Custom"}
+			]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	conn, err := ps.CreateConnection(ctx, CreateConnectionInput{
+		Name:                "Router Test",
+		Kind:                "local",
+		ProviderPreset:      "openrouter",
+		BaseURL:             srv.URL + "/v1",
+		ModelID:             "openai/gpt-4o-mini",
+		AllowPrivateNetwork: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateConnection: %v", err)
+	}
+	checked, catalog, err := ps.CheckConnectionCatalog(ctx, conn.ID)
+	if err != nil {
+		t.Fatalf("CheckConnectionCatalog: %v", err)
+	}
+	if !checked.ModelVerified || len(catalog) != 3 {
+		t.Fatalf("unexpected catalog result: verified=%v len=%d", checked.ModelVerified, len(catalog))
+	}
+	if catalog[0].IsFree == nil || !*catalog[0].IsFree || !catalog[0].PricingKnown {
+		t.Fatalf("expected first model free, got %+v", catalog[0])
+	}
+	if catalog[1].IsFree == nil || *catalog[1].IsFree || !catalog[1].PricingKnown || catalog[1].PromptPrice != "$0.15/1M" {
+		t.Fatalf("expected second model paid $0.15/1M, got %+v", catalog[1])
+	}
+	if catalog[2].PricingKnown || catalog[2].IsFree == nil || !*catalog[2].IsFree {
+		t.Fatalf("expected local model with no pricing to default IsFree=true, PricingKnown=false, got %+v", catalog[2])
+	}
+	if _, ok := FindPreset("openrouter"); !ok {
+		t.Fatal("expected openrouter preset")
+	}
+	if _, ok := FindPreset("tokenrouter"); !ok {
+		t.Fatal("expected tokenrouter preset")
+	}
+
+	if err := ps.SaveProviderCatalog(ctx, conn.ID, catalog); err != nil {
+		t.Fatalf("SaveProviderCatalog: %v", err)
+	}
+	persisted, upd, err := ps.ListProviderCatalog(ctx, conn.ID)
+	if err != nil || upd == "" || len(persisted) != 3 {
+		t.Fatalf("ListProviderCatalog: len=%d upd=%q err=%v", len(persisted), upd, err)
+	}
+	// Removed model disappears from provider_models on subsequent sync
+	if err := ps.SaveProviderCatalog(ctx, conn.ID, catalog[:2]); err != nil {
+		t.Fatalf("SaveProviderCatalog shrink: %v", err)
+	}
+	persisted2, _, _ := ps.ListProviderCatalog(ctx, conn.ID)
+	if len(persisted2) != 2 {
+		t.Fatalf("expected disappeared model removed, got %d", len(persisted2))
+	}
+
+	// Optional user rules profile defaults to disabled
+	rules, err := ps.GetUserRules(ctx)
+	if err != nil || rules.Enabled || rules.RulesText != "" {
+		t.Fatalf("expected default user rules disabled and empty, got %+v err=%v", rules, err)
+	}
+	if err := ps.SaveUserRules(ctx, true, "Always run tests.", "agent-starter-kit"); err != nil {
+		t.Fatalf("SaveUserRules: %v", err)
+	}
+	rules, err = ps.GetUserRules(ctx)
+	if err != nil || !rules.Enabled || rules.RulesText != "Always run tests." || rules.PresetName != "agent-starter-kit" {
+		t.Fatalf("unexpected saved user rules: %+v err=%v", rules, err)
+	}
+}

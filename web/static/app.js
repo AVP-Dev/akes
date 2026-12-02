@@ -10,9 +10,12 @@
     return document.documentElement.lang === "ru";
   }
 
-  function uiToast(message, kind) {
+  function uiToast(message, kind, durationMs) {
     var stack = document.getElementById("akes-toast-stack");
-    if (!stack) return;
+    if (!stack || !message) return;
+    while (stack.children.length >= 4) {
+      stack.firstElementChild.remove();
+    }
     var el = document.createElement("div");
     el.className = "akes-toast" + (kind ? " " + kind : "");
     var span = document.createElement("span");
@@ -22,11 +25,141 @@
     closeBtn.className = "akes-toast-close";
     closeBtn.setAttribute("aria-label", "Close");
     closeBtn.textContent = "×";
-    closeBtn.addEventListener("click", function () { el.remove(); });
+    function dismiss() {
+      if (!el.parentNode || el.classList.contains("is-leaving")) return;
+      el.classList.add("is-leaving");
+      setTimeout(function () { if (el.parentNode) el.remove(); }, 160);
+    }
+    closeBtn.addEventListener("click", dismiss);
     el.appendChild(span);
     el.appendChild(closeBtn);
     stack.appendChild(el);
-    setTimeout(function () { if (el.parentNode) el.remove(); }, 4500);
+    var timeoutMs = Number(durationMs) > 0 ? Number(durationMs) : 4200;
+    var timer = setTimeout(dismiss, timeoutMs);
+    el.addEventListener("mouseenter", function () { clearTimeout(timer); });
+    el.addEventListener("mouseleave", function () { timer = setTimeout(dismiss, 1800); });
+    el.addEventListener("focusin", function () { clearTimeout(timer); });
+    el.addEventListener("focusout", function () { timer = setTimeout(dismiss, 1800); });
+  }
+
+  function isDesktopNotifyMuted() {
+    try { return window.localStorage && localStorage.getItem("akes_desktop_notify") === "off"; } catch (_) { return false; }
+  }
+  function setDesktopNotifyMuted(muted) {
+    try {
+      if (!window.localStorage) return;
+      if (muted) localStorage.setItem("akes_desktop_notify", "off");
+      else localStorage.setItem("akes_desktop_notify", "on");
+    } catch (_) {}
+  }
+  function canFireDesktopNotify(force) {
+    if (typeof window === "undefined" || !("Notification" in window)) return false;
+    if (Notification.permission !== "granted" || isDesktopNotifyMuted()) return false;
+    if (force) return true;
+    var unfocused = document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
+    return Boolean(unfocused);
+  }
+  function stripMarkdownSnippet(text, maxLen) {
+    var s = String(text || "")
+      .replace(/```[\s\S]*?```/g, " [code] ")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/[#>*_~|-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    var limit = maxLen || 140;
+    return s.length > limit ? (s.slice(0, limit - 1) + "…") : s;
+  }
+  function sendDesktopNotification(title, body, tag, force) {
+    if (!canFireDesktopNotify(force)) return;
+    try {
+      var n = new Notification(title || "AKES", {
+        body: stripMarkdownSnippet(body, 140),
+        tag: tag || "akes-event",
+        icon: "/static/icon-192.png",
+      });
+      n.onclick = function () {
+        try { window.focus(); } catch (_) {}
+        try { n.close(); } catch (_) {}
+      };
+      setTimeout(function () { try { n.close(); } catch (_) {} }, 7000);
+    } catch (_) {}
+  }
+  function initDesktopNotificationsUI() {
+    var btn = document.querySelector("[data-desktop-notify-btn]");
+    var statusEl = document.querySelector("[data-desktop-notify-status]");
+    var testBtn = document.querySelector("[data-desktop-notify-test]");
+    if (!btn || !statusEl) return;
+    var ru = isRU();
+    function syncState() {
+      var supported = typeof window !== "undefined" && ("Notification" in window);
+      if (!supported) {
+        statusEl.textContent = ru ? "Не поддерживается" : "Unsupported";
+        statusEl.className = "meta-chip";
+        btn.disabled = true;
+        if (testBtn) testBtn.hidden = true;
+        return;
+      }
+      var perm = Notification.permission;
+      var muted = isDesktopNotifyMuted();
+      if (perm === "denied") {
+        statusEl.textContent = ru ? "Заблокировано в браузере" : "Blocked in browser";
+        statusEl.className = "status-pill status-danger";
+        btn.disabled = true;
+        btn.textContent = ru ? "Разрешите в настройках сайта" : "Allow in browser settings";
+        if (testBtn) testBtn.hidden = true;
+      } else if (perm === "granted" && !muted) {
+        statusEl.textContent = ru ? "Включено" : "Enabled";
+        statusEl.className = "status-pill status-success";
+        btn.disabled = false;
+        btn.textContent = ru ? "Выключить" : "Mute";
+        if (testBtn) testBtn.hidden = false;
+      } else if (perm === "granted" && muted) {
+        statusEl.textContent = ru ? "Приостановлено" : "Muted";
+        statusEl.className = "meta-chip";
+        btn.disabled = false;
+        btn.textContent = ru ? "Включить" : "Enable";
+        if (testBtn) testBtn.hidden = true;
+      } else {
+        statusEl.textContent = ru ? "Не настроено" : "Not enabled";
+        statusEl.className = "meta-chip";
+        btn.disabled = false;
+        btn.textContent = ru ? "Разрешить уведомления" : "Enable notifications";
+        if (testBtn) testBtn.hidden = true;
+      }
+    }
+    btn.addEventListener("click", function () {
+      if (!("Notification" in window)) return;
+      if (Notification.permission === "granted") {
+        setDesktopNotifyMuted(!isDesktopNotifyMuted());
+        syncState();
+        uiToast(isDesktopNotifyMuted()
+          ? (ru ? "Уведомления рабочего стола отключены" : "Desktop notifications muted")
+          : (ru ? "Уведомления рабочего стола включены" : "Desktop notifications enabled"), "info");
+        return;
+      }
+      Notification.requestPermission().then(function (perm) {
+        if (perm === "granted") {
+          setDesktopNotifyMuted(false);
+          uiToast(ru ? "Системные уведомления включены" : "Desktop notifications enabled", "success");
+        } else if (perm === "denied") {
+          uiToast(ru ? "Браузер запретил уведомления для этого сайта" : "Browser blocked notifications for this site", "error");
+        }
+        syncState();
+      }).catch(function () {});
+    });
+    if (testBtn) {
+      testBtn.addEventListener("click", function () {
+        sendDesktopNotification(
+          ru ? "AKES · Проверка уведомлений" : "AKES · Notification check",
+          ru ? "Когда вкладка свёрнута или неактивна, ответы ИИ будут приходить сюда." : "When this tab is unfocused, finished AI replies will appear here.",
+          "akes-test",
+          true
+        );
+      });
+    }
+    syncState();
   }
 
   function uiModal(opts) {
@@ -318,9 +451,11 @@
       if (evt.target && evt.target.id === "akes-chat-input") {
         setTimeout(function () {
           sync();
-          window.scrollTo(0, 0);
-          var chatPage = document.querySelector(".main-area:has(.chat-main)");
-          if (chatPage) chatPage.scrollTop = chatPage.scrollHeight;
+          if (root.classList.contains("keyboard-open")) {
+            window.scrollTo(0, 0);
+            var chatPage = document.querySelector(".main-area:has(.chat-main)");
+            if (chatPage) chatPage.scrollTop = chatPage.scrollHeight;
+          }
         }, 60);
       }
     });
@@ -1127,17 +1262,7 @@
   }
 
   function showToast(msg, durationMs) {
-    var old = document.querySelector(".akes-toast");
-    if (old) old.remove();
-    var t = document.createElement("div");
-    t.className = "akes-toast";
-    t.textContent = msg;
-    document.body.appendChild(t);
-    setTimeout(function () { t.classList.add("show"); }, 10);
-    setTimeout(function () {
-      t.classList.remove("show");
-      setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 200);
-    }, durationMs || 1400);
+    uiToast(msg, "info", durationMs || 1800);
   }
 
   function copyText(text, btn) {
@@ -1450,31 +1575,73 @@
   var lastAudioBlob = null;
   var lastAudioName = "voice.webm";
 
+  var scrollJumpBtn = document.getElementById("akes-scroll-bottom-btn");
   var userScrolledUp = false;
+  var programmaticScroll = false;
+  var touchStartY = 0;
   function isMsgListNearBottom(threshold) {
     if (!chatScroller) return true;
-    return (chatScroller.scrollHeight - chatScroller.scrollTop - chatScroller.clientHeight) < (threshold || 80);
+    return (chatScroller.scrollHeight - chatScroller.scrollTop - chatScroller.clientHeight) < (threshold || 64);
   }
-  function scrollChatToBottom() {
-    if (chatScroller) chatScroller.scrollTop = chatScroller.scrollHeight;
+  function syncScrollBottomBtn() {
+    if (!scrollJumpBtn || !chatScroller || !msgList) return;
+    var hasOverflow = (chatScroller.scrollHeight - chatScroller.clientHeight) > 80;
+    scrollJumpBtn.hidden = !(hasOverflow && userScrolledUp && !isMsgListNearBottom(90));
+  }
+  function scrollChatToBottom(smooth) {
+    if (!chatScroller) return;
+    programmaticScroll = true;
+    if (smooth && chatScroller.scrollTo) {
+      chatScroller.scrollTo({ top: chatScroller.scrollHeight, behavior: "smooth" });
+    } else {
+      chatScroller.scrollTop = chatScroller.scrollHeight;
+    }
+    requestAnimationFrame(function () {
+      programmaticScroll = false;
+      syncScrollBottomBtn();
+    });
   }
   function scrollMsgListIfPinned() {
-    if (!msgList || userScrolledUp) return;
-    if (isMsgListNearBottom(160)) {
-      scrollChatToBottom();
-    } else {
-      userScrolledUp = true;
+    if (!msgList || userScrolledUp) {
+      syncScrollBottomBtn();
+      return;
     }
+    scrollChatToBottom(false);
   }
   function resetMsgListPin() {
     userScrolledUp = false;
-    if (msgList) scrollChatToBottom();
+    if (msgList) scrollChatToBottom(false);
   }
   if (msgList) {
-    scrollChatToBottom();
-    if (chatScroller) chatScroller.addEventListener("scroll", function () {
-      userScrolledUp = !isMsgListNearBottom(80);
-    }, { passive: true });
+    scrollChatToBottom(false);
+    if (chatScroller) {
+      chatScroller.addEventListener("scroll", function () {
+        if (programmaticScroll) return;
+        userScrolledUp = !isMsgListNearBottom(64);
+        syncScrollBottomBtn();
+      }, { passive: true });
+      chatScroller.addEventListener("wheel", function (evt) {
+        if (evt.deltaY < -2) {
+          userScrolledUp = true;
+          syncScrollBottomBtn();
+        }
+      }, { passive: true });
+      chatScroller.addEventListener("touchstart", function (evt) {
+        if (evt.touches && evt.touches[0]) touchStartY = evt.touches[0].clientY;
+      }, { passive: true });
+      chatScroller.addEventListener("touchmove", function (evt) {
+        if (evt.touches && evt.touches[0] && (evt.touches[0].clientY - touchStartY) > 10) {
+          userScrolledUp = true;
+          syncScrollBottomBtn();
+        }
+      }, { passive: true });
+    }
+    if (scrollJumpBtn) {
+      scrollJumpBtn.addEventListener("click", function () {
+        userScrolledUp = false;
+        scrollChatToBottom(true);
+      });
+    }
   }
 
   function pickAudioMimeType() {
@@ -2165,71 +2332,205 @@
     var waitStartedAt = startedAt || Date.now();
     var thinkCollapsed = false;
     var finished = false;
+    var streamRafId = 0;
+    var pendingThinkPaint = false;
+    var pendingDeltaPaint = false;
 
     var ru = isRU();
     var secUnit = ru ? "с" : "s";
     var msUnit = ru ? "мс" : "ms";
-    var stepsLabel = ru ? "⚙ Шаги агента" : "⚙ Agent steps";
-    var typingEl = createTypingIndicator(ru ? "Ожидание ответа..." : "Waiting for response...");
-    var typingLabel = typingEl.querySelector(".typing-label");
+    var stepCount = 0;
+    var currentStatusText = ru ? "Думаю над ответом…" : "Thinking…";
+
+    function humanizeToolLabel(toolName, rawArgs, isDone, ok) {
+      var t = String(toolName || "");
+      var argHint = "";
+      if (rawArgs) {
+        try {
+          var parsedArgs = typeof rawArgs === "string" ? JSON.parse(rawArgs) : rawArgs;
+          if (parsedArgs && typeof parsedArgs === "object") {
+            argHint = parsedArgs.query || parsedArgs.path || parsedArgs.url || parsedArgs.title || "";
+            if (argHint && String(argHint).length > 42) argHint = String(argHint).slice(0, 42) + "…";
+          }
+        } catch (_) {}
+      }
+      var suffix = argHint ? (" «" + argHint + "»") : "";
+      var map = ru ? {
+        "web.search": isDone ? "Нашёл информацию в сети" : ("Ищу в интернете" + suffix + "…"),
+        "web.fetch": isDone ? "Изучил веб-страницу" : ("Открываю страницу" + suffix + "…"),
+        "memory.search": isDone ? "Проверил долговременную память" : "Проверяю сохранённую память…",
+        "memory.save": isDone ? "Сохранил факт в память" : "Сохраняю важный факт в память…",
+        "conversation.search": isDone ? "Проверил историю прошлых чатов" : "Ищу в прошлых диалогах…",
+        "conversation.tool_result": isDone ? "Поднял прошлый результат" : "Достаю прошлый результат…",
+        "project.read_file": isDone ? ("Прочитал файл" + suffix) : ("Читаю файл" + suffix + "…"),
+        "project.list_files": isDone ? "Просмотрел структуру проекта" : "Смотрю файлы проекта…",
+        "project.search": isDone ? "Поиск по проекту завершён" : ("Ищу в проекте" + suffix + "…"),
+        "project.git_status": isDone ? "Проверил статус Git" : "Проверяю Git-репозиторий…",
+        "workspace_create": isDone ? "Рабочая среда готова" : "Готовлю рабочую среду…",
+        "file_write": isDone ? "Записал рабочий файл" : "Записываю файл…",
+        "file_read": isDone ? "Прочитал рабочий файл" : "Читаю файл…",
+        "code_execute": isDone ? (ok ? "Выполнил код" : "Ошибка при запуске кода") : "Выполняю код в песочнице…",
+        "parse_document": isDone ? "Разобрал документ" : "Анализирую документ…",
+        "analyze_image": isDone ? "Проанализировал изображение" : "Изучаю изображение…",
+        "host.diagnostics": isDone ? "Собрал диагностику сервера" : "Проверяю состояние сервера…",
+        "file.prepare": isDone ? "Подготовил план операций с файлами" : "Готовлю операции с файлами…",
+        "file.execute_workflow": isDone ? "Выполнил файловые операции" : "Выполняю файловые операции…"
+      } : {
+        "web.search": isDone ? "Searched the web" : ("Searching the web" + suffix + "…"),
+        "web.fetch": isDone ? "Read web page" : ("Reading page" + suffix + "…"),
+        "memory.search": isDone ? "Checked long-term memory" : "Checking long-term memory…",
+        "memory.save": isDone ? "Saved fact to memory" : "Saving fact to memory…",
+        "conversation.search": isDone ? "Searched past conversations" : "Searching past conversations…",
+        "conversation.tool_result": isDone ? "Retrieved past tool result" : "Retrieving past result…",
+        "project.read_file": isDone ? ("Read file" + suffix) : ("Reading file" + suffix + "…"),
+        "project.list_files": isDone ? "Inspected project structure" : "Listing project files…",
+        "project.search": isDone ? "Searched project files" : ("Searching project" + suffix + "…"),
+        "project.git_status": isDone ? "Checked Git status" : "Checking Git status…",
+        "workspace_create": isDone ? "Workspace ready" : "Preparing workspace…",
+        "file_write": isDone ? "Wrote file" : "Writing file…",
+        "file_read": isDone ? "Read file" : "Reading file…",
+        "code_execute": isDone ? (ok ? "Code execution finished" : "Code execution failed") : "Running code in sandbox…",
+        "parse_document": isDone ? "Parsed document" : "Parsing document…",
+        "analyze_image": isDone ? "Analyzed image" : "Analyzing image…",
+        "host.diagnostics": isDone ? "Collected server diagnostics" : "Checking server diagnostics…",
+        "file.prepare": isDone ? "Prepared file operations" : "Preparing file operations…",
+        "file.execute_workflow": isDone ? "Completed file operations" : "Running file operations…"
+      };
+      if (map[t]) return map[t];
+      return isDone ? ((ok ? "Выполнено: " : "Ошибка: ") + t) : ((ru ? "Выполняю: " : "Running: ") + t + "…");
+    }
+
+    function humanizeDecisionDiag(dd) {
+      var profs = Array.isArray(dd && dd.profiles) ? dd.profiles : [];
+      var byName = {};
+      profs.forEach(function (p) { if (p && p.profile) byName[p.profile] = p; });
+      if (byName.web_search_required && byName.web_search_required.applied && byName.web_search_required.result === "true") {
+        return ru ? "Нужны свежие данные — подключаю поиск в сети…" : "Fresh info needed — checking the web…";
+      }
+      if (byName.tool_routing && byName.tool_routing.applied && byName.tool_routing.result) {
+        return humanizeToolLabel(byName.tool_routing.result, null, false, true);
+      }
+      if (byName.request_intent && byName.request_intent.applied) {
+        var intent = byName.request_intent.result;
+        if (intent === "plan") return ru ? "Продумываю пошаговый план…" : "Outlining a step-by-step plan…";
+        if (intent === "implement" || intent === "execute") return ru ? "Определяю нужные инструменты…" : "Selecting the right tools…";
+      }
+      return ru ? "Оценил запрос — готовлю ответ…" : "Evaluated request — preparing answer…";
+    }
+
+    var statusPill = document.createElement("details");
+    statusPill.className = "turn-status-pill is-active";
+    statusPill.open = false;
+    statusPill.innerHTML =
+      '<summary class="turn-status-summary">' +
+        '<span class="turn-status-dot" aria-hidden="true"></span>' +
+        '<span class="turn-status-text"></span>' +
+        '<span class="turn-status-meta muted"></span>' +
+      '</summary>' +
+      '<div class="turn-status-body">' +
+        '<div class="turn-step-list"></div>' +
+        '<details class="turn-tech-details" hidden><summary></summary><div class="turn-tech-body"></div></details>' +
+      '</div>';
+    var statusTextEl = statusPill.querySelector(".turn-status-text");
+    var statusMetaEl = statusPill.querySelector(".turn-status-meta");
+    var stepListEl = statusPill.querySelector(".turn-step-list");
+    var techDetailsEl = statusPill.querySelector(".turn-tech-details");
+    var techSummaryEl = techDetailsEl.querySelector("summary");
+    var techBodyEl = techDetailsEl.querySelector(".turn-tech-body");
+    statusTextEl.textContent = currentStatusText;
+
+    function setLiveStatus(text) {
+      if (!text) return;
+      currentStatusText = text;
+      statusTextEl.textContent = text;
+    }
+
+    function appendHumanStep(icon, text, stateClass, toolKey, pending) {
+      stepCount++;
+      var row = document.createElement("div");
+      row.className = "turn-step-item" + (stateClass ? " " + stateClass : "");
+      if (toolKey) row.dataset.tool = toolKey;
+      if (pending) row.dataset.pending = "1";
+      var ic = document.createElement("span");
+      ic.className = "turn-step-icon";
+      ic.textContent = icon;
+      var lb = document.createElement("span");
+      lb.className = "turn-step-label";
+      lb.textContent = text;
+      row.appendChild(ic);
+      row.appendChild(lb);
+      stepListEl.appendChild(row);
+      return row;
+    }
+
     var waitTimer = setInterval(function () {
       if (finished || accumulated) return;
       var secs = Math.max(1, Math.round((Date.now() - waitStartedAt) / 1000));
       if (thinkingText) {
         if (thinkStartedAt && !thinkCollapsed) {
           var tSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
-          thinkSummary.textContent = (ru ? "Размышляет... (" : "Thinking... (") + tSecs + secUnit + ")";
+          thinkSummary.textContent = (ru ? "Размышляет… (" : "Thinking… (") + tSecs + secUnit + ")";
         }
-        var expectedTyping = ru ? "Размышляет..." : "Thinking...";
-        if (typingLabel.textContent !== expectedTyping) {
-          typingLabel.textContent = expectedTyping;
-        }
+        setLiveStatus(ru ? "Размышляю…" : "Thinking…");
       } else if (secs >= 15) {
-        typingLabel.textContent = ru
+        setLiveStatus(ru
           ? ("Модель долго отвечает (" + secs + "с) — можно остановить")
-          : ("Model is taking a while (" + secs + "s) — you can stop");
-      } else {
-        typingLabel.textContent = (ru ? "Ожидание ответа... (" : "Waiting for response... (") + secs + secUnit + ")";
+          : ("Model is taking a while (" + secs + "s) — you can stop"));
       }
+      statusMetaEl.textContent = secs + secUnit;
     }, 1000);
 
     var thinkEl = document.createElement("details");
     thinkEl.className = "thinking-block";
     thinkEl.open = false;
     thinkEl.hidden = true;
-    thinkEl.innerHTML = '<summary>' + (ru ? "Размышляет..." : "Thinking...") + '</summary><div class="thinking-content"></div>';
+    thinkEl.innerHTML = '<summary>' + (ru ? "Размышляет…" : "Thinking…") + '</summary><div class="thinking-content"></div>';
     var thinkSummary = thinkEl.querySelector("summary");
     var thinkContent = thinkEl.querySelector(".thinking-content");
 
-    var toolAcc = document.createElement("details");
-    toolAcc.className = "tool-accordion";
-    toolAcc.hidden = true;
-    toolAcc.innerHTML = '<summary>' + stepsLabel + '</summary><div class="tool-accordion-list"></div>';
-    var toolSummary = toolAcc.querySelector("summary");
-    var toolListEl = toolAcc.querySelector(".tool-accordion-list");
-    var toolCount = 0;
-
-    var decEl = document.createElement("details");
-    decEl.className = "decision-diag muted";
-    decEl.open = false;
-    decEl.hidden = true;
-    decEl.style.fontSize = "0.78rem";
-    decEl.style.marginBottom = "0.35rem";
-    decEl.innerHTML = '<summary>Decision Service</summary><div class="decision-diag-body"></div>';
-    var decSummary = decEl.querySelector("summary");
-    var decBody = decEl.querySelector(".decision-diag-body");
-
     aBody.textContent = "";
-    aDiv.insertBefore(decEl, aBody);
+    aDiv.insertBefore(statusPill, aBody);
     aDiv.insertBefore(thinkEl, aBody);
-    aDiv.insertBefore(toolAcc, aBody);
-    aDiv.insertBefore(typingEl, aBody);
+
+    function cancelStreamPaint() {
+      if (streamRafId) {
+        cancelAnimationFrame(streamRafId);
+        streamRafId = 0;
+      }
+      pendingThinkPaint = false;
+      pendingDeltaPaint = false;
+    }
+
+    function flushStreamPaint() {
+      streamRafId = 0;
+      var updated = false;
+      if (pendingThinkPaint) {
+        pendingThinkPaint = false;
+        thinkContent.textContent = thinkingText;
+        if (thinkContent.scrollHeight - thinkContent.scrollTop - thinkContent.clientHeight < 60) {
+          thinkContent.scrollTop = thinkContent.scrollHeight;
+        }
+        updated = true;
+      }
+      if (pendingDeltaPaint) {
+        pendingDeltaPaint = false;
+        aBody.innerHTML = accumulated ? renderSafeMarkdown(accumulated) : "";
+        updated = true;
+      }
+      if (updated) scrollMsgListIfPinned();
+    }
+
+    function scheduleStreamPaint() {
+      if (streamRafId) return;
+      streamRafId = requestAnimationFrame(flushStreamPaint);
+    }
 
     function cleanupUI() {
       lastTurnFinishedAt = Date.now();
+      cancelStreamPaint();
       clearInterval(waitTimer);
       activeTypingCleanup = null;
-      if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
+      statusPill.classList.remove("is-active");
       aBody.classList.remove("streaming-cursor");
       sendBtn.disabled = false;
       sendBtn.hidden = false;
@@ -2240,6 +2541,7 @@
       delete aDiv.dataset.liveTurn;
       cleanupUI();
       if (!accumulated && !thinkingText) {
+        statusPill.hidden = true;
         aBody.textContent = ru ? "Остановлено пользователем." : "Stopped by user.";
       }
     };
@@ -2254,8 +2556,12 @@
         var profs = Array.isArray(dd.profiles) ? dd.profiles : [];
         var appliedCount = profs.filter(function (p) { return p.applied; }).length;
         var modelLabel = dd.model || dd.provider || "none";
-        var fbTag = dd.fallback_reason ? (ru ? " · fallback" : " · fallback") : "";
-        decSummary.textContent = "Decision: " + modelLabel + " · " + appliedCount + "/" + profs.length + (ru ? " прим." : " applied") + " · " + (dd.total_latency_ms || 0) + msUnit + fbTag;
+        var fbTag = dd.fallback_reason ? " · fallback" : "";
+        var humanLine = humanizeDecisionDiag(dd);
+        setLiveStatus(humanLine);
+        appendHumanStep("✦", humanLine.replace(/…$/, ""), "is-info");
+
+        techSummaryEl.textContent = "Decision: " + modelLabel + " · " + appliedCount + "/" + profs.length + (ru ? " прим." : " applied") + " · " + (dd.total_latency_ms || 0) + msUnit + fbTag;
         var rowsHtml = '<div style="margin-top:0.25rem;">' +
           '<strong>' + (ru ? "Провайдер:" : "Provider:") + '</strong> ' + escapeHTML(dd.provider || "none") +
           ' | <strong>' + (ru ? "Модель:" : "Model:") + '</strong> ' + escapeHTML(dd.model || "-") +
@@ -2267,7 +2573,7 @@
         if (profs.length) {
           rowsHtml += '<div style="margin-top:0.25rem;display:grid;gap:0.15rem;">';
           profs.forEach(function (p) {
-            var stateTag = p.applied ? (ru ? "applied" : "applied") : (ru ? ("ignored: " + (p.ignored_reason || p.status)) : ("ignored: " + (p.ignored_reason || p.status)));
+            var stateTag = p.applied ? "applied" : ("ignored: " + (p.ignored_reason || p.status));
             var confStr = Number.isFinite(p.confidence) ? p.confidence.toFixed(2) : "-";
             rowsHtml += '<div class="mono" style="font-size:0.74rem;">' +
               escapeHTML(p.profile) + ' → <strong>' + escapeHTML(p.result || "-") + '</strong>' +
@@ -2277,25 +2583,23 @@
           });
           rowsHtml += '</div>';
         }
-        decBody.innerHTML = rowsHtml;
-        decEl.hidden = false;
+        techBodyEl.innerHTML += rowsHtml;
+        techDetailsEl.hidden = false;
       } else if (ev.type === "thinking") {
         if (!thinkStartedAt) thinkStartedAt = Date.now();
         thinkEl.hidden = false;
-        var expectedTyping = ru ? "Размышляет..." : "Thinking...";
-        if (typingLabel.textContent !== expectedTyping) {
-          typingLabel.textContent = expectedTyping;
-        }
+        setLiveStatus(ru ? "Размышляю…" : "Thinking…");
         thinkingText += ev.content || "";
-        thinkContent.textContent = thinkingText;
-        if (thinkContent.scrollHeight - thinkContent.scrollTop - thinkContent.clientHeight < 60) {
-          thinkContent.scrollTop = thinkContent.scrollHeight;
-        }
         var secs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
-        thinkSummary.textContent = (ru ? "Размышляет... (" : "Thinking... (") + secs + secUnit + ")";
-        scrollMsgListIfPinned();
+        thinkSummary.textContent = (ru ? "Размышляет… (" : "Thinking… (") + secs + secUnit + ")";
+        pendingThinkPaint = true;
+        scheduleStreamPaint();
       } else if (ev.type === "delta") {
-        if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
+        if (!accumulated && !stepCount) {
+          statusPill.hidden = true;
+        } else if (!accumulated) {
+          setLiveStatus(ru ? "Пишу ответ…" : "Writing response…");
+        }
         if (thinkingText && !thinkCollapsed) {
           thinkCollapsed = true;
           thinkEl.open = false;
@@ -2304,32 +2608,33 @@
         }
         aBody.classList.add("streaming-cursor");
         accumulated += ev.content || "";
-        aBody.innerHTML = renderSafeMarkdown(accumulated);
-        scrollMsgListIfPinned();
+        pendingDeltaPaint = true;
+        scheduleStreamPaint();
       } else if (ev.type === "replace") {
+        cancelStreamPaint();
         accumulated = ev.content || "";
         aBody.innerHTML = accumulated ? renderSafeMarkdown(accumulated) : "";
         if (!accumulated) aBody.classList.remove("streaming-cursor");
       } else if (ev.type === "progress") {
         var stages = document.documentElement.lang === "ru" ? {
-          vision: "Анализ изображения…", video_frame: "Анализ кадра…", document: "Обработка документа…",
-          asr: "Распознавание речи…", rate_limit: "Ожидание лимита API…", answer: "Формирование ответа…",
-          routing: "Выбор маршрута ответа…", retry: "Повторно формирую ответ…", web_search: "Ищу в интернете…", steer: "Применяет корректировку…"
+          vision: "Анализирую изображение…", video_frame: "Анализирую кадр…", document: "Обрабатываю документ…",
+          asr: "Распознаю речь…", rate_limit: "Жду квоту API…", answer: "Формулирую ответ…",
+          routing: "Выбираю маршрут ответа…", retry: "Уточняю ответ…", web_search: "Ищу в интернете…", steer: "Учитываю корректировку…"
         } : {
           vision: "Analyzing image…", video_frame: "Analyzing video frame…", document: "Processing document…",
           asr: "Transcribing audio…", rate_limit: "Waiting for API quota…", answer: "Generating response…",
           routing: "Selecting response route…", retry: "Retrying response…", web_search: "Searching the web…", steer: "Applying steering…"
         };
-        if (stages[ev.tool]) typingLabel.textContent = stages[ev.tool];
+        if (stages[ev.tool]) setLiveStatus(stages[ev.tool]);
       } else if (ev.type === "activity_step") {
-        toolAcc.hidden = false;
-        var pDiv = document.createElement("div");
-        pDiv.className = "tool-step tool-plan-step";
-        pDiv.textContent = "💡 " + (ev.content || "");
-        toolListEl.appendChild(pDiv);
-        scrollMsgListIfPinned();
+        var rawStep = String(ev.content || "").replace(/\s+/g, " ").trim();
+        if (rawStep) {
+          var shortStep = rawStep.length > 110 ? rawStep.slice(0, 110) + "…" : rawStep;
+          setLiveStatus(shortStep);
+          appendHumanStep("💡", rawStep, "is-plan");
+          scrollMsgListIfPinned();
+        }
       } else if (ev.type === "approval_required") {
-        toolAcc.hidden = false;
         var appr = ev.approval;
         if (!appr && ev.raw_payload) {
           try { appr = JSON.parse(ev.raw_payload); } catch (_) {}
@@ -2338,63 +2643,57 @@
           var card = createApprovalCard(appr);
           if (card) aBody.parentNode.appendChild(card);
           scrollMsgListIfPinned();
+          sendDesktopNotification(
+            ru ? "AKES · требуется подтверждение" : "AKES · approval required",
+            appr.command || appr.summary || (ru ? "Откройте чат для подтверждения действия." : "Open chat to confirm action."),
+            "akes-approval-" + convId
+          );
         }
       } else if (ev.type === "tool_start") {
-        toolAcc.hidden = false;
-        toolCount++;
-        toolSummary.textContent = stepsLabel + " (" + toolCount + ")";
-        typingLabel.textContent = (ru ? "Выполняет: " : "Running: ") + ev.tool + "...";
-        var tDiv = document.createElement("div");
-        tDiv.className = "tool-step";
-        tDiv.dataset.tool = ev.tool || "";
-        tDiv.dataset.pending = "1";
-        var argsShort = ev.args ? String(ev.args).replace(/\s+/g, " ").trim() : "";
-        if (argsShort.length > 120) argsShort = argsShort.slice(0, 120) + "…";
-        tDiv.textContent = "◌ " + ev.tool + (argsShort ? " · " + argsShort : "");
-        toolListEl.appendChild(tDiv);
+        statusPill.hidden = false;
+        var startMsg = humanizeToolLabel(ev.tool, ev.args, false, true);
+        setLiveStatus(startMsg);
+        appendHumanStep("◌", startMsg, "is-running", ev.tool || "", true);
         scrollMsgListIfPinned();
       } else if (ev.type === "tool_result") {
-        toolAcc.hidden = false;
+        statusPill.hidden = false;
         var pendingRow = null;
-        var rows = toolListEl.querySelectorAll('.tool-step[data-pending="1"]');
+        var rows = stepListEl.querySelectorAll('[data-pending="1"]');
         for (var ri = rows.length - 1; ri >= 0; ri--) {
           if (rows[ri].dataset.tool === (ev.tool || "")) { pendingRow = rows[ri]; break; }
         }
-        var rDiv = pendingRow || document.createElement("div");
-        delete rDiv.dataset.pending;
-        var resText = (ev.content || ev.error || "").replace(/\s+/g, " ").trim();
-        if (resText.length > 160) resText = resText.slice(0, 160) + "…";
-        var durStr = Number.isFinite(ev.duration_ms) ? " · " + ev.duration_ms + " " + msUnit : "";
         var isToolOK = Boolean(ev.ok);
         if (ev.tool === "code_execute") {
           var stTag = ev.status || (isToolOK ? "completed" : "failed");
           if (stTag !== "completed" || (Number.isFinite(ev.exit_code) && ev.exit_code !== 0)) {
             isToolOK = false;
           }
-          var langTag = ev.language ? "[" + ev.language + "] " : "";
-          var exitTag = Number.isFinite(ev.exit_code) ? " · exit=" + ev.exit_code : "";
-          var artTag = Array.isArray(ev.artifacts) && ev.artifacts.length > 0 ? " · " + ev.artifacts.length + (ru ? " артеф." : " artifact(s)") : "";
-          var errTag = ev.error ? " — " + ev.error : "";
-          rDiv.textContent = (isToolOK ? "✓ " : "✕ ") + ev.tool + " " + langTag + stTag + exitTag + durStr + artTag + errTag;
-        } else {
-          rDiv.textContent = (isToolOK ? "✓ " : "✕ ") + ev.tool + durStr + (resText ? " — " + resText : "");
         }
+        var durStr = Number.isFinite(ev.duration_ms) ? (" · " + ev.duration_ms + " " + msUnit) : "";
+        var doneLabel = humanizeToolLabel(ev.tool, null, true, isToolOK) + durStr;
+        if (ev.error && !isToolOK) {
+          doneLabel += " — " + String(ev.error).slice(0, 120);
+        }
+        var rDiv = pendingRow || appendHumanStep(isToolOK ? "✓" : "✕", doneLabel, "");
+        delete rDiv.dataset.pending;
         rDiv.className = "tool-step " + (isToolOK ? "status-ok" : "status-err");
+        rDiv.querySelector(".turn-step-icon").textContent = isToolOK ? "✓" : "✕";
+        rDiv.querySelector(".turn-step-label").textContent = doneLabel;
         if (Array.isArray(ev.artifacts) && ev.artifacts.length > 0) {
           appendArtifactChips(aDiv, aBody, ev.artifacts);
         }
-        if (!pendingRow) toolListEl.appendChild(rDiv);
-        toolSummary.textContent = stepsLabel + " (" + toolCount + ")";
+        setLiveStatus(ru ? "Обрабатываю результат…" : "Processing result…");
         scrollMsgListIfPinned();
       } else if (ev.type === "tool_output") {
-        toolAcc.hidden = false;
-        var oDiv = document.createElement("div");
-        oDiv.className = "tool-step tool-output";
-        oDiv.textContent = ev.tool + (ru ? " · вывод: " : " · output: ") + (ev.content || "");
-        toolListEl.appendChild(oDiv);
-        scrollMsgListIfPinned();
+        var oLine = String(ev.content || "").replace(/\s+/g, " ").trim();
+        if (oLine) {
+          if (oLine.length > 140) oLine = oLine.slice(0, 140) + "…";
+          appendHumanStep("›", (ev.tool || "tool") + ": " + oLine, "is-output");
+          scrollMsgListIfPinned();
+        }
       } else if (ev.type === "done") {
         finished = true;
+        flushStreamPaint();
         lastTurnFinishedAt = Date.now();
         delete aDiv.dataset.liveTurn;
         if (reloadOnIdle) {
@@ -2424,7 +2723,27 @@
           var doneSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
           thinkSummary.textContent = (ru ? "Мысли (" : "Thoughts (") + doneSecs + secUnit + ")";
         }
+        var totalDurSec = ((Date.now() - waitStartedAt) / 1000).toFixed(1);
+        if (stepCount > 0) {
+          statusPill.hidden = false;
+          statusPill.classList.add("is-done");
+          setLiveStatus(ru
+            ? ("Готово · шагов: " + stepCount)
+            : ("Done · " + stepCount + (stepCount === 1 ? " step" : " steps")));
+          statusMetaEl.textContent = totalDurSec + secUnit;
+        } else {
+          statusPill.hidden = true;
+        }
         appendMsgActions(aDiv, "assistant", ev.msg_id || "live", Date.now() - waitStartedAt);
+        scrollMsgListIfPinned();
+        var doneSnippet = accumulated || ev.content || "";
+        if (doneSnippet) {
+          sendDesktopNotification(
+            activeModelLabel() + (ru ? " · ответ готов" : " · response ready"),
+            doneSnippet,
+            "akes-conv-" + convId
+          );
+        }
         streamSource.close();
         cleanupUI();
       } else if (ev.type === "idle") {
@@ -2445,8 +2764,15 @@
         }
       } else if (ev.type === "error") {
         finished = true;
+        flushStreamPaint();
         delete aDiv.dataset.liveTurn;
+        if (!stepCount) statusPill.hidden = true;
         aBody.textContent = (ru ? "Ошибка: " : "Error: ") + (ev.error || "unknown");
+        sendDesktopNotification(
+          "AKES · " + (ru ? "ошибка ответа" : "response error"),
+          ev.error || "unknown",
+          "akes-conv-" + convId
+        );
         streamSource.close();
         cleanupUI();
       }
@@ -2985,6 +3311,193 @@
     return parts.length > 1 ? parts[parts.length - 1] : id;
   }
 
+  function buildModelBadge(meta, ru) {
+    if (!meta) return null;
+    if (meta.available === false) {
+      var off = document.createElement("span");
+      off.className = "model-badge model-badge-off";
+      off.textContent = ru ? "Нет в /models" : "Unavailable";
+      return off;
+    }
+    if (meta.is_free === true) {
+      var fr = document.createElement("span");
+      fr.className = "model-badge model-badge-free";
+      fr.textContent = "Free";
+      return fr;
+    }
+    if (meta.is_free === false) {
+      var pd = document.createElement("span");
+      pd.className = "model-badge model-badge-paid";
+      pd.textContent = meta.prompt_price ? meta.prompt_price : "Paid";
+      if (meta.prompt_price || meta.completion_price) {
+        pd.title = (meta.prompt_price ? ("in: " + meta.prompt_price) : "") + (meta.completion_price ? (" · out: " + meta.completion_price) : "");
+      }
+      return pd;
+    }
+    return null;
+  }
+
+  function renderModelListItems(listEl, options, metaMap, curModel, query, freeOnly, onPick) {
+    if (!listEl) return 0;
+    var ru = isRU();
+    var q = (query || "").trim().toLowerCase();
+    listEl.innerHTML = "";
+    var shown = 0;
+    options.forEach(function (opt) {
+      var val = typeof opt === "string" ? opt : opt.value;
+      var text = typeof opt === "string" ? opt : (opt.textContent || opt.value);
+      if (!val) return;
+      var meta = metaMap ? metaMap[val] : null;
+      if (freeOnly && (!meta || meta.is_free !== true)) return;
+      var metaName = meta && meta.name ? meta.name.toLowerCase() : "";
+      if (q && val.toLowerCase().indexOf(q) === -1 && text.toLowerCase().indexOf(q) === -1 && metaName.indexOf(q) === -1) return;
+      shown++;
+      var item = document.createElement("button");
+      item.type = "button";
+      item.className = "model-opt" + (val === curModel ? " active" : "");
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", val === curModel ? "true" : "false");
+      item.title = val + (meta && meta.context_length ? (" · ctx " + meta.context_length) : "");
+      var lbl = document.createElement("span");
+      lbl.className = "model-opt-label";
+      lbl.textContent = text;
+      item.appendChild(lbl);
+      var rightWrap = document.createElement("span");
+      rightWrap.className = "model-opt-right";
+      var badge = buildModelBadge(meta, ru);
+      if (badge) rightWrap.appendChild(badge);
+      if (val === curModel) {
+        var chk = document.createElement("span");
+        chk.textContent = "✓";
+        rightWrap.appendChild(chk);
+      }
+      item.appendChild(rightWrap);
+      item.addEventListener("click", function () {
+        if (onPick) onPick(val);
+      });
+      listEl.appendChild(item);
+    });
+    if (shown === 0) {
+      var empty = document.createElement("div");
+      empty.className = "muted text-xs";
+      empty.style.padding = "0.45rem 0.6rem";
+      empty.textContent = ru ? "Модели по фильтру не найдены." : "No matching models.";
+      listEl.appendChild(empty);
+    }
+    return shown;
+  }
+
+  function ensurePopoverToolbar(popScope) {
+    if (!popScope) return null;
+    var head = popScope.querySelector(".model-popover-head");
+    if (!head) return null;
+    var bar = head.querySelector(".model-popover-tools");
+    if (bar) return bar;
+    var ru = isRU();
+    bar = document.createElement("div");
+    bar.className = "model-popover-tools";
+    bar.innerHTML =
+      '<div class="model-filter-group" role="group">' +
+        '<button type="button" class="model-filter-btn active" data-model-filter="all">' + (ru ? "Все" : "All") + '</button>' +
+        '<button type="button" class="model-filter-btn" data-model-filter="free">Free</button>' +
+      '</div>' +
+      '<button type="button" class="model-refresh-btn" title="' + (ru ? "Обновить список моделей" : "Refresh model catalog") + '">↻</button>';
+    head.appendChild(bar);
+    bar.addEventListener("click", function (evt) { evt.stopPropagation(); });
+    return bar;
+  }
+
+  window.akesRenderModelBrowser = function (container, opts) {
+    if (!container || !opts || !opts.connId) return;
+    var ru = isRU();
+    var connId = opts.connId;
+    var curModel = opts.currentModel || "";
+    var chatOnly = !!opts.chatOnly;
+    var freeOnly = false;
+    var metaMap = {};
+    var models = [];
+
+    container.hidden = false;
+    container.innerHTML =
+      '<div class="model-browser-card">' +
+        '<div class="model-popover-head">' +
+          '<div class="model-browser-top">' +
+            '<input type="search" class="input model-search" placeholder="' + (ru ? "Поиск модели…" : "Search models…") + '">' +
+            '<div class="model-popover-tools">' +
+              '<div class="model-filter-group" role="group">' +
+                '<button type="button" class="model-filter-btn active" data-model-filter="all">' + (ru ? "Все" : "All") + '</button>' +
+                '<button type="button" class="model-filter-btn" data-model-filter="free">Free</button>' +
+              '</div>' +
+              '<button type="button" class="model-refresh-btn" title="' + (ru ? "Обновить список с сервера провайдера" : "Refresh from provider") + '">↻</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="muted text-xs model-browser-status"></div>' +
+        '</div>' +
+        '<div class="model-list" role="listbox"></div>' +
+      '</div>';
+
+    var searchEl = container.querySelector(".model-search");
+    var listEl = container.querySelector(".model-list");
+    var statusEl = container.querySelector(".model-browser-status");
+    var refreshBtn = container.querySelector(".model-refresh-btn");
+    var filterBtns = container.querySelectorAll("[data-model-filter]");
+
+    function paint() {
+      var shown = renderModelListItems(listEl, models, metaMap, curModel, searchEl.value, freeOnly, function (picked) {
+        curModel = picked;
+        paint();
+        if (opts.onSelect) opts.onSelect(picked);
+      });
+      if (statusEl && models.length) {
+        statusEl.textContent = (ru ? "Показано: " : "Showing: ") + shown + " / " + models.length;
+      }
+    }
+
+    function load(forceRefresh) {
+      if (refreshBtn) refreshBtn.disabled = true;
+      if (statusEl) statusEl.textContent = ru ? "Загрузка каталога /models…" : "Loading /models catalog…";
+      var params = new URLSearchParams();
+      if (chatOnly) params.set("chat", "1");
+      if (forceRefresh) params.set("refresh", "1");
+      else if (opts.preferCached) params.set("cached", "1");
+      fetch("/api/providers/" + encodeURIComponent(connId) + "/models?" + params, { credentials: "same-origin" })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          models = (data && Array.isArray(data.models)) ? data.models : [];
+          metaMap = {};
+          if (data && Array.isArray(data.model_details)) {
+            data.model_details.forEach(function (d) { if (d && d.id) metaMap[d.id] = d; });
+          }
+          if (!curModel && data && data.current) curModel = data.current;
+          if (!models.length) {
+            listEl.innerHTML = "";
+            statusEl.textContent = data && data.error
+              ? ((ru ? "Ошибка загрузки: " : "Load error: ") + data.error)
+              : (ru ? "Провайдер вернул пустой список моделей." : "Provider returned no models.");
+            return;
+          }
+          paint();
+        })
+        .catch(function (err) {
+          if (statusEl) statusEl.textContent = (ru ? "Ошибка: " : "Error: ") + (err ? err.message : "failed");
+        })
+        .finally(function () {
+          if (refreshBtn) refreshBtn.disabled = false;
+        });
+    }
+
+    filterBtns.forEach(function (fb) {
+      fb.addEventListener("click", function () {
+        freeOnly = fb.getAttribute("data-model-filter") === "free";
+        filterBtns.forEach(function (b) { b.classList.toggle("active", b === fb); });
+        paint();
+      });
+    });
+    if (searchEl) searchEl.addEventListener("input", paint);
+    if (refreshBtn) refreshBtn.addEventListener("click", function () { load(true); });
+    load(!!opts.forceRefresh);
+  };
+
   function syncGeminiPickerUI(btn) {
     if (!btn) return;
     var ids = (btn.getAttribute("data-gemini-picker") || "").split("|");
@@ -3004,38 +3517,39 @@
     var popConn = popScope.querySelector(".model-popover-conn");
     var listEl = popScope.querySelector(".model-list");
     var searchEl = popScope.querySelector(".model-search");
+    var toolbar = ensurePopoverToolbar(popScope);
     if (popConn) {
       popConn.innerHTML = connSel.innerHTML;
       popConn.value = connSel.value;
     }
-    if (listEl) {
-      var q = searchEl ? (searchEl.value || "").trim().toLowerCase() : "";
-      listEl.innerHTML = "";
-      Array.from(modelSel.options).forEach(function (opt) {
-        if (!opt.value) return;
-        if (q && opt.value.toLowerCase().indexOf(q) === -1 && opt.textContent.toLowerCase().indexOf(q) === -1) return;
-        var item = document.createElement("button");
-        item.type = "button";
-        item.className = "model-opt" + (opt.value === curModel ? " active" : "");
-        item.setAttribute("role", "option");
-        item.setAttribute("aria-selected", opt.value === curModel ? "true" : "false");
-        item.title = opt.value;
-        var lbl = document.createElement("span");
-        lbl.className = "model-opt-label";
-        lbl.textContent = opt.textContent;
-        item.appendChild(lbl);
-        if (opt.value === curModel) {
-          var chk = document.createElement("span");
-          chk.textContent = "✓";
-          item.appendChild(chk);
-        }
-        item.addEventListener("click", function () {
-          modelSel.value = opt.value;
-          modelSel.dispatchEvent(new Event("change", { bubbles: true }));
+    if (toolbar && !toolbar.dataset.bound) {
+      toolbar.dataset.bound = "1";
+      toolbar.querySelectorAll("[data-model-filter]").forEach(function (fb) {
+        fb.addEventListener("click", function () {
+          popScope.dataset.freeOnly = fb.getAttribute("data-model-filter") === "free" ? "1" : "0";
+          toolbar.querySelectorAll("[data-model-filter]").forEach(function (b) { b.classList.toggle("active", b === fb); });
           syncGeminiPickerUI(btn);
-          closeAllPopovers(null);
         });
-        listEl.appendChild(item);
+      });
+      var rBtn = toolbar.querySelector(".model-refresh-btn");
+      if (rBtn) {
+        rBtn.addEventListener("click", function () {
+          if (connSel._refreshModels) {
+            rBtn.disabled = true;
+            connSel._refreshModels(function () { rBtn.disabled = false; });
+          }
+        });
+      }
+    }
+    if (listEl) {
+      var q = searchEl ? (searchEl.value || "") : "";
+      var freeOnly = popScope.dataset.freeOnly === "1";
+      var metaMap = modelSel._modelDetails || {};
+      renderModelListItems(listEl, Array.from(modelSel.options), metaMap, curModel, q, freeOnly, function (pickedVal) {
+        modelSel.value = pickedVal;
+        modelSel.dispatchEvent(new Event("change", { bubbles: true }));
+        syncGeminiPickerUI(btn);
+        closeAllPopovers(null);
       });
     }
   }
@@ -3065,7 +3579,7 @@
       if (willOpen) {
         syncGeminiPickerUI(btn);
         positionTopbarPopover(btn, pop);
-        if (searchEl && modelSel && modelSel.options.length > 6) {
+        if (searchEl && modelSel && modelSel.options.length > 3) {
           searchEl.hidden = false;
           searchEl.value = "";
           if (window.innerWidth > 820) {
@@ -3127,18 +3641,19 @@
       });
     }
 
-    function populateModels(connId, preferModel, thenSave, cached) {
-      if (!connId) return;
+    function populateModels(connId, preferModel, thenSave, cached, forceRefresh, onDone) {
+      if (!connId) { if (onDone) onDone(); return; }
       var params = new URLSearchParams({ chat: "1" });
       if (cached) params.set("cached", "1");
+      if (forceRefresh) params.set("refresh", "1");
       if (preferModel) params.set("selected", preferModel);
       fetch("/api/providers/" + encodeURIComponent(connId) + "/models?" + params, { credentials: "same-origin" })
         .then(function (r) { return r.json(); })
         .then(function (data) {
           var models = (data && data.models) ? data.models : [];
           if (connSel.value !== connId) return;
-          if (cached && models.length <= 1) {
-            populateModels(connId, preferModel, thenSave, false);
+          if (cached && !forceRefresh && models.length <= 1) {
+            populateModels(connId, preferModel, thenSave, false, false, onDone);
             return;
           }
           if (!models.length) {
@@ -3151,6 +3666,11 @@
             }
             return;
           }
+          var metaMap = {};
+          if (data && Array.isArray(data.model_details)) {
+            data.model_details.forEach(function (d) { if (d && d.id) metaMap[d.id] = d; });
+          }
+          modelSel._modelDetails = metaMap;
           var target = preferModel || data.current || models[0];
           modelSel.innerHTML = "";
           models.forEach(function (m) {
@@ -3168,16 +3688,23 @@
             statusEl.textContent = "!";
             statusEl.hidden = false;
           }
+        })
+        .finally(function () {
+          if (onDone) onDone();
         });
     }
 
+    connSel._refreshModels = function (doneCb) {
+      populateModels(connSel.value, modelSel.value || connSel.getAttribute("data-active-model") || "", false, false, true, doneCb);
+    };
+
     if (connSel.value && modelSel.options.length <= 1) {
-      populateModels(connSel.value, connSel.getAttribute("data-active-model") || "", false, true);
+      populateModels(connSel.value, connSel.getAttribute("data-active-model") || "", false, true, false);
     }
     connSel.addEventListener("change", function () {
       var opt = connSel.options[connSel.selectedIndex];
       var defModel = opt ? (opt.getAttribute("data-default-model") || "") : "";
-      populateModels(connSel.value, defModel, autoSwitch);
+      populateModels(connSel.value, defModel, autoSwitch, false, false);
     });
     if (autoSwitch) {
       modelSel.addEventListener("change", persistModelChoice);
@@ -3211,9 +3738,19 @@
   bindProviderModelPicker("akes-welcome-conn", "akes-welcome-model", false);
 
   if (msgInput) {
+    var prevInputLen = msgInput.value.length;
+    var lastInputHeightPx = "";
     msgInput.addEventListener("input", function () {
-      msgInput.style.height = "auto";
-      msgInput.style.height = Math.min(msgInput.scrollHeight, 200) + "px";
+      var curLen = msgInput.value.length;
+      if (curLen < prevInputLen || !lastInputHeightPx) {
+        msgInput.style.height = "auto";
+      }
+      prevInputLen = curLen;
+      var nextPx = Math.min(msgInput.scrollHeight, 200) + "px";
+      if (nextPx !== lastInputHeightPx) {
+        msgInput.style.height = nextPx;
+        lastInputHeightPx = nextPx;
+      }
     });
     msgInput.addEventListener("keydown", function (evt) {
       if (evt.key === "Enter" && !evt.shiftKey && !evt.isComposing) {
@@ -3244,6 +3781,37 @@
       if (attHidden && attHidden.value) initBody.set("attachment_ids", attHidden.value);
       initBody.set("async", "1");
       initBody.set("csrf_token", csrfToken());
+
+      var draftText = msgInput ? msgInput.value : "";
+      if (msgInput) {
+        msgInput.value = "";
+        msgInput.style.height = "auto";
+        lastInputHeightPx = "";
+      }
+      var welcomeBox = document.querySelector(".chat-welcome");
+      var optPreview = null;
+      if (welcomeBox) {
+        welcomeBox.querySelectorAll("h1, p").forEach(function (el) { el.style.display = "none"; });
+        optPreview = document.createElement("div");
+        optPreview.className = "chat-messages";
+        optPreview.style.paddingBottom = "0.5rem";
+        if (firstText) {
+          var wUser = document.createElement("div");
+          wUser.className = "msg msg-user";
+          var wUBody = document.createElement("div");
+          wUBody.className = "msg-body";
+          wUBody.textContent = firstText;
+          wUser.appendChild(wUBody);
+          optPreview.appendChild(wUser);
+        }
+        var wAsst = document.createElement("div");
+        wAsst.className = "msg msg-assistant";
+        wAsst.innerHTML = '<div class="turn-status-pill is-active"><div class="turn-status-summary"><span class="turn-status-dot" aria-hidden="true"></span><span class="turn-status-text"></span></div></div>';
+        wAsst.querySelector(".turn-status-text").textContent = isRU() ? "Создаю диалог…" : "Starting conversation…";
+        optPreview.appendChild(wAsst);
+        welcomeBox.insertBefore(optPreview, chatForm);
+      }
+
       fetch("/api/chat", {
         method: "POST",
         headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
@@ -3266,6 +3834,9 @@
           window.location.reload();
         }
       }).catch(function (err) {
+        if (optPreview && optPreview.parentNode) optPreview.remove();
+        if (welcomeBox) welcomeBox.querySelectorAll("h1, p").forEach(function (el) { el.style.display = ""; });
+        if (msgInput && draftText) msgInput.value = draftText;
         if (sendBtn) sendBtn.disabled = false;
         uiToast((isRU() ? "Ошибка отправки: " : "Send error: ") + (err ? err.message : "unknown"), "error");
       });
@@ -3335,7 +3906,8 @@
     uBody.className = "msg-body";
     uBody.textContent = text;
     uDiv.appendChild(uBody);
-    msgList.appendChild(uDiv);
+    var turnFrag = document.createDocumentFragment();
+    turnFrag.appendChild(uDiv);
 
     var aDiv = document.createElement("div");
     aDiv.className = "msg msg-assistant";
@@ -3343,10 +3915,11 @@
     aDiv.dataset.liveTurn = "1";
     aDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
     aDiv.querySelector(".msg-role").textContent = activeModelLabel();
-    msgList.appendChild(aDiv);
     var aBody = aDiv.querySelector(".msg-body");
-    var pendingTyping = createTypingIndicator("Отправка...");
+    var pendingTyping = createTypingIndicator(isRU() ? "Отправка…" : "Sending…");
     aDiv.insertBefore(pendingTyping, aBody);
+    turnFrag.appendChild(aDiv);
+    msgList.appendChild(turnFrag);
     resetMsgListPin();
 
     sendBtn.disabled = true;
@@ -4610,8 +5183,13 @@
           .then(function (r) { return r.json(); })
           .then(function (res) {
             if (res.ok) {
-              if (testResultEl) testResultEl.textContent = (ru ? "Соединение успешно (" : "Connection OK (") + res.latency_ms + " ms)";
-              uiToast(ru ? "Cloudflare подключён." : "Cloudflare connection OK.", "success");
+              var warnTariff = res.tariff_known === false
+                ? (ru ? " · Внимание: не задан тариф (Neurons/1K), задайте его в Расширенных настройках перед использованием" : " · Warning: model tariff is not configured in Advanced settings")
+                : "";
+              if (testResultEl) testResultEl.textContent = (ru ? "Соединение успешно (" : "Connection OK (") + res.latency_ms + " ms)" + warnTariff;
+              uiToast(res.tariff_known === false
+                ? (ru ? "Cloudflare подключён, но задайте тариф модели." : "Cloudflare OK, please configure model tariff.")
+                : (ru ? "Cloudflare подключён." : "Cloudflare connection OK."), res.tariff_known === false ? "info" : "success");
             } else {
               if (testResultEl) testResultEl.textContent = (ru ? "Ошибка (" : "Error (") + res.state + "): " + (res.error || "failed");
               uiToast(res.error || "Connection test failed", "error");
@@ -4942,6 +5520,92 @@
 
     window.akesNavigate = navigateTo;
 
+    function submitFormPjax(form, submitter) {
+      var action = form.getAttribute("action") || window.location.pathname;
+      var savedMainScroll = 0;
+      var mainAreaEl = document.querySelector(".main-area");
+      var savedWinY = window.scrollY || 0;
+      if (mainAreaEl) savedMainScroll = mainAreaEl.scrollTop;
+      var savedHash = window.location.hash || "";
+
+      var busyBtn = submitter || form.querySelector('button[type="submit"], button:not([type])');
+      if (busyBtn) {
+        busyBtn.disabled = true;
+        busyBtn.classList.add("is-busy");
+      }
+
+      var fd = new FormData(form);
+      if (submitter && submitter.name) {
+        fd.set(submitter.name, submitter.value || "");
+      }
+      var bodyParams = new URLSearchParams(fd);
+      fetch(action, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "X-Requested-With": "akes-pjax",
+          "X-CSRF-Token": csrfToken(),
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: bodyParams.toString(),
+      }).then(function (resp) {
+        if (resp.redirected && new URL(resp.url).pathname === "/login") {
+          window.location.href = resp.url;
+          return null;
+        }
+        var ct = (resp.headers.get("Content-Type") || "").toLowerCase();
+        if (!resp.ok || ct.indexOf("text/html") === -1) {
+          throw new Error("HTTP " + resp.status);
+        }
+        return resp.text().then(function (html) { return { html: html, finalUrl: resp.url || action }; });
+      }).then(function (res) {
+        if (!res) return;
+        var parser = new DOMParser();
+        var doc = parser.parseFromString(res.html, "text/html");
+        var nextMain = doc.querySelector(".main-area > main.content");
+        var mainContent = document.querySelector(".main-area > main.content");
+        if (!nextMain || !mainContent) {
+          window.location.href = res.finalUrl;
+          return;
+        }
+        runPageCleanups();
+        document.title = doc.title || document.title;
+        var curCsrf = document.querySelector('meta[name="csrf-token"]');
+        var nextCsrf = doc.querySelector('meta[name="csrf-token"]');
+        if (curCsrf && nextCsrf) curCsrf.setAttribute("content", nextCsrf.getAttribute("content") || "");
+
+        var finalObj = new URL(res.finalUrl, window.location.origin);
+        if (!finalObj.hash && savedHash && finalObj.pathname === window.location.pathname) {
+          finalObj.hash = savedHash;
+        }
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({ akesPjax: true }, "", finalObj.href);
+        }
+
+        mainContent.innerHTML = nextMain.innerHTML;
+        var noticeEl = mainContent.querySelector(".alert-success");
+        var errEl = mainContent.querySelector(".alert-error");
+        if (errEl && errEl.textContent.trim()) {
+          uiToast(errEl.textContent.trim(), "error");
+        } else if (noticeEl && noticeEl.textContent.trim()) {
+          uiToast(noticeEl.textContent.trim(), "success");
+        }
+        initPageModules();
+        requestAnimationFrame(function () {
+          if (mainAreaEl) mainAreaEl.scrollTop = savedMainScroll;
+          window.scrollTo(0, savedWinY);
+        });
+      }).catch(function () {
+        if (busyBtn) {
+          busyBtn.disabled = false;
+          busyBtn.classList.remove("is-busy");
+        }
+        if (!form.parentNode) document.body.appendChild(form);
+        form.submit();
+      });
+    }
+    window.akesSubmitForm = submitFormPjax;
+
     document.addEventListener("click", function (evt) {
       if (evt.defaultPrevented || evt.button !== 0 || evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey) return;
       var lnk = evt.target.closest("a[href]");
@@ -5033,6 +5697,17 @@
             navigateTo("/", { syncSidebar: true });
           }
         }).catch(function () { form.submit(); });
+        return;
+      }
+
+      // Seamless PJAX POST for Settings / Providers / Projects / Tasks / Memory / Agents
+      if ((form.method || "").toLowerCase() === "post" &&
+          !form.hasAttribute("data-no-pjax") &&
+          !form.querySelector('input[type="file"]') &&
+          /^\/(providers|settings|memory|projects|tasks|agents)(\/|$)/.test(action) &&
+          (!form.getAttribute("data-akes-confirm") || form.dataset.akesConfirmed === "1")) {
+        evt.preventDefault();
+        submitFormPjax(form, evt.submitter);
       }
     });
 
@@ -5048,6 +5723,7 @@
     initChatSection();
     initLocalModelsManager();
     initTaskEvidence();
+    initDesktopNotificationsUI();
     syncThemeUI();
   }
 

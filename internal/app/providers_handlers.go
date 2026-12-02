@@ -33,6 +33,7 @@ func (a *Application) mountProviderRoutes(mux *http.ServeMux, authWrap func(http
 	mux.HandleFunc("POST /conversations/{id}/pipeline", authWrap(a.handleConversationPipeline))
 	mux.HandleFunc("POST /settings/roles", authWrap(a.handleSaveRoleProfile))
 	mux.HandleFunc("POST /settings/budget", authWrap(a.handleSaveBudget))
+	mux.HandleFunc("POST /settings/rules", authWrap(a.handleSaveUserRules))
 	mux.HandleFunc("POST /conversations/{id}/model", authWrap(a.handleSwitchConversationModel))
 	mux.HandleFunc("POST /conversations/{id}/executor", authWrap(a.handleSwitchConversationExecutor))
 	mux.HandleFunc("POST /onboarding/skip", authWrap(a.handleSkipOnboarding))
@@ -99,9 +100,10 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if baseURL != "" && (strings.TrimSpace(r.FormValue("api_key")) != "" || strings.TrimSpace(r.FormValue("api_key_env")) != "" || kind == "local") {
-		if checked, models, checkErr := a.Providers.CheckConnection(r.Context(), conn.ID); checkErr == nil {
+		if checked, catalog, checkErr := a.Providers.CheckConnectionCatalog(r.Context(), conn.ID); checkErr == nil {
 			conn = checked
-			a.cacheProviderModels(conn.ID, models)
+			a.cacheProviderCatalog(conn.ID, catalog)
+			models := modelIDsFromCatalog(catalog)
 			if (r.FormValue("make_default") == "1" || r.FormValue("make_default") == "on") && conn.ModelID == "" {
 				picked := pickPreferredChatModel(a.chatModelOptions(r.Context(), conn, models, ""))
 				if upd, uErr := a.Providers.UpdateConnection(r.Context(), conn.ID, providers.UpdateConnectionInput{
@@ -171,6 +173,10 @@ func (a *Application) handleUpdateProvider(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	isPaid := r.FormValue("is_paid") == "on" || r.FormValue("is_paid") == "1"
+	if r.FormValue("quick_model_switch") == "1" {
+		isPaid = cur.IsPaid
+		allowPriv = cur.AllowPrivateNetwork
+	}
 	caps := cur.Capabilities
 	if r.FormValue("cap_tools") != "" {
 		caps.Tools = providers.CapState(r.FormValue("cap_tools"))
@@ -227,12 +233,12 @@ func (a *Application) syncModelSelection(ctx context.Context, connID, modelID st
 
 func (a *Application) handleCheckProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	_, models, err := a.Providers.CheckConnection(r.Context(), id)
+	_, catalog, err := a.Providers.CheckConnectionCatalog(r.Context(), id)
 	if err != nil {
 		http.Redirect(w, r, "/settings?notice=provider_check_failed", http.StatusSeeOther)
 		return
 	}
-	a.cacheProviderModels(id, models)
+	a.cacheProviderCatalog(id, catalog)
 	http.Redirect(w, r, "/settings?notice=provider_checked", http.StatusSeeOther)
 }
 
@@ -243,11 +249,17 @@ func (a *Application) handleListProviderModels(w http.ResponseWriter, r *http.Re
 		http.NotFound(w, r)
 		return
 	}
-	models := a.cachedProviderModels(id)
-	if r.URL.Query().Get("cached") != "1" {
-		conn, models, err = a.Providers.CheckConnection(r.Context(), id)
-		if err == nil {
-			a.cacheProviderModels(id, models)
+	models := a.cachedProviderModelsCtx(r.Context(), id)
+	details, updatedAt := a.cachedProviderCatalogCtx(r.Context(), id)
+	explicitRefresh := r.URL.Query().Get("refresh") == "1"
+	if r.URL.Query().Get("cached") != "1" || explicitRefresh {
+		checked, catalog, checkErr := a.Providers.CheckConnectionCatalog(r.Context(), id)
+		err = checkErr
+		if checkErr == nil {
+			conn = checked
+			a.cacheProviderCatalogCtx(r.Context(), id, catalog)
+			models = modelIDsFromCatalog(catalog)
+			details, updatedAt = a.cachedProviderCatalogCtx(r.Context(), id)
 		}
 	}
 	errMsg := ""
@@ -265,14 +277,142 @@ func (a *Application) handleListProviderModels(w http.ResponseWriter, r *http.Re
 			}
 		}
 		models = a.chatModelOptions(r.Context(), conn, models, selected)
+		details = filterCatalogDetails(models, details)
+	} else if len(details) == 0 && len(models) > 0 {
+		details = filterCatalogDetails(models, nil)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"models":  models,
-		"current": conn.ModelID,
-		"status":  conn.Status,
-		"error":   errMsg,
+		"models":        models,
+		"model_details": details,
+		"updated_at":    updatedAt,
+		"current":       conn.ModelID,
+		"status":        conn.Status,
+		"error":         errMsg,
 	})
+}
+
+func modelIDsFromCatalog(catalog []providers.ModelInfo) []string {
+	ids := make([]string, 0, len(catalog))
+	for _, m := range catalog {
+		if m.ID != "" {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
+func filterCatalogDetails(allowedIDs []string, catalog []providers.ModelInfo) []providers.ModelInfo {
+	byID := make(map[string]providers.ModelInfo, len(catalog))
+	for _, m := range catalog {
+		byID[m.ID] = m
+	}
+	out := make([]providers.ModelInfo, 0, len(allowedIDs))
+	for _, id := range allowedIDs {
+		if m, ok := byID[id]; ok {
+			out = append(out, m)
+		} else {
+			isFree := strings.HasSuffix(strings.ToLower(id), ":free")
+			var freePtr *bool
+			if isFree {
+				freePtr = &isFree
+			}
+			out = append(out, providers.ModelInfo{
+				ID:           id,
+				IsFree:       freePtr,
+				PricingKnown: isFree,
+				Available:    len(catalog) == 0,
+			})
+		}
+	}
+	return out
+}
+
+func (a *Application) cacheProviderCatalog(connID string, catalog []providers.ModelInfo) {
+	a.cacheProviderCatalogCtx(context.Background(), connID, catalog)
+}
+
+func (a *Application) cacheProviderCatalogCtx(ctx context.Context, connID string, catalog []providers.ModelInfo) {
+	if connID == "" {
+		return
+	}
+	ids := modelIDsFromCatalog(catalog)
+	cpMeta := make([]providers.ModelInfo, len(catalog))
+	copy(cpMeta, catalog)
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	a.modelsMu.Lock()
+	if a.modelsCache == nil {
+		a.modelsCache = make(map[string][]string)
+	}
+	if a.modelsMetaCache == nil {
+		a.modelsMetaCache = make(map[string][]providers.ModelInfo)
+	}
+	if a.modelsUpdatedAt == nil {
+		a.modelsUpdatedAt = make(map[string]string)
+	}
+	a.modelsCache[connID] = ids
+	a.modelsMetaCache[connID] = cpMeta
+	a.modelsUpdatedAt[connID] = now
+	a.modelsMu.Unlock()
+
+	if a.Providers != nil {
+		_ = a.Providers.SaveProviderCatalog(ctx, connID, cpMeta)
+	}
+}
+
+func (a *Application) cachedProviderCatalog(connID string) ([]providers.ModelInfo, string) {
+	return a.cachedProviderCatalogCtx(context.Background(), connID)
+}
+
+func (a *Application) cachedProviderCatalogCtx(ctx context.Context, connID string) ([]providers.ModelInfo, string) {
+	if connID == "" {
+		return nil, ""
+	}
+	a.modelsMu.RLock()
+	src := a.modelsMetaCache[connID]
+	upd := a.modelsUpdatedAt[connID]
+	a.modelsMu.RUnlock()
+	if len(src) > 0 {
+		cp := make([]providers.ModelInfo, len(src))
+		copy(cp, src)
+		return cp, upd
+	}
+	if a.Providers != nil {
+		if persisted, pUpd, err := a.Providers.ListProviderCatalog(ctx, connID); err == nil && len(persisted) > 0 {
+			ids := modelIDsFromCatalog(persisted)
+			a.modelsMu.Lock()
+			if a.modelsCache == nil {
+				a.modelsCache = make(map[string][]string)
+			}
+			if a.modelsMetaCache == nil {
+				a.modelsMetaCache = make(map[string][]providers.ModelInfo)
+			}
+			if a.modelsUpdatedAt == nil {
+				a.modelsUpdatedAt = make(map[string]string)
+			}
+			if len(a.modelsCache[connID]) == 0 {
+				a.modelsCache[connID] = ids
+			}
+			a.modelsMetaCache[connID] = persisted
+			a.modelsUpdatedAt[connID] = pUpd
+			a.modelsMu.Unlock()
+			cp := make([]providers.ModelInfo, len(persisted))
+			copy(cp, persisted)
+			return cp, pUpd
+		}
+	}
+	return nil, ""
+}
+
+func (a *Application) cachedProviderModelsCtx(ctx context.Context, connID string) []string {
+	if m := a.cachedProviderModels(connID); len(m) > 0 {
+		return m
+	}
+	if meta, _ := a.cachedProviderCatalogCtx(ctx, connID); len(meta) > 0 {
+		return modelIDsFromCatalog(meta)
+	}
+	return nil
 }
 
 func (a *Application) cacheProviderModels(connID string, models []string) {
@@ -754,4 +894,15 @@ func (a *Application) handleSaveBudget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=budget_saved", http.StatusSeeOther)
+}
+
+func (a *Application) handleSaveUserRules(w http.ResponseWriter, r *http.Request) {
+	enabled := r.FormValue("enabled") == "1" || r.FormValue("enabled") == "on"
+	rulesText := r.FormValue("rules_text")
+	presetName := r.FormValue("preset_name")
+	if err := a.Providers.SaveUserRules(r.Context(), enabled, rulesText, presetName); err != nil {
+		http.Error(w, "failed to save user rules: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=rules_saved#interface", http.StatusSeeOther)
 }

@@ -2,7 +2,7 @@
 
 # AKES — Personal AI Harness
 
-**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.4.1`)**
+**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.4.2`)**
 
 Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn steering · Local Execution Runtime · Sandboxed CLI agents · Mobile PWA
 
@@ -14,7 +14,7 @@ Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn stee
 
 ## Key Capabilities
 
-- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..020`). Zero external database required at runtime.
+- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..021`). Zero external database required at runtime.
 - **Native Sandboxed Execution Runtime (`internal/execruntime`):** Local Python 3, Go, and Bash execution inside isolated `temporary`, `conversation`, and `project` workspaces (`workspace_create`, `file_read`, `file_write`, `code_execute`, `workspace_list`) with fail-closed OS/container sandboxing (`bwrap` explicit allowlists, macOS Seatbelt `(deny default)`, or `docker`), Linux cgroups / host RSS & process watchdogs, and downloadable chat artifacts (`/artifacts/{id}`). See [docs/execution-runtime.md](docs/execution-runtime.md).
 - **Agent Loop, Steering & Cross-Device Live Sync (`internal/conversation`):**
   - Server-controlled loop with dynamic token budgeting (`internal/context`), SSE streaming with replay, stall watchdog, and **mid-turn steering** (`/api/conversations/{id}/steer`).
@@ -29,7 +29,8 @@ Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn stee
   - Fail-closed Telegram Bot API gateway (`AllowedChatUsers`) with `/approve` / `/reject` and inline callback support, plus SQLite-backed recurring `scheduler`.
 - **Multimodal & Capabilities Pipeline (`internal/capabilities`, `internal/attachments`, `internal/speech`):**
   - Drag & drop / clipboard uploads with magic-byte checks, SHA-256 deduplication, inline image annotation editor, local-first PDF/video frame extraction, and OpenAI-compatible ASR.
-- **Decision Service & Model Routing (`internal/decision`, `internal/modelmanager`):** Provider-aware decision profiles, optional local decision models and Cloudflare Workers AI, bounded routing recommendations, and visible diagnostics. Decisions remain advisory; permissions and execution outcomes are enforced by Go.
+- **Providers, Models & Personal Rules (`internal/providers`, `internal/context`):** Named custom OpenAI-compatible connections (plus presets for OpenRouter, TokenRouter, NVIDIA, OpenAI, Gemini, DeepSeek, Ollama, etc.), persistent `/models` catalog caching in SQLite (`Free`/`Paid` pricing & context metadata, 6h background refresh), opt-in per-user rules profile (`AGENTS.md` / working style), modular turn system prompt, and system-prompt confidentiality guard.
+- **Decision Service & Model Routing (`internal/decision`, `internal/modelmanager`):** Provider-aware decision profiles, optional local decision models and Cloudflare Workers AI, RU/EN tool intent routing, collapsible single-row live status pill, and visible diagnostics. Decisions remain advisory; permissions and execution outcomes are enforced by Go.
 - **Approval-Gated Task Execution (`internal/tasks`, `internal/approvals`, `internal/execution`, `internal/agents`):**
   - Finite-state-machine tasks with server-enforced approvals (`spec_hash`), persistent SQLite queue, isolated Git worktrees, fail-closed OS/container sandboxing (`bwrap`, `sandbox-exec`, `docker`), and independent verification.
 
@@ -63,6 +64,16 @@ Web / Mobile PWA (HTML + Go Templates + Minimal JS + Network-First SW)
 - Optional: Node.js (`npx`) for `stdio` MCP servers like `@playwright/mcp`
 
 ## Quick Start
+
+### Homebrew (macOS / Linux)
+
+```bash
+brew install AVP-Dev/apps/akes
+# Upgrade later:
+brew upgrade akes
+```
+
+### Build from Source
 
 ```bash
 CGO_ENABLED=0 go build -o akes ./cmd/akes

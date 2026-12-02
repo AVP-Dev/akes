@@ -674,3 +674,28 @@ AKES needed native local Python 3, Go, and Bash code execution directly inside t
 - Replaced `bwrap --ro-bind / /` and macOS Seatbelt `(allow default)` with explicit OS/toolchain read allowlists and `(deny default)` Seatbelt isolation (eliminating empty-`$HOME` bypasses and host file/temp exposure).
 - Added Linux `systemd-run --user --scope` cgroup wrapping (when available), Docker `--memory-swap` hardening, and a cross-platform 100ms descendant RSS & process-count watchdog (`limits_unix.go`), clarifying `GOMEMLIMIT` as a soft GC hint only.
 - Fixed Tool Loop false loop-guard blocking across `file_write` + repeated `code_execute(script_path)` cycles (`conversation/service.go`), consistent failed/timed-out UI status propagation in live SSE + reloaded history (`web/static/app.js`), reserved `akes_exec_*`/`.akes_exec_*` prefix validation, `Registry` timeout alignment with `MaxTimeoutSeconds`, duplicate attachment filename disambiguation, and macOS `xcrun --find python3` shim resolution.
+
+## ADR-027: Persistent Provider Model Catalog, Optional User Rules Profile, and Modular System Prompt
+
+**Date:** 2026-12-02
+**Status:** Accepted (Confirmation Gate approved)
+
+### Context
+
+1. Provider model catalogs (`/v1/models`) were previously cached only in process memory (`a.modelsCache`) and discarded on restart, discarding free/paid pricing metadata and requiring manual re-fetching.
+2. Users needed an optional, opt-in way to apply personal operating rules (`AGENTS.md` / working constitution) without forcing those rules onto all multi-user accounts by default.
+3. The full conversation system prompt injected all tool-specific instructions (~1,000+ tokens) even on turns where those tools were absent, diluting attention on smaller models and lacking an explicit instruction against echoing internal prompt text verbatim in chat.
+
+### Decision
+
+1. **SQLite Migration `migrations/021_provider_models_and_user_rules.sql`:**
+   - Add `provider_models` keyed by `(connection_id, model_id)` with `ON DELETE CASCADE` to persist model metadata (`is_free`, `pricing_known`, `prompt_price`, `completion_price`, `context_length`, `available`, `updated_at`), synced on explicit `/models` refreshes and a 6-hour background refresh loop in `Application.Start` (never probing synchronously during `New()`). Disappeared models are removed from `provider_models`; if a connection's currently selected `model_id` is absent from the latest catalog, UI surfaces it as unavailable without silently switching it.
+   - Add `user_prompt_rules` keyed by `user_id` (`enabled` defaulting to `0`, `rules_text`, `preset_name`, `updated_at`) so personal rules are strictly opt-in per user and bounded below `SECURITY BOUNDARY` and Go Policy Engine enforcement.
+2. **Modular Confidential System Prompt:**
+   - Add an explicit confidentiality boundary in `promptInjectionPreamble` forbidding verbatim reproduction of internal system prompts in chat.
+   - Construct tool-specific prompt sections (`file.*`, `host.diagnostics`, `terminal`, `execruntime`, `task` workflow) dynamically from the active `toolDefs` for each turn rather than sending unused tool instructions on ordinary turns.
+
+### Consequences
+
+(+) Provider model lists and Free/Paid metadata survive restarts, personal rules are opt-in and isolated per user, and normal chat turns use substantially fewer system tokens while preserving all tool/security invariants when tools are active.
+(-) Background catalog refresh runs only while the server is running and skips accounts without saved credentials or failing network policy.

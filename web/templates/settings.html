@@ -41,24 +41,24 @@
     <form method="post" action="/providers">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
-        <div class="field"><label>Провайдер</label>
+        <div class="field"><label>{{if $ru}}Провайдер{{else}}Provider{{end}}</label>
           <select class="select" name="provider_preset" onchange="akesApplyPreset(this)">
             {{range $d.Presets}}<option value="{{.ID}}" data-kind="{{.Kind}}" data-url="{{.DefaultBaseURL}}">{{.DisplayName}}</option>{{end}}
           </select>
         </div>
+        <div class="field"><label>{{if $ru}}Название (можно своё){{else}}Display Name{{end}}</label><input class="input" name="name" placeholder="{{if $ru}}Например: MegaRouter или Провайдер 1{{else}}e.g. MegaRouter or Provider 1{{end}}"></div>
+        <div class="field"><label>{{if $ru}}Адрес API (Base URL){{else}}API Base URL{{end}}</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
         <div class="field">
           <label>API-ключ</label>
           <input class="input" type="password" name="api_key" placeholder="sk-... / nvapi-...">
-          <div class="muted text-xs mt-xs">Возьмите в кабинете провайдера (OpenAI, NVIDIA build.nvidia.com, OpenRouter). Для Ollama оставьте пустым.</div>
+          <div class="muted text-xs mt-xs">{{if $ru}}Оставьте пустым для локальной Ollama. Для кастомных API укажите имя и Base URL выше.{{else}}Leave blank for local Ollama. For custom APIs, set Name and Base URL above.{{end}}</div>
         </div>
       </div>
       <details class="mb-sm">
         <summary class="muted text-sm cursor-pointer">Дополнительные параметры подключения</summary>
         <div class="grid-2 mt-xs">
-          <div class="field"><label>Название</label><input class="input" name="name" placeholder="Подставится автоматически"></div>
           <div class="field"><label>Модель по умолчанию</label><input class="input" name="model_id" placeholder="Загрузится автоматически"></div>
           <div class="field"><label>Тип подключения</label><select class="select" name="kind"><option value="cloud_api">Облачный API</option><option value="local">Локальный / LAN</option></select></div>
-          <div class="field"><label>Адрес API</label><input class="input" name="base_url" placeholder="https://api.openai.com/v1"></div>
           <div class="field"><label>Переменная среды с ключом (вместо ввода)</label><input class="input" name="api_key_env" placeholder="OPENAI_API_KEY"></div>
           <div class="field"><label class="checkbox-row"><input type="checkbox" name="use_temperature"><span>{{if $ru}}Передавать temperature (если поддерживается моделью){{else}}Send temperature (if supported by this model){{end}}</span></label><input class="input" type="number" min="0" step="0.01" name="temperature" value="0.2"></div>
         </div>
@@ -275,7 +275,13 @@
               {{range $d.Connections}}<option value="{{.ID}}">{{.Name}} ({{.ModelID}})</option>{{end}}
             </select>
           </div>
-          <div class="field"><label>{{if $ru}}Другая модель из этого подключения (необязательно){{else}}Override model ID (optional){{end}}</label><input class="input" name="model_id" placeholder="{{if $ru}}Оставьте пустым, чтобы взять модель подключения{{else}}Leave empty to use connection model{{end}}"></div>
+          <div class="field"><label>{{if $ru}}Другая модель из этого подключения (необязательно){{else}}Override model ID (optional){{end}}</label>
+            <div class="toolbar-row gap-xs">
+              <input class="input flex-1" id="akes-role-model-input" name="model_id" placeholder="{{if $ru}}Оставьте пустым, чтобы взять модель подключения{{else}}Leave empty to use connection model{{end}}">
+              <button type="button" class="btn btn-sm" onclick="akesPickRoleModel()">{{if $ru}}Выбрать{{else}}Browse{{end}}</button>
+            </div>
+            <div id="akes-role-model-browser" hidden class="mt-xs"></div>
+          </div>
           <div class="field"><label>{{if $ru}}Внешний CLI-агент (только для роли «Исполнитель»){{else}}External CLI agent (Executor role only){{end}}</label><input class="input" name="executor_name" placeholder="auto, native, codex, opencode, agy"></div>
         </div>
         <button type="submit" class="btn btn-sm">{{if $ru}}Сохранить роль{{else}}Save role{{end}}</button>
@@ -357,6 +363,45 @@
         <button type="submit" class="btn btn-sm">{{if $ru}}Язык{{else}}Language{{end}}: {{if eq .Lang "ru"}}Русский{{else}}English{{end}}</button>
       </form>
     </div>
+    <div class="row-between row-wrap gap-sm mt-md pt-sm border-top">
+      <div>
+        <div class="font-medium text-sm">{{if $ru}}Уведомления рабочего стола (macOS / браузер){{else}}Desktop Notifications (OS / Browser){{end}}</div>
+        <div class="muted text-xs mt-xs">{{if $ru}}Присылать нативное системное уведомление, когда ИИ завершил ответ или ждёт подтверждения, а вкладка свёрнута или не в фокусе.{{else}}Send a native OS notification when an AI response finishes or needs approval while this tab is unfocused.{{end}}</div>
+      </div>
+      <div class="toolbar-row gap-xs">
+        <span class="meta-chip" data-desktop-notify-status>—</span>
+        <button type="button" class="btn btn-sm" data-desktop-notify-btn>{{if $ru}}Включить{{else}}Enable{{end}}</button>
+        <button type="button" class="btn btn-sm" data-desktop-notify-test hidden>{{if $ru}}Тест{{else}}Test{{end}}</button>
+      </div>
+    </div>
+  </div>
+  <div class="card mt-md">
+    <div class="row-between row-wrap gap-xs mb-xs">
+      <div>
+        <h2 class="card-title m-0">{{if $ru}}Персональные правила (AGENTS.md / стиль работы){{else}}Personal Rules (AGENTS.md / Operating Style){{end}}</h2>
+        <p class="muted text-xs mt-xs">{{if $ru}}Необязательно. По умолчанию выключено для всех пользователей. Когда включено, добавляется к вашему контексту ниже границ безопасности сервера.{{else}}Optional and disabled by default. When enabled, appended to your context below server security boundaries.{{end}}</p>
+      </div>
+      {{if $d.UserRules.Enabled}}
+        <span class="status-pill status-success"><span class="status-dot" aria-hidden="true"></span>{{if $ru}}Включено{{else}}Enabled{{end}}</span>
+      {{else}}
+        <span class="meta-chip">{{if $ru}}Выключено{{else}}Disabled{{end}}</span>
+      {{end}}
+    </div>
+    <form method="post" action="/settings/rules" class="stack-xs">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="preset_name" id="akes-rules-preset" value="{{$d.UserRules.PresetName}}">
+      <label class="checkbox-row"><input type="checkbox" name="enabled" value="1" {{if $d.UserRules.Enabled}}checked{{end}}><span>{{if $ru}}Включить персональные правила в моих чатах{{else}}Enable personal rules in my conversations{{end}}</span></label>
+      <div class="field">
+        <div class="row-between mb-xs">
+          <label class="m-0">{{if $ru}}Инструкции (Markdown / правила){{else}}Instructions (Markdown / rules){{end}}</label>
+          <button type="button" class="btn btn-sm" onclick="akesFillStarterRules()">{{if $ru}}Подставить шаблон Agent Starter Kit{{else}}Load Agent Starter Kit template{{end}}</button>
+        </div>
+        <textarea id="akes-user-rules-text" name="rules_text" class="input mono text-xs" rows="7" placeholder="{{if $ru}}Например: отвечай кратко, при работе с кодом сначала проверяй структуру и прогоняй тесты, не выдумывай факты без проверки.{{else}}e.g. Keep responses concise, verify file paths and tests before claiming results, never guess unverified facts.{{end}}">{{$d.UserRules.RulesText}}</textarea>
+      </div>
+      <div class="toolbar-row">
+        <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
+      </div>
+    </form>
   </div>
   {{template "capabilities_settings" .}}
   </section>
@@ -476,30 +521,40 @@ function akesApplyPreset(sel) {
   var form = sel.form;
   if (!form) return;
   var kind = opt.getAttribute("data-kind");
-  var url = opt.getAttribute("data-url");
-  var model = opt.getAttribute("data-model");
+  var url = opt.getAttribute("data-url") || "";
+  var model = opt.getAttribute("data-model") || "";
   if (kind && form.kind) form.kind.value = kind;
-  if (url && form.base_url && !form.base_url.value) form.base_url.value = url;
+  if (form.base_url) {
+    var prevPresetUrl = form.dataset.lastPresetUrl || "";
+    if (!form.base_url.value || form.base_url.value === prevPresetUrl) {
+      form.base_url.value = url;
+    }
+    form.dataset.lastPresetUrl = url;
+  }
   if (model && form.model_id && !form.model_id.value) form.model_id.value = model;
 }
 function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
   var box = document.getElementById("akes-models-" + id);
   if (!box) return;
-  box.hidden = false;
-  box.textContent = "Загрузка списка моделей с /models...";
-  fetch("/api/providers/" + encodeURIComponent(id) + "/models", { credentials: "same-origin" })
-    .then(function (r) { return r.json(); })
-    .then(function (data) {
-      box.textContent = "";
-      var models = (data && data.models) ? data.models : [];
-      if (!models.length) {
-        box.textContent = data && data.error ? ("Не удалось загрузить модели: " + data.error) : "Провайдер вернул пустой список моделей.";
-        return;
-      }
+  if (!box.hidden && box.dataset.loaded === "1") {
+    box.hidden = true;
+    return;
+  }
+  box.dataset.loaded = "1";
+  if (!window.akesRenderModelBrowser) {
+    box.hidden = false;
+    box.textContent = "Model browser unavailable.";
+    return;
+  }
+  window.akesRenderModelBrowser(box, {
+    connId: id,
+    currentModel: current,
+    chatOnly: false,
+    preferCached: false,
+    onSelect: function (pickedModel) {
       var form = document.createElement("form");
       form.method = "post";
       form.action = "/providers/" + encodeURIComponent(id) + "/update";
-      form.className = "toolbar-row gap-xs";
       function addHidden(k, v) {
         var inp = document.createElement("input");
         inp.type = "hidden"; inp.name = k; inp.value = v || "";
@@ -509,26 +564,59 @@ function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
       addHidden("name", name);
       addHidden("base_url", baseURL);
       addHidden("auth_mode", authMode);
-      var sel = document.createElement("select");
-      sel.name = "model_id";
-      sel.className = "select select-model-inline";
-      models.forEach(function (m) {
-        var o = document.createElement("option");
-        o.value = m; o.textContent = m;
-        if (m === (data.current || current)) o.selected = true;
-        sel.appendChild(o);
-      });
-      var btn = document.createElement("button");
-      btn.type = "submit";
-      btn.className = "btn btn-primary btn-sm";
-      btn.textContent = "Применить модель";
-      form.appendChild(sel);
-      form.appendChild(btn);
-      box.appendChild(form);
-    })
-    .catch(function (err) {
-      box.textContent = "Ошибка загрузки: " + err.message;
+      addHidden("model_id", pickedModel);
+      addHidden("quick_model_switch", "1");
+      if (window.akesSubmitForm) {
+        window.akesSubmitForm(form, null);
+      } else {
+        document.body.appendChild(form);
+        form.submit();
+      }
+    }
+  });
+}
+function akesFillStarterRules() {
+  var ta = document.getElementById("akes-user-rules-text");
+  var ps = document.getElementById("akes-rules-preset");
+  if (!ta) return;
+  ta.value = [
+    "# Personal Engineering & Chat Rules (Agent Starter Kit style)",
+    "- Design & evidence first: verify file paths, symbol names, and command outputs before claiming results.",
+    "- Root-cause discipline: investigate root causes instead of patching symptoms blindly.",
+    "- Verification gate: never report tests or checks as passing unless run after the final edit with all cases verified.",
+    "- Keep changes modular, avoid logic duplication, and preserve existing comments/contracts.",
+    "- Be concise and structured; clearly separate observed facts from assumptions."
+  ].join("\n");
+  if (ps) ps.value = "agent-starter-kit";
+}
+function akesPickRoleModel() {
+  var box = document.getElementById("akes-role-model-browser");
+  var input = document.getElementById("akes-role-model-input");
+  if (!box || !input) return;
+  var form = input.form;
+  var connId = form && form.connection_id ? form.connection_id.value : "";
+  if (!connId) {
+    box.hidden = false;
+    box.textContent = "Сначала выберите подключение выше.";
+    return;
+  }
+  if (!box.hidden && box.dataset.connId === connId) {
+    box.hidden = true;
+    return;
+  }
+  box.dataset.connId = connId;
+  if (window.akesRenderModelBrowser) {
+    window.akesRenderModelBrowser(box, {
+      connId: connId,
+      currentModel: input.value.trim(),
+      chatOnly: false,
+      preferCached: true,
+      onSelect: function (picked) {
+        input.value = picked;
+        box.hidden = true;
+      }
     });
+  }
 }
 </script>
 </div>

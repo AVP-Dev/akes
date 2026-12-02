@@ -88,13 +88,15 @@ type Application struct {
 	MCPClients         []*mcp.Client
 	Web                *web.Server
 
-	authStop    chan struct{}
-	authDone    chan struct{}
-	bgCtx       context.Context
-	bgCancel    context.CancelFunc
-	bgWG        sync.WaitGroup
-	modelsMu    sync.RWMutex
-	modelsCache map[string][]string
+	authStop        chan struct{}
+	authDone        chan struct{}
+	bgCtx           context.Context
+	bgCancel        context.CancelFunc
+	bgWG            sync.WaitGroup
+	modelsMu        sync.RWMutex
+	modelsCache     map[string][]string
+	modelsMetaCache map[string][]providers.ModelInfo
+	modelsUpdatedAt map[string]string
 }
 
 // New initializes the complete AKES application stack.
@@ -194,7 +196,10 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		if d <= 0 {
 			d = 8000 * time.Millisecond
 		}
-		if !decisionService.IsWarm() && d < 25*time.Second {
+		// Only extend timeout for local model cold start; cloud-only requests should fail fast.
+		st := decisionRouter.Status()
+		localActive := st.LocalAvailable && st.Mode != decision.ModeCloudOnly
+		if localActive && !decisionService.IsWarm() && d < 25*time.Second {
 			d = 25 * time.Second
 		}
 		return d
@@ -484,7 +489,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			state := truncateDecisionText(stateBuf.String(), 3200)
 			var requests []decision.Request
 			reqThresholds := make(map[string]float64, 8)
-			for _, profileName := range []string{"request_intent", "request_complexity", "execution_strategy", "model_routing", "tool_required", "tool_routing", "web_search_required", "memory_required"} {
+			for _, profileName := range []string{"request_intent", "request_complexity", "execution_strategy", "tool_required", "tool_routing", "web_search_required"} {
 				if profileName == "tool_routing" && len(in.AvailableTools) == 0 {
 					continue
 				}
@@ -712,6 +717,13 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	skillStore := skills.NewStore(store)
 	convSvc.SetHooks(memStore, projSvc)
 	convSvc.SetSkillsHook(skillStore)
+	convSvc.SetUserRulesHook(func(ctx context.Context) (string, bool) {
+		r, err := provStore.GetUserRules(ctx)
+		if err != nil || !r.Enabled || strings.TrimSpace(r.RulesText) == "" {
+			return "", false
+		}
+		return r.RulesText, true
+	})
 	sched := scheduler.New(store, func(ctx context.Context, job scheduler.Job) error {
 		if job.Kind == "task_draft" {
 			_, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
@@ -1103,15 +1115,19 @@ func dynamicToolRoutingCandidates(request string, tools []conversation.DecisionT
 		score int
 	}
 	query := decisionTerms(request)
+	intentBoosts := bilingualToolIntentBoosts(request)
 	ranked := make([]rankedTool, 0, len(tools))
 	for _, tool := range tools {
 		name := strings.ReplaceAll(strings.ReplaceAll(tool.Name, ".", " "), "_", " ")
 		terms := decisionTerms(name + " " + tool.Description)
-		score := 0
+		score := intentBoosts[tool.Name]
 		for term := range query {
 			if terms[term] {
-				score++
+				score += 2
 			}
+		}
+		if defaultPriorityTool(tool.Name) {
+			score++
 		}
 		ranked = append(ranked, rankedTool{tool: tool, score: score})
 	}
@@ -1130,6 +1146,50 @@ func dynamicToolRoutingCandidates(request string, tools []conversation.DecisionT
 		candidates = append(candidates, decision.Candidate{ID: item.tool.Name, Description: description})
 	}
 	return candidates
+}
+
+func defaultPriorityTool(name string) bool {
+	switch name {
+	case "web.search", "web.fetch", "memory.search", "conversation.search",
+		"project.read_file", "project.list_files", "workspace_create", "code_execute", "host.diagnostics":
+		return true
+	default:
+		return false
+	}
+}
+
+func bilingualToolIntentBoosts(request string) map[string]int {
+	low := strings.ToLower(request)
+	boosts := make(map[string]int)
+	add := func(weight int, names ...string) {
+		for _, n := range names {
+			boosts[n] += weight
+		}
+	}
+	hasAny := func(stems ...string) bool {
+		for _, s := range stems {
+			if strings.Contains(low, s) {
+				return true
+			}
+		}
+		return false
+	}
+	if hasAny("интернет", "погугли", "найд", "актуальн", "новост", "сайт", "ссылк", "http", "web", "search", "url", "fetch", "google", "latest") {
+		add(5, "web.search", "web.fetch")
+	}
+	if hasAny("памя", "запомн", "вспомн", "предпочт", "раньш", "прошл", "истори", "чат", "диалог", "memory", "remember", "recall", "history") {
+		add(5, "memory.search", "memory.save", "conversation.search", "conversation.tool_result")
+	}
+	if hasAny("файл", "папк", "директор", "репозитор", "проект", "код", "git", "коммит", "read", "file", "repo", "project", "diff") {
+		add(4, "project.read_file", "project.list_files", "project.search", "project.git_status", "file.prepare")
+	}
+	if hasAny("скрипт", "python", "питон", "посчита", "вычисл", "график", "таблиц", "csv", "xlsx", "docx", "pdf", "запуст", "script", "execute", "chart", "analyze") {
+		add(5, "workspace_create", "code_execute", "file_write", "file_read", "parse_document")
+	}
+	if hasAny("сервер", "диагностик", "лог", "память озу", "диск", "cpu", "нагрузк", "health", "diagnostics", "logs", "server") {
+		add(5, "host.diagnostics")
+	}
+	return boosts
 }
 
 func decisionTerms(text string) map[string]bool {
@@ -1180,7 +1240,42 @@ func (a *Application) Start(ctx context.Context) error {
 	if a.Telegram != nil {
 		a.Telegram.Start(ctx)
 	}
+	a.startCatalogRefreshLoop()
 	return a.Runner.Start(ctx)
+}
+
+func (a *Application) startCatalogRefreshLoop() {
+	if a.Providers == nil || a.bgCtx == nil {
+		return
+	}
+	a.bgWG.Add(1)
+	go func() {
+		defer a.bgWG.Done()
+		tk := time.NewTicker(6 * time.Hour)
+		defer tk.Stop()
+		for {
+			select {
+			case <-a.bgCtx.Done():
+				return
+			case <-tk.C:
+				conns, err := a.Providers.ListAllEnabledConnections(a.bgCtx)
+				if err != nil {
+					continue
+				}
+				for _, conn := range conns {
+					if a.bgCtx.Err() != nil {
+						return
+					}
+					uCtx := domain.WithUser(a.bgCtx, &domain.User{ID: conn.UserID})
+					rCtx, cancel := context.WithTimeout(uCtx, 15*time.Second)
+					if _, catalog, cErr := a.Providers.CheckConnectionCatalog(rCtx, conn.ID); cErr == nil {
+						a.cacheProviderCatalogCtx(uCtx, conn.ID, catalog)
+					}
+					cancel()
+				}
+			}
+		}
+	}()
 }
 
 func (a *Application) currentConfig() config.Config {

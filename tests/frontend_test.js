@@ -504,6 +504,23 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 28: Mobile popover portal/visibility and real-time cross-device sync passed");
 })();
 
+// TEST 29: Top-right toast stack, desktop OS notifications, smooth scroll pinning, and PJAX forms
+(function testSmoothUXAndNotifications() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+  const layoutHtml = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
+  const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+  const settingsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/settings.html"), "utf-8");
+
+  assert(layoutHtml.includes('id="akes-toast-stack"') && layoutHtml.includes('role="region"'), "Toast container must be an accessible region");
+  assert(cssSource.includes("top: max(0.85rem, env(safe-area-inset-top));") && !cssSource.includes("bottom: max(1rem, env(safe-area-inset-bottom));\n  left: max(1rem"), "Toast stack must position at top-right rather than bottom-right");
+  assert(cssSource.includes(".chat-messages {") && cssSource.includes("overflow-anchor: none;"), "Chat messages must disable conflicting scroll anchoring");
+  assert(cssSource.includes(".scroll-bottom-btn") && chatHtml.includes('id="akes-scroll-bottom-btn"'), "Chat must provide floating scroll-to-bottom button");
+  assert(settingsHtml.includes("data-desktop-notify-btn") && appJsSource.includes("function sendDesktopNotification(") && appJsSource.includes("function initDesktopNotificationsUI("), "UI must support opt-in unfocused OS desktop notifications");
+  assert(appJsSource.includes("function flushStreamPaint()") && appJsSource.includes("programmaticScroll") && appJsSource.includes("window.akesSubmitForm = submitFormPjax"), "app.js must batch stream markdown renders, preserve manual upward scroll, and handle PJAX forms");
+  assert(!appJsSource.includes('document.body.appendChild(t);'), "showToast must route through unified #akes-toast-stack instead of appending raw nodes to body");
+  console.log("✔ Test 29: Smooth UX, top-right toasts, unfocused OS notifications, and PJAX forms passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 28 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 29 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

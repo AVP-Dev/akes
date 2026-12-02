@@ -298,6 +298,10 @@
     </div>
 
     <form id="akes-chat-form" class="composer" method="post" action="/api/conversations/{{$d.ActiveConv.ID}}/messages" data-conv-id="{{$d.ActiveConv.ID}}" data-running="{{if $d.IsRunning}}1{{else}}0{{end}}">
+      <button type="button" id="akes-scroll-bottom-btn" class="scroll-bottom-btn" hidden title="{{if eq $.Lang "ru"}}Прокрутить вниз{{else}}Scroll to bottom{{end}}" aria-label="{{if eq $.Lang "ru"}}Прокрутить вниз{{else}}Scroll to bottom{{end}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chevron-down"/></svg>
+        <span>{{if eq $.Lang "ru"}}Вниз{{else}}Bottom{{end}}</span>
+      </button>
       <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
       <input type="hidden" id="akes-attachment-ids" name="attachment_ids" value="">
       <div id="akes-attachment-badges" class="toolbar-row"></div>

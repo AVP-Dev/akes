@@ -2,7 +2,10 @@
 {{template "settings_subnav" .}}
 <div class="page-wrap">
   <div class="card" id="about-developer">
-    <h1 class="page-title mb-xs">AKES</h1>
+    <div class="row-between row-wrap gap-xs mb-xs">
+      <h1 class="page-title m-0">AKES</h1>
+      {{if .Version}}<span class="meta-chip mono tabular-nums">v{{.Version}}</span>{{end}}
+    </div>
     <p class="muted text-sm mb-md">
       {{if eq .Lang "ru"}}Персональная self-hosted AI-платформа для диалогов, долговременной памяти, навыков, локального выполнения кода (Python, Go, Bash), проектов и интеграций. Изолированные рабочие пространства, артефакты и задачи CLI-агентов проходят строгие серверные проверки и OS-песочницу.{{else}}A self-hosted AI platform for conversations, long-term memory, procedural skills, local sandboxed code execution (Python, Go, Bash), projects, and integrations. Isolated workspaces, generated artifacts, and CLI agent tasks pass strict server-side permission checks and OS sandboxing.{{end}}
     </p>

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-02
+
+### Added
+- **Persistent Provider Model Catalog & Presets (`migrations/021_provider_models_and_user_rules.sql`, ADR-027):** Persists fetched `/models` metadata (`is_free`, pricing per 1M tokens, `context_length`) in SQLite (`provider_models`), refreshes periodically every 6 hours inside `Application.Start` (read-only on `New()`), adds OpenRouter & TokenRouter presets, promotes custom Display Name & Base URL fields, and unifies searchable/filterable (`All` / `Free` / refresh) model picking across Chat, Settings, and Role profiles.
+- **Opt-In Personal Rules (`POST /settings/rules`):** Adds per-user custom instructions (`user_prompt_rules`, disabled by default) with an `Agent Starter Kit` template action in Settings → Interface, injected under `SECURITY BOUNDARY` via `SetUserRulesHook`.
+- **Unfocused Desktop Notifications & Live Version Badge:** Adds opt-in native OS notifications (`Notification` API) in Settings → Interface when the tab is unfocused on response completion, approval request, or error, plus live `v0.4.2` badge on About (`web/templates/about.html`).
+
+### Improved & Fixed
+- **Modular System Prompt & Memory Separation (`internal/context`, `internal/conversation`):** Added verbatim prompt-confidentiality boundary in `promptInjectionPreamble`, modularized `systemPromptForTurn` by active `toolDefs` (cutting unused instructions on pure chat and non-sandbox/non-file turns), capped `conversationOverview` to 8, and gated cross-chat retrieval in active threads behind recall triggers.
+- **Decision Service & Web-Search Reliability:** Removed unused `model_routing`/`memory_required` from pre-turn batching, restricted the 25s cold-start floor to local mode, added RU/EN intent boosts for `tool_routing`, softened `tool_required=false` on non-`discuss` intents, surfaced Cloudflare `tariff_known` warnings, and scoped synthetic `requiresCurrentWebSearch` hints to turns where `web.search` is actually allowed.
+- **Smooth Chat UX, Non-Blocking Scroll & PJAX Forms:** Replaced multi-box streaming activity with a clickable single-row `.turn-status-pill`, batched SSE Markdown updates via `requestAnimationFrame`, preserved upward user scroll with a floating `Scroll to bottom` button (`#akes-scroll-bottom-btn`), prevented desktop `focusin` scroll-yanking, eliminated textarea collapse jumps and welcome-submit stalls, added tactile press feedback and PJAX form submissions for Settings/Management pages, and moved `#akes-toast-stack` cleanly to top-right (top-center on narrow screens).
+
 ## [0.4.1] - 2026-12-01
 
 ### Fixed & Improved (Chat UI, Mobile PWA & Sidebar)

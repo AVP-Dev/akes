@@ -51,7 +51,12 @@
         var url = opt.getAttribute('data-url') || '';
         var model = opt.getAttribute('data-model') || '';
         var kind = opt.getAttribute('data-kind') || 'cloud_api';
-        if (url) document.getElementById('wiz-url').value = url;
+        var urlEl = document.getElementById('wiz-url');
+        if (urlEl) {
+          var prevUrl = sel.dataset.lastPresetUrl || '';
+          if (!urlEl.value || urlEl.value === prevUrl) urlEl.value = url;
+          sel.dataset.lastPresetUrl = url;
+        }
         if (model) document.getElementById('wiz-model').value = model;
         document.getElementById('wiz-kind').value = kind;
         if (opt.value) document.getElementById('wiz-name').value = opt.text;

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -530,8 +531,35 @@ func (s *Store) ResolveAPIKey(ctx context.Context, conn Connection) (string, err
 	}
 }
 
+// ModelInfo describes a model returned by a provider's /models catalog endpoint.
+type ModelInfo struct {
+	ID              string `json:"id"`
+	Name            string `json:"name,omitempty"`
+	IsFree          *bool  `json:"is_free,omitempty"`
+	PricingKnown    bool   `json:"pricing_known"`
+	PromptPrice     string `json:"prompt_price,omitempty"`
+	CompletionPrice string `json:"completion_price,omitempty"`
+	ContextLength   int    `json:"context_length,omitempty"`
+	Available       bool   `json:"available"`
+}
+
 // CheckConnection performs a non-paid configuration + /models endpoint check (using SSRF-safe HTTP client).
 func (s *Store) CheckConnection(ctx context.Context, id string) (Connection, []string, error) {
+	conn, catalog, err := s.CheckConnectionCatalog(ctx, id)
+	if err != nil {
+		return conn, nil, err
+	}
+	models := make([]string, 0, len(catalog))
+	for _, m := range catalog {
+		if m.ID != "" {
+			models = append(models, m.ID)
+		}
+	}
+	return conn, models, nil
+}
+
+// CheckConnectionCatalog performs a non-paid /models check and extracts model metadata (including free/paid pricing when available).
+func (s *Store) CheckConnectionCatalog(ctx context.Context, id string) (Connection, []ModelInfo, error) {
 	userID := domain.UserIDFromContext(ctx)
 	conn, err := s.GetConnection(ctx, id)
 	if err != nil {
@@ -653,24 +681,111 @@ func (s *Store) CheckConnection(ctx context.Context, id string) (Connection, []s
 
 	var parsed struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID            string `json:"id"`
+			Name          string `json:"name"`
+			ContextLength int    `json:"context_length"`
+			IsFree        *bool  `json:"is_free"`
+			Pricing       *struct {
+				Prompt     json.RawMessage `json:"prompt"`
+				Completion json.RawMessage `json:"completion"`
+				Input      json.RawMessage `json:"input"`
+				Output     json.RawMessage `json:"output"`
+			} `json:"pricing"`
 		} `json:"data"`
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	_ = json.Unmarshal(body, &parsed)
-	var models []string
+	var models []ModelInfo
 	verified := false
 	for _, m := range parsed.Data {
-		if m.ID != "" {
-			models = append(models, m.ID)
-			if m.ID == conn.ModelID {
-				verified = true
+		if m.ID == "" {
+			continue
+		}
+		if m.ID == conn.ModelID {
+			verified = true
+		}
+		info := ModelInfo{
+			ID:            m.ID,
+			Name:          strings.TrimSpace(m.Name),
+			ContextLength: m.ContextLength,
+			Available:     true,
+		}
+		if m.IsFree != nil {
+			v := *m.IsFree
+			info.IsFree = &v
+			info.PricingKnown = true
+		}
+		if m.Pricing != nil {
+			promptRaw := firstNonEmptyRaw(m.Pricing.Prompt, m.Pricing.Input)
+			compRaw := firstNonEmptyRaw(m.Pricing.Completion, m.Pricing.Output)
+			pVal, pOK := parsePriceFloat(promptRaw)
+			cVal, cOK := parsePriceFloat(compRaw)
+			if pOK || cOK {
+				info.PricingKnown = true
+				if pOK {
+					info.PromptPrice = formatPricePerToken(pVal)
+				}
+				if cOK {
+					info.CompletionPrice = formatPricePerToken(cVal)
+				}
+				isFree := (!pOK || pVal == 0) && (!cOK || cVal == 0)
+				info.IsFree = &isFree
 			}
 		}
+		if info.IsFree == nil && (strings.HasSuffix(strings.ToLower(m.ID), ":free") || strings.Contains(strings.ToLower(m.Name), "(free)")) {
+			isFree := true
+			info.IsFree = &isFree
+			info.PricingKnown = true
+		}
+		if info.IsFree == nil && conn.Kind == "local" {
+			isFree := true
+			info.IsFree = &isFree
+		}
+		models = append(models, info)
 	}
 	updateStatus("available", "", verified)
 	c, _ := s.GetConnection(ctx, id)
 	return c, models, nil
+}
+
+func firstNonEmptyRaw(a, b json.RawMessage) json.RawMessage {
+	if len(a) > 0 && string(a) != "null" {
+		return a
+	}
+	return b
+}
+
+func parsePriceFloat(raw json.RawMessage) (float64, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0, false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return 0, false
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return f, true
+		}
+		return 0, false
+	}
+	var f float64
+	if json.Unmarshal(raw, &f) == nil {
+		return f, true
+	}
+	return 0, false
+}
+
+func formatPricePerToken(perToken float64) string {
+	if perToken <= 0 {
+		return "0"
+	}
+	perMillion := perToken * 1e6
+	if perMillion >= 0.01 {
+		return fmt.Sprintf("$%.2f/1M", perMillion)
+	}
+	return fmt.Sprintf("$%.4f/1M", perMillion)
 }
 
 // SetRoleProfile upserts a role profile at user, project, conversation, or task scope.
@@ -832,4 +947,193 @@ func scanRow(r rowScanner) (Connection, error) {
 	c.Capabilities = defaultCapabilities()
 	_ = json.Unmarshal([]byte(capsJ), &c.Capabilities)
 	return c, nil
+}
+
+// SaveProviderCatalog replaces the persisted SQLite model catalog for connID atomically.
+func (s *Store) SaveProviderCatalog(ctx context.Context, connID string, catalog []ModelInfo) error {
+	if strings.TrimSpace(connID) == "" {
+		return nil
+	}
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" {
+		if err := s.db.DB().QueryRowContext(ctx, `SELECT user_id FROM provider_connections WHERE id = ?`, connID).Scan(&userID); err != nil {
+			return err
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := s.db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM provider_models WHERE connection_id = ?`, connID); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO provider_models (
+			connection_id, user_id, model_id, display_name, is_free, pricing_known,
+			prompt_price, completion_price, context_length, available, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	seen := make(map[string]bool, len(catalog))
+	for _, m := range catalog {
+		id := strings.TrimSpace(m.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		var isFree sql.NullInt64
+		if m.IsFree != nil {
+			isFree.Valid = true
+			if *m.IsFree {
+				isFree.Int64 = 1
+			}
+		}
+		pk := 0
+		if m.PricingKnown {
+			pk = 1
+		}
+		avail := 0
+		if m.Available {
+			avail = 1
+		}
+		if _, err := stmt.ExecContext(ctx, connID, userID, id, m.Name, isFree, pk, m.PromptPrice, m.CompletionPrice, m.ContextLength, avail, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ListProviderCatalog returns persisted model catalog entries for connID (user-scoped).
+func (s *Store) ListProviderCatalog(ctx context.Context, connID string) ([]ModelInfo, string, error) {
+	if strings.TrimSpace(connID) == "" {
+		return nil, "", nil
+	}
+	userID := domain.UserIDFromContext(ctx)
+	var rows *sql.Rows
+	var err error
+	if userID != "" {
+		rows, err = s.db.DB().QueryContext(ctx, `
+			SELECT model_id, display_name, is_free, pricing_known, prompt_price, completion_price, context_length, available, updated_at
+			FROM provider_models WHERE connection_id = ? AND user_id = ?
+			ORDER BY rowid ASC`, connID, userID)
+	} else {
+		rows, err = s.db.DB().QueryContext(ctx, `
+			SELECT model_id, display_name, is_free, pricing_known, prompt_price, completion_price, context_length, available, updated_at
+			FROM provider_models WHERE connection_id = ?
+			ORDER BY rowid ASC`, connID)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+
+	var out []ModelInfo
+	var updatedAt string
+	for rows.Next() {
+		var m ModelInfo
+		var isFree sql.NullInt64
+		var pk, avail int
+		var upd string
+		if err := rows.Scan(&m.ID, &m.Name, &isFree, &pk, &m.PromptPrice, &m.CompletionPrice, &m.ContextLength, &avail, &upd); err != nil {
+			return nil, "", err
+		}
+		if isFree.Valid {
+			v := isFree.Int64 != 0
+			m.IsFree = &v
+		}
+		m.PricingKnown = pk != 0
+		m.Available = avail != 0
+		if updatedAt == "" {
+			updatedAt = upd
+		}
+		out = append(out, m)
+	}
+	return out, updatedAt, rows.Err()
+}
+
+// ListAllEnabledConnections returns enabled provider connections across users for background catalog sync.
+func (s *Store) ListAllEnabledConnections(ctx context.Context) ([]Connection, error) {
+	rows, err := s.db.DB().QueryContext(ctx, `
+		SELECT id, user_id, name, kind, provider_preset, protocol, base_url, model_id, model_verified,
+		       auth_mode, credential_ref, timeout_seconds, context_limit, max_output_tokens,
+		       temperature, use_temperature, is_paid, enabled, allow_private_network,
+		       capabilities_json, status, last_checked_at, last_error, known_limits, created_at, updated_at
+		FROM provider_connections WHERE enabled = 1 AND base_url != '' ORDER BY updated_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Connection
+	for rows.Next() {
+		c, err := scanRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// UserRules holds optional per-user system/style instructions (opt-in AGENTS.md profile).
+type UserRules struct {
+	UserID     string `json:"user_id"`
+	Enabled    bool   `json:"enabled"`
+	RulesText  string `json:"rules_text"`
+	PresetName string `json:"preset_name"`
+	UpdatedAt  string `json:"updated_at"`
+}
+
+// GetUserRules returns the user's optional rules profile (disabled and empty by default).
+func (s *Store) GetUserRules(ctx context.Context) (UserRules, error) {
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" {
+		return UserRules{}, nil
+	}
+	var out UserRules
+	var en int
+	err := s.db.DB().QueryRowContext(ctx, `
+		SELECT user_id, enabled, rules_text, preset_name, updated_at
+		FROM user_prompt_rules WHERE user_id = ?`, userID).
+		Scan(&out.UserID, &en, &out.RulesText, &out.PresetName, &out.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UserRules{UserID: userID}, nil
+	}
+	if err != nil {
+		return UserRules{}, err
+	}
+	out.Enabled = en != 0
+	return out, nil
+}
+
+// SaveUserRules persists the current user's optional rules profile.
+func (s *Store) SaveUserRules(ctx context.Context, enabled bool, rulesText, presetName string) error {
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" {
+		return errors.New("authenticated user context required")
+	}
+	en := 0
+	if enabled {
+		en = 1
+	}
+	text := strings.TrimSpace(rulesText)
+	if len(text) > 16000 {
+		text = text[:16000]
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := s.db.DB().ExecContext(ctx, `
+		INSERT INTO user_prompt_rules (user_id, enabled, rules_text, preset_name, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET
+			enabled = excluded.enabled,
+			rules_text = excluded.rules_text,
+			preset_name = excluded.preset_name,
+			updated_at = excluded.updated_at`,
+		userID, en, text, strings.TrimSpace(presetName), now)
+	return err
 }
