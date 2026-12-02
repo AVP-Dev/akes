@@ -9,6 +9,10 @@ import (
 	"github.com/AVP-Dev/akes/internal/oscompat"
 )
 
+func systemdUserSessionEnv(baseEnv []string, _ string) []string {
+	return baseEnv
+}
+
 func probeSystemdCgroup(_ context.Context) bool {
 	return false
 }
