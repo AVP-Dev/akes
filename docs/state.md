@@ -1,6 +1,9 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.8 — Provider Presets, Auto-Refresh & Custom Model UX
+## Current Release: v0.4.9 — Cross-Conversation Recall & Inspection Tools
+
+- **Cross-Conversation Recall & Inspection Tools (`v0.4.9`, 2026-12-02):**
+  - Added owner-scoped `conversation.list` and `conversation.read` tools ([tools.go](internal/conversation/tools.go)), extended `conversation.search` to match conversation titles and uploaded attachment filenames (`SearchConversationsByMeta`, `ListConversationAttachments`), expanded `looksLikeRecallTrigger` + `isRecallPrompt` (`RoutedTool`), stripped `tool_required: false` on recall turns, widened `conversationOverview` to 25 on recall turns, and updated `systemPromptForTurn` recall guidance ([service.go](internal/conversation/service.go)).
 
 - **Provider Presets, Auto-Refresh & Custom Model UX (`v0.4.8`, 2026-12-02):**
   - Fixed blank/preset duplicate name collisions on `POST /providers` (`resolveProviderConnectionName`), added `Groq`/`Cerebras`/`Mistral AI`/`Together AI`/`Fireworks AI`/`xAI (Grok)` presets ([presets.go](internal/providers/presets.go)), fixed immediate `Base URL` auto-fill in [settings.html](web/templates/settings.html) and [onboarding.html](web/templates/onboarding.html).

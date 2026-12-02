@@ -1105,3 +1105,75 @@ func TestWeatherRequestRunsEnabledWebSearchForModelWithoutToolCalling(t *testing
 		t.Fatalf("server-side search bypassed the user's disabled web setting: searches=%d", searches.Load())
 	}
 }
+
+func TestRecallPromptRetainsRecallToolsAndStripsToolRequiredFalse(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reg := tools.NewRegistry(32*1024, nil, security.NewRedactor(), store)
+	for _, name := range []string{"memory.search", "conversation.search", "conversation.list", "conversation.read", "web.search"} {
+		name := name
+		if err := reg.Register(tools.Tool{Name: name, Description: name, AccessLevel: domain.AccessRead, Parameters: map[string]any{"type": "object"}, Handler: func(context.Context, map[string]any) (any, error) { return "ok", nil }}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := config.Default().LLM.Chat
+	profile.SupportsTools = true
+	var gotTools []llm.ToolDefinition
+	var gotSystem string
+	mock := &mockLLM{
+		profile: profile,
+		handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+			gotTools = req.Tools
+			if len(req.Messages) > 0 {
+				gotSystem = req.Messages[0].Content
+			}
+			return llm.ChatResponse{Model: "mock", Content: "found"}, nil
+		},
+	}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, reg, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+
+	noTools := false
+	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
+		return DecisionHints{
+			Intent:       "discuss",
+			Text:         "- tool_required: false (confidence 0.79)",
+			ToolRequired: &noTools,
+		}
+	})
+	conv, err := svc.CreateConversation(context.Background(), "", "Recall test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed >2 messages so prior > 2 branch would skip overview without recall trigger.
+	_, _ = svc.AppendMessage(context.Background(), StoredMessage{Conversation: conv.ID, Role: "user", Content: "m1"})
+	_, _ = svc.AppendMessage(context.Background(), StoredMessage{Conversation: conv.ID, Role: "assistant", Content: "a1"})
+	_, _ = svc.AppendMessage(context.Background(), StoredMessage{Conversation: conv.ID, Role: "user", Content: "m2"})
+
+	if _, err := svc.RunTurn(context.Background(), conv.ID, "почему когда я отправлял тебе это в одной из переписок", nil); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	gotNames := map[string]bool{}
+	for _, tool := range gotTools {
+		gotNames[tool.Function.Name] = true
+	}
+	for _, want := range []string{"memory.search", "conversation.search", "conversation.list", "conversation.read"} {
+		if !gotNames[want] {
+			t.Fatalf("expected recall tool %q to be retained, got %+v", want, gotNames)
+		}
+	}
+	if gotNames["web.search"] {
+		t.Fatalf("did not expect non-recall tool web.search to be retained")
+	}
+	if strings.Contains(gotSystem, "tool_required: false") {
+		t.Fatalf("expected tool_required: false to be stripped from recall prompt, got: %s", gotSystem)
+	}
+	if !strings.Contains(gotSystem, "conversation.read") {
+		t.Fatalf("expected recall guidance in system prompt, got: %s", gotSystem)
+	}
+}

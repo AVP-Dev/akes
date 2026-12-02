@@ -79,6 +79,20 @@ func TestConversationSearchTool_UserScoped(t *testing.T) {
 	if outU2.Count != 0 {
 		t.Fatalf("expected 0 hits for u2, got %d", outU2.Count)
 	}
+
+	// Owner can list and read conversations, including title/attachment lookup; u2 is isolated.
+	resList := reg.Execute(ctxU1, "conversation.list", `{}`)
+	if resList.Error != "" || !strings.Contains(resList.Output, conv.ID) {
+		t.Fatalf("expected conv in conversation.list for u1, got err=%q out=%s", resList.Error, resList.Output)
+	}
+	resRead := reg.Execute(ctxU1, "conversation.read", `{"conversation_id":"`+conv.ID+`"}`)
+	if resRead.Error != "" || !strings.Contains(resRead.Output, "unique_needle_alpha") {
+		t.Fatalf("expected message content in conversation.read for u1, got err=%q out=%s", resRead.Error, resRead.Output)
+	}
+	resReadU2 := reg.Execute(ctxU2, "conversation.read", `{"conversation_id":"`+conv.ID+`"}`)
+	if resReadU2.Error == "" {
+		t.Fatalf("expected cross-user conversation.read to fail, got %s", resReadU2.Output)
+	}
 }
 
 func TestPromptDiagnosticIsConversationOwnerScoped(t *testing.T) {

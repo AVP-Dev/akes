@@ -9,7 +9,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/tools"
 )
 
-// RegisterTools registers conversation.search, conversation.clarify, and conversation.todo_update in the Tool Registry.
+// RegisterTools registers conversation.search, conversation.list, conversation.read, conversation.clarify, and conversation.todo_update in the Tool Registry.
 func RegisterTools(reg *tools.Registry, svc *Service) error {
 	if err := reg.Register(tools.Tool{
 		Name:        "conversation.tool_result",
@@ -40,7 +40,7 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 
 	if err := reg.Register(tools.Tool{
 		Name:        "conversation.search",
-		Description: "Search past conversation transcripts using SQLite FTS5, scoped to the current user and optionally filtered by project_id.",
+		Description: "Search past conversation transcripts, titles, and uploaded attachment filenames scoped to the current user.",
 		AccessLevel: domain.AccessRead,
 		Timeout:     10 * time.Second,
 		Parameters: map[string]any{
@@ -56,7 +56,7 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 			q, _ := args["query"].(string)
 			q = strings.TrimSpace(q)
 			if q == "" {
-				return map[string]any{"results": []any{}, "count": 0}, nil
+				return map[string]any{"results": []any{}, "conversations": []any{}, "count": 0}, nil
 			}
 			projectID, _ := args["project_id"].(string)
 			limit := 10
@@ -87,9 +87,135 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 					CreatedAt:      m.CreatedAt,
 				})
 			}
+			type convMatch struct {
+				ConversationID string   `json:"conversation_id"`
+				Title          string   `json:"title"`
+				Attachments    []string `json:"attachments,omitempty"`
+				UpdatedAt      string   `json:"updated_at"`
+			}
+			metaConvs := svc.SearchConversationsByMeta(ctx, q, strings.TrimSpace(projectID), limit)
+			matchedConvs := make([]convMatch, 0, len(metaConvs))
+			for _, c := range metaConvs {
+				matchedConvs = append(matchedConvs, convMatch{
+					ConversationID: c.ID,
+					Title:          c.Title,
+					Attachments:    svc.ListConversationAttachments(ctx, c.ID),
+					UpdatedAt:      c.UpdatedAt,
+				})
+			}
 			return map[string]any{
-				"results": hits,
-				"count":   len(hits),
+				"results":       hits,
+				"conversations": matchedConvs,
+				"count":         len(hits) + len(matchedConvs),
+			}, nil
+		},
+	}); err != nil {
+		return err
+	}
+
+	if err := reg.Register(tools.Tool{
+		Name:        "conversation.list",
+		Description: "List recent conversations for the current user including titles and uploaded attachment filenames. Use this to find past discussions (e.g. a resume, bio, or file discussion) before calling conversation.read.",
+		AccessLevel: domain.AccessRead,
+		Timeout:     10 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"project_id": map[string]any{"type": "string", "description": "Optional project ID filter"},
+				"limit":      map[string]any{"type": "integer", "description": "Maximum conversations (1-40, default 20)"},
+			},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			projectID, _ := args["project_id"].(string)
+			limit := 20
+			if l, ok := args["limit"].(float64); ok && l > 0 {
+				limit = int(l)
+			}
+			if limit > 40 {
+				limit = 40
+			}
+			convs, err := svc.ListConversations(ctx, strings.TrimSpace(projectID), limit)
+			if err != nil {
+				return nil, err
+			}
+			type convItem struct {
+				ConversationID string   `json:"conversation_id"`
+				Title          string   `json:"title"`
+				Attachments    []string `json:"attachments,omitempty"`
+				UpdatedAt      string   `json:"updated_at"`
+			}
+			items := make([]convItem, 0, len(convs))
+			for _, c := range convs {
+				items = append(items, convItem{
+					ConversationID: c.ID,
+					Title:          c.Title,
+					Attachments:    svc.ListConversationAttachments(ctx, c.ID),
+					UpdatedAt:      c.UpdatedAt,
+				})
+			}
+			return map[string]any{"conversations": items, "count": len(items)}, nil
+		},
+	}); err != nil {
+		return err
+	}
+
+	if err := reg.Register(tools.Tool{
+		Name:        "conversation.read",
+		Description: "Read messages and attachment filenames from a specific past conversation owned by the current user.",
+		AccessLevel: domain.AccessRead,
+		Timeout:     10 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"conversation_id": map[string]any{"type": "string", "description": "Target conversation ID from conversation.list or conversation.search"},
+				"limit":           map[string]any{"type": "integer", "description": "Maximum messages to return (1-50, default 20)"},
+			},
+			"required": []string{"conversation_id"},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			convID, _ := args["conversation_id"].(string)
+			convID = strings.TrimSpace(convID)
+			conv, err := svc.GetConversation(ctx, convID)
+			if err != nil {
+				return nil, err
+			}
+			limit := 20
+			if l, ok := args["limit"].(float64); ok && l > 0 {
+				limit = int(l)
+			}
+			if limit > 50 {
+				limit = 50
+			}
+			msgs, err := svc.ListMessages(ctx, conv.ID, limit)
+			if err != nil {
+				return nil, err
+			}
+			type msgView struct {
+				Role      string `json:"role"`
+				Content   string `json:"content"`
+				CreatedAt string `json:"created_at"`
+			}
+			outMsgs := make([]msgView, 0, len(msgs))
+			for _, m := range msgs {
+				if m.Role != "user" && m.Role != "assistant" {
+					continue
+				}
+				content := stripThinkBlocks(m.Content)
+				if strings.TrimSpace(content) == "" {
+					continue
+				}
+				outMsgs = append(outMsgs, msgView{
+					Role:      m.Role,
+					Content:   truncatePreview(content, 4000),
+					CreatedAt: m.CreatedAt,
+				})
+			}
+			return map[string]any{
+				"conversation_id": conv.ID,
+				"title":           conv.Title,
+				"attachments":     svc.ListConversationAttachments(ctx, conv.ID),
+				"messages":        outMsgs,
+				"count":           len(outMsgs),
 			}, nil
 		},
 	}); err != nil {

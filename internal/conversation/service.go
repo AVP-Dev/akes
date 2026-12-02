@@ -669,6 +669,66 @@ func (s *Service) GetConversation(ctx context.Context, id string) (Conversation,
 	return c, err
 }
 
+// ListConversationAttachments returns filenames of files uploaded to convID for the current user.
+func (s *Service) ListConversationAttachments(ctx context.Context, convID string) []string {
+	userID := domain.UserIDFromContext(ctx)
+	rows, err := s.store.DB().QueryContext(ctx,
+		`SELECT filename FROM attachments WHERE conversation_id = ? AND user_id = ? ORDER BY created_at ASC`,
+		convID, userID,
+	)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) == nil && strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// SearchConversationsByMeta finds conversations belonging to the current user matching title or attachment filename.
+func (s *Service) SearchConversationsByMeta(ctx context.Context, query, projectID string, limit int) []Conversation {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+	userID := domain.UserIDFromContext(ctx)
+	likePattern := "%" + strings.ToLower(q) + "%"
+	querySQL := `SELECT DISTINCT c.id, COALESCE(c.project_id, ''), c.title, c.language, c.created_at, c.updated_at, COALESCE(c.pinned, 0)
+		FROM conversations c
+		LEFT JOIN attachments a ON a.conversation_id = c.id AND a.user_id = c.user_id
+		WHERE c.user_id = ? AND (LOWER(c.title) LIKE ? OR LOWER(COALESCE(a.filename, '')) LIKE ?)`
+	args := []any{userID, likePattern, likePattern}
+	if projectID != "" {
+		querySQL += ` AND c.project_id = ?`
+		args = append(args, projectID)
+	}
+	querySQL += ` ORDER BY c.updated_at DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.store.DB().QueryContext(ctx, querySQL, args...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []Conversation
+	for rows.Next() {
+		var c Conversation
+		var pinnedInt int
+		if rows.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Language, &c.CreatedAt, &c.UpdatedAt, &pinnedInt) == nil {
+			c.Pinned = pinnedInt != 0
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // GetPromptDiagnostic returns the latest opt-in snapshot for a conversation owned by the caller.
 func (s *Service) GetPromptDiagnostic(ctx context.Context, id string) (PromptDiagnostic, error) {
 	if _, err := s.GetConversation(ctx, id); err != nil {
@@ -1679,6 +1739,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 		// Self-contained file tasks, attachment conversations, and explicit script/file inspection requests
 		// always keep their tools even if an advisory tool_required classification returns false.
+		isRecallTurn := isRecallPrompt(queryText, decisionHints.RoutedTool)
 		if decisionHints.ToolRequired != nil && !*decisionHints.ToolRequired {
 			if decisionHints.WebSearchRequired != nil && *decisionHints.WebSearchRequired && webSearchAvailable {
 				// A current-information request must retain web tools even when the
@@ -1689,13 +1750,18 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				if simpleFileWorkflow || hasAttachments || (s.termActions != nil && s.termActions.HasActiveFileScope(runCtx)) || looksLikeScriptOrFileRequest(queryText) || (decisionHints.Intent != "" && decisionHints.Intent != "discuss") {
 					decisionHints.Text = withoutDecisionHint(decisionHints.Text, "tool_required")
 					decisionHints.ToolRequired = nil
-				} else if looksLikeRecallTrigger(queryText) {
-					toolDefs = retainAllowedTools(toolDefs, allowedTools, "memory.search", "conversation.search")
+				} else if isRecallTurn {
+					decisionHints.Text = withoutDecisionHint(decisionHints.Text, "tool_required")
+					decisionHints.ToolRequired = nil
+					toolDefs = retainAllowedTools(toolDefs, allowedTools, "memory.search", "conversation.search", "conversation.list", "conversation.read")
 				} else {
 					toolDefs = nil
 					clear(allowedTools)
 				}
 			}
+		}
+		if isRecallTurn && len(toolDefs) > 0 {
+			decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nrecall_required: true — search memory/conversations using memory.search, conversation.list, conversation.search, and conversation.read before answering.")
 		}
 		if decisionHints.RoutedTool != "" {
 			slices.SortStableFunc(toolDefs, func(a, b llm.ToolDefinition) int {
@@ -1750,7 +1816,8 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	var relevantHistory strings.Builder
 	var summary string
 	var projCtx *contextbuilder.ProjectContext
-	if simpleFileWorkflow || (len(prior) > 2 && !looksLikeRecallTrigger(queryText)) {
+	isRecallTurn := isRecallPrompt(queryText, decisionHints.RoutedTool)
+	if simpleFileWorkflow || (len(prior) > 2 && !isRecallTurn) {
 		s.logRetrieval(runCtx, "conversation_history", 0, "", time.Now(), nil)
 		s.logRetrieval(runCtx, "conversation_overview", 0, "", time.Now(), nil)
 		if simpleFileWorkflow {
@@ -1800,8 +1867,12 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			emitRun(StreamEvent{Type: "error", Error: "Conversation history retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
 			return StoredMessage{}, fmt.Errorf("conversation history retrieval: %w", retrievalErr)
 		}
+		overviewLimit := 8
+		if isRecallTurn {
+			overviewLimit = 25
+		}
 		started = time.Now()
-		overview, retrievalErr := s.conversationOverview(runCtx, 8, convID)
+		overview, retrievalErr := s.conversationOverview(runCtx, overviewLimit, convID)
 		s.logRetrieval(runCtx, "conversation_overview", countLines(overview), overview, started, retrievalErr)
 		if retrievalErr != nil {
 			emitRun(StreamEvent{Type: "error", Error: "Conversation overview retrieval failed: " + s.redactor.Redact(retrievalErr.Error())})
@@ -2718,7 +2789,7 @@ Priorities: Stay anchored to the active conversation history above all. Short fo
 		return compact
 	}
 
-	var hasFileScope, hasHostDiag, hasTerminal, hasExecRuntime, hasProjectOrTask bool
+	var hasFileScope, hasHostDiag, hasTerminal, hasExecRuntime, hasProjectOrTask, hasRecallTools bool
 	hasProjectOrTask = hasProject
 	for _, d := range toolDefs {
 		name := d.Function.Name
@@ -2731,6 +2802,8 @@ Priorities: Stay anchored to the active conversation history above all. Short fo
 			hasTerminal = true
 		case name == "workspace_create" || name == "code_execute" || name == "parse_document":
 			hasExecRuntime = true
+		case name == "memory.search" || name == "conversation.search" || name == "conversation.list" || name == "conversation.read":
+			hasRecallTools = true
 		case strings.HasPrefix(name, "project.") || strings.HasPrefix(name, "tasks.") || strings.HasPrefix(name, "task."):
 			hasProjectOrTask = true
 		}
@@ -2746,6 +2819,9 @@ Priorities: Answer the latest user request directly. Short follow-ups refer to t
 4. Use relevant research tools only when supplied. Answer from returned evidence.
 5. Never claim a file was modified, a test passed, or an external action happened unless a server tool confirmed it.
 10. Treat attached images as evidence. Describe what is visible.`)
+	if hasRecallTools {
+		b.WriteString("\n- You CAN inspect stored memories and past conversations (including summaries of files previously discussed) using memory.search, conversation.list, conversation.search, and conversation.read. When the user asks about their identity, personal facts, or earlier chats/files, call these tools before saying you cannot access past conversations.")
+	}
 	if hasProjectOrTask {
 		b.WriteString("\n3. Explore software projects using read-only tools before drawing conclusions; cite file paths and lines.\n9. For a direct code implementation request, use the task workflow. Follow server-side approval flows.")
 	}
@@ -2829,6 +2905,14 @@ func retainAllowedTools(toolDefs []llm.ToolDefinition, allowed map[string]bool, 
 	return kept
 }
 
+func isRecallPrompt(text, routedTool string) bool {
+	switch routedTool {
+	case "conversation.search", "conversation.list", "conversation.read", "memory.search":
+		return true
+	}
+	return looksLikeRecallTrigger(text)
+}
+
 func looksLikeRecallTrigger(text string) bool {
 	low := strings.ToLower(strings.TrimSpace(text))
 	if low == "" {
@@ -2836,11 +2920,13 @@ func looksLikeRecallTrigger(text string) bool {
 	}
 	for _, kw := range []string{
 		"вспомн", "помнишь", "раньше", "ранее", "прошл", "другом чате", "другом диалоге",
-		"одном из диалогов", "одном из чатов", "кто я", "как меня зовут", "моё имя", "мое имя",
-		"обо мне", "сколько мне лет", "чем я занимаюсь",
+		"одном из диалогов", "одном из чатов", "одной из переписок", "переписк",
+		"отправлял", "присылал", "скидывал", "загружал", "резюме", "анкет", "биограф",
+		"кто я", "как меня зовут", "моё имя", "мое имя",
+		"обо мне", "о себе", "сколько мне лет", "чем я занимаюсь", "файле обо",
 		"мы обсуждал", "я говорил", "я писал", "ты говорил", "истори", "напомн",
 		"remember", "recall", "earlier", "previous chat", "past conversation", "we discussed", "last time", "remind me",
-		"who am i", "what is my name", "what's my name", "about me",
+		"who am i", "what is my name", "what's my name", "about me", "sent you", "uploaded", "resume", "cv",
 	} {
 		if strings.Contains(low, kw) {
 			return true

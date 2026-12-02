@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.4.9] - 2026-12-02
+
+### Added & Fixed
+- **Cross-Conversation Recall & Inspection Tools ([tools.go](internal/conversation/tools.go), [service.go](internal/conversation/service.go)):** Added owner-scoped read-only `conversation.list` (recent conversations with titles and uploaded attachment filenames) and `conversation.read` (transcript + attachments for a specific `conversation_id`); extended `conversation.search` to also match conversation titles and uploaded attachment filenames (`SearchConversationsByMeta`, `ListConversationAttachments`); expanded `looksLikeRecallTrigger` / `isRecallPrompt` (including `RoutedTool` hints), stripped `tool_required: false` on recall turns, widened `conversationOverview` to 25 conversations on recall turns, and instructed `systemPromptForTurn` to use recall tools before claiming past chats or earlier file discussions are inaccessible.
+
 ## [0.4.8] - 2026-12-02
 
 ### Improved & Fixed
