@@ -127,6 +127,9 @@ jobs:
         with:
           go-version: '1.26'
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
       - name: Install Linux WebKitGTK dependencies
         if: runner.os == 'Linux'
         run: |
