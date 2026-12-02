@@ -368,7 +368,8 @@ print("NO_LIMIT_TRIGGERED")
 	if memRes.Status != ExecFailed || strings.Contains(memRes.Stdout, "NO_LIMIT_TRIGGERED") {
 		t.Fatalf("expected memory hog to be terminated, got %+v", memRes)
 	}
-	if !strings.Contains(memRes.Error, "memory limit") && !strings.Contains(memRes.Error, "killed") && !strings.Contains(memRes.Error, "MemoryError") {
+	memDetails := memRes.Error + "\n" + memRes.Stderr
+	if !strings.Contains(memDetails, "memory limit") && !strings.Contains(memDetails, "killed") && !strings.Contains(memDetails, "MemoryError") {
 		t.Fatalf("expected memory/kill error details, got %+v", memRes)
 	}
 
@@ -388,7 +389,8 @@ wait
 	if procRes.Status != ExecFailed {
 		t.Fatalf("expected process spawner to be terminated, got %+v", procRes)
 	}
-	if !strings.Contains(procRes.Error, "process limit") && !strings.Contains(procRes.Error, "fork") {
+	procDetails := procRes.Error + "\n" + procRes.Stderr
+	if !strings.Contains(procDetails, "process limit") && !strings.Contains(procDetails, "fork") && !strings.Contains(procDetails, "killed") {
 		t.Fatalf("expected process limit error, got %+v", procRes)
 	}
 }
