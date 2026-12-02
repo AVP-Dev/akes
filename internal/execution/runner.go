@@ -191,6 +191,16 @@ func (r *Runner) Start(ctx context.Context) error {
 	return nil
 }
 
+// ActiveTaskCount returns the number of tasks currently executing in the runner pool.
+func (r *Runner) ActiveTaskCount() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.cancels)
+}
+
 // Wait blocks until all workers exit cleanly.
 func (r *Runner) Wait() {
 	r.wg.Wait()

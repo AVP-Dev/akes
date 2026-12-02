@@ -729,6 +729,16 @@ func (s *Service) SearchConversationsByMeta(ctx context.Context, query, projectI
 	return out
 }
 
+// ActiveRunCount returns the number of conversation turns currently executing.
+func (s *Service) ActiveRunCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.activeOwners)
+}
+
 // GetPromptDiagnostic returns the latest opt-in snapshot for a conversation owned by the caller.
 func (s *Service) GetPromptDiagnostic(ctx context.Context, id string) (PromptDiagnostic, error) {
 	if _, err := s.GetConversation(ctx, id); err != nil {

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.4.10] - 2026-12-02
+
+### Added
+- **Graceful Background Auto-Update & Live Progress Tracking ([version_check.go](internal/app/version_check.go), [routes.go](internal/app/routes.go), [settings.html](web/templates/settings.html), [app.js](web/static/app.js)):** Added an admin-controlled **Auto-update in background** checkbox (`updates.auto_update` stored in `settings`, `POST /api/version/auto-update`) in Settings → Updates. The background loop checks GitHub Releases every 15 minutes; when enabled on self-hosted binary installs, it downloads and SHA-256 verifies the update, waits gracefully until active conversation turns (`Conversation.ActiveRunCount()`) and execution tasks (`Runner.ActiveTaskCount()`) finish (`waiting_idle`), saves a rollback copy, swaps the executable, and restarts in place. Both manual and background updates report real-time stages (`checking`, `downloading` with MB/%, `verifying`, `waiting_idle`, `installing`, `restarting`) via `GET /api/version/check` (`update_progress`), and the 30-minute/15-minute client timer now bypasses client cache (`bypassClientCache = true`).
+
 ## [0.4.9] - 2026-12-02
 
 ### Added & Fixed

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/buildinfo"
@@ -129,5 +131,77 @@ func TestSemverCompareAndVersionCheckEndpoint(t *testing.T) {
 	restartedPath = <-restartedCh
 	if restartedPath != wantRestartPath {
 		t.Fatalf("expected restart hook called with %s, got %s", wantRestartPath, restartedPath)
+	}
+}
+
+func TestAutoUpdateSettingAndBackgroundExecution(t *testing.T) {
+	a := newTestApp(t)
+	if a.isAutoUpdateEnabled(context.Background()) {
+		t.Fatal("expected auto_update disabled by default")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/version/auto-update", strings.NewReader(`{"enabled":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.handleSetAutoUpdate(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 enabling auto-update, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if !a.isAutoUpdateEnabled(context.Background()) {
+		t.Fatal("expected auto_update persisted as true")
+	}
+
+	assetName := expectedReleaseAssetName()
+	newBin := []byte("#!/bin/sh\necho akes-bg-9.9.9\n")
+	sum := sha256.Sum256(newBin)
+	sumHex := hex.EncodeToString(sum[:])
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v9.9.9",
+				"name":     "AKES v9.9.9",
+				"html_url": srv.URL + "/releases/v9.9.9",
+				"assets": []map[string]any{
+					{"name": assetName, "browser_download_url": srv.URL + "/bin/" + assetName},
+					{"name": "SHA256SUMS.txt", "browser_download_url": srv.URL + "/SHA256SUMS.txt"},
+				},
+			})
+		case "/SHA256SUMS.txt":
+			_, _ = fmt.Fprintf(w, "%s  %s\n", sumHex, assetName)
+		case "/bin/" + assetName:
+			_, _ = w.Write(newBin)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	binPath := filepath.Join(t.TempDir(), "akes")
+	if err := os.WriteFile(binPath, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.verCache.apiURL = srv.URL + "/latest"
+	a.verCache.client = srv.Client()
+	a.verCache.execPathFn = func() (string, error) { return binPath, nil }
+	restartedCh := make(chan string, 1)
+	a.SetRestartHook(func(p string) { restartedCh <- p })
+
+	st := a.refreshVersionStatus(context.Background())
+	if !st.AutoUpdate || !st.UpdateAvailable {
+		t.Fatalf("expected auto_update and update_available true, got %+v", st)
+	}
+	a.maybeAutoUpdate(context.Background(), st)
+	<-restartedCh
+
+	gotBin, err := os.ReadFile(binPath)
+	if err != nil || string(gotBin) != string(newBin) {
+		t.Fatalf("expected background auto-update to replace binary, got %q (err=%v)", string(gotBin), err)
+	}
+	stAfter := a.getVersionStatus()
+	if stAfter.UpdateProgress == nil || stAfter.UpdateProgress.Stage != "restarting" || !stAfter.UpdateProgress.AutoUpdate {
+		t.Fatalf("expected restarting auto_update progress, got %+v", stAfter.UpdateProgress)
 	}
 }

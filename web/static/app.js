@@ -6011,8 +6011,35 @@
     var statusEl = document.querySelector("[data-version-status]");
     var relLink = document.querySelector("[data-version-release-link]");
     var applyBtn = document.querySelector("[data-version-apply-btn]");
+    var autoCb = document.querySelector("[data-version-auto-update]");
+    var progressEl = document.querySelector("[data-version-progress]");
     var installEl = document.querySelector("[data-version-install-kind]");
     var cmdWrap = document.querySelector("[data-version-cmd-wrap]");
+    if (autoCb && data && typeof data.auto_update === "boolean") {
+      autoCb.checked = Boolean(data.auto_update);
+      var autoSupported = data.install_kind !== "homebrew";
+      autoCb.disabled = !autoSupported;
+    }
+    var prog = data && data.update_progress;
+    var activeStages = { checking: true, downloading: true, verifying: true, waiting_idle: true, installing: true, restarting: true };
+    if (prog && activeStages[prog.stage]) {
+      var label = formatUpdateProgressLabel(prog, ru);
+      if (pill && pillText && label) {
+        pill.hidden = false;
+        pillText.textContent = label;
+      }
+      if (progressEl && label) {
+        progressEl.hidden = false;
+        progressEl.className = "status-pill " + (prog.stage === "restarting" ? "status-warning" : "status-info") + " mt-sm";
+        progressEl.textContent = label;
+      }
+      if (prog.stage === "restarting" && prog.target_version && !activeUpdatePolling) {
+        activeUpdatePolling = true;
+        pollUntilUpdatedVersion(prog.target_version, progressEl, applyBtn, document.querySelector("[data-version-check-btn]"));
+      } else if (prog.stage !== "restarting") {
+        scheduleUpdateProgressPoll();
+      }
+    }
     if (statusEl && data) {
       if (data.error && !data.latest_version) {
         statusEl.textContent = (ru ? "Ошибка проверки: " : "Check error: ") + data.error;
@@ -6058,8 +6085,46 @@
   }
 
   var lastVersionCheckPayload = null;
-  function fetchVersionCheck(forceRefresh, onDone) {
-    if (!forceRefresh && lastVersionCheckPayload) {
+  var activeUpdatePolling = false;
+  var updateProgressTimer = null;
+
+  function formatUpdateProgressLabel(prog, ru) {
+    if (!prog) return "";
+    var ver = prog.target_version ? ("v" + prog.target_version) : "";
+    switch (prog.stage) {
+      case "checking":
+        return ru ? ("Проверяю релиз " + ver + "…") : ("Checking release " + ver + "…");
+      case "downloading":
+        if (prog.bytes_downloaded > 0 && prog.total_bytes > 0) {
+          var mbDone = (prog.bytes_downloaded / (1024 * 1024)).toFixed(1);
+          var mbTot = (prog.total_bytes / (1024 * 1024)).toFixed(1);
+          var pct = Math.min(100, Math.round((prog.bytes_downloaded * 100) / prog.total_bytes));
+          return (ru ? "Скачиваю " : "Downloading ") + ver + " (" + mbDone + "/" + mbTot + " MB · " + pct + "%)…";
+        }
+        return (ru ? "Скачиваю " : "Downloading ") + ver + "…";
+      case "verifying":
+        return (ru ? "Проверяю SHA-256 " : "Verifying SHA-256 ") + ver + "…";
+      case "waiting_idle":
+        return (ru ? "Ожидаю завершения активных задач перед перезапуском (" : "Waiting for active tasks before restarting (") + ver + ")…";
+      case "installing":
+        return (ru ? "Устанавливаю " : "Installing ") + ver + "…";
+      case "restarting":
+        return (ru ? "Перезапуск на " : "Restarting into ") + ver + (ru ? "… Ожидаю ответа сервера" : "… Waiting for server");
+      default:
+        return prog.message || "";
+    }
+  }
+
+  function scheduleUpdateProgressPoll() {
+    if (updateProgressTimer) return;
+    updateProgressTimer = setTimeout(function () {
+      updateProgressTimer = null;
+      fetchVersionCheck(false, null, true);
+    }, 450);
+  }
+
+  function fetchVersionCheck(forceRefresh, onDone, bypassClientCache) {
+    if (!forceRefresh && !bypassClientCache && lastVersionCheckPayload) {
       renderVersionCheckUI(lastVersionCheckPayload);
       if (onDone) onDone(lastVersionCheckPayload);
       return;
@@ -6117,8 +6182,39 @@
   function initVersionUpdates() {
     var btn = document.querySelector("[data-version-check-btn]");
     var applyBtn = document.querySelector("[data-version-apply-btn]");
+    var autoCb = document.querySelector("[data-version-auto-update]");
     var progressEl = document.querySelector("[data-version-progress]");
     fetchVersionCheck(false);
+    if (autoCb && !autoCb.dataset.bound) {
+      autoCb.dataset.bound = "1";
+      autoCb.addEventListener("change", function () {
+        var ru = isRU();
+        var nextVal = Boolean(autoCb.checked);
+        autoCb.disabled = true;
+        fetch("/api/version/auto-update", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Accept": "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+          body: JSON.stringify({ enabled: nextVal })
+        }).then(function (r) {
+          return r.json().then(function (d) {
+            if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+            return d;
+          });
+        }).then(function (d) {
+          autoCb.checked = Boolean(d && d.auto_update);
+          if (lastVersionCheckPayload) lastVersionCheckPayload.auto_update = autoCb.checked;
+          uiToast(autoCb.checked
+            ? (ru ? "Автообновление в фоне включено" : "Background auto-update enabled")
+            : (ru ? "Автообновление в фоне выключено" : "Background auto-update disabled"), "success");
+        }).catch(function (err) {
+          autoCb.checked = !nextVal;
+          uiToast((ru ? "Ошибка сохранения: " : "Save failed: ") + (err ? err.message : "unknown"), "error");
+        }).finally(function () {
+          autoCb.disabled = false;
+        });
+      });
+    }
     if (btn && !btn.dataset.bound) {
       btn.dataset.bound = "1";
       var ru = isRU();
@@ -6152,8 +6248,9 @@
           if (progressEl) {
             progressEl.hidden = false;
             progressEl.className = "status-pill status-info mt-sm";
-            progressEl.textContent = ru ? "Скачиваю релиз и проверяю SHA-256…" : "Downloading release and verifying SHA-256…";
+            progressEl.textContent = ru ? "Проверяю релиз и скачиваю обновление…" : "Checking release and downloading update…";
           }
+          scheduleUpdateProgressPoll();
           fetch("/api/version/update", {
             method: "POST",
             credentials: "same-origin",
@@ -6213,5 +6310,5 @@
   }
 
   initPageModules();
-  setInterval(function () { fetchVersionCheck(false); }, 30 * 60 * 1000);
+  setInterval(function () { fetchVersionCheck(false, null, true); }, 15 * 60 * 1000);
 })();

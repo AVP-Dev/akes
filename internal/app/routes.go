@@ -63,6 +63,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("GET /api/execution/capabilities", authWrap(a.handleExecutionCapabilities))
 		mux.HandleFunc("GET /api/version/check", authWrap(a.handleVersionCheck))
 		mux.HandleFunc("POST /api/version/update", a.Web.RequireAdmin(a.handleVersionUpdate))
+		mux.HandleFunc("POST /api/version/auto-update", a.Web.RequireAdmin(a.handleSetAutoUpdate))
 		mux.HandleFunc("POST /api/speech/transcribe", authWrap(a.handleTranscribe))
 
 		// Projects

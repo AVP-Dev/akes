@@ -27,25 +27,40 @@ const (
 	defaultReleaseAPIURL = "https://api.github.com/repos/AVP-Dev/akes/releases/latest"
 	maxSelfUpdateBytes   = 256 << 20 // 256 MiB cap on release asset download
 	maxChecksumsBytes    = 1 << 20   // 1 MiB cap on SHA256SUMS.txt
+	autoUpdateSettingKey = "updates.auto_update"
 )
+
+// UpdateProgress tracks live in-progress self-update state (manual or background).
+type UpdateProgress struct {
+	Stage           string `json:"stage"`
+	TargetVersion   string `json:"target_version,omitempty"`
+	BytesDownloaded int64  `json:"bytes_downloaded,omitempty"`
+	TotalBytes      int64  `json:"total_bytes,omitempty"`
+	Message         string `json:"message,omitempty"`
+	Error           string `json:"error,omitempty"`
+	AutoUpdate      bool   `json:"auto_update,omitempty"`
+	UpdatedAt       string `json:"updated_at,omitempty"`
+}
 
 // VersionCheckStatus reports current build version vs latest GitHub release.
 type VersionCheckStatus struct {
-	CurrentVersion    string `json:"current_version"`
-	LatestVersion     string `json:"latest_version,omitempty"`
-	UpdateAvailable   bool   `json:"update_available"`
-	ReleaseURL        string `json:"release_url,omitempty"`
-	ReleaseName       string `json:"release_name,omitempty"`
-	CheckedAt         string `json:"checked_at,omitempty"`
-	Error             string `json:"error,omitempty"`
-	CanSelfUpdate     bool   `json:"can_self_update"`
-	SelfUpdateReason  string `json:"self_update_reason,omitempty"`
-	InstallKind       string `json:"install_kind,omitempty"`
-	AssetName         string `json:"asset_name,omitempty"`
-	BinaryPath        string `json:"binary_path,omitempty"`
-	ChecksumAvailable bool   `json:"checksum_available,omitempty"`
-	AssetURL          string `json:"-"`
-	ChecksumsURL      string `json:"-"`
+	CurrentVersion    string          `json:"current_version"`
+	LatestVersion     string          `json:"latest_version,omitempty"`
+	UpdateAvailable   bool            `json:"update_available"`
+	ReleaseURL        string          `json:"release_url,omitempty"`
+	ReleaseName       string          `json:"release_name,omitempty"`
+	CheckedAt         string          `json:"checked_at,omitempty"`
+	Error             string          `json:"error,omitempty"`
+	CanSelfUpdate     bool            `json:"can_self_update"`
+	SelfUpdateReason  string          `json:"self_update_reason,omitempty"`
+	InstallKind       string          `json:"install_kind,omitempty"`
+	AssetName         string          `json:"asset_name,omitempty"`
+	BinaryPath        string          `json:"binary_path,omitempty"`
+	ChecksumAvailable bool            `json:"checksum_available,omitempty"`
+	AutoUpdate        bool            `json:"auto_update"`
+	UpdateProgress    *UpdateProgress `json:"update_progress,omitempty"`
+	AssetURL          string          `json:"-"`
+	ChecksumsURL      string          `json:"-"`
 }
 
 type githubReleasePayload struct {
@@ -61,6 +76,7 @@ type githubReleasePayload struct {
 type versionCache struct {
 	mu             sync.RWMutex
 	status         VersionCheckStatus
+	progress       *UpdateProgress
 	checkedAt      time.Time
 	apiURL         string
 	client         *http.Client
@@ -133,6 +149,75 @@ func (a *Application) populateSelfUpdateFields(st *VersionCheckStatus) {
 	st.SelfUpdateReason = reason
 }
 
+func (a *Application) setUpdateProgress(stage, targetVer string, downloaded, total int64, msg, errMsg string, auto bool) {
+	p := &UpdateProgress{
+		Stage:           stage,
+		TargetVersion:   targetVer,
+		BytesDownloaded: downloaded,
+		TotalBytes:      total,
+		Message:         msg,
+		Error:           errMsg,
+		AutoUpdate:      auto,
+		UpdatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	a.verCache.mu.Lock()
+	a.verCache.progress = p
+	a.verCache.mu.Unlock()
+}
+
+func (a *Application) getUpdateProgress() *UpdateProgress {
+	a.verCache.mu.RLock()
+	p := a.verCache.progress
+	a.verCache.mu.RUnlock()
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
+}
+
+func (a *Application) isAutoUpdateEnabled(ctx context.Context) bool {
+	if a.Store == nil || a.Store.DB() == nil {
+		return false
+	}
+	var raw string
+	err := a.Store.DB().QueryRowContext(ctx, `SELECT value_json FROM settings WHERE key = ?`, autoUpdateSettingKey).Scan(&raw)
+	if err != nil {
+		return false
+	}
+	var enabled bool
+	if json.Unmarshal([]byte(raw), &enabled) == nil {
+		return enabled
+	}
+	return strings.TrimSpace(raw) == "true" || strings.TrimSpace(raw) == "1"
+}
+
+func (a *Application) setAutoUpdateEnabled(ctx context.Context, enabled bool) error {
+	if a.Store == nil || a.Store.DB() == nil {
+		return fmt.Errorf("settings store unavailable")
+	}
+	val := "false"
+	if enabled {
+		val = "true"
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := a.Store.DB().ExecContext(ctx,
+		`INSERT INTO settings(key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+		autoUpdateSettingKey, val, now,
+	)
+	return err
+}
+
+func (a *Application) isBusyForRestart() bool {
+	if a.Conversation != nil && a.Conversation.ActiveRunCount() > 0 {
+		return true
+	}
+	if a.Runner != nil && a.Runner.ActiveTaskCount() > 0 {
+		return true
+	}
+	return false
+}
+
 func (a *Application) getVersionStatus() VersionCheckStatus {
 	a.verCache.mu.RLock()
 	st := a.verCache.status
@@ -142,6 +227,8 @@ func (a *Application) getVersionStatus() VersionCheckStatus {
 		st.UpdateAvailable = isNewerSemver(st.LatestVersion, st.CurrentVersion)
 	}
 	a.populateSelfUpdateFields(&st)
+	st.AutoUpdate = a.isAutoUpdateEnabled(context.Background())
+	st.UpdateProgress = a.getUpdateProgress()
 	return st
 }
 
@@ -202,6 +289,8 @@ func (a *Application) refreshVersionStatus(ctx context.Context) VersionCheckStat
 		ReleaseURL:      strings.TrimSpace(payload.HTMLURL),
 		ReleaseName:     strings.TrimSpace(payload.Name),
 		CheckedAt:       now.Format(time.RFC3339),
+		AutoUpdate:      a.isAutoUpdateEnabled(ctx),
+		UpdateProgress:  a.getUpdateProgress(),
 		AssetURL:        assetURL,
 		ChecksumsURL:    checksumsURL,
 	}
@@ -243,19 +332,37 @@ func (a *Application) startVersionCheckLoop() {
 		case <-a.bgCtx.Done():
 			return
 		case <-initial.C:
-			_ = a.refreshVersionStatus(a.bgCtx)
+			st := a.refreshVersionStatus(a.bgCtx)
+			a.maybeAutoUpdate(a.bgCtx, st)
 		}
-		tk := time.NewTicker(6 * time.Hour)
+		tk := time.NewTicker(15 * time.Minute)
 		defer tk.Stop()
 		for {
 			select {
 			case <-a.bgCtx.Done():
 				return
 			case <-tk.C:
-				_ = a.refreshVersionStatus(a.bgCtx)
+				st := a.refreshVersionStatus(a.bgCtx)
+				a.maybeAutoUpdate(a.bgCtx, st)
 			}
 		}
 	}()
+}
+
+func (a *Application) maybeAutoUpdate(ctx context.Context, st VersionCheckStatus) {
+	if ctx.Err() != nil || !a.isAutoUpdateEnabled(ctx) {
+		return
+	}
+	if !st.UpdateAvailable || !st.CanSelfUpdate || st.InstallKind == "homebrew" {
+		return
+	}
+	a.verCache.mu.RLock()
+	hasHook := a.verCache.restartHook != nil
+	a.verCache.mu.RUnlock()
+	if !hasHook {
+		return
+	}
+	_, _, _ = a.performSelfUpdate(ctx, st, true)
 }
 
 func (a *Application) handleVersionCheck(w http.ResponseWriter, r *http.Request) {
@@ -270,37 +377,70 @@ func (a *Application) handleVersionCheck(w http.ResponseWriter, r *http.Request)
 	_ = json.NewEncoder(w).Encode(st)
 }
 
+func (a *Application) handleSetAutoUpdate(w http.ResponseWriter, r *http.Request) {
+	var enabled bool
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if strings.Contains(ct, "application/json") {
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+			writeVersionErr(w, http.StatusBadRequest, "invalid JSON payload")
+			return
+		}
+		enabled = body.Enabled
+	} else {
+		v := strings.ToLower(strings.TrimSpace(r.FormValue("enabled")))
+		enabled = v == "1" || v == "true" || v == "on"
+	}
+	if err := a.setAutoUpdateEnabled(r.Context(), enabled); err != nil {
+		writeVersionErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"auto_update": enabled})
+}
+
 func writeVersionErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": msg})
 }
 
 func (a *Application) handleVersionUpdate(w http.ResponseWriter, r *http.Request) {
-	if !a.verCache.updating.CompareAndSwap(false, true) {
-		writeVersionErr(w, http.StatusConflict, "update is already in progress")
-		return
-	}
-	defer a.verCache.updating.Store(false)
-
+	a.setUpdateProgress("checking", "", 0, 0, "checking latest release", "", false)
 	st := a.refreshVersionStatus(r.Context())
 	if st.Error != "" && st.LatestVersion == "" {
+		a.setUpdateProgress("error", "", 0, 0, "", st.Error, false)
 		writeVersionErr(w, http.StatusBadGateway, st.Error)
 		return
 	}
+	res, status, err := a.performSelfUpdate(r.Context(), st, false)
+	if err != nil {
+		writeVersionErr(w, status, err.Error())
+		return
+	}
+	writeJSON(w, status, res)
+}
+
+func (a *Application) performSelfUpdate(ctx context.Context, st VersionCheckStatus, auto bool) (map[string]any, int, error) {
+	if !a.verCache.updating.CompareAndSwap(false, true) {
+		return nil, http.StatusConflict, fmt.Errorf("update is already in progress")
+	}
+	defer a.verCache.updating.Store(false)
+
 	if !st.UpdateAvailable || st.LatestVersion == "" {
-		writeJSON(w, http.StatusOK, map[string]any{
+		a.setUpdateProgress("up_to_date", st.CurrentVersion, 0, 0, "already up to date", "", auto)
+		return map[string]any{
 			"status":          "up_to_date",
 			"current_version": st.CurrentVersion,
 			"latest_version":  st.LatestVersion,
-		})
-		return
+		}, http.StatusOK, nil
 	}
 	if !st.CanSelfUpdate || st.AssetURL == "" || st.ChecksumsURL == "" || st.BinaryPath == "" {
 		msg := st.SelfUpdateReason
 		if msg == "" {
 			msg = "self-update unavailable for this installation"
 		}
-		writeVersionErr(w, http.StatusBadRequest, msg)
-		return
+		a.setUpdateProgress("error", st.LatestVersion, 0, 0, "", msg, auto)
+		return nil, http.StatusBadRequest, fmt.Errorf("%s", msg)
 	}
 
 	dlClient := a.verCache.downloadClient
@@ -315,21 +455,26 @@ func (a *Application) handleVersionUpdate(w http.ResponseWriter, r *http.Request
 	}
 	if !customTestClient {
 		if !strings.HasPrefix(st.ChecksumsURL, "https://") || !strings.HasPrefix(st.AssetURL, "https://") {
-			writeVersionErr(w, http.StatusBadRequest, "refusing non-HTTPS release asset URL")
-			return
+			msg := "refusing non-HTTPS release asset URL"
+			a.setUpdateProgress("error", st.LatestVersion, 0, 0, "", msg, auto)
+			return nil, http.StatusBadRequest, fmt.Errorf("%s", msg)
 		}
 	}
 
-	expectedSHA, err := fetchExpectedSHA256(r.Context(), dlClient, st.ChecksumsURL, st.AssetName)
+	a.setUpdateProgress("checking", st.LatestVersion, 0, 0, "fetching SHA256SUMS.txt", "", auto)
+	expectedSHA, err := fetchExpectedSHA256(ctx, dlClient, st.ChecksumsURL, st.AssetName)
 	if err != nil {
-		writeVersionErr(w, http.StatusBadGateway, "checksum lookup failed: "+err.Error())
-		return
+		msg := "checksum lookup failed: " + err.Error()
+		a.setUpdateProgress("error", st.LatestVersion, 0, 0, "", msg, auto)
+		return nil, http.StatusBadGateway, fmt.Errorf("%s", msg)
 	}
 
-	tmpPath, err := downloadVerifiedReleaseBinary(r.Context(), dlClient, st.AssetURL, filepath.Dir(st.BinaryPath), expectedSHA)
+	tmpPath, err := downloadVerifiedReleaseBinary(ctx, dlClient, st.AssetURL, filepath.Dir(st.BinaryPath), expectedSHA, func(downloaded, total int64, stage string) {
+		a.setUpdateProgress(stage, st.LatestVersion, downloaded, total, "", "", auto)
+	})
 	if err != nil {
-		writeVersionErr(w, http.StatusBadRequest, err.Error())
-		return
+		a.setUpdateProgress("error", st.LatestVersion, 0, 0, "", err.Error(), auto)
+		return nil, http.StatusBadRequest, err
 	}
 	keepTmp := false
 	defer func() {
@@ -338,12 +483,31 @@ func (a *Application) handleVersionUpdate(w http.ResponseWriter, r *http.Request
 		}
 	}()
 
+	if auto && a.isBusyForRestart() {
+		a.setUpdateProgress("waiting_idle", st.LatestVersion, 0, 0, "waiting for active conversations and tasks", "", true)
+		waitCtx, waitCancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer waitCancel()
+		tk := time.NewTicker(2 * time.Second)
+		defer tk.Stop()
+		for a.isBusyForRestart() {
+			select {
+			case <-waitCtx.Done():
+				msg := "deferred auto-update: server busy"
+				a.setUpdateProgress("idle", st.LatestVersion, 0, 0, msg, "", true)
+				return nil, http.StatusConflict, fmt.Errorf("%s", msg)
+			case <-tk.C:
+			}
+		}
+	}
+
+	a.setUpdateProgress("installing", st.LatestVersion, 0, 0, "replacing binary and saving rollback", "", auto)
 	rollbackPath := st.BinaryPath + ".rollback-pre-v" + buildinfo.Version
 	_ = copyFileForRollback(st.BinaryPath, rollbackPath)
 
 	if err := replaceExecutableFile(tmpPath, st.BinaryPath); err != nil {
-		writeVersionErr(w, http.StatusInternalServerError, "replace binary failed: "+err.Error())
-		return
+		msg := "replace binary failed: " + err.Error()
+		a.setUpdateProgress("error", st.LatestVersion, 0, 0, "", msg, auto)
+		return nil, http.StatusInternalServerError, fmt.Errorf("%s", msg)
 	}
 	keepTmp = true
 
@@ -351,25 +515,22 @@ func (a *Application) handleVersionUpdate(w http.ResponseWriter, r *http.Request
 	hook := a.verCache.restartHook
 	a.verCache.mu.RUnlock()
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":            "restarting",
-		"from_version":      buildinfo.Version,
-		"to_version":        st.LatestVersion,
-		"asset_name":        st.AssetName,
-		"binary_path":       st.BinaryPath,
-		"restart_scheduled": hook != nil,
-	})
-	if f, ok := w.(http.Flusher); ok {
-		f.Flush()
-	}
-
+	a.setUpdateProgress("restarting", st.LatestVersion, 0, 0, "restarting into new version", "", auto)
 	if hook != nil {
 		targetPath := st.BinaryPath
 		time.AfterFunc(350*time.Millisecond, func() {
 			hook(targetPath)
 		})
 	}
+	return map[string]any{
+		"status":            "restarting",
+		"from_version":      buildinfo.Version,
+		"to_version":        st.LatestVersion,
+		"asset_name":        st.AssetName,
+		"binary_path":       st.BinaryPath,
+		"restart_scheduled": hook != nil,
+		"auto_update":       auto,
+	}, http.StatusOK, nil
 }
 
 func fetchExpectedSHA256(ctx context.Context, client *http.Client, sumsURL, assetName string) (string, error) {
@@ -414,7 +575,23 @@ func fetchExpectedSHA256(ctx context.Context, client *http.Client, sumsURL, asse
 	return "", fmt.Errorf("checksum entry for %s not found in SHA256SUMS.txt", assetName)
 }
 
-func downloadVerifiedReleaseBinary(ctx context.Context, client *http.Client, assetURL, targetDir, expectedSHA string) (string, error) {
+type progressWriter struct {
+	total      int64
+	downloaded int64
+	lastReport time.Time
+	onProgress func(downloaded, total int64)
+}
+
+func (pw *progressWriter) Write(p []byte) (int, error) {
+	pw.downloaded += int64(len(p))
+	if pw.onProgress != nil && (time.Since(pw.lastReport) >= 200*time.Millisecond || (pw.total > 0 && pw.downloaded >= pw.total)) {
+		pw.lastReport = time.Now()
+		pw.onProgress(pw.downloaded, pw.total)
+	}
+	return len(p), nil
+}
+
+func downloadVerifiedReleaseBinary(ctx context.Context, client *http.Client, assetURL, targetDir, expectedSHA string, onProgress func(downloaded, total int64, stage string)) (string, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, assetURL, nil)
@@ -444,8 +621,20 @@ func downloadVerifiedReleaseBinary(ctx context.Context, client *http.Client, ass
 		}
 	}()
 
+	totalBytes := resp.ContentLength
+	if onProgress != nil {
+		onProgress(0, totalBytes, "downloading")
+	}
 	hasher := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(resp.Body, maxSelfUpdateBytes+1))
+	pw := &progressWriter{
+		total: totalBytes,
+		onProgress: func(downloaded, total int64) {
+			if onProgress != nil {
+				onProgress(downloaded, total, "downloading")
+			}
+		},
+	}
+	n, err := io.Copy(io.MultiWriter(tmp, hasher, pw), io.LimitReader(resp.Body, maxSelfUpdateBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("download read error: %w", err)
 	}
@@ -454,6 +643,9 @@ func downloadVerifiedReleaseBinary(ctx context.Context, client *http.Client, ass
 	}
 	if n > maxSelfUpdateBytes {
 		return "", fmt.Errorf("downloaded binary exceeds maximum allowed size")
+	}
+	if onProgress != nil {
+		onProgress(n, totalBytes, "verifying")
 	}
 	actualSHA := hex.EncodeToString(hasher.Sum(nil))
 	if subtle.ConstantTimeCompare([]byte(actualSHA), []byte(strings.ToLower(expectedSHA))) != 1 {

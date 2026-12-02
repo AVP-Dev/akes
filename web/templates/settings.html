@@ -430,6 +430,12 @@
       </div>
     </div>
     <p class="muted text-xs m-0">{{if $ru}}При нажатии «Скачать и обновить» AKES скачивает бинарный файл релиза с GitHub, проверяет SHA-256 контрольную сумму, сохраняет резервную копию и перезапускается на новой версии.{{else}}Clicking Download &amp; Update fetches the GitHub Release binary, verifies its SHA-256 checksum, creates a rollback copy, and restarts AKES in place.{{end}}</p>
+    {{if $.IsAdmin}}
+    <label class="checkbox-row text-xs mt-sm">
+      <input type="checkbox" data-version-auto-update>
+      <span>{{if $ru}}Автоматически скачивать и устанавливать обновления в фоне (аккуратно, после завершения активных диалогов и задач){{else}}Automatically download and install updates in the background (gracefully, once active chats and tasks finish){{end}}</span>
+    </label>
+    {{end}}
     <div class="text-xs mt-sm" data-version-install-kind hidden></div>
     <div class="status-pill status-info mt-sm" data-version-progress hidden></div>
     <div class="muted text-xs mt-xs" data-version-cmd-wrap hidden>

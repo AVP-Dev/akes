@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.9 — Cross-Conversation Recall & Inspection Tools
+## Current Release: v0.4.10 — Background Server Auto-Update & Live Progress
+
+- **Background Server Auto-Update & Live Progress (`v0.4.10`, 2026-12-02):**
+  - Added admin `updates.auto_update` setting (`POST /api/version/auto-update`), 15-minute release check loop with graceful idle waiting (`Conversation.ActiveRunCount()`, `Runner.ActiveTaskCount()`), shared `performSelfUpdate` helper, and live `UpdateProgress` stage/byte reporting in `GET /api/version/check` ([version_check.go](internal/app/version_check.go), [routes.go](internal/app/routes.go), [version_check_test.go](internal/app/version_check_test.go)).
+  - Added the **Auto-update in background** toggle to Settings → Updates ([settings.html](web/templates/settings.html)), live stage/MB/% polling in [app.js](web/static/app.js), and `akes-static-v13` cache bump in [sw.js](web/static/sw.js).
 
 - **Cross-Conversation Recall & Inspection Tools (`v0.4.9`, 2026-12-02):**
   - Added owner-scoped `conversation.list` and `conversation.read` tools ([tools.go](internal/conversation/tools.go)), extended `conversation.search` to match conversation titles and uploaded attachment filenames (`SearchConversationsByMeta`, `ListConversationAttachments`), expanded `looksLikeRecallTrigger` + `isRecallPrompt` (`RoutedTool`), stripped `tool_required: false` on recall turns, widened `conversationOverview` to 25 on recall turns, and updated `systemPromptForTurn` recall guidance ([service.go](internal/conversation/service.go)).
