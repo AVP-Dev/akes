@@ -235,7 +235,7 @@ impl SidecarManager {
         Ok(())
     }
 
-    pub fn take_local_navigation_url(&self) -> Result<(String, String), String> {
+    pub fn take_local_navigation_url(&self, lang: Option<&str>) -> Result<(String, String), String> {
         let mut guard = self
             .inner
             .lock()
@@ -250,7 +250,12 @@ impl SidecarManager {
         }
         let clean_base = base.trim_end_matches('/').to_string();
         if let Some(tok) = guard.handoff_token.take() {
-            let handoff_url = format!("{clean_base}/auth/desktop-handoff?token={tok}");
+            let lang_q = match lang.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                Some("en") => "&lang=en",
+                Some("ru") => "&lang=ru",
+                _ => "",
+            };
+            let handoff_url = format!("{clean_base}/auth/desktop-handoff?token={tok}{lang_q}");
             return Ok((clean_base, handoff_url));
         }
         Ok((clean_base.clone(), clean_base))
@@ -314,14 +319,14 @@ mod tests {
             guard.handoff_token = Some(tok.clone());
         }
 
-        let (base1, nav1) = mgr.take_local_navigation_url().expect("first navigation");
+        let (base1, nav1) = mgr.take_local_navigation_url(Some("en")).expect("first navigation");
         assert_eq!(base1, "http://127.0.0.1:54321");
         assert_eq!(
             nav1,
-            format!("http://127.0.0.1:54321/auth/desktop-handoff?token={tok}")
+            format!("http://127.0.0.1:54321/auth/desktop-handoff?token={tok}&lang=en")
         );
 
-        let (base2, nav2) = mgr.take_local_navigation_url().expect("second navigation");
+        let (base2, nav2) = mgr.take_local_navigation_url(None).expect("second navigation");
         assert_eq!(base2, "http://127.0.0.1:54321");
         assert_eq!(nav2, "http://127.0.0.1:54321");
 
@@ -331,6 +336,6 @@ mod tests {
             guard.local_url = Some("https://remote.example.com".to_string());
             guard.handoff_token = Some(tok);
         }
-        assert!(mgr.take_local_navigation_url().is_err());
+        assert!(mgr.take_local_navigation_url(None).is_err());
     }
 }

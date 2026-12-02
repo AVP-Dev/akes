@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -250,28 +250,29 @@
         saveBridge: "Сохранить Bridge",
         disconnectBridge: "Отключить Bridge",
         noRemotes: "Удалённые серверы пока не добавлены — используйте локальный режим выше или добавьте адрес сервера ниже.",
-        guideTitle: "Как войти и что выбрать (краткая подсказка)",
+        guideTitle: "Как войти, переключить сервер и подключить домашний сервер",
         guideItems: [
-          "Если у вас НЕТ сервера: просто нажмите «Войти локально». При первом запуске локальный владелец создаётся автоматически без пароля.",
-          "Если у вас ЕСТЬ сервер по WireGuard / Tailscale / LAN (например 10.13.13.9:8090): введите его IP и порт в поле справа — приложение само подключится по http:// в приватной сети. Для внешнего интернета требуется https://.",
-          "Режим Hybrid (Bridge): удалённый сервер не получает доступа к вашему диску или терминалу, пока вы явно не включите Bridge, не выберете папки/команды и не подтвердите операцию в окне."
+          "Если у вас НЕТ сервера: просто нажмите «Войти локально». При первом запуске локальный аккаунт создаётся автоматически без пароля.",
+          "Как подключить домашний/удалённый сервер со всей его базой и проектами: введите его адрес (например 10.13.13.9:8090 по WireGuard/LAN или https://...), нажмите «Добавить сервер» и затем «Открыть». Клиент подключится напрямую к базе сервера (войдите вашим логином/паролем сервера).",
+          "Как вернуться на экран серверов из открытого чата: меню Servers → Switch Server… (Cmd+Shift+L на Mac / Ctrl+Shift+L) или через иконку AKES в системном трее.",
+          "Режим Hybrid (Bridge): доступ удалённого сервера к дискам и терминалу вашего ПК отключён по умолчанию. Нажмите «Настроить Bridge» у сервера и вставьте токен сопряжения из настроек сервера только если хотите дать доступ к выбранным папкам."
         ],
         switchTo: "EN",
         errMissingInputs: "Укажите название и адрес сервера."
       },
       en: {
-        subtitle: "Unified AKES workspace: run completely locally on this machine (no server required), or connect to your remote AKES server in Hybrid Mode.",
+        subtitle: "Unified AKES workspace: run completely locally on this machine (no server required), or connect to your existing remote AKES server and its database.",
         secLocal: "1. Work Locally (No Server Required)",
         localTitle: "Local AKES on This Device",
-        localDesc: "Your private SQLite database, memory, vault keys, and tools run on your machine. No password setup needed — sign-in happens automatically.",
+        localDesc: "Your private SQLite database, memory, vault keys, and tools run on your machine. No password setup needed — click Open Local Workspace.",
         enterLocal: "Open Local Workspace",
         restart: "Restart",
         starting: "Starting local AKES Core…",
-        ready: (u) => `Local Core ready (${u})`,
+        ready: (u) => `Local Core ready (${u}) — click Open Local Workspace`,
         failed: (e) => `Local Core failed: ${e || "unknown error"}`,
-        secRemote: "2. Connect Remote Server (Optional)",
-        remoteHint: "Use https:// for public hosts, or a private VPN / LAN address (e.g. 10.13.13.9:8090 over WireGuard/Tailscale). Local file/CLI access (Bridge) is off by default.",
-        srvNamePh: "Server name (e.g. Nyx)",
+        secRemote: "2. Connect Your Remote / Home Server (Server DB & Projects)",
+        remoteHint: "Connecting here opens your remote AKES server directly with all its existing conversations, projects, and SQLite DB. Use https:// for public domains or host:port (e.g. 10.13.13.9:8090) on WireGuard/LAN. Local Bridge access stays off by default.",
+        srvNamePh: "Server name (e.g. Home)",
         srvUrlPh: "https://akes.example.com or 10.13.13.9:8090",
         addServer: "Add Server",
         openRemote: "Open",
@@ -291,23 +292,30 @@
         tokPh: "Paste pairing token (akes_br_...)",
         saveBridge: "Save Bridge",
         disconnectBridge: "Disconnect Bridge",
-        noRemotes: "No remote servers added yet — use Local Mode above or add a server below.",
-        guideTitle: "Quick Guide: How to Sign In",
+        noRemotes: "No remote servers added yet — use Local Mode above or add your server address below.",
+        guideTitle: "Quick Guide: Local vs Remote Server & Switching",
         guideItems: [
-          "No server? Click \"Open Local Workspace\". First launch auto-provisions your local owner account with loopback one-time sign-in.",
-          "Using WireGuard / Tailscale / LAN (e.g. 10.13.13.9:8090)? Enter host:port directly — private VPN/LAN addresses allow http://, while public domains require https://.",
-          "Hybrid Mode (Bridge): remote servers have zero access to local files or CLI unless you explicitly enable Bridge, pick allowed folders/commands, and approve sensitive operations locally."
+          "No server? Wait until status turns green and click \"Open Local Workspace\". First launch auto-provisions your local owner account with zero password prompts.",
+          "Connect a running server and its existing DB/projects: enter its IP/port (e.g. 10.13.13.9:8090 via WireGuard/Tailscale/LAN) or https:// URL, click Add Server, then Open and sign in with that server's account.",
+          "Switch back to this launcher anytime from an active workspace via menu bar Servers → Switch Server… (Cmd+Shift+L / Ctrl+Shift+L) or the system tray icon.",
+          "Hybrid Mode (Bridge): remote servers have zero access to local files or CLI unless you explicitly configure Bridge, pick folders/commands, and approve sensitive operations locally."
         ],
         switchTo: "RU",
         errMissingInputs: "Please enter both server name and address."
       }
     };
 
-    let lang = localStorage.getItem("akes_desktop_lang") || ((navigator.language || "").toLowerCase().startsWith("ru") ? "ru" : "en");
-    if (!I18N[lang]) lang = "ru";
+    function detectSystemLanguage() {
+      const candidates = Array.isArray(navigator.languages) && navigator.languages.length
+        ? navigator.languages
+        : [navigator.language || "en"];
+      const primary = String(candidates[0] || "en").trim().toLowerCase();
+      return primary.startsWith("ru") ? "ru" : "en";
+    }
 
-    const stayOnLauncher = new URLSearchParams(window.location.search).get("launcher") === "1";
-    let autoConnected = false;
+    let lang = localStorage.getItem("akes_desktop_lang") || detectSystemLanguage();
+    if (!I18N[lang]) lang = "en";
+
     let expandedProfileId = null;
 
     function t() { return I18N[lang]; }
@@ -343,7 +351,7 @@
 
     async function openLocalCore() {
       setError("");
-      try { await invoke("connect_profile", { profileId: "local" }); }
+      try { await invoke("connect_profile", { profileId: "local", lang }); }
       catch (e) { setError(String(e)); }
     }
 
@@ -406,7 +414,7 @@
           connBtn.textContent = tr.openRemote;
           connBtn.addEventListener("click", async () => {
             setError("");
-            try { await invoke("connect_profile", { profileId: p.id }); }
+            try { await invoke("connect_profile", { profileId: p.id, lang }); }
             catch (e) { setError(String(e)); }
           });
           acts.appendChild(connBtn);
@@ -439,11 +447,6 @@
             card.appendChild(renderBridgeDrawer(p, st));
           }
           list.appendChild(card);
-        }
-
-        if (!stayOnLauncher && !autoConnected && st.active_profile_id === "local" && st.local_status === "running") {
-          autoConnected = true;
-          await openLocalCore();
         }
       } catch (e) {
         setError(String(e));
@@ -568,7 +571,6 @@
     document.getElementById("open-local-btn").addEventListener("click", openLocalCore);
 
     document.getElementById("restart-btn").addEventListener("click", async () => {
-      autoConnected = false;
       setError("");
       try { await invoke("restart_local_core"); } catch (e) { setError(String(e)); }
       setTimeout(refresh, 400);

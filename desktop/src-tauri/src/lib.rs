@@ -11,7 +11,7 @@ use serde::Serialize;
 use sidecar::{SidecarManager, SidecarStatus};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::plugin::Builder as PluginBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent};
@@ -123,6 +123,7 @@ fn connect_profile(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
     profile_id: String,
+    lang: Option<String>,
 ) -> Result<(), String> {
     let mut store = load_profiles(&state.profiles_path);
     let target = store
@@ -133,7 +134,7 @@ fn connect_profile(
         .ok_or_else(|| format!("Profile {profile_id:?} not found"))?;
 
     let (origin_url, target_url) = if target.kind == "local" {
-        state.sidecar.take_local_navigation_url()?
+        state.sidecar.take_local_navigation_url(lang.as_deref())?
     } else {
         (target.url.clone(), target.url.clone())
     };
@@ -379,6 +380,38 @@ pub fn run() {
                 .items(&[&show_i, &local_i, &switcher_i, &quit_i])
                 .build()?;
 
+            // Application menu bar ("Servers -> Switch Server... / Open Local Core")
+            if let Ok(app_menu) = Menu::default(app.handle()) {
+                let win_switcher = MenuItemBuilder::with_id("launcher", "Switch Server...")
+                    .accelerator("CmdOrCtrl+Shift+L")
+                    .build(app)?;
+                let win_local = MenuItemBuilder::with_id("connect_local", "Open Local AKES Core")
+                    .build(app)?;
+                if let Ok(ws_sub) = SubmenuBuilder::new(app, "Servers")
+                    .items(&[&win_switcher, &win_local])
+                    .build()
+                {
+                    let _ = app_menu.append(&ws_sub);
+                    let _ = app.set_menu(app_menu);
+                }
+            }
+            app.on_menu_event(|app, event| match event.id().as_ref() {
+                "connect_local" => {
+                    let st = app.state::<AppState>();
+                    if let Ok((origin_url, target_url)) = st.sidecar.take_local_navigation_url(None) {
+                        let _ = navigate_window(app, &st, &origin_url, &target_url);
+                    }
+                    focus_main_window(app);
+                }
+                "launcher" => {
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.navigate(Url::parse("tauri://localhost/index.html?launcher=1").unwrap());
+                    }
+                    focus_main_window(app);
+                }
+                _ => {}
+            });
+
             let mut tray_builder = TrayIconBuilder::new().menu(&menu);
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
@@ -388,7 +421,7 @@ pub fn run() {
                     "show" => focus_main_window(app),
                     "connect_local" => {
                         let st = app.state::<AppState>();
-                        if let Ok((origin_url, target_url)) = st.sidecar.take_local_navigation_url() {
+                        if let Ok((origin_url, target_url)) = st.sidecar.take_local_navigation_url(None) {
                             let _ = navigate_window(app, &st, &origin_url, &target_url);
                         }
                         focus_main_window(app);

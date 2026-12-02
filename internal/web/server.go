@@ -1039,16 +1039,55 @@ func (s *Server) handleDesktopHandoff(w http.ResponseWriter, r *http.Request) {
 		s.limiter.Reset(remoteIP)
 	}
 
-	u, err := s.resolveOrInitDesktopUser(r.Context())
+	prefLang := detectDesktopPreferredLanguage(r)
+	explicitLang := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang")))
+	u, err := s.resolveOrInitDesktopUser(r.Context(), prefLang, explicitLang == "en" || explicitLang == "ru")
 	if err != nil {
 		http.Error(w, "failed to provision desktop session user", http.StatusForbidden)
 		return
 	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "akes_lang",
+		Value:    u.Language,
+		Path:     "/",
+		MaxAge:   86400 * 365,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.isSecureRequest(r),
+	})
 	s.store.RecordAudit(r.Context(), "auth", "desktop_handoff", u.Username, "user", u.ID, "ok", nil)
 	s.issueSessionAndRedirect(w, r, u.ID, "/")
 }
 
-func (s *Server) resolveOrInitDesktopUser(ctx context.Context) (*domain.User, error) {
+func detectDesktopPreferredLanguage(r *http.Request) string {
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang"))) {
+	case "en":
+		return "en"
+	case "ru":
+		return "ru"
+	}
+	if al := strings.ToLower(strings.TrimSpace(r.Header.Get("Accept-Language"))); al != "" {
+		first := strings.TrimSpace(strings.Split(al, ",")[0])
+		if semi := strings.IndexByte(first, ';'); semi >= 0 {
+			first = strings.TrimSpace(first[:semi])
+		}
+		if strings.HasPrefix(first, "ru") {
+			return "ru"
+		}
+		if first != "" && first != "*" {
+			return "en"
+		}
+	}
+	for _, envName := range []string{"LC_ALL", "LANG", "LANGUAGE"} {
+		v := strings.ToLower(strings.TrimSpace(os.Getenv(envName)))
+		if strings.HasPrefix(v, "ru") {
+			return "ru"
+		}
+	}
+	return "en"
+}
+
+func (s *Server) resolveOrInitDesktopUser(ctx context.Context, prefLang string, updateExistingLang bool) (*domain.User, error) {
 	count, err := s.users.Count(ctx)
 	if err != nil {
 		return nil, err
@@ -1062,15 +1101,13 @@ func (s *Server) resolveOrInitDesktopUser(ctx context.Context) (*domain.User, er
 		if err != nil {
 			return nil, err
 		}
-		lang := "en"
+		lang := prefLang
+		if lang != "ru" && lang != "en" {
+			lang = "en"
+		}
 		theme := "dark"
-		if s.cfg != nil {
-			if s.cfg.UI.DefaultLanguage != "" {
-				lang = s.cfg.UI.DefaultLanguage
-			}
-			if s.cfg.UI.DefaultTheme != "" {
-				theme = s.cfg.UI.DefaultTheme
-			}
+		if s.cfg != nil && s.cfg.UI.DefaultTheme != "" {
+			theme = s.cfg.UI.DefaultTheme
 		}
 		return s.users.CreateFirstAdmin(ctx, "desktop-owner", pwHash, lang, theme)
 	}
@@ -1086,6 +1123,10 @@ func (s *Server) resolveOrInitDesktopUser(ctx context.Context) (*domain.User, er
 			continue
 		}
 		if u.Role == domain.RoleAdmin {
+			if updateExistingLang && (prefLang == "en" || prefLang == "ru") && u.Language != prefLang {
+				_ = s.users.UpdatePreferences(ctx, u.ID, prefLang, u.Theme)
+				u.Language = prefLang
+			}
 			return u, nil
 		}
 		if activeFallback == nil {
@@ -1093,6 +1134,10 @@ func (s *Server) resolveOrInitDesktopUser(ctx context.Context) (*domain.User, er
 		}
 	}
 	if activeFallback != nil {
+		if updateExistingLang && (prefLang == "en" || prefLang == "ru") && activeFallback.Language != prefLang {
+			_ = s.users.UpdatePreferences(ctx, activeFallback.ID, prefLang, activeFallback.Theme)
+			activeFallback.Language = prefLang
+		}
 		return activeFallback, nil
 	}
 	return nil, errors.New("no active desktop user")

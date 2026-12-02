@@ -57,9 +57,10 @@ func TestDesktopHandoffSecurityAndLifecycle(t *testing.T) {
 			t.Fatalf("expected 401 for wrong token, got %d", rrBad.Code)
 		}
 
-		// Valid loopback handoff succeeds, provisions desktop-owner, sets session cookie, redirects to /
+		// Valid loopback handoff succeeds, provisions desktop-owner with Accept-Language, sets session & lang cookies, redirects to /
 		reqOK := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/auth/desktop-handoff?token="+token, nil)
 		reqOK.RemoteAddr = "127.0.0.1:9002"
+		reqOK.Header.Set("Accept-Language", "en-BY,ru-BY;q=0.9")
 		rrOK := httptest.NewRecorder()
 		handler.ServeHTTP(rrOK, reqOK)
 		if rrOK.Code != http.StatusSeeOther {
@@ -69,19 +70,24 @@ func TestDesktopHandoffSecurityAndLifecycle(t *testing.T) {
 			t.Fatalf("expected redirect to /, got %q", loc)
 		}
 		var sessCookie *http.Cookie
+		var langCookie *http.Cookie
 		for _, c := range rrOK.Result().Cookies() {
 			if c.Name == sessionCookieName {
 				sessCookie = c
-				break
+			} else if c.Name == "akes_lang" {
+				langCookie = c
 			}
 		}
 		if sessCookie == nil || sessCookie.Value == "" || !sessCookie.HttpOnly {
 			t.Fatalf("expected HttpOnly session cookie, got %+v", sessCookie)
 		}
+		if langCookie == nil || langCookie.Value != "en" {
+			t.Fatalf("expected akes_lang=en from Accept-Language: en-BY, got %+v", langCookie)
+		}
 
 		u, err := srv.Users().GetByUsername(context.Background(), "desktop-owner")
-		if err != nil || u.Status != "active" {
-			t.Fatalf("expected auto-provisioned active desktop-owner user, got user=%+v err=%v", u, err)
+		if err != nil || u.Status != "active" || u.Language != "en" {
+			t.Fatalf("expected auto-provisioned active desktop-owner with lang=en, got user=%+v err=%v", u, err)
 		}
 
 		// Replay of same token MUST fail (one-time use)
