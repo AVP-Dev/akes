@@ -29,7 +29,6 @@ import (
 	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/speech"
-	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
 	"github.com/AVP-Dev/akes/internal/terminal"
 	"github.com/AVP-Dev/akes/internal/usage"
@@ -522,12 +521,6 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"UserBudget":        userBudget,
 			"UserRules":         userRules,
 			"Quotas":            quotas,
-			"Agents":            a.Agents.DetectAll(ctx),
-			"StorageBytes":      storage.DirSize(cfgSnap.Storage.DataDir),
-			"SandboxDetected":   string(security.DetectSandbox(cfgSnap.Execution.SandboxMode)),
-			"HasLLMKey":         cfgSnap.LLM.Chat.APIKey != "" || os.Getenv(cfgSnap.LLM.Chat.APIKeyEnv) != "",
-			"HasGitHubToken":    cfgSnap.GitHub.Token != "" || os.Getenv(cfgSnap.GitHub.TokenEnv) != "",
-			"HasASRKey":         cfgSnap.ASR.APIKey != "" || os.Getenv(cfgSnap.ASR.APIKeyEnv) != "",
 			"Notice":            web.TranslateNotice(lang, rawNotice),
 			"Error":             rawError,
 		}
@@ -788,6 +781,18 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	rc := http.NewResponseController(w)
+	writeChunk := func(format string, args ...any) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if _, err := fmt.Fprintf(w, format, args...); err != nil {
+			return false
+		}
+		flusher.Flush()
+		_ = rc.SetWriteDeadline(time.Time{})
+		return true
+	}
 
 	uid := domain.UserIDFromContext(r.Context())
 	var afterSeq int64
@@ -807,25 +812,30 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 
 	_, initAuthVer, _ := a.Users.GetAuthState(r.Context(), uid)
 
-	_, _ = fmt.Fprint(w, ": connected\n\n")
-	flusher.Flush()
+	if !writeChunk(": connected\n\n") {
+		return
+	}
 
 	lastSeq := afterSeq
-	writeSSEEvent := func(evt conversation.StreamEvent) bool {
+	writeSSEEvent := func(evt conversation.StreamEvent) (done bool, writeOK bool) {
 		b, _ := json.Marshal(evt)
+		var buf strings.Builder
 		if evt.Seq > 0 {
-			_, _ = fmt.Fprintf(w, "id: %d\n", evt.Seq)
+			fmt.Fprintf(&buf, "id: %d\n", evt.Seq)
 			if evt.Seq > lastSeq {
 				lastSeq = evt.Seq
 			}
 		}
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
-		flusher.Flush()
-		return evt.Type == "done" || evt.Type == "error"
+		fmt.Fprintf(&buf, "data: %s\n\n", b)
+		if !writeChunk("%s", buf.String()) {
+			return false, false
+		}
+		return evt.Type == "done" || evt.Type == "error", true
 	}
 
 	for _, evt := range initial {
-		if writeSSEEvent(evt) {
+		done, ok := writeSSEEvent(evt)
+		if !ok || done {
 			return
 		}
 	}
@@ -833,16 +843,13 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 	if !active {
 		// Emit a sync hint if the client connected after a turn finished (or after completed replay TTL expired).
 		b, _ := json.Marshal(conversation.StreamEvent{Type: "idle"})
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
-		flusher.Flush()
-		if afterSeq > 0 {
-			return
-		}
+		_ = writeChunk("data: %s\n\n", b)
+		return
 	}
 
 	keepAlive := time.NewTicker(15 * time.Second)
 	defer keepAlive.Stop()
-	revCheck := time.NewTicker(1 * time.Second)
+	revCheck := time.NewTicker(5 * time.Second)
 	defer revCheck.Stop()
 
 	for {
@@ -859,23 +866,23 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 			}
 		case <-revokedCh:
 			b, _ := json.Marshal(conversation.StreamEvent{Type: "error", Error: "session revoked"})
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
-			flusher.Flush()
+			_ = writeChunk("data: %s\n\n", b)
 			return
 		case <-keepAlive.C:
-			_, _ = fmt.Fprint(w, ": ping\n\n")
-			flusher.Flush()
+			if !writeChunk("event: ping\ndata: {}\n\n") {
+				return
+			}
 		case <-notify:
 			events, stillActive := drain(lastSeq)
 			for _, evt := range events {
-				if writeSSEEvent(evt) {
+				done, ok := writeSSEEvent(evt)
+				if !ok || done {
 					return
 				}
 			}
 			if active && !stillActive {
 				b, _ := json.Marshal(conversation.StreamEvent{Type: "idle"})
-				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
-				flusher.Flush()
+				_ = writeChunk("data: %s\n\n", b)
 				return
 			}
 			active = stillActive

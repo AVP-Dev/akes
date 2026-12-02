@@ -165,7 +165,24 @@ func (l *LoginLimiter) Allow(key string) bool {
 func (l *LoginLimiter) RecordFailure(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.attempts[key] = append(l.attempts[key], time.Now())
+	now := time.Now()
+	if len(l.attempts) > 256 {
+		cutoff := now.Add(-l.window)
+		for k, list := range l.attempts {
+			var kept []time.Time
+			for _, t := range list {
+				if t.After(cutoff) {
+					kept = append(kept, t)
+				}
+			}
+			if len(kept) == 0 {
+				delete(l.attempts, k)
+			} else {
+				l.attempts[k] = kept
+			}
+		}
+	}
+	l.attempts[key] = append(l.attempts[key], now)
 }
 
 // Reset clears failure history after a successful login.

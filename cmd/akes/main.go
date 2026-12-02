@@ -201,7 +201,13 @@ func runServe(cfg *config.Config, cfgPath string, opts serveOptions) error {
 	if err != nil {
 		return err
 	}
-	defer application.Close()
+	var closeOnce sync.Once
+	closeApp := func() {
+		closeOnce.Do(func() {
+			application.Close()
+		})
+	}
+	defer closeApp()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -234,8 +240,11 @@ func runServe(cfg *config.Config, cfgPath string, opts serveOptions) error {
 	httpServer := &http.Server{
 		Addr:              actualAddr,
 		Handler:           application.Web.Handler(),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       5 * time.Minute,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	build := buildinfo.Current()
@@ -271,16 +280,22 @@ func runServe(cfg *config.Config, cfgPath string, opts serveOptions) error {
 		return err
 	case <-ctx.Done():
 		application.Logger.Info(context.Background(), "AKES server shutting down gracefully")
+		application.Web.CloseAllStreams()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		err := httpServer.Shutdown(shutdownCtx)
-		application.Close()
+		if err != nil {
+			_ = httpServer.Close()
+		}
 		releaseLock()
 		restartMu.Lock()
 		targetExec := restartExecPath
 		restartMu.Unlock()
 		if targetExec != "" {
 			application.Logger.Info(context.Background(), "restarting updated binary in place", "exec_path", targetExec)
+		}
+		closeApp()
+		if targetExec != "" {
 			if execErr := execUpdatedBinary(targetExec, os.Args, os.Environ()); execErr != nil {
 				return fmt.Errorf("restart updated binary %s: %w", targetExec, execErr)
 			}

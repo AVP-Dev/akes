@@ -133,19 +133,19 @@ func (s *SessionStore) LookupWithUser(ctx context.Context, rawToken string) (*Se
 		return nil, nil, false
 	}
 	hash := security.HashToken(rawToken)
-	var id, userID, expStr, createdStr string
+	var id, userID, expStr, createdStr, lastSeenStr string
 	var u domain.User
 	var roleStr, statusStr string
 	var mustChange int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT s.id, s.user_id, s.expires_at, s.created_at,
+		`SELECT s.id, s.user_id, s.expires_at, s.created_at, s.last_seen_at,
 		        u.id, u.username, u.role, u.status, u.must_change_password, u.language, u.theme, u.max_concurrent_tasks, u.max_storage_bytes, u.last_login_at, u.created_at, u.updated_at
 		 FROM auth_sessions s
 		 JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = ?`,
 		hash,
 	).Scan(
-		&id, &userID, &expStr, &createdStr,
+		&id, &userID, &expStr, &createdStr, &lastSeenStr,
 		&u.ID, &u.Username, &roleStr, &statusStr, &mustChange, &u.Language, &u.Theme, &u.MaxConcurrentTasks, &u.MaxStorageBytes, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if err != nil {
@@ -178,7 +178,14 @@ func (s *SessionStore) LookupWithUser(ctx context.Context, rawToken string) (*Se
 			refreshed = true
 		}
 	} else {
-		_, _ = s.db.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?`, now.Format(time.RFC3339Nano), id)
+		// Throttle last_seen_at updates to at most once every 5 minutes to avoid write contention on every request.
+		shouldUpdateSeen := true
+		if lastSeenAt, lErr := time.Parse(time.RFC3339Nano, lastSeenStr); lErr == nil {
+			shouldUpdateSeen = now.Sub(lastSeenAt) >= 5*time.Minute
+		}
+		if shouldUpdateSeen {
+			_, _ = s.db.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?`, now.Format(time.RFC3339Nano), id)
+		}
 	}
 	return &Session{
 		ID:        id,
@@ -188,6 +195,12 @@ func (s *SessionStore) LookupWithUser(ctx context.Context, rawToken string) (*Se
 		ExpiresAt: exp,
 		Refreshed: refreshed,
 	}, &u, true
+}
+
+// PruneExpired removes expired sessions from SQLite.
+func (s *SessionStore) PruneExpired(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM auth_sessions WHERE expires_at < ?`, time.Now().UTC().Format(time.RFC3339Nano))
+	return err
 }
 
 // RevokeByUser deletes all active sessions belonging to userID.

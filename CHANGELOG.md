@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.3] - 2026-12-03
+
+### Fixed
+- **Runtime reliability (`internal/app`, `internal/web`, `internal/storage`, `internal/scheduler`, `internal/gateway`, `internal/mcp`, `internal/execution`)**: Added bounded shutdown and stream cleanup, asynchronous MCP discovery, lightweight database health checks, session maintenance, connection and subprocess cleanup, and retry backoff for Telegram polling. Scheduler jobs remain ordered with `RunDue` completion and isolate panics while recording status.
 
 ## [0.5.2] - 2026-12-03
 

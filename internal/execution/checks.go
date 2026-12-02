@@ -136,6 +136,7 @@ func runSingleProjectCheck(
 	defer cancel()
 
 	cmd := exec.CommandContext(chkCtx, sbRes.Binary, sbRes.Args...)
+	cmd.WaitDelay = 3 * time.Second
 	if sbRes.Kind == security.SandboxNone || sbRes.Kind == security.SandboxSandboxExec {
 		cmd.Dir = sbRes.WorkDir
 	}

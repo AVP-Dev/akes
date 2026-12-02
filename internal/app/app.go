@@ -91,6 +91,8 @@ type Application struct {
 	MCPClients         []*mcp.Client
 	Web                *web.Server
 
+	mcpWG           sync.WaitGroup
+	decisionModelMu sync.Mutex
 	authStop        chan struct{}
 	authDone        chan struct{}
 	bgCtx           context.Context
@@ -378,7 +380,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		decisionService.ReplaceProvider(decisionRouter, true)
 		decisionModel = provider
 		if appRef != nil {
+			appRef.decisionModelMu.Lock()
 			appRef.DecisionModel = provider
+			appRef.decisionModelMu.Unlock()
 		}
 		warmupDecisionProvider(provider)
 		return nil
@@ -406,7 +410,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		decisionService.ReplaceProvider(decisionRouter, cfEnabled)
 		decisionModel = nil
 		if appRef != nil {
+			appRef.decisionModelMu.Lock()
 			appRef.DecisionModel = nil
+			appRef.decisionModelMu.Unlock()
 		}
 		return nil
 	})
@@ -888,13 +894,6 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			continue
 		}
 		mcpClients = append(mcpClients, client)
-		initCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if n, regErr := mcp.RegisterTools(initCtx, reg, client); regErr != nil {
-			logger.Warn(context.Background(), "mcp tool discovery failed", map[string]any{"server": ms.Name, "error": regErr.Error()})
-		} else {
-			logger.Info(context.Background(), "mcp tools registered", map[string]any{"server": ms.Name, "count": n})
-		}
-		cancel()
 	}
 
 	var tgGW *gateway.TelegramGateway
@@ -1251,6 +1250,7 @@ func (a *Application) Decide(ctx context.Context, profile, state, caller string)
 }
 
 func (a *Application) Start(ctx context.Context) error {
+	a.startMCPDiscovery(ctx)
 	if a.ExecRuntime != nil {
 		a.ExecRuntime.Start(ctx)
 	}
@@ -1262,7 +1262,84 @@ func (a *Application) Start(ctx context.Context) error {
 	}
 	a.startCatalogRefreshLoop()
 	a.startVersionCheckLoop()
+	a.startMaintenanceJanitor()
 	return a.Runner.Start(ctx)
+}
+
+func (a *Application) startMCPDiscovery(parentCtx context.Context) {
+	if len(a.MCPClients) == 0 || a.Registry == nil {
+		return
+	}
+	base := a.bgCtx
+	if base == nil {
+		base = parentCtx
+	}
+	for _, mc := range a.MCPClients {
+		if mc == nil {
+			continue
+		}
+		client := mc
+		a.mcpWG.Add(1)
+		a.bgWG.Add(1)
+		go func() {
+			defer a.bgWG.Done()
+			defer a.mcpWG.Done()
+			defer func() {
+				if rec := recover(); rec != nil && a.Logger != nil {
+					a.Logger.Error(context.Background(), "mcp startup discovery panic", "error", fmt.Sprintf("%v", rec))
+				}
+			}()
+			initCtx, cancel := context.WithTimeout(base, 10*time.Second)
+			defer cancel()
+			if n, regErr := mcp.RegisterTools(initCtx, a.Registry, client); regErr != nil && a.Logger != nil {
+				a.Logger.Warn(context.Background(), "mcp tool discovery failed", "error", regErr.Error())
+			} else if a.Logger != nil {
+				a.Logger.Info(context.Background(), "mcp tools registered", "count", n)
+			}
+		}()
+	}
+}
+
+// WaitMCP blocks until asynchronous startup MCP tool discovery completes.
+func (a *Application) WaitMCP() {
+	if a != nil {
+		a.mcpWG.Wait()
+	}
+}
+
+func (a *Application) startMaintenanceJanitor() {
+	if a.bgCtx == nil {
+		return
+	}
+	runCleanup := func() {
+		defer func() { _ = recover() }()
+		cleanCtx, cancel := context.WithTimeout(a.bgCtx, 5*time.Second)
+		defer cancel()
+		if a.Web != nil && a.Web.Sessions() != nil {
+			_ = a.Web.Sessions().PruneExpired(cleanCtx)
+		}
+		if a.Usage != nil {
+			_, _ = a.Usage.PruneOldEvents(cleanCtx, 90)
+		}
+		if a.Store != nil {
+			_, _ = a.Store.DB().ExecContext(cleanCtx, "PRAGMA wal_checkpoint(PASSIVE);")
+		}
+	}
+	a.bgWG.Add(1)
+	go func() {
+		defer a.bgWG.Done()
+		runCleanup()
+		tk := time.NewTicker(1 * time.Hour)
+		defer tk.Stop()
+		for {
+			select {
+			case <-a.bgCtx.Done():
+				return
+			case <-tk.C:
+				runCleanup()
+			}
+		}
+	}()
 }
 
 func (a *Application) startCatalogRefreshLoop() {
@@ -1342,7 +1419,9 @@ func (a *Application) startAuthWatcher() {
 	}
 	seen := make(map[string]authSnap)
 	load := func() map[string]authSnap {
-		rows, err := a.Store.DB().Query(`SELECT id, status, auth_version FROM users`)
+		qCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		rows, err := a.Store.DB().QueryContext(qCtx, `SELECT id, status, auth_version FROM users`)
 		if err != nil {
 			return nil
 		}
@@ -1355,6 +1434,9 @@ func (a *Application) startAuthWatcher() {
 				out[id] = authSnap{status: st, ver: ver}
 			}
 		}
+		if rows.Err() != nil {
+			return nil
+		}
 		return out
 	}
 	if init := load(); init != nil {
@@ -1362,7 +1444,8 @@ func (a *Application) startAuthWatcher() {
 	}
 	go func() {
 		defer close(a.authDone)
-		tk := time.NewTicker(250 * time.Millisecond)
+		defer func() { _ = recover() }()
+		tk := time.NewTicker(2 * time.Second)
 		defer tk.Stop()
 		for {
 			select {
@@ -1370,6 +1453,14 @@ func (a *Application) startAuthWatcher() {
 				return
 			case <-tk.C:
 				cur := load()
+				if cur == nil {
+					continue
+				}
+				for uid := range seen {
+					if _, exists := cur[uid]; !exists {
+						delete(seen, uid)
+					}
+				}
 				for uid, snap := range cur {
 					prev, ok := seen[uid]
 					revoked := false
@@ -1385,7 +1476,8 @@ func (a *Application) startAuthWatcher() {
 						a.Conversation.StopByUser(uid)
 						a.Web.CloseUserStreams(uid)
 						if snap.status != string(domain.UserStatusActive) {
-							uCtx := domain.WithUser(context.Background(), &domain.User{ID: uid})
+							cancelCtx, cc := context.WithTimeout(context.Background(), 5*time.Second)
+							uCtx := domain.WithUser(cancelCtx, &domain.User{ID: uid})
 							if list, err := a.Tasks.List(uCtx, "", "", 200); err == nil {
 								for _, t := range list {
 									if t.Status == domain.TaskApproved || t.Status == domain.TaskQueued || t.Status == domain.TaskRunning || t.Status == domain.TaskVerifying {
@@ -1393,6 +1485,7 @@ func (a *Application) startAuthWatcher() {
 									}
 								}
 							}
+							cc()
 						}
 					}
 				}
@@ -1427,6 +1520,9 @@ func (a *Application) Close() {
 			<-a.authDone
 		}
 	}
+	if a.bgCancel != nil {
+		a.bgCancel()
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -1453,12 +1549,12 @@ func (a *Application) Close() {
 
 	<-doneConv
 	<-doneRun
-	if a.bgCancel != nil {
-		a.bgCancel()
-	}
 	a.bgWG.Wait()
-	if a.DecisionModel != nil {
-		if err := a.DecisionModel.Close(); err != nil && a.Logger != nil {
+	a.decisionModelMu.Lock()
+	dm := a.DecisionModel
+	a.decisionModelMu.Unlock()
+	if dm != nil {
+		if err := dm.Close(); err != nil && a.Logger != nil {
 			a.Logger.Warn(context.Background(), "failed to close local decision model", "error", err.Error())
 		}
 	}

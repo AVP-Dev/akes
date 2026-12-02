@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/buildinfo"
@@ -61,6 +62,8 @@ type Server struct {
 
 	streamMu    sync.Mutex
 	userStreams map[string]map[chan struct{}]struct{}
+
+	hasPassword atomic.Bool
 }
 
 // NewServer creates the AKES HTTP server.
@@ -300,6 +303,22 @@ func (s *Server) CloseUserStreams(userID string) {
 	}
 }
 
+// CloseAllStreams terminates every open SSE stream (used during graceful shutdown).
+func (s *Server) CloseAllStreams() {
+	s.streamMu.Lock()
+	all := make([]chan struct{}, 0)
+	for uid, m := range s.userStreams {
+		for ch := range m {
+			all = append(all, ch)
+		}
+		delete(s.userStreams, uid)
+	}
+	s.streamMu.Unlock()
+	for _, ch := range all {
+		close(ch)
+	}
+}
+
 // RequireAdmin enforces an authenticated session with the admin role.
 func (s *Server) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -415,16 +434,20 @@ func (s *Server) unauthorized(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) hasPasswordConfigured() bool {
+	if s.hasPassword.Load() {
+		return true
+	}
 	if s.users != nil {
-		if n, err := s.users.Count(context.Background()); err == nil {
-			return n > 0
+		if n, err := s.users.Count(context.Background()); err == nil && n > 0 {
+			s.hasPassword.Store(true)
+			return true
 		}
 	}
 	return false
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	dbOK := s.store != nil && s.store.IntegrityCheck(r.Context()) == nil
+	dbOK := s.store != nil && s.store.QuickHealthCheck(r.Context()) == nil
 	build := buildinfo.Current()
 	status := http.StatusOK
 	state := "ok"

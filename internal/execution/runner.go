@@ -240,6 +240,11 @@ func (r *Runner) CancelTask(ctx context.Context, taskID string) error {
 
 func (r *Runner) workerLoop(ctx context.Context) {
 	defer r.wg.Done()
+	defer func() {
+		if rec := recover(); rec != nil && r.logger != nil {
+			r.logger.Error(context.Background(), "task runner worker panic", "err", fmt.Sprintf("%v", rec))
+		}
+	}()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
@@ -583,8 +588,8 @@ func (r *Runner) executeClaimedTask(parentCtx context.Context, t tasks.Task) {
 		if err := r.recordAcceptanceEvidence(context.WithoutCancel(taskCtx), t, ex.ID, snap.RevisionID, critRes.Review, changedFiles, ex.Checks); err != nil {
 			ex.Status = "acceptance_incomplete"
 			ex.ErrorMessage = err.Error()
-			_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), ex)
 			r.tasks.RecordEvent(context.WithoutCancel(taskCtx), t.ID, ex.ID, "acceptance_gate_incomplete", err.Error())
+			failTask(ex, domain.TaskFailed, err.Error())
 			return
 		}
 		summary := fmt.Sprintf("Agent %s exited 0; %d file(s) changed in %s (revision %s)", executorName, len(changedFiles), wsDir, snap.RevisionID)
@@ -699,14 +704,15 @@ func (r *Runner) runWriterSubprocess(
 	var tree *oscompat.ProcessTree
 	cmd.Cancel = func() error {
 		if cmd.Process != nil && cmd.Process.Pid > 0 {
-			if ex.ProcessFingerprint != "" {
-				if chk := security.VerifyProcessIdentity(cmd.Process.Pid, ex.ProcessFingerprint); chk == security.IdentityDifferentProcess {
+			treeMu.Lock()
+			t := tree
+			fp := ex.ProcessFingerprint
+			treeMu.Unlock()
+			if fp != "" {
+				if chk := security.VerifyProcessIdentity(cmd.Process.Pid, fp); chk == security.IdentityDifferentProcess {
 					return fmt.Errorf("refusing kill on pid %d: %s", cmd.Process.Pid, chk)
 				}
 			}
-			treeMu.Lock()
-			t := tree
-			treeMu.Unlock()
 			if t != nil {
 				return t.Kill()
 			}
@@ -725,24 +731,37 @@ func (r *Runner) runWriterSubprocess(
 	}
 	defer logFile.Close()
 
-	stdoutPipe, _ := cmd.StdoutPipe()
-	stderrPipe, _ := cmd.StderrPipe()
+	stdoutPipe, pipeErr := cmd.StdoutPipe()
+	if pipeErr != nil {
+		return -1, nil, fmt.Errorf("stdout pipe: %w", pipeErr)
+	}
+	stderrPipe, pipeErr := cmd.StderrPipe()
+	if pipeErr != nil {
+		return -1, nil, fmt.Errorf("stderr pipe: %w", pipeErr)
+	}
 	if err := cmd.Start(); err != nil {
 		return -1, nil, fmt.Errorf("start subprocess: %w", err)
 	}
 	attached := oscompat.AttachProcessTree(cmd)
-	treeMu.Lock()
-	tree = attached
-	treeMu.Unlock()
-	defer attached.Release()
 	ex.PID = cmd.Process.Pid
 	if fp, fpErr := security.CaptureProcessIdentity(ex.PID); fpErr == nil {
+		treeMu.Lock()
+		tree = attached
 		ex.ProcessFingerprint = fp
+		treeMu.Unlock()
+	} else {
+		treeMu.Lock()
+		tree = attached
+		treeMu.Unlock()
 	}
+	defer attached.Release()
 	_ = r.tasks.SaveExecution(taskCtx, *ex)
 
 	hbStop := make(chan struct{})
+	hbDone := make(chan struct{})
 	go func() {
+		defer close(hbDone)
+		defer func() { _ = recover() }()
 		tk := time.NewTicker(5 * time.Second)
 		defer tk.Stop()
 		for {
@@ -750,8 +769,11 @@ func (r *Runner) runWriterSubprocess(
 			case <-hbStop:
 				return
 			case <-tk.C:
+				treeMu.Lock()
 				ex.HeartbeatAt = time.Now().UTC().Format(time.RFC3339Nano)
-				_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), *ex)
+				snapEx := *ex
+				treeMu.Unlock()
+				_ = r.tasks.SaveExecution(context.WithoutCancel(taskCtx), snapEx)
 			}
 		}
 	}()
@@ -774,7 +796,9 @@ func (r *Runner) runWriterSubprocess(
 			}
 			if parsed, ok := agents.ParseStructuredLine(ad.AdapterType(), line); ok {
 				if parsed.SessionID != "" && ex.CLISessionID == "" {
+					treeMu.Lock()
 					ex.CLISessionID = parsed.SessionID
+					treeMu.Unlock()
 				}
 				if eventCount < 25 && parsed.Summary != "" {
 					eventCount++
@@ -791,6 +815,7 @@ func (r *Runner) runWriterSubprocess(
 
 	waitErr = cmd.Wait()
 	close(hbStop)
+	<-hbDone
 
 	exitCode = 0
 	errCode := ""

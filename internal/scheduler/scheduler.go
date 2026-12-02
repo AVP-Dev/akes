@@ -205,6 +205,10 @@ func (s *Scheduler) RunDue(ctx context.Context, now time.Time) (int, error) {
 		j.Enabled = en == 1
 		due = append(due, j)
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
 	rows.Close()
 
 	ran := 0
@@ -225,19 +229,31 @@ func (s *Scheduler) RunDue(ctx context.Context, now time.Time) (int, error) {
 			continue
 		}
 		ran++
-		status := "ok"
-		errMsg := ""
-		if s.runner != nil {
-			jobCtx := domain.WithUser(ctx, &domain.User{ID: j.UserID, Role: domain.RoleUser})
-			if runErr := s.runner(jobCtx, j); runErr != nil {
-				status = "error"
-				errMsg = runErr.Error()
-			}
-		}
-		_, _ = s.store.DB().ExecContext(ctx,
-			`UPDATE scheduled_jobs SET last_status = ?, last_error = ? WHERE id = ?`,
-			status, errMsg, j.ID,
-		)
+		func(job Job) {
+			status := "ok"
+			errMsg := ""
+			func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						status = "error"
+						errMsg = fmt.Sprintf("panic: %v", rec)
+					}
+				}()
+				if s.runner != nil {
+					jobCtx := domain.WithUser(ctx, &domain.User{ID: job.UserID, Role: domain.RoleUser})
+					if runErr := s.runner(jobCtx, job); runErr != nil {
+						status = "error"
+						errMsg = runErr.Error()
+					}
+				}
+			}()
+			persistCtx, persistCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, _ = s.store.DB().ExecContext(persistCtx,
+				`UPDATE scheduled_jobs SET last_status = ?, last_error = ? WHERE id = ?`,
+				status, errMsg, job.ID,
+			)
+			persistCancel()
+		}(j)
 	}
 	return ran, nil
 }
@@ -259,6 +275,7 @@ func (s *Scheduler) Start(parent context.Context, interval time.Duration) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		defer func() { _ = recover() }()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {

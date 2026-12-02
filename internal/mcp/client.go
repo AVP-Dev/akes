@@ -51,6 +51,7 @@ type Client struct {
 	cmd         *exec.Cmd
 	stdin       io.WriteCloser
 	lines       chan stdioLine
+	scanStop    chan struct{}
 	initialized bool
 }
 
@@ -100,6 +101,10 @@ func (c *Client) Close() error {
 
 func (c *Client) closeStdioLocked() error {
 	c.initialized = false
+	if c.scanStop != nil {
+		close(c.scanStop)
+		c.scanStop = nil
+	}
 	if c.stdin != nil {
 		_ = c.stdin.Close()
 		c.stdin = nil
@@ -203,6 +208,7 @@ func (c *Client) ensureStdioLocked(ctx context.Context) error {
 	_ = c.closeStdioLocked()
 
 	cmd := exec.Command(c.cfg.Command, c.cfg.Args...)
+	cmd.WaitDelay = 3 * time.Second
 	if len(c.cfg.Env) > 0 {
 		env := os.Environ()
 		for k, v := range c.cfg.Env {
@@ -222,28 +228,37 @@ func (c *Client) ensureStdioLocked(ctx context.Context) error {
 		return fmt.Errorf("mcp %s start %q: %w", c.cfg.Name, c.cfg.Command, err)
 	}
 	lines := make(chan stdioLine, 32)
+	scanStop := make(chan struct{})
 	go func() {
 		defer close(lines)
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		for sc.Scan() {
 			cp := append([]byte(nil), sc.Bytes()...)
-			lines <- stdioLine{data: cp}
+			select {
+			case lines <- stdioLine{data: cp}:
+			case <-scanStop:
+				return
+			}
 		}
 		if sErr := sc.Err(); sErr != nil {
-			lines <- stdioLine{err: sErr}
+			select {
+			case lines <- stdioLine{err: sErr}:
+			case <-scanStop:
+			}
 		}
 	}()
 	c.cmd = cmd
 	c.stdin = stdin
 	c.lines = lines
+	c.scanStop = scanStop
 
 	initCtx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
 	if _, err := c.roundTripStdioLocked(initCtx, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "akes", "version": "0.5.2"},
+		"clientInfo":      map[string]any{"name": "akes", "version": "0.5.3"},
 	}); err != nil {
 		_ = c.closeStdioLocked()
 		return fmt.Errorf("mcp %s initialize: %w", c.cfg.Name, err)

@@ -234,11 +234,24 @@ func (g *TelegramGateway) PollOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	var res struct {
-		OK     bool             `json:"ok"`
+		OK          bool   `json:"ok"`
+		Description string `json:"description"`
+		Parameters  *struct {
+			RetryAfter int `json:"retry_after"`
+		} `json:"parameters"`
 		Result []TelegramUpdate `json:"result"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return 0, fmt.Errorf("telegram HTTP %d", resp.StatusCode)
+		}
 		return 0, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !res.OK {
+		if res.Parameters != nil && res.Parameters.RetryAfter > 0 {
+			return 0, &telegramRetryError{after: time.Duration(res.Parameters.RetryAfter) * time.Second, msg: fmt.Sprintf("telegram HTTP %d: %s", resp.StatusCode, res.Description)}
+		}
+		return 0, fmt.Errorf("telegram HTTP %d: %s", resp.StatusCode, res.Description)
 	}
 	count := 0
 	for _, u := range res.Result {
@@ -253,7 +266,14 @@ func (g *TelegramGateway) PollOnce(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// Start begins background long-polling.
+type telegramRetryError struct {
+	after time.Duration
+	msg   string
+}
+
+func (e *telegramRetryError) Error() string { return e.msg }
+
+// Start begins background long-polling with exponential backoff on errors.
 func (g *TelegramGateway) Start(parent context.Context) {
 	g.mu.Lock()
 	if g.cancel != nil {
@@ -267,11 +287,35 @@ func (g *TelegramGateway) Start(parent context.Context) {
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
+		defer func() { _ = recover() }()
+		backoff := time.Second
 		for {
 			if ctx.Err() != nil {
 				return
 			}
-			_, _ = g.PollOnce(ctx)
+			_, err := g.PollOnce(ctx)
+			if err == nil {
+				backoff = time.Second
+				continue
+			}
+			wait := backoff
+			var retryErr *telegramRetryError
+			if errors.As(err, &retryErr) && retryErr.after > wait {
+				wait = retryErr.after
+			}
+			if backoff < 30*time.Second {
+				backoff *= 2
+				if backoff > 30*time.Second {
+					backoff = 30 * time.Second
+				}
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 		}
 	}()
 }

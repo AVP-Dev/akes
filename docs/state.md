@@ -1,6 +1,9 @@
 # State Ledger — AKES
 
-## Current Release: v0.5.2 — Native Desktop Notifications & Browser Secure-Context Diagnostics
+## Current Release: v0.5.3 — Cross-Platform Runtime Reliability
+- **Runtime reliability (`v0.5.3`, 2026-12-03):** Added bounded HTTP shutdown and SSE writes, asynchronous MCP discovery, low-cost SQLite liveness checks, periodic session/WAL cleanup, bounded Telegram retry backoff, and subprocess/stream cleanup. Scheduler jobs retain the synchronous `RunDue` completion contract while isolating panics and recording job status. Local Acceptance Gate is being rerun; hosted CI and release artifacts remain to be confirmed.
+
+## Previous Release: v0.5.2 — Native Desktop Notifications & Browser Secure-Context Diagnostics
 - **macOS / Desktop Native Notifications Bridge (`v0.5.2`, 2026-12-03):**
   - Added Tauri `dynamic-acl` origin-scoped `"notification:default"` registration inside `navigate_window` (`desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/src/lib.rs`) so connected local/remote AKES origins in `AKES.app` can invoke native macOS/Desktop notifications via `plugin:notification|notify` without exposing `shell`, `dialog`, or `updater` to remote origins.
   - Bridged `web/static/app.js` (`sendDesktopNotification`, `initDesktopNotificationsUI`) to Tauri's `plugin:notification|*` IPC commands when inside AKES Desktop, surfaced clear diagnostics for plain-HTTP insecure browser contexts (`!window.isSecureContext`) and legacy Desktop bundles, bumped PWA cache to `akes-static-v20` (`web/static/sw.js`), and verified with `TEST 29` (`tests/frontend_test.js`), `cargo test` (9/9), and `./scripts/verify-project.sh`.

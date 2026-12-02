@@ -400,7 +400,18 @@ func (s *Service) startAsync(reqCtx context.Context, convID string, fn func(cont
 	s.mu.Unlock()
 	s.wg.Add(1)
 	go func() {
-		defer s.wg.Done()
+		defer func() {
+			if rec := recover(); rec != nil {
+				s.emit(convID, StreamEvent{
+					Type:  "error",
+					Error: fmt.Sprintf("internal error: %v", rec),
+				})
+			}
+			s.mu.Lock()
+			delete(s.pendingRuns, convID)
+			s.mu.Unlock()
+			s.wg.Done()
+		}()
 		ctx := domain.WithCorrelationID(s.baseCtx, corrID)
 		if user != nil {
 			ctx = domain.WithUser(ctx, user)
@@ -408,11 +419,7 @@ func (s *Service) startAsync(reqCtx context.Context, convID string, fn func(cont
 		if promptDiagnosticsEnabled(reqCtx) {
 			ctx = withPromptDiagnostics(ctx)
 		}
-		if err := fn(ctx); err != nil {
-			s.mu.Lock()
-			delete(s.pendingRuns, convID)
-			s.mu.Unlock()
-		}
+		_ = fn(ctx)
 	}()
 }
 
@@ -1280,7 +1287,12 @@ func (s *Service) SubscribeWithReplay(convID string) ([]StreamEvent, <-chan Stre
 		subs := s.subscribers[convID]
 		for i, sub := range subs {
 			if sub == ch {
-				s.subscribers[convID] = append(subs[:i], subs[i+1:]...)
+				rest := append(subs[:i], subs[i+1:]...)
+				if len(rest) == 0 {
+					delete(s.subscribers, convID)
+				} else {
+					s.subscribers[convID] = rest
+				}
 				close(ch)
 				break
 			}
@@ -1339,7 +1351,12 @@ func (s *Service) SubscribeCursor(convID string, afterSeq int64) (initial []Stre
 		subs := s.cursorSubs[convID]
 		for i, sub := range subs {
 			if sub == cs {
-				s.cursorSubs[convID] = append(subs[:i], subs[i+1:]...)
+				rest := append(subs[:i], subs[i+1:]...)
+				if len(rest) == 0 {
+					delete(s.cursorSubs, convID)
+				} else {
+					s.cursorSubs[convID] = rest
+				}
 				break
 			}
 		}
@@ -1700,9 +1717,15 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				if s.completedEvents == nil {
 					s.completedEvents = make(map[string]completedTurnReplay)
 				}
+				now := time.Now()
+				for k, v := range s.completedEvents {
+					if !now.Before(v.expiresAt) {
+						delete(s.completedEvents, k)
+					}
+				}
 				s.completedEvents[convID] = completedTurnReplay{
 					events:    append([]StreamEvent(nil), s.activeEvents[convID]...),
-					expiresAt: time.Now().Add(completedReplayTTL),
+					expiresAt: now.Add(completedReplayTTL),
 				}
 			}
 			delete(s.activeIDs, convID)

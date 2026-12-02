@@ -105,6 +105,7 @@ func TestAppWiring_MCPStartupDiscovery(t *testing.T) {
 	if err := a.Start(runCtx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	a.WaitMCP()
 
 	var sawEcho, sawWriteInRead bool
 	for _, d := range a.Registry.DefinitionsForAccess(domain.AccessRead) {

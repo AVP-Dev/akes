@@ -57,7 +57,9 @@ func openRaw(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("recover interrupted restore: %w", err)
 	}
 	// modernc.org/sqlite honors _pragma query parameters for every pooled connection.
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", dbPath)
+	// Escape '#' and '?' so valid filesystem paths never corrupt the SQLite file URI.
+	safeURIPath := strings.ReplaceAll(strings.ReplaceAll(filepath.ToSlash(dbPath), "?", "%3F"), "#", "%23")
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(67108864)", safeURIPath)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -89,7 +91,9 @@ func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	_ = s.CheckpointWAL(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = s.CheckpointWAL(ctx)
+	cancel()
 	return s.db.Close()
 }
 
@@ -97,6 +101,12 @@ func (s *Store) Close() error {
 func (s *Store) CheckpointWAL(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);")
 	return err
+}
+
+// QuickHealthCheck verifies SQLite liveness cheaply without scanning the entire database.
+func (s *Store) QuickHealthCheck(ctx context.Context) error {
+	var one int
+	return s.db.QueryRowContext(ctx, "SELECT 1;").Scan(&one)
 }
 
 // IntegrityCheck verifies SQLite database integrity, foreign keys, and FTS5 availability.
