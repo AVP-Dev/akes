@@ -324,8 +324,8 @@ a:hover { text-decoration: underline; }
 .sidebar-utils { display: flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.25rem 0; }
 .toolbar-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .main-area { flex: 1; display: flex; flex-direction: column; min-width: 0; max-width: 100%; min-height: var(--app-vh, 100dvh); overflow-x: hidden; }
-.main-area:has(.chat-main) { height: var(--app-vh, 100dvh); overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
-.content:has(.chat-main) { display: flex; flex-direction: column; flex: 1 0 auto; padding-top: calc(max(0.75rem, env(safe-area-inset-top)) + 0.25rem); }
+.main-area:has(.chat-main) { height: var(--app-vh, 100dvh); overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; scroll-padding-bottom: 1rem; }
+.content:has(.chat-main) { display: flex; flex-direction: column; flex: 1 0 auto; padding-top: calc(max(0.75rem, env(safe-area-inset-top)) + 0.25rem); padding-bottom: 0; }
 .content {
   flex: 1;
   min-height: 0;
@@ -529,7 +529,7 @@ textarea {
   display: flex; flex-direction: column; gap: 1.25rem; flex: 1 0 auto; min-height: auto;
   overflow: visible;
   overflow-anchor: none;
-  padding: 1.1rem 0.5rem 1.5rem; max-width: min(100%, 840px); width: 100%; min-width: 0; margin: 0 auto;
+  padding: 1.1rem 0.5rem 1.75rem; max-width: min(100%, 840px); width: 100%; min-width: 0; margin: 0 auto;
 }
 .chat-welcome {
   flex: 1 1 auto; min-height: 0; overflow: visible;
@@ -537,7 +537,7 @@ textarea {
   max-width: min(100%, 840px); width: 100%; margin: 0 auto; padding: 1.5rem 0.5rem 6vh; gap: 0.75rem;
 }
 .chat-welcome h1 { font-size: 1.75rem; font-weight: 600; margin: 0; letter-spacing: -0.025em; }
-.composer { position: sticky; bottom: 0; z-index: 15; flex-shrink: 0; margin: 0.35rem auto 0; padding: 0.4rem 0 max(0.4rem, env(safe-area-inset-bottom)); background: var(--background); display: flex; flex-direction: column; gap: 0.4rem; max-width: min(100%, 840px); width: 100%; }
+.composer { position: sticky; bottom: 0; z-index: 15; flex-shrink: 0; margin: 0.35rem auto 0; padding: 0.45rem 0 max(0.75rem, env(safe-area-inset-bottom)); background: var(--background); display: flex; flex-direction: column; gap: 0.4rem; max-width: min(100%, 840px); width: 100%; }
 .scroll-bottom-btn {
   position: absolute;
   bottom: calc(100% + 0.55rem);

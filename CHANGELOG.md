@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-02
+
+### Fixed
+- **Live Turn Status Scroll-Pinning & Sticky Composer Clearance ([app.js](web/static/app.js), [app.css](web/static/app.css)):** Prevented live turn status pills (`Формулирую ответ…`, `user_saved` message actions, `decision_diag`) from tucking behind the sticky `.composer` input bar. Tracked actual upward scroll via `lastScrollTop` (so growing message height no longer falsely sets `userScrolledUp`), added `ResizeObserver` auto-pinning on `#akes-messages` and `#akes-chat-form`, re-pinned scroll inside `attachStream`/`user_saved`/`decision_diag`/`progress` and post-submit reset, and removed the redundant `padding-bottom` on `.content:has(.chat-main)` below the sticky composer.
+
 ## [0.4.4] - 2026-12-02
 
 ### Added

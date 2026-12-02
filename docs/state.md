@@ -1,6 +1,9 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.4 — Background Update Check, Collapsible Decision UI & Mobile Fix
+## Current Release: v0.4.5 — Live Chat Scroll-Pinning & Sticky Composer Clearance
+
+- **Chat Scroll-Pinning & Sticky Composer Clearance (`v0.4.5`, 2026-12-02):**
+  - Prevented live `.turn-status-pill` status indicators and `user_saved` actions from tucking behind the sticky `.composer` input bar: tracked upward scroll direction via `lastScrollTop`, added `ResizeObserver` bottom pinning on `#akes-messages` and `#akes-chat-form`, added explicit `scrollMsgListIfPinned()` triggers in `attachStream`, `user_saved`, `decision_diag`, `progress`, post-submit cleanup, and `syncCrossDevice`, and set `.content:has(.chat-main) { padding-bottom: 0; }` (`node tests/frontend_test.js` `32/32`, `go test -count=1 ./internal/web/...` `ok`).
 
 - **Background Update Check, Collapsible Decision Card & Mobile Editing Fix (`v0.4.4`, 2026-12-02):**
   - Added SSRF-safe cached GitHub release checker (`GET /api/version/check`, `internal/app/version_check.go`, `startVersionCheckLoop()`), top-right `#akes-update-pill` indicator ([layout.html](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/templates/layout.html)), and Settings Version & Updates panel ([settings.html](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/templates/settings.html)).

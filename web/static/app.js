@@ -1683,7 +1683,9 @@
   var scrollJumpBtn = document.getElementById("akes-scroll-bottom-btn");
   var userScrolledUp = false;
   var programmaticScroll = false;
+  var lastScrollTop = chatScroller ? chatScroller.scrollTop : 0;
   var touchStartY = 0;
+  var pinScrollRaf = 0;
   function isMsgListNearBottom(threshold) {
     if (!chatScroller) return true;
     return (chatScroller.scrollHeight - chatScroller.scrollTop - chatScroller.clientHeight) < (threshold || 64);
@@ -1700,8 +1702,10 @@
       chatScroller.scrollTo({ top: chatScroller.scrollHeight, behavior: "smooth" });
     } else {
       chatScroller.scrollTop = chatScroller.scrollHeight;
+      lastScrollTop = chatScroller.scrollTop;
     }
     requestAnimationFrame(function () {
+      lastScrollTop = chatScroller.scrollTop;
       programmaticScroll = false;
       syncScrollBottomBtn();
     });
@@ -1713,17 +1717,34 @@
     }
     scrollChatToBottom(false);
   }
+  function schedulePinnedScroll() {
+    if (!msgList || userScrolledUp || pinScrollRaf) return;
+    pinScrollRaf = requestAnimationFrame(function () {
+      pinScrollRaf = 0;
+      scrollMsgListIfPinned();
+    });
+  }
   function resetMsgListPin() {
     userScrolledUp = false;
-    if (msgList) scrollChatToBottom(false);
+    if (msgList) {
+      scrollChatToBottom(false);
+      schedulePinnedScroll();
+    }
   }
   if (msgList) {
     scrollChatToBottom(false);
     if (chatScroller) {
       chatScroller.addEventListener("scroll", function () {
-        if (programmaticScroll) return;
-        userScrolledUp = !isMsgListNearBottom(64);
-        syncScrollBottomBtn();
+        var curTop = chatScroller.scrollTop;
+        if (!programmaticScroll) {
+          if (isMsgListNearBottom(64)) {
+            userScrolledUp = false;
+          } else if (curTop < lastScrollTop - 2) {
+            userScrolledUp = true;
+          }
+          syncScrollBottomBtn();
+        }
+        lastScrollTop = curTop;
       }, { passive: true });
       chatScroller.addEventListener("wheel", function (evt) {
         if (evt.deltaY < -2) {
@@ -1740,6 +1761,20 @@
           syncScrollBottomBtn();
         }
       }, { passive: true });
+      if (typeof ResizeObserver === "function") {
+        var chatResizeObs = new ResizeObserver(function () {
+          schedulePinnedScroll();
+        });
+        chatResizeObs.observe(msgList);
+        if (chatForm) chatResizeObs.observe(chatForm);
+        registerCleanup(function () {
+          chatResizeObs.disconnect();
+          if (pinScrollRaf) {
+            cancelAnimationFrame(pinScrollRaf);
+            pinScrollRaf = 0;
+          }
+        });
+      }
     }
     if (scrollJumpBtn) {
       scrollJumpBtn.addEventListener("click", function () {
@@ -2597,6 +2632,7 @@
     aBody.textContent = "";
     statusPill.querySelector(".turn-status-body").insertBefore(thinkEl, techDetailsEl);
     aDiv.insertBefore(statusPill, aBody);
+    scrollMsgListIfPinned();
 
     function cancelStreamPaint() {
       if (streamRafId) {
@@ -2663,6 +2699,7 @@
       var ev = JSON.parse(e.data);
       if (ev.type === "user_saved" && ev.msg_id && uDiv) {
         appendMsgActions(uDiv, "user", ev.msg_id);
+        scrollMsgListIfPinned();
       } else if (ev.type === "decision_diag" && ev.decision_diag) {
         var dd = ev.decision_diag;
         var profs = Array.isArray(dd.profiles) ? dd.profiles : [];
@@ -2697,6 +2734,7 @@
         }
         techBodyEl.innerHTML += rowsHtml;
         techDetailsEl.hidden = false;
+        scrollMsgListIfPinned();
       } else if (ev.type === "thinking") {
         if (!thinkStartedAt) thinkStartedAt = Date.now();
         statusPill.hidden = false;
@@ -2751,7 +2789,10 @@
           asr: "Transcribing audio…", rate_limit: "Waiting for API quota…", answer: "Generating response…",
           routing: "Selecting response route…", retry: "Retrying response…", web_search: "Searching the web…", steer: "Applying steering…"
         };
-        if (stages[ev.tool]) setLiveStatus(stages[ev.tool]);
+        if (stages[ev.tool]) {
+          setLiveStatus(stages[ev.tool]);
+          scrollMsgListIfPinned();
+        }
       } else if (ev.type === "activity_step") {
         var rawStep = String(ev.content || "").replace(/\s+/g, " ").trim();
         if (rawStep) {
@@ -4111,6 +4152,7 @@
     msgInput.style.height = "auto";
     pendingAttachments = [];
     syncAttachmentUI();
+    resetMsgListPin();
   });
 
   // Cross-device / multi-tab real-time sync (sidebar conversations + active chat state & messages).
@@ -4293,6 +4335,7 @@
             sendBtn.hidden = true;
             if (stopBtn) stopBtn.hidden = false;
             attachStream(liveDiv, liveDiv.querySelector(".msg-body"), false);
+            if (nearBottom) scrollChatToBottom(false);
           }
         }
       })

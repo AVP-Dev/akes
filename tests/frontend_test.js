@@ -562,6 +562,34 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 31: Collapsible Decision Service, mobile scroll guard, and update check UI passed");
 })();
 
+// TEST 32: Keep live turn status pill visible above sticky composer (scroll-pinning & ResizeObserver)
+(function testChatScrollPinningAndComposerClearance() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+
+  assert(
+    cssSource.includes(".content:has(.chat-main)") && cssSource.includes("padding-bottom: 0;"),
+    "Chat content container must remove bottom padding so sticky composer sits flush without peeking gap"
+  );
+  assert(
+    appJsSource.includes("var lastScrollTop = chatScroller") &&
+      appJsSource.includes("curTop < lastScrollTop - 2"),
+    "Scroll tracking must detect actual upward user scroll instead of locking when scrollHeight grows"
+  );
+  assert(
+    appJsSource.includes("new ResizeObserver") && appJsSource.includes("chatResizeObs.observe(msgList)"),
+    "Chat message list must auto-pin bottom via ResizeObserver when content or status pills expand"
+  );
+  assert(
+    appJsSource.includes('appendMsgActions(uDiv, "user", ev.msg_id);\n        scrollMsgListIfPinned()'),
+    "user_saved action bar insertion must re-pin scroll bottom"
+  );
+  assert(
+    appJsSource.includes("aDiv.insertBefore(statusPill, aBody);\n    scrollMsgListIfPinned()"),
+    "attachStream inserting statusPill must re-pin scroll bottom"
+  );
+  console.log("✔ Test 32: Chat scroll-pinning, ResizeObserver, and sticky composer clearance passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 31 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 32 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");
