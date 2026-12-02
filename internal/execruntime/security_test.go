@@ -334,24 +334,24 @@ for d in ["/Users", "/home"]:
 }
 
 func TestSecurityResourceLimitsMemoryAndProcesses(t *testing.T) {
-	env := newTestEnv(t, func(cfg *config.Config) {
+	// Memory limit enforcement (host-side RSS watchdog + cgroup where available).
+	memEnv := newTestEnv(t, func(cfg *config.Config) {
 		cfg.Execution.CodeMaxMemoryMB = 24
-		cfg.Execution.MaxProcesses = 4
+		cfg.Execution.MaxProcesses = 8
 		cfg.Execution.DefaultTimeoutSeconds = 10
 	})
-	caps := requireSandboxVerified(t, env.svc)
+	caps := requireSandboxVerified(t, memEnv.svc)
 	if !caps.Languages[LangPython].Available || !caps.Languages[LangBash].Available {
 		t.Skip("python3 or bash unavailable")
 	}
 
-	ws, err := env.svc.CreateWorkspace(env.ctxU1, WorkspaceTemporary, "", "")
+	memWS, err := memEnv.svc.CreateWorkspace(memEnv.ctxU1, WorkspaceTemporary, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Memory limit enforcement (host-side RSS watchdog + cgroup where available).
-	memRes, err := env.svc.ExecuteCode(env.ctxU1, ExecuteRequest{
-		WorkspaceID: ws.ID,
+	memRes, err := memEnv.svc.ExecuteCode(memEnv.ctxU1, ExecuteRequest{
+		WorkspaceID: memWS.ID,
 		Language:    LangPython,
 		Code: `import time
 blocks = []
@@ -373,9 +373,20 @@ print("NO_LIMIT_TRIGGERED")
 		t.Fatalf("expected memory/kill error details, got %+v", memRes)
 	}
 
-	// Process count limit enforcement.
-	procRes, err := env.svc.ExecuteCode(env.ctxU1, ExecuteRequest{
-		WorkspaceID: ws.ID,
+	// Process count limit enforcement (isolated from the tight 24 MiB memory limit above).
+	procEnv := newTestEnv(t, func(cfg *config.Config) {
+		cfg.Execution.CodeMaxMemoryMB = 256
+		cfg.Execution.MaxProcesses = 4
+		cfg.Execution.DefaultTimeoutSeconds = 10
+	})
+	requireSandboxVerified(t, procEnv.svc)
+	procWS, err := procEnv.svc.CreateWorkspace(procEnv.ctxU1, WorkspaceTemporary, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	procRes, err := procEnv.svc.ExecuteCode(procEnv.ctxU1, ExecuteRequest{
+		WorkspaceID: procWS.ID,
 		Language:    LangBash,
 		Code: `for i in 1 2 3 4 5 6 7 8 9 10; do
   sleep 10 &
