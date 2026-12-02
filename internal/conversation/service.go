@@ -1683,23 +1683,14 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			if decisionHints.WebSearchRequired != nil && *decisionHints.WebSearchRequired && webSearchAvailable {
 				// A current-information request must retain web tools even when the
 				// advisory tool classifier says the model can answer without tools.
-				kept := toolDefs[:0]
-				for _, tool := range toolDefs {
-					if tool.Function.Name == "web.search" || tool.Function.Name == "web.fetch" {
-						kept = append(kept, tool)
-					}
-				}
-				toolDefs = kept
-				for name := range allowedTools {
-					if name != "web.search" && name != "web.fetch" {
-						delete(allowedTools, name)
-					}
-				}
+				toolDefs = retainAllowedTools(toolDefs, allowedTools, "web.search", "web.fetch")
 			} else {
 				hasAttachments := len(attachmentIDs) > 0 || (pipeline != nil && len(pipeline.Allowed) > 0)
 				if simpleFileWorkflow || hasAttachments || (s.termActions != nil && s.termActions.HasActiveFileScope(runCtx)) || looksLikeScriptOrFileRequest(queryText) || (decisionHints.Intent != "" && decisionHints.Intent != "discuss") {
 					decisionHints.Text = withoutDecisionHint(decisionHints.Text, "tool_required")
 					decisionHints.ToolRequired = nil
+				} else if looksLikeRecallTrigger(queryText) {
+					toolDefs = retainAllowedTools(toolDefs, allowedTools, "memory.search", "conversation.search")
 				} else {
 					toolDefs = nil
 					clear(allowedTools)
@@ -2819,6 +2810,25 @@ func withoutDecisionHint(text, profile string) string {
 	return strings.TrimSpace(strings.Join(kept, "\n"))
 }
 
+func retainAllowedTools(toolDefs []llm.ToolDefinition, allowed map[string]bool, keepNames ...string) []llm.ToolDefinition {
+	keep := make(map[string]bool, len(keepNames))
+	for _, n := range keepNames {
+		keep[n] = true
+	}
+	kept := toolDefs[:0]
+	for _, tool := range toolDefs {
+		if keep[tool.Function.Name] {
+			kept = append(kept, tool)
+		}
+	}
+	for name := range allowed {
+		if !keep[name] {
+			delete(allowed, name)
+		}
+	}
+	return kept
+}
+
 func looksLikeRecallTrigger(text string) bool {
 	low := strings.ToLower(strings.TrimSpace(text))
 	if low == "" {
@@ -2826,8 +2836,11 @@ func looksLikeRecallTrigger(text string) bool {
 	}
 	for _, kw := range []string{
 		"вспомн", "помнишь", "раньше", "ранее", "прошл", "другом чате", "другом диалоге",
+		"одном из диалогов", "одном из чатов", "кто я", "как меня зовут", "моё имя", "мое имя",
+		"обо мне", "сколько мне лет", "чем я занимаюсь",
 		"мы обсуждал", "я говорил", "я писал", "ты говорил", "истори", "напомн",
 		"remember", "recall", "earlier", "previous chat", "past conversation", "we discussed", "last time", "remind me",
+		"who am i", "what is my name", "what's my name", "about me",
 	} {
 		if strings.Contains(low, kw) {
 			return true

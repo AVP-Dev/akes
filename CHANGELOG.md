@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-02
+
+### Improved & Fixed
+- **Provider Presets, Auto-Disambiguated Names & Endpoint Auto-Fill ([presets.go](internal/providers/presets.go), [providers_handlers.go](internal/app/providers_handlers.go), [settings.html](web/templates/settings.html), [onboarding.html](web/templates/onboarding.html)):** Added built-in presets for `Groq`, `Cerebras`, `Mistral AI`, `Together AI`, `Fireworks AI`, and `xAI (Grok)`; fixed `akesApplyPreset` to populate `Base URL` immediately on form open and whenever switching presets; automatically disambiguated blank/preset connection names (`OpenRouter (2)`, URL host fallback for custom endpoints) instead of failing with `provider connection with this name already exists`, and redirected explicit duplicate name errors cleanly to `/settings?error=...`.
+- **Model Catalog Auto-Refresh, Loading Feedback & Custom Model Entry ([app.go](internal/app/app.go), [providers_handlers.go](internal/app/providers_handlers.go), [app.js](web/static/app.js), [app.css](web/static/app.css)):** Added startup stale-catalog refresh (`refreshProviderCatalogs` 15s after boot), background auto-refresh when opening stale (>5m) Chat model popovers, spinning `.model-refresh-btn.is-loading` indicator and status messages (`Updating…` / `Updated: N` / error), preserved manually entered `conn.ModelID` and conversation role models alongside `/models`, and added `+ Use model "<query>"` directly inside the model search box.
+- **Personal Recall & History Search Retention ([service.go](internal/conversation/service.go)):** Expanded `looksLikeRecallTrigger` to cover personal identity/recall prompts (`кто я`, `как меня зовут`, `обо мне`, `одном из диалогов`, `who am i`, `what is my name`, etc.) and retained `memory.search` / `conversation.search` even when `tool_required=false`.
+
 ## [0.4.7] - 2026-12-02
 
 ### Fixed

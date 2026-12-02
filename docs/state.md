@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.7 — DSML Tool-Call Recovery & macOS/PWA Squircle Icons
+## Current Release: v0.4.8 — Provider Presets, Auto-Refresh & Custom Model UX
+
+- **Provider Presets, Auto-Refresh & Custom Model UX (`v0.4.8`, 2026-12-02):**
+  - Fixed blank/preset duplicate name collisions on `POST /providers` (`resolveProviderConnectionName`), added `Groq`/`Cerebras`/`Mistral AI`/`Together AI`/`Fireworks AI`/`xAI (Grok)` presets ([presets.go](internal/providers/presets.go)), fixed immediate `Base URL` auto-fill in [settings.html](web/templates/settings.html) and [onboarding.html](web/templates/onboarding.html).
+  - Added startup stale-catalog refresh ([app.go](internal/app/app.go)), non-blocking Chat popover auto-refresh, visible `.model-refresh-btn.is-loading` spinner & status feedback, preserved manually entered models across `/models` refreshes (`appendMissingModels`), added inline `+ Use model` search entry ([app.js](web/static/app.js), [app.css](web/static/app.css)), and retained recall tools (`memory.search`, `conversation.search`) on personal recall prompts ([service.go](internal/conversation/service.go)).
 
 - **DSML Tool-Call Recovery & macOS/PWA Squircle Icons (`v0.4.7`, 2026-12-02):**
   - Added DeepSeek DSML (`<｜DSML｜ calls><｜DSML｜ invoke ...>`) recovery in `recoverTextToolCalls`, unified leaked markup stripping (`finalizeToolCallsAndContent` / `stripLeakedToolMarkup`) for `Chat` and `Stream`, and live `dsmlStreamSuppressor` filtering in `parseSSEStream` ([openai.go](internal/llm/openai.go), [openai_test.go](internal/llm/openai_test.go)).

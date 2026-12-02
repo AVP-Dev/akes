@@ -502,3 +502,97 @@ func TestChatWelcomeUnifiedTopbarEmptyDraftExclusionAndFolderButton(t *testing.T
 		}
 	}
 }
+
+func TestHandleCreateProviderAutoDisambiguatesBlankAndPresetNames(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+
+	postForm := func(form string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/providers", strings.NewReader(form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req = req.WithContext(ctx)
+		rr := httptest.NewRecorder()
+		app.handleCreateProvider(rr, req)
+		return rr
+	}
+
+	if rr := postForm("provider_preset=openrouter&kind=cloud_api"); rr.Code != http.StatusSeeOther {
+		t.Fatalf("first openrouter create expected 303, got %d (%s)", rr.Code, rr.Body.String())
+	}
+	if rr := postForm("provider_preset=openrouter&kind=cloud_api"); rr.Code != http.StatusSeeOther {
+		t.Fatalf("second openrouter create without explicit name expected 303, got %d (%s)", rr.Code, rr.Body.String())
+	}
+	if rr := postForm("provider_preset=custom&kind=cloud_api&base_url=https%3A%2F%2Fapi.example.org%2Fv1"); rr.Code != http.StatusSeeOther {
+		t.Fatalf("custom create with host fallback expected 303, got %d (%s)", rr.Code, rr.Body.String())
+	}
+
+	conns, err := app.Providers.ListConnections(ctx)
+	if err != nil {
+		t.Fatalf("list connections: %v", err)
+	}
+	names := make(map[string]bool, len(conns))
+	for _, c := range conns {
+		names[c.Name] = true
+	}
+	for _, want := range []string{"OpenRouter", "OpenRouter (2)", "api.example.org"} {
+		if !names[want] {
+			t.Fatalf("expected connection %q in %+v", want, names)
+		}
+	}
+
+	// Explicit custom duplicate name redirects cleanly with ?error= instead of raw 400 text.
+	if rr := postForm("provider_preset=custom&kind=cloud_api&name=MyCustom&base_url=https%3A%2F%2Fapi.example.org%2Fv1"); rr.Code != http.StatusSeeOther {
+		t.Fatalf("first explicit custom create expected 303, got %d", rr.Code)
+	}
+	dup := postForm("provider_preset=custom&kind=cloud_api&name=MyCustom&base_url=https%3A%2F%2Fapi.example.org%2Fv1")
+	if dup.Code != http.StatusSeeOther || !strings.Contains(dup.Header().Get("Location"), "/settings?error=") {
+		t.Fatalf("duplicate explicit name expected 303 to /settings?error=..., got %d loc=%q", dup.Code, dup.Header().Get("Location"))
+	}
+}
+
+func TestHandleListProviderModelsPreservesManualModelID(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+	conn, err := app.Providers.CreateConnection(ctx, providers.CreateConnectionInput{
+		Name: "OpenRouter", Kind: "cloud_api", ProviderPreset: "openrouter", BaseURL: "https://openrouter.ai/api/v1", ModelID: "vendor/custom-manual-model",
+	})
+	if err != nil {
+		t.Fatalf("create conn: %v", err)
+	}
+	app.cacheProviderModels(conn.ID, []string{"vendor/listed-model"})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/providers/"+conn.ID+"/models?chat=1&cached=1", nil)
+	req.SetPathValue("id", conn.ID)
+	req = req.WithContext(ctx)
+	rr := httptest.NewRecorder()
+	app.handleListProviderModels(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var payload struct {
+		Models []string `json:"models"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	hasListed, hasManual := false, false
+	for _, m := range payload.Models {
+		if m == "vendor/listed-model" {
+			hasListed = true
+		}
+		if m == "vendor/custom-manual-model" {
+			hasManual = true
+		}
+	}
+	if !hasListed || !hasManual {
+		t.Fatalf("expected both listed and manual model in %+v", payload.Models)
+	}
+}

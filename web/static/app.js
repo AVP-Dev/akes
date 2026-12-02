@@ -3532,13 +3532,16 @@
   function renderModelListItems(listEl, options, metaMap, curModel, query, freeOnly, onPick) {
     if (!listEl) return 0;
     var ru = isRU();
-    var q = (query || "").trim().toLowerCase();
+    var rawQ = (query || "").trim();
+    var q = rawQ.toLowerCase();
     listEl.innerHTML = "";
     var shown = 0;
+    var exactMatch = false;
     options.forEach(function (opt) {
       var val = typeof opt === "string" ? opt : opt.value;
       var text = typeof opt === "string" ? opt : (opt.textContent || opt.value);
       if (!val) return;
+      if (rawQ && val.toLowerCase() === q) exactMatch = true;
       var meta = metaMap ? metaMap[val] : null;
       if (freeOnly && (!meta || meta.is_free !== true)) return;
       var metaName = meta && meta.name ? meta.name.toLowerCase() : "";
@@ -3569,7 +3572,17 @@
       });
       listEl.appendChild(item);
     });
-    if (shown === 0) {
+    if (rawQ && !exactMatch) {
+      var customItem = document.createElement("button");
+      customItem.type = "button";
+      customItem.className = "model-opt model-opt-custom";
+      customItem.setAttribute("role", "option");
+      customItem.textContent = (ru ? "+ Использовать модель «" : "+ Use model \"") + rawQ + (ru ? "»" : "\"");
+      customItem.addEventListener("click", function () {
+        if (onPick) onPick(rawQ);
+      });
+      listEl.appendChild(customItem);
+    } else if (shown === 0) {
       var empty = document.createElement("div");
       empty.className = "muted text-xs";
       empty.style.padding = "0.45rem 0.6rem";
@@ -3595,6 +3608,12 @@
       '</div>' +
       '<button type="button" class="model-refresh-btn" title="' + (ru ? "Обновить список моделей" : "Refresh model catalog") + '">↻</button>';
     head.appendChild(bar);
+    if (!head.querySelector(".model-popover-status")) {
+      var st = document.createElement("div");
+      st.className = "muted model-popover-status";
+      st.hidden = true;
+      head.appendChild(st);
+    }
     bar.addEventListener("click", function (evt) { evt.stopPropagation(); });
     return bar;
   }
@@ -3646,7 +3665,10 @@
     }
 
     function load(forceRefresh) {
-      if (refreshBtn) refreshBtn.disabled = true;
+      if (refreshBtn) {
+        refreshBtn.disabled = true;
+        refreshBtn.classList.add("is-loading");
+      }
       if (statusEl) statusEl.textContent = ru ? "Загрузка каталога /models…" : "Loading /models catalog…";
       var params = new URLSearchParams();
       if (chatOnly) params.set("chat", "1");
@@ -3674,7 +3696,10 @@
           if (statusEl) statusEl.textContent = (ru ? "Ошибка: " : "Error: ") + (err ? err.message : "failed");
         })
         .finally(function () {
-          if (refreshBtn) refreshBtn.disabled = false;
+          if (refreshBtn) {
+            refreshBtn.disabled = false;
+            refreshBtn.classList.remove("is-loading");
+          }
         });
     }
 
@@ -3727,8 +3752,28 @@
       if (rBtn) {
         rBtn.addEventListener("click", function () {
           if (connSel._refreshModels) {
+            var ru = isRU();
+            var popStatus = popScope.querySelector(".model-popover-status");
             rBtn.disabled = true;
-            connSel._refreshModels(function () { rBtn.disabled = false; });
+            rBtn.classList.add("is-loading");
+            rBtn.setAttribute("aria-busy", "true");
+            if (popStatus) {
+              popStatus.hidden = false;
+              popStatus.textContent = ru ? "Обновляю список моделей…" : "Refreshing models…";
+            }
+            connSel._refreshModels(function (ok, count, errMsg) {
+              rBtn.disabled = false;
+              rBtn.classList.remove("is-loading");
+              rBtn.removeAttribute("aria-busy");
+              if (popStatus) {
+                if (ok) {
+                  popStatus.textContent = (ru ? "Обновлено: " : "Updated: ") + count;
+                  setTimeout(function () { if (popStatus) popStatus.hidden = true; }, 2200);
+                } else {
+                  popStatus.textContent = (ru ? "Ошибка: " : "Error: ") + (errMsg || (ru ? "не удалось обновить" : "refresh failed"));
+                }
+              }
+            });
           }
         });
       }
@@ -3738,6 +3783,13 @@
       var freeOnly = popScope.dataset.freeOnly === "1";
       var metaMap = modelSel._modelDetails || {};
       renderModelListItems(listEl, Array.from(modelSel.options), metaMap, curModel, q, freeOnly, function (pickedVal) {
+        var hasOption = Array.from(modelSel.options).some(function (o) { return o.value === pickedVal; });
+        if (!hasOption) {
+          var customOpt = document.createElement("option");
+          customOpt.value = pickedVal;
+          customOpt.textContent = pickedVal;
+          modelSel.appendChild(customOpt);
+        }
         modelSel.value = pickedVal;
         modelSel.dispatchEvent(new Event("change", { bubbles: true }));
         syncGeminiPickerUI(btn);
@@ -3771,7 +3823,7 @@
       if (willOpen) {
         syncGeminiPickerUI(btn);
         positionTopbarPopover(btn, pop);
-        if (searchEl && modelSel && modelSel.options.length > 3) {
+        if (searchEl && modelSel && modelSel.options.length > 0) {
           searchEl.hidden = false;
           searchEl.value = "";
           if (window.innerWidth > 820) {
@@ -3779,6 +3831,13 @@
           }
         } else if (searchEl) {
           searchEl.hidden = true;
+        }
+        if (connSel && connSel.value && connSel._refreshModels && !connSel._refreshing && (!connSel._lastRefreshedAt || (Date.now() - connSel._lastRefreshedAt) > 300000)) {
+          var rBtn = pop.querySelector(".model-refresh-btn");
+          if (rBtn) rBtn.classList.add("is-loading");
+          connSel._refreshModels(function () {
+            if (rBtn) rBtn.classList.remove("is-loading");
+          });
         }
       }
     });
@@ -3834,20 +3893,27 @@
     }
 
     function populateModels(connId, preferModel, thenSave, cached, forceRefresh, onDone) {
-      if (!connId) { if (onDone) onDone(); return; }
+      if (!connId) { if (onDone) onDone(false, 0, ""); return; }
       var params = new URLSearchParams({ chat: "1" });
       if (cached) params.set("cached", "1");
       if (forceRefresh) params.set("refresh", "1");
       if (preferModel) params.set("selected", preferModel);
+      var ok = false;
+      var count = 0;
+      var errMsg = "";
+      connSel._refreshing = true;
       fetch("/api/providers/" + encodeURIComponent(connId) + "/models?" + params, { credentials: "same-origin" })
         .then(function (r) { return r.json(); })
         .then(function (data) {
           var models = (data && data.models) ? data.models : [];
           if (connSel.value !== connId) return;
           if (cached && !forceRefresh && models.length <= 1) {
+            connSel._refreshing = false;
             populateModels(connId, preferModel, thenSave, false, false, onDone);
+            onDone = null;
             return;
           }
+          if (data && data.error) errMsg = data.error;
           if (!models.length) {
             if (thenSave) {
               modelSel.replaceChildren();
@@ -3872,17 +3938,22 @@
             if (m === target) opt.selected = true;
             modelSel.appendChild(opt);
           });
+          ok = !errMsg;
+          count = models.length;
+          if (forceRefresh && !errMsg) connSel._lastRefreshedAt = Date.now();
           syncGeminiPickerUI(geminiBtn);
           if (thenSave) persistModelChoice();
         })
-        .catch(function () {
+        .catch(function (err) {
+          errMsg = err && err.message ? err.message : "network error";
           if (thenSave && statusEl) {
             statusEl.textContent = "!";
             statusEl.hidden = false;
           }
         })
         .finally(function () {
-          if (onDone) onDone();
+          connSel._refreshing = false;
+          if (onDone) onDone(ok, count, errMsg);
         });
     }
 

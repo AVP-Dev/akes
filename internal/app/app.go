@@ -1253,6 +1253,15 @@ func (a *Application) startCatalogRefreshLoop() {
 	a.bgWG.Add(1)
 	go func() {
 		defer a.bgWG.Done()
+		// Refresh stale or empty catalogs shortly after startup so models are current without waiting 6 hours.
+		initTimer := time.NewTimer(15 * time.Second)
+		select {
+		case <-a.bgCtx.Done():
+			initTimer.Stop()
+			return
+		case <-initTimer.C:
+			a.refreshProviderCatalogs(true)
+		}
 		tk := time.NewTicker(6 * time.Hour)
 		defer tk.Stop()
 		for {
@@ -1260,24 +1269,36 @@ func (a *Application) startCatalogRefreshLoop() {
 			case <-a.bgCtx.Done():
 				return
 			case <-tk.C:
-				conns, err := a.Providers.ListAllEnabledConnections(a.bgCtx)
-				if err != nil {
-					continue
-				}
-				for _, conn := range conns {
-					if a.bgCtx.Err() != nil {
-						return
-					}
-					uCtx := domain.WithUser(a.bgCtx, &domain.User{ID: conn.UserID})
-					rCtx, cancel := context.WithTimeout(uCtx, 15*time.Second)
-					if _, catalog, cErr := a.Providers.CheckConnectionCatalog(rCtx, conn.ID); cErr == nil {
-						a.cacheProviderCatalogCtx(uCtx, conn.ID, catalog)
-					}
-					cancel()
-				}
+				a.refreshProviderCatalogs(false)
 			}
 		}
 	}()
+}
+
+func (a *Application) refreshProviderCatalogs(onlyStale bool) {
+	conns, err := a.Providers.ListAllEnabledConnections(a.bgCtx)
+	if err != nil {
+		return
+	}
+	for _, conn := range conns {
+		if a.bgCtx.Err() != nil {
+			return
+		}
+		uCtx := domain.WithUser(a.bgCtx, &domain.User{ID: conn.UserID})
+		if onlyStale {
+			cached, updatedAt := a.cachedProviderCatalogCtx(uCtx, conn.ID)
+			if len(cached) > 0 && updatedAt != "" {
+				if ts, pErr := time.Parse(time.RFC3339, updatedAt); pErr == nil && time.Since(ts) < 30*time.Minute {
+					continue
+				}
+			}
+		}
+		rCtx, cancel := context.WithTimeout(uCtx, 15*time.Second)
+		if _, catalog, cErr := a.Providers.CheckConnectionCatalog(rCtx, conn.ID); cErr == nil {
+			a.cacheProviderCatalogCtx(uCtx, conn.ID, catalog)
+		}
+		cancel()
+	}
 }
 
 func (a *Application) currentConfig() config.Config {

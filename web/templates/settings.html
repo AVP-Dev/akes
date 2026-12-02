@@ -32,7 +32,7 @@
       <h1 class="page-title">{{if $ru}}Основные модели (LLM){{else}}Main Models (LLM){{end}}</h1>
       <p class="muted page-subtitle">{{if $ru}}Подключения и выбор основной модели чата (OpenAI, NVIDIA, DeepSeek, OpenRouter или локальная Ollama).{{else}}Connections and main chat model selection (OpenAI, NVIDIA, DeepSeek, OpenRouter, or local Ollama).{{end}}</p>
     </div>
-    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden">
+    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-provider'); el.hidden=!el.hidden; if(!el.hidden){ var sel=el.querySelector('select[name=provider_preset]'); if(sel) akesApplyPreset(sel); }">
       <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
       <span>{{if $ru}}Добавить{{else}}Add{{end}}</span>
     </button>
@@ -558,14 +558,35 @@ function akesApplyPreset(sel) {
   var model = opt.getAttribute("data-model") || "";
   if (kind && form.kind) form.kind.value = kind;
   if (form.base_url) {
+    if (!form.base_url.dataset.presetBound) {
+      form.base_url.dataset.presetBound = "1";
+      form.base_url.addEventListener("input", function () {
+        var curOpt = sel.options[sel.selectedIndex];
+        var presetUrl = curOpt ? (curOpt.getAttribute("data-url") || "") : "";
+        form.dataset.userEditedUrl = (!presetUrl && form.base_url.value.trim()) ? "1" : "0";
+      });
+    }
     var prevPresetUrl = form.dataset.lastPresetUrl || "";
-    if (!form.base_url.value || form.base_url.value === prevPresetUrl) {
-      form.base_url.value = url;
+    if (url) {
+      if (form.dataset.userEditedUrl !== "1" || !form.base_url.value || form.base_url.value === prevPresetUrl) {
+        form.base_url.value = url;
+      }
+      form.dataset.userEditedUrl = "0";
+    } else if (form.base_url.value === prevPresetUrl) {
+      form.base_url.value = "";
+      form.dataset.userEditedUrl = "0";
     }
     form.dataset.lastPresetUrl = url;
   }
   if (model && form.model_id && !form.model_id.value) form.model_id.value = model;
 }
+(function () {
+  var newForm = document.querySelector("#akes-new-provider form");
+  var sel = newForm ? newForm.querySelector("select[name=provider_preset]") : null;
+  if (sel && newForm.base_url && !newForm.base_url.value) {
+    akesApplyPreset(sel);
+  }
+})();
 function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
   var box = document.getElementById("akes-models-" + id);
   if (!box) return;
