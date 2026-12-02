@@ -46,33 +46,6 @@
         </div>
       </div>
     </form>
-    <script>
-      function akesApplyPreset(sel) {
-        var opt = sel.options[sel.selectedIndex];
-        if (!opt) return;
-        var url = opt.getAttribute('data-url') || '';
-        var model = opt.getAttribute('data-model') || '';
-        var kind = opt.getAttribute('data-kind') || 'cloud_api';
-        var notes = opt.getAttribute('data-notes') || '';
-        var urlEl = document.getElementById('wiz-url');
-        var noteEl = document.getElementById('wiz-preset-note');
-        var localHint = document.getElementById('wiz-local-hint');
-        if (noteEl) { noteEl.textContent = notes; noteEl.hidden = !notes; }
-        if (localHint) { localHint.hidden = kind !== 'local'; }
-        if (urlEl) {
-          var prevUrl = sel.dataset.lastPresetUrl || '';
-          if (url) {
-            urlEl.value = url;
-          } else if (urlEl.value === prevUrl) {
-            urlEl.value = '';
-          }
-          sel.dataset.lastPresetUrl = url;
-        }
-        if (model) document.getElementById('wiz-model').value = model;
-        document.getElementById('wiz-kind').value = kind;
-        if (opt.value) document.getElementById('wiz-name').value = opt.text;
-      }
-    </script>
   {{else if eq $d.Step 3}}
     {{template "pipeline_preset_offer" .}}
     <h3>{{call .T "onboarding.step3.title"}}</h3>

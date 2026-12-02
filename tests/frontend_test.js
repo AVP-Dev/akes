@@ -553,8 +553,9 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
   const layoutHtml = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
   const settingsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/settings.html"), "utf-8");
+  const adminHtml = fs.readFileSync(path.join(__dirname, "../web/templates/admin.html"), "utf-8");
 
-  assert(settingsHtml.includes('<details class="card my-md" id="local-decision-models"'), "Decision Service block must be collapsible <details>");
+  assert(adminHtml.includes('<details class="card my-md" id="local-decision-models"'), "Decision Service block must be collapsible <details> on /admin");
   assert(settingsHtml.includes('data-details-key="provider-{{.ID}}"') && appJsSource.includes("openDetailsKeys"), "PJAX form saves must preserve open <details> state");
   assert(cssSource.includes(".min-w-200, .min-w-180") && cssSource.includes("min-width: 0 !important"), "Mobile CSS must prevent wide input overflow in settings");
   assert(appJsSource.includes('var isChatView = Boolean(document.querySelector(".chat-main"))'), "VisualViewport scroll lock must only apply to chat view, not settings");
@@ -643,7 +644,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
 
 // TEST 34: Resumable SSE reconnect, sequence deduplication, and loop timeout setting
 (function testResumableSSEReconnectAndLoopTimeoutSetting() {
-  const settingsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/settings.html"), "utf-8");
+  const adminHtml = fs.readFileSync(path.join(__dirname, "../web/templates/admin.html"), "utf-8");
   assert(
     appJsSource.includes("var reconnectAttempts = 0;") &&
       appJsSource.includes("var lastSeenSeq = 0;") &&
@@ -657,16 +658,18 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Error events must preserve already-streamed answer markdown instead of wiping it"
   );
   assert(
-    settingsHtml.includes('name="loop_timeout_seconds"'),
-    "Settings execution panel must expose loop_timeout_seconds"
+    adminHtml.includes('name="loop_timeout_seconds"'),
+    "Admin execution panel must expose loop_timeout_seconds"
   );
   console.log("✔ Test 34: Resumable SSE reconnect, seq deduplication, and loop timeout setting passed");
 })();
 
-// TEST 35: Settings restructuring, admin gating, assistant privacy/rules/budget, and sub-pages
+// TEST 35: Single-row settings nav, admin gating on /admin, PJAX-safe helpers, and simplified memory UI
 (function testRestructuredSettingsArchitecture() {
   const layoutHtml = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
   const settingsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/settings.html"), "utf-8");
+  const onboardingHtml = fs.readFileSync(path.join(__dirname, "../web/templates/onboarding.html"), "utf-8");
+  const memoryHtml = fs.readFileSync(path.join(__dirname, "../web/templates/memory.html"), "utf-8");
   const agentsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/agents.html"), "utf-8");
   const accountHtml = fs.readFileSync(path.join(__dirname, "../web/templates/account.html"), "utf-8");
   const adminHtml = fs.readFileSync(path.join(__dirname, "../web/templates/admin.html"), "utf-8");
@@ -675,31 +678,41 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   const sidebarNav = layoutHtml.slice(layoutHtml.indexOf('<nav class="nav-links">'), layoutHtml.indexOf("</nav>"));
   assert(sidebarNav.includes('href="/memory"'), "Sidebar nav must include /memory link");
   const subnavStart = settingsHtml.indexOf('{{define "settings_subnav"}}');
-  const subnavEnd = settingsHtml.indexOf("{{end}}", subnavStart);
+  const subnavEnd = settingsHtml.indexOf("\n{{end}}", subnavStart);
   const subnavBlock = settingsHtml.slice(subnavStart, subnavEnd);
   assert(!subnavBlock.includes("/memory"), "settings_subnav must exclude /memory");
 
-  // Tabs: models, assistant, interface, updates, and system gated by IsAdmin
+  // Single-row flat navigation: no duplicate .settings-tabs row, and tabs live in settings_subnav
+  assert(!settingsHtml.includes('class="settings-tabs"'), "Settings must use single-level subnav without a second .settings-tabs row");
   for (const tab of ["models", "assistant", "interface", "updates"]) {
-    assert(settingsHtml.includes(`data-settings-tab="${tab}"`), `Settings must have ${tab} tab`);
+    assert(subnavBlock.includes(`data-settings-tab="${tab}"`), `settings_subnav must have ${tab} tab`);
+    assert(settingsHtml.includes(`data-settings-panel="${tab}"`), `Settings must have ${tab} panel`);
   }
   assert(
-    settingsHtml.includes('{{if $.IsAdmin}}<button type="button" class="settings-tab" data-settings-tab="system"'),
-    "System settings tab must be gated by {{if $.IsAdmin}}"
+    subnavBlock.includes('{{if .IsAdmin}}<a href="/admin"'),
+    "Admin link in settings_subnav must be gated by {{if .IsAdmin}}"
   );
 
-  // #local-decision-models and POST /settings panel inside {{if $.IsAdmin}}
-  const adminSectionMarker = '{{if $.IsAdmin}}\n  <section class="settings-panel" data-settings-panel="system"';
-  const adminSectionIdx = settingsHtml.indexOf(adminSectionMarker);
-  assert(adminSectionIdx > 0, "System panel must be gated inside {{if $.IsAdmin}}");
-  const adminSection = settingsHtml.slice(adminSectionIdx, settingsHtml.indexOf("</section>\n  {{end}}", adminSectionIdx));
+  // Admin-only system panel & #local-decision-models consolidated on admin.html, absent from settings.html
   assert(
-    adminSection.includes('<form method="post" action="/settings"') &&
-      adminSection.includes('id="local-decision-models"'),
-    "POST /settings form and #local-decision-models must live inside admin-gated system panel"
+    !settingsHtml.includes('data-settings-panel="system"') &&
+      !settingsHtml.includes('id="local-decision-models"') &&
+      adminHtml.includes('<form method="post" action="/settings"') &&
+      adminHtml.includes('id="local-decision-models"'),
+    "POST /settings and #local-decision-models must be consolidated on admin.html instead of duplicating settings/admin"
   );
 
-  // assistant panel has action="privacy" (local_only), Personal Rules, and Budgets
+  // Inline <script> blocks must not live inside PJAX-swapped templates (they wouldn't execute on PJAX navigation)
+  assert(
+    !settingsHtml.includes("<script>") &&
+      !onboardingHtml.includes("<script>") &&
+      appJsSource.includes("window.akesFillStarterRules = akesFillStarterRules") &&
+      appJsSource.includes("window.akesApplyPreset = akesApplyPreset") &&
+      appJsSource.includes("window.akesLoadModels = akesLoadModels"),
+    "Provider preset and AGENTS.md template helpers must live in app.js (never inline <script> inside PJAX templates)"
+  );
+
+  // assistant panel has action="privacy" (local_only), Personal Rules, and collapsible Usage limits
   const assistantStart = settingsHtml.indexOf('<section class="settings-panel" data-settings-panel="assistant"');
   const assistantEnd = settingsHtml.indexOf("</section>", assistantStart);
   const assistantPanel = settingsHtml.slice(assistantStart, assistantEnd);
@@ -707,14 +720,23 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     assistantPanel.includes('name="action" value="privacy"') &&
       assistantPanel.includes('name="local_only"') &&
       assistantPanel.includes('action="/settings/rules"') &&
-      assistantPanel.includes('action="/settings/budget"'),
-    "Assistant panel must contain privacy (local_only), Personal Rules, and Budgets"
+      assistantPanel.includes('action="/settings/budget"') &&
+      assistantPanel.includes('<details data-details-key="budget-limits">'),
+    "Assistant panel must contain privacy (local_only), Personal Rules, and collapsible Budgets"
   );
 
-  // Unsupported capability slots hidden
+  // Unsupported capability slots hidden and #capabilities collapsed cleanly
   assert(
-    settingsHtml.includes('{{if ne .Status "unsupported"}}'),
-    'Unsupported capability slots must be hidden with {{if ne .Status "unsupported"}}'
+    settingsHtml.includes('<details class="card" id="capabilities"') &&
+      settingsHtml.includes('{{if ne .Status "unsupported"}}'),
+    'Capabilities card must be collapsible <details> and hide unsupported slots with {{if ne .Status "unsupported"}}'
+  );
+
+  // Memory add form is toggle-hidden (+ Remember fact) and scope badges are localized
+  assert(
+    memoryHtml.includes('id="akes-new-memory" class="card mb-md" hidden') &&
+      memoryHtml.includes('call $.T (printf "memory.scope.%s" .Scope)'),
+    "Memory add form must be collapsed behind toggle button with localized scope badges"
   );
 
   // app.js legacy hash mappings and sidebar /settings highlight exclusion of /memory

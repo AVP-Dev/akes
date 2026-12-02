@@ -696,17 +696,44 @@ func TestSettingsAdminGatingAndTranslatedNotices(t *testing.T) {
 		t.Fatalf("non-admin GET /settings expected 200, got %d", userSettings.Code)
 	}
 	userBody := userSettings.Body.String()
-	if strings.Contains(userBody, `data-settings-panel="system"`) || strings.Contains(userBody, `id="local-decision-models"`) {
-		t.Fatalf("non-admin GET /settings must omit system panel and #local-decision-models")
+	if strings.Contains(userBody, `data-settings-panel="system"`) || strings.Contains(userBody, `id="local-decision-models"`) || strings.Contains(userBody, `function akesFillStarterRules`) {
+		t.Fatalf("non-admin GET /settings must omit system panel, #local-decision-models, and inline rules script")
 	}
 
-	adminSettings := doGet(adminSess.Token, "/settings")
-	if adminSettings.Code != http.StatusOK {
-		t.Fatalf("admin GET /settings expected 200, got %d", adminSettings.Code)
+	userAdmin := doGet(userSess.Token, "/admin")
+	if userAdmin.Code != http.StatusForbidden {
+		t.Fatalf("non-admin GET /admin expected 403, got %d", userAdmin.Code)
 	}
-	adminBody := adminSettings.Body.String()
-	if !strings.Contains(adminBody, `data-settings-panel="system"`) || !strings.Contains(adminBody, `id="local-decision-models"`) {
-		t.Fatalf("admin GET /settings must include system panel and #local-decision-models")
+
+	adminPage := doGet(adminSess.Token, "/admin")
+	if adminPage.Code != http.StatusOK {
+		t.Fatalf("admin GET /admin expected 200, got %d", adminPage.Code)
+	}
+	adminBody := adminPage.Body.String()
+	if !strings.Contains(adminBody, `id="system"`) || !strings.Contains(adminBody, `id="local-decision-models"`) {
+		t.Fatalf("admin GET /admin must include #system panel and #local-decision-models")
+	}
+
+	// Verify POST /settings/rules persists personal AGENTS.md instructions cleanly
+	ruleVals := url.Values{
+		"csrf_token":  {adminSess.CSRFToken},
+		"enabled":     {"1"},
+		"preset_name": {"agent-starter-kit"},
+		"rules_text":  {"Verify tests before replying."},
+		"next":        {"/settings?notice=rules_saved#assistant"},
+	}
+	ruleReq := httptest.NewRequest(http.MethodPost, "/settings/rules", strings.NewReader(ruleVals.Encode()))
+	ruleReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	ruleReq.AddCookie(&http.Cookie{Name: "akes_session", Value: adminSess.Token})
+	ruleRR := httptest.NewRecorder()
+	h.ServeHTTP(ruleRR, ruleReq)
+	if ruleRR.Code != http.StatusSeeOther {
+		t.Fatalf("POST /settings/rules expected 303, got %d (%s)", ruleRR.Code, ruleRR.Body.String())
+	}
+	rulesCtx := domain.WithUser(context.Background(), adminUser)
+	savedRules, err := app.Providers.GetUserRules(rulesCtx)
+	if err != nil || !savedRules.Enabled || !strings.Contains(savedRules.RulesText, "Verify tests before replying.") {
+		t.Fatalf("expected personal rules to persist and enable cleanly, got %+v err=%v", savedRules, err)
 	}
 
 	for _, tc := range []struct {

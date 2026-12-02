@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -477,6 +478,33 @@ func (s *Service) SyncStatus(ctx context.Context, projectID string) (Project, gi
 	return p, st, syncErr
 }
 
+const maxProjectRulesBytes = 8192
+
+// EffectiveRules returns the explicit SQLite project rules if set, or safely reads
+// AGENTS.md from LocalPath inside its root boundary (capped at 8 KiB) when empty.
+func (s *Service) EffectiveRules(p Project) string {
+	if trimmed := strings.TrimSpace(p.RulesMD); trimmed != "" {
+		return p.RulesMD
+	}
+	if strings.TrimSpace(p.LocalPath) == "" {
+		return ""
+	}
+	f, err := os.OpenInRoot(p.LocalPath, "AGENTS.md")
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxProjectRulesBytes))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
 // GetProjectContext satisfies conversation.ProjectHook.
 func (s *Service) GetProjectContext(ctx context.Context, projectID string) (*contextbuilder.ProjectContext, error) {
 	p, err := s.Get(ctx, projectID)
@@ -491,7 +519,7 @@ func (s *Service) GetProjectContext(ctx context.Context, projectID string) (*con
 		DefaultBranch: p.DefaultBranch,
 		WorkingBranch: p.WorkingBranch,
 		LastSyncSHA:   p.LastSyncSHA,
-		Rules:         p.RulesMD,
+		Rules:         s.EffectiveRules(p),
 	}, nil
 }
 

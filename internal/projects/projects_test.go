@@ -128,4 +128,32 @@ func TestProjectSyncDirtyProtectionAndFSTools(t *testing.T) {
 			t.Fatalf("expected symlink metadata to .env to be blocked, got %+v", metaRes)
 		}
 	}
+
+	// Auto-load AGENTS.md from LocalPath when explicit p.RulesMD is empty
+	if err := os.WriteFile(filepath.Join(repoDir, "AGENTS.md"), []byte("# Project Rules\nAlways run go test ./..."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pCtx, err := svc.GetProjectContext(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(pCtx.Rules, "Always run go test ./...") {
+		t.Fatalf("expected GetProjectContext to auto-load AGENTS.md, got %q", pCtx.Rules)
+	}
+
+	// Symlink escaping LocalPath for AGENTS.md must be ignored safely by os.OpenInRoot
+	outsideAgents := filepath.Join(t.TempDir(), "AGENTS.md")
+	if err := os.WriteFile(outsideAgents, []byte("OUTSIDE SECRET RULE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(repoDir, "AGENTS.md"))
+	if err := os.Symlink(outsideAgents, filepath.Join(repoDir, "AGENTS.md")); err == nil {
+		pCtxEsc, err := svc.GetProjectContext(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pCtxEsc.Rules != "" {
+			t.Fatalf("expected escaping symlink AGENTS.md to be rejected, got %q", pCtxEsc.Rules)
+		}
+	}
 }

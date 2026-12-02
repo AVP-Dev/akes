@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-03
+
+### Fixed & Changed
+- **Flat Settings Navigation & Admin Consolidation (`web/templates/settings.html`, `web/templates/admin.html`, `internal/app/admin.go`, `web/static/app.js`)**:
+  - Collapsed the stacked 2-level navigation into a single flat bar (`Модели | Правила и приватность | Интерфейс | Обновления | Агенты | Аккаунт | Админ | О проекте`), moved server execution/folders (`POST /settings`) and `#local-decision-models` cleanly into `/admin`, and tucked optional spending limits and specialization slot controls into collapsible `<details>` blocks.
+- **`AGENTS.md` Auto-Loading & PJAX Script Reliability (`internal/projects/service.go`, `internal/execution/runner.go`, `web/static/app.js`, `web/templates/onboarding.html`)**:
+  - Moved `akesFillStarterRules`, `akesApplyPreset`, `akesUpdateLocalHint`, `akesLoadModels`, and `akesPickRoleModel` out of template inline `<script>` tags into `web/static/app.js` so PJAX navigation always keeps rules and preset buttons working (auto-enabling personal rules on starter template insertion).
+  - Added root-jailed `os.OpenInRoot` auto-loading of `AGENTS.md` from project `LocalPath` (`EffectiveRules`) when explicit DB rules are empty, with tests in `internal/projects/projects_test.go` and `internal/app/routes_test.go`.
+- **Memory UX & Localization (`web/templates/memory.html`, `internal/web/i18n.go`, `web/static/sw.js`)**:
+  - Collapsed the manual add form behind a `+ Запомнить факт` toggle with plain-language scope options and localized RU/EN scope/status pills, and bumped PWA static cache to `akes-static-v19`.
+
 ## [0.5.0] - 2026-12-03
 
 ### Changed

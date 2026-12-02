@@ -1511,7 +1511,7 @@
     });
   })();
 
-  // Settings section tabs with URL hash persistence
+  // Settings section tabs with URL hash persistence (single-row subnav on /settings)
   function initSettingsTabs() {
     var tabs = document.querySelectorAll("[data-settings-tab]");
     var panels = document.querySelectorAll("[data-settings-panel]");
@@ -1528,6 +1528,8 @@
         var active = t.getAttribute("data-settings-tab") === name;
         t.classList.toggle("active", active);
         t.setAttribute("aria-selected", active ? "true" : "false");
+        if (active) t.setAttribute("aria-current", "page");
+        else t.removeAttribute("aria-current");
       });
     }
     function applyFromHash() {
@@ -1536,15 +1538,24 @@
       if (initial === "budget" || initial === "privacy" || initial === "rules") initial = "assistant";
       if (initial === "appearance") initial = "interface";
       if (initial === "version") initial = "updates";
+      if (initial === "system") {
+        window.location.replace("/admin#system");
+        return;
+      }
       if (initial && document.querySelector('[data-settings-panel="' + initial + '"]')) {
         activate(initial);
+      } else {
+        activate("models");
       }
     }
     applyFromHash();
     window.addEventListener("hashchange", applyFromHash);
     registerCleanup(function () { window.removeEventListener("hashchange", applyFromHash); });
     tabs.forEach(function (t) {
-      t.addEventListener("click", function () {
+      if (t.dataset.tabBound) return;
+      t.dataset.tabBound = "1";
+      t.addEventListener("click", function (e) {
+        e.preventDefault();
         var name = t.getAttribute("data-settings-tab");
         activate(name);
         if (window.history && window.history.replaceState) {
@@ -1552,6 +1563,169 @@
         }
       });
     });
+  }
+
+  // Provider presets, model browser triggers, and personal AGENTS.md starter helper
+  // (lives in app.js so PJAX navigation always keeps these handlers working)
+  function akesUpdateLocalHint(form) {
+    if (!form) return;
+    var kind = form.kind ? form.kind.value : "";
+    var isLocal = kind === "local";
+    if (form.allow_private_network) form.allow_private_network.checked = isLocal;
+    var hint = document.getElementById("akes-local-allowlist-hint") || document.getElementById("wiz-local-hint");
+    if (hint) hint.hidden = !isLocal;
+  }
+  window.akesUpdateLocalHint = akesUpdateLocalHint;
+
+  function akesApplyPreset(sel) {
+    if (!sel || !sel.options) return;
+    var opt = sel.options[sel.selectedIndex];
+    if (!opt) return;
+    var form = sel.form;
+    var kind = opt.getAttribute("data-kind") || "cloud_api";
+    var url = opt.getAttribute("data-url") || "";
+    var model = opt.getAttribute("data-model") || "";
+    var notes = opt.getAttribute("data-notes") || "";
+    var kindEl = (form && form.kind) || document.getElementById("wiz-kind");
+    if (kindEl) kindEl.value = kind;
+    akesUpdateLocalHint(form);
+    var wizHint = document.getElementById("wiz-local-hint");
+    if (wizHint) wizHint.hidden = kind !== "local";
+    var noteEl = document.getElementById("akes-preset-note") || document.getElementById("wiz-preset-note");
+    if (noteEl) {
+      noteEl.textContent = notes;
+      noteEl.hidden = !notes;
+    }
+    var urlEl = (form && form.base_url) || document.getElementById("wiz-url");
+    if (urlEl) {
+      if (!urlEl.dataset.presetBound) {
+        urlEl.dataset.presetBound = "1";
+        urlEl.addEventListener("input", function () {
+          var curOpt = sel.options[sel.selectedIndex];
+          var presetUrl = curOpt ? (curOpt.getAttribute("data-url") || "") : "";
+          sel.dataset.userEditedUrl = (!presetUrl && urlEl.value.trim()) ? "1" : "0";
+        });
+      }
+      var prevPresetUrl = sel.dataset.lastPresetUrl || "";
+      if (url) {
+        if (sel.dataset.userEditedUrl !== "1" || !urlEl.value || urlEl.value === prevPresetUrl) {
+          urlEl.value = url;
+        }
+        sel.dataset.userEditedUrl = "0";
+      } else if (urlEl.value === prevPresetUrl) {
+        urlEl.value = "";
+        sel.dataset.userEditedUrl = "0";
+      }
+      sel.dataset.lastPresetUrl = url;
+    }
+    var modelEl = (form && form.model_id) || document.getElementById("wiz-model");
+    if (model && modelEl && !modelEl.value) modelEl.value = model;
+    var wizName = document.getElementById("wiz-name");
+    if (wizName && opt.value) wizName.value = opt.text;
+  }
+  window.akesApplyPreset = akesApplyPreset;
+
+  function akesLoadModels(id, current, csrf, name, baseURL, authMode) {
+    var box = document.getElementById("akes-models-" + id);
+    if (!box) return;
+    if (!box.hidden && box.dataset.loaded === "1") {
+      box.hidden = true;
+      return;
+    }
+    box.dataset.loaded = "1";
+    if (!window.akesRenderModelBrowser) {
+      box.hidden = false;
+      box.textContent = box.dataset.browserUnavail || "Model browser unavailable.";
+      return;
+    }
+    window.akesRenderModelBrowser(box, {
+      connId: id,
+      currentModel: current,
+      chatOnly: false,
+      preferCached: false,
+      onSelect: function (pickedModel) {
+        var form = document.createElement("form");
+        form.method = "post";
+        form.action = "/providers/" + encodeURIComponent(id) + "/update";
+        function addHidden(k, v) {
+          var inp = document.createElement("input");
+          inp.type = "hidden"; inp.name = k; inp.value = v || "";
+          form.appendChild(inp);
+        }
+        addHidden("csrf_token", csrf);
+        addHidden("name", name);
+        addHidden("base_url", baseURL);
+        addHidden("auth_mode", authMode);
+        addHidden("model_id", pickedModel);
+        addHidden("quick_model_switch", "1");
+        if (window.akesSubmitForm) {
+          window.akesSubmitForm(form, null);
+        } else {
+          document.body.appendChild(form);
+          form.submit();
+        }
+      }
+    });
+  }
+  window.akesLoadModels = akesLoadModels;
+
+  function akesFillStarterRules() {
+    var ta = document.getElementById("akes-user-rules-text");
+    var ps = document.getElementById("akes-rules-preset");
+    if (!ta) return;
+    ta.value = [
+      "# Personal Engineering & Chat Rules (Agent Starter Kit style)",
+      "- Design & evidence first: verify file paths, symbol names, and command outputs before claiming results.",
+      "- Root-cause discipline: investigate root causes instead of patching symptoms blindly.",
+      "- Verification gate: never report tests or checks as passing unless run after the final edit with all cases verified.",
+      "- Keep changes modular, avoid logic duplication, and preserve existing comments/contracts.",
+      "- Be concise and structured; clearly separate observed facts from assumptions."
+    ].join("\n");
+    if (ps) ps.value = "agent-starter-kit";
+    if (ta.form) {
+      var cb = ta.form.querySelector('input[name="enabled"]');
+      if (cb) cb.checked = true;
+    }
+  }
+  window.akesFillStarterRules = akesFillStarterRules;
+
+  function akesPickRoleModel() {
+    var box = document.getElementById("akes-role-model-browser");
+    var input = document.getElementById("akes-role-model-input");
+    if (!box || !input) return;
+    var form = input.form;
+    var connId = form && form.connection_id ? form.connection_id.value : "";
+    if (!connId) {
+      box.hidden = false;
+      box.textContent = box.dataset.pickConnMsg || "Select a connection above first.";
+      return;
+    }
+    if (!box.hidden && box.dataset.connId === connId) {
+      box.hidden = true;
+      return;
+    }
+    box.dataset.connId = connId;
+    if (window.akesRenderModelBrowser) {
+      window.akesRenderModelBrowser(box, {
+        connId: connId,
+        currentModel: input.value.trim(),
+        chatOnly: false,
+        preferCached: true,
+        onSelect: function (picked) {
+          input.value = picked;
+          box.hidden = true;
+        }
+      });
+    }
+  }
+  window.akesPickRoleModel = akesPickRoleModel;
+
+  function initProviderSettingsHelpers() {
+    var newForm = document.querySelector("#akes-new-provider form");
+    var sel = newForm ? newForm.querySelector("select[name=provider_preset]") : null;
+    if (sel && newForm.base_url && !newForm.base_url.value) {
+      akesApplyPreset(sel);
+    }
   }
 
   // Projects server-side Folder Explorer modal
@@ -6542,6 +6716,7 @@
   function initPageModules() {
     groupHistoryTools();
     initSettingsTabs();
+    initProviderSettingsHelpers();
     initProjectDirBrowser();
     initChatSection();
     initLocalModelsManager();

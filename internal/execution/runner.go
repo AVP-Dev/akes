@@ -853,7 +853,7 @@ func (r *Runner) prepareWorkspace(ctx context.Context, t tasks.Task) (wsDir stri
 	if t.ProjectID != "" && r.projects != nil {
 		p, pErr := r.projects.Get(ctx, t.ProjectID)
 		if pErr == nil {
-			rules = p.RulesMD
+			rules = r.projects.EffectiveRules(p)
 			if p.LocalPath != "" {
 				if _, vErr := r.projects.ValidateUserLocalPath(ctx, p.LocalPath); vErr != nil {
 					return "", "", false, rules, vErr
@@ -992,7 +992,7 @@ func (r *Runner) verifyWorkspace(ctx context.Context, t tasks.Task, execID, wsDi
 	if t.ProjectID != "" && r.projects != nil {
 		if p, pErr := r.projects.Get(ctx, t.ProjectID); pErr == nil {
 			defs = p.Checks
-			projRules = p.RulesMD
+			projRules = r.projects.EffectiveRules(p)
 		}
 	}
 

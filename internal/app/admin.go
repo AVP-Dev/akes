@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/users"
@@ -32,6 +35,13 @@ type adminPageData struct {
 	TotalAuditEvents      int
 	MaxConcurrentTasks    int
 	AllowedLocalEndpoints string
+	AllowedProjectRoots   string
+	SandboxDetected       string
+	HasLLMKey             bool
+	HasGitHubToken        bool
+	HasASRKey             bool
+	Config                *config.Config
+	Connections           []providers.Connection
 	Users                 []domain.User
 }
 
@@ -53,6 +63,7 @@ func (a *Application) loadAdminPageData(ctx context.Context) adminPageData {
 
 	cfgSnap := a.currentConfig()
 	storageBytes := storage.DirSize(cfgSnap.Storage.DataDir)
+	conns, _ := a.Providers.ListConnections(ctx)
 	return adminPageData{
 		Version:               web.Version,
 		Uptime:                time.Since(a.StartedAt).Round(time.Second).String(),
@@ -68,6 +79,13 @@ func (a *Application) loadAdminPageData(ctx context.Context) adminPageData {
 		TotalAuditEvents:      totalAudits,
 		MaxConcurrentTasks:    cfgSnap.Execution.MaxConcurrentTasks,
 		AllowedLocalEndpoints: strings.Join(cfgSnap.Execution.AllowedLocalEndpoints, ", "),
+		AllowedProjectRoots:   strings.Join(cfgSnap.Execution.AllowedProjectRoots, ", "),
+		SandboxDetected:       string(security.DetectSandbox(cfgSnap.Execution.SandboxMode)),
+		HasLLMKey:             cfgSnap.LLM.Chat.APIKey != "" || os.Getenv(cfgSnap.LLM.Chat.APIKeyEnv) != "",
+		HasGitHubToken:        cfgSnap.GitHub.Token != "" || os.Getenv(cfgSnap.GitHub.TokenEnv) != "",
+		HasASRKey:             cfgSnap.ASR.APIKey != "" || os.Getenv(cfgSnap.ASR.APIKeyEnv) != "",
+		Config:                &cfgSnap,
+		Connections:           conns,
 		Users:                 userList,
 	}
 }

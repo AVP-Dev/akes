@@ -1,6 +1,7 @@
 {{define "admin_body"}}
 {{template "settings_subnav" .}}
 {{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
 <div class="page-wrap">
   {{if .Error}}<div class="alert alert-error">{{.Error}}</div>{{end}}
   {{if .Notice}}<div class="alert alert-success">{{.Notice}}</div>{{end}}
@@ -10,7 +11,6 @@
       <h1 class="page-title">{{call .T "admin.title"}}</h1>
       <p class="muted page-subtitle">{{call .T "admin.subtitle"}}</p>
     </div>
-    <a href="/settings#system" class="btn btn-sm">{{call .T "admin.system_settings_link"}}</a>
   </div>
 
   <div class="card">
@@ -32,6 +32,289 @@
       </div>
     </div>
   </div>
+
+  <div class="card" id="system">
+    <h2 class="card-title mb-xs">{{if $ru}}Папки на сервере, песочница и выполнение{{else}}Server Folders, Sandbox &amp; Execution{{end}}</h2>
+    <p class="muted text-sm mb-md">{{if $ru}}Глобальные параметры сервера, доступные администратору.{{else}}Global server policies and runtime limits for administrators.{{end}}</p>
+
+    <form method="post" action="/settings" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="next" value="/admin?notice=saved#system">
+
+      <div class="panel-item">
+        <h3 class="card-subtitle mb-xs">{{if $ru}}Папки на сервере{{else}}Server Folders{{end}}</h3>
+        <p class="muted text-xs mb-sm">{{if $ru}}Укажите, какие папки на сервере можно добавлять в «Проекты». Для обычного общения и просмотра файлов это не требуется.{{else}}Specify which host directories can be registered in Projects. Not required for normal chat or read-only inspection.{{end}}</p>
+        <div class="field">
+          <label>{{if $ru}}Разрешённые папки для проектов (через запятую){{else}}Allowed project roots (comma-separated){{end}}</label>
+          <input class="input" name="allowed_project_roots" value="{{if $d.AllowedProjectRoots}}{{$d.AllowedProjectRoots}}{{else if $d.Config}}{{range $i, $r := $d.Config.Execution.AllowedProjectRoots}}{{if $i}}, {{end}}{{$r}}{{end}}{{end}}" placeholder="/mnt/storage/work, /home/alexios/work">
+        </div>
+      </div>
+
+      {{if $d.Config}}
+      <div class="panel-item">
+        <h3 class="card-subtitle mb-xs">{{if $ru}}Песочница и исполнитель задач{{else}}Sandbox &amp; Task Executor{{end}}</h3>
+        <div class="grid-2">
+          <div class="field">
+            <label>{{if $ru}}Исполнитель задач по умолчанию{{else}}Default task executor{{end}}</label>
+            <select class="select" name="default_executor">
+              <option value="auto" {{if eq $d.Config.Execution.DefaultExecutor "auto"}}selected{{end}}>{{call .T "agents.executor_auto"}}</option>
+              <option value="native" {{if eq $d.Config.Execution.DefaultExecutor "native"}}selected{{end}}>{{call .T "agents.executor_native"}}</option>
+              <option value="codex" {{if eq $d.Config.Execution.DefaultExecutor "codex"}}selected{{end}}>codex</option>
+              <option value="opencode" {{if eq $d.Config.Execution.DefaultExecutor "opencode"}}selected{{end}}>opencode</option>
+              <option value="claude" {{if eq $d.Config.Execution.DefaultExecutor "claude"}}selected{{end}}>claude</option>
+              <option value="pi" {{if eq $d.Config.Execution.DefaultExecutor "pi"}}selected{{end}}>pi</option>
+              <option value="omp" {{if eq $d.Config.Execution.DefaultExecutor "omp"}}selected{{end}}>omp</option>
+              <option value="agy" {{if eq $d.Config.Execution.DefaultExecutor "agy"}}selected{{end}}>agy</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Песочница ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}не найдена{{end}}){{else}}Sandbox ({{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}not detected{{end}}){{end}}</label>
+            <select class="select" name="sandbox_mode">
+              <option value="auto" {{if eq $d.Config.Execution.SandboxMode "auto"}}selected{{end}}>{{if $ru}}Авто (безопасно){{else}}Auto (safe){{end}}</option>
+              <option value="bwrap" {{if eq $d.Config.Execution.SandboxMode "bwrap"}}selected{{end}}>bwrap</option>
+              <option value="sandbox-exec" {{if eq $d.Config.Execution.SandboxMode "sandbox-exec"}}selected{{end}}>sandbox-exec</option>
+              <option value="docker" {{if eq $d.Config.Execution.SandboxMode "docker"}}selected{{end}}>docker</option>
+              <option value="none" {{if eq $d.Config.Execution.SandboxMode "none"}}selected{{end}}>{{if $ru}}Выключена{{else}}Disabled{{end}}</option>
+            </select>
+          </div>
+        </div>
+        <details class="mt-xs" data-details-key="admin-exec-limits">
+          <summary class="muted text-sm cursor-pointer font-medium">{{if $ru}}Таймауты, лимиты задач и флаги изоляции{{else}}Task limits, timeouts &amp; isolation flags{{end}}</summary>
+          <div class="grid-2 mt-sm">
+            <div class="field"><label>{{if $ru}}Макс. вызовов LLM на задачу{{else}}Max LLM calls per task{{end}}</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
+            <div class="field"><label>{{if $ru}}Макс. токенов на задачу{{else}}Max tokens per task{{end}}</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
+            <div class="field"><label>{{if $ru}}Таймаут цикла диалога (сек){{else}}Agent loop timeout (sec){{end}}</label><input class="input" type="number" min="60" max="3600" name="loop_timeout_seconds" value="{{$d.Config.Execution.LoopTimeoutSeconds}}"></div>
+          </div>
+          <div class="toolbar-row row-wrap mt-xs gap-md">
+            <label class="checkbox-row"><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}><span>{{if $ru}}Разрешить запуск без изоляции{{else}}Allow unisolated execution{{end}}</span></label>
+            <label class="checkbox-row"><input type="checkbox" name="allow_network_in_sandbox" {{if $d.Config.Execution.AllowNetworkInSandbox}}checked{{end}}><span>{{if $ru}}Сеть в песочнице{{else}}Network inside sandbox{{end}}</span></label>
+          </div>
+        </details>
+      </div>
+
+      <details class="panel-item" data-details-key="system-env-fallbacks">
+        <summary class="muted text-sm cursor-pointer font-medium">{{if $ru}}Устаревшие / ENV-интеграции (GitHub, ASR{{if not $d.Connections}}, резервный LLM{{end}}){{else}}Legacy / ENV integrations (GitHub, ASR{{if not $d.Connections}}, fallback LLM{{end}}){{end}}</summary>
+        <div class="stack-md mt-sm">
+          {{if not $d.Connections}}
+          <div class="pb-sm border-bottom">
+            <h4 class="m-0 mb-xs">{{if $ru}}Резервный LLM (из конфига сервера){{else}}Fallback LLM (server config){{end}}</h4>
+            <div class="grid-2">
+              <div class="field"><label>Base URL</label><input class="input" name="llm_base_url" value="{{$d.Config.LLM.Chat.BaseURL}}"></div>
+              <div class="field"><label>Model ID</label><input class="input" name="llm_model_id" value="{{$d.Config.LLM.Chat.ModelID}}"></div>
+              <div class="field"><label>{{if $ru}}Имя ENV-переменной с ключом ({{$d.HasLLMKey}}){{else}}API key ENV variable ({{$d.HasLLMKey}}){{end}}</label><input class="input" name="llm_api_key_env" value="{{$d.Config.LLM.Chat.APIKeyEnv}}" placeholder="OPENAI_API_KEY"></div>
+              <div class="field"><label>{{if $ru}}Лимит контекста{{else}}Context limit{{end}}</label><input class="input" type="number" name="llm_context_limit" value="{{$d.Config.LLM.Chat.ContextLimit}}"></div>
+              <div class="field"><label>{{if $ru}}Макс. ответ{{else}}Max output{{end}}</label><input class="input" type="number" name="llm_max_output" value="{{$d.Config.LLM.Chat.MaxOutputTokens}}"></div>
+            </div>
+            <div class="toolbar-row row-wrap gap-md mt-xs">
+              <label class="checkbox-row"><input type="checkbox" name="llm_supports_tools" {{if $d.Config.LLM.Chat.SupportsTools}}checked{{end}}><span>Tools</span></label>
+              <label class="checkbox-row"><input type="checkbox" name="llm_supports_vision" {{if $d.Config.LLM.Chat.SupportsVision}}checked{{end}}><span>Vision</span></label>
+              <label class="checkbox-row"><input type="checkbox" name="llm_supports_streaming" {{if $d.Config.LLM.Chat.SupportsStream}}checked{{end}}><span>Stream</span></label>
+            </div>
+          </div>
+          {{end}}
+
+          <div class="pb-sm border-bottom">
+            <h4 class="m-0 mb-xs">GitHub ENV</h4>
+            <div class="field field-narrow">
+              <label>{{if $ru}}Имя ENV-переменной GitHub-токена (найден: {{$d.HasGitHubToken}}){{else}}GitHub token ENV variable (found: {{$d.HasGitHubToken}}){{end}}</label>
+              <input class="input" name="github_token_env" value="{{$d.Config.GitHub.TokenEnv}}" placeholder="GITHUB_TOKEN">
+            </div>
+          </div>
+
+          <div>
+            <h4 class="m-0 mb-xs">{{if $ru}}Голосовой ввод (ASR — Whisper){{else}}Voice Input (ASR — Whisper){{end}}</h4>
+            <p class="muted text-xs mb-sm">{{if $ru}}Нужен только для кнопки микрофона в чате (OpenAI Whisper или локальный Whisper API).{{else}}Used only for the microphone button in chat (OpenAI Whisper or compatible local Whisper API).{{end}}</p>
+            <div class="field"><label class="checkbox-row"><input type="checkbox" name="asr_enabled" {{if $d.Config.ASR.Enabled}}checked{{end}}><span>{{if $ru}}Включить распознавание речи (ключ: {{$d.HasASRKey}}){{else}}Enable speech recognition (key: {{$d.HasASRKey}}){{end}}</span></label></div>
+            <div class="grid-2">
+              <div class="field"><label>{{if $ru}}Адрес API речи{{else}}ASR Base URL{{end}}</label><input class="input" name="asr_base_url" value="{{$d.Config.ASR.BaseURL}}" placeholder="https://api.openai.com/v1"></div>
+              <div class="field"><label>{{if $ru}}Модель речи{{else}}ASR Model ID{{end}}</label><input class="input" name="asr_model_id" value="{{$d.Config.ASR.ModelID}}" placeholder="whisper-1"></div>
+              <div class="field"><label>{{if $ru}}Имя ENV-переменной с ключом{{else}}API key ENV variable{{end}}</label><input class="input" name="asr_api_key_env" value="{{$d.Config.ASR.APIKeyEnv}}" placeholder="OPENAI_API_KEY"></div>
+            </div>
+          </div>
+        </div>
+      </details>
+      {{end}}
+
+      <div>
+        <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
+      </div>
+    </form>
+  </div>
+
+  <details class="card my-md" id="local-decision-models" data-details-key="decision-service">
+    <summary class="cursor-pointer decision-summary-head">
+      <div class="row-between row-wrap gap-xs flex-1 min-w-0">
+        <div class="min-w-0">
+          <span class="font-semibold">{{if $ru}}Модели решений (Decision Service){{else}}Decision Models (Decision Service){{end}}</span>
+          <div class="muted text-xs mt-xs" data-decision-summary>
+            <span>{{if $ru}}Активная{{else}}Active{{end}}: <strong data-decision-active-label>{{if $ru}}Проверка…{{else}}Checking…{{end}}</strong></span>
+            <span class="ml-sm">{{if $ru}}Резервная{{else}}Fallback{{end}}: <strong data-decision-fallback-label>—</strong></span>
+          </div>
+        </div>
+        <div class="toolbar-row gap-xs">
+          <span class="badge lm-service-badge" data-local-service-badge>{{if $ru}}Проверка…{{else}}Checking…{{end}}</span>
+          <span class="badge" data-cf-status-badge hidden></span>
+        </div>
+      </div>
+    </summary>
+    <div class="mt-sm">
+      <div class="field max-w-28rem my-sm">
+        <label>{{if $ru}}Режим работы{{else}}Mode{{end}}</label>
+        <select class="select" data-decision-ui-mode>
+          <option value="disabled">{{if $ru}}Отключено{{else}}Disabled{{end}}</option>
+          <option value="local_only">{{if $ru}}Локальная модель{{else}}Local model{{end}}</option>
+          <option value="cloud_only">{{if $ru}}Облачная модель (Cloudflare){{else}}Cloud model (Cloudflare){{end}}</option>
+          <option value="cloud_first">{{if $ru}}Автоматический fallback (Облако → Локальная){{else}}Automatic fallback (Cloud → Local){{end}}</option>
+        </select>
+      </div>
+
+      <div data-decision-disabled-note class="muted text-sm my-xs" hidden>
+        {{if $ru}}Decision Service отключён. AKES использует стандартную логику без моделей решений.{{else}}Decision Service is disabled. AKES uses standard deterministic and LLM defaults.{{end}}
+      </div>
+
+      <div data-decision-local-section hidden class="pt-sm border-top">
+        <div class="row-between row-wrap gap-xs mb-xs">
+          <strong class="text-sm">{{if $ru}}Локальная модель{{else}}Local Model{{end}}</strong>
+          <div class="toolbar-row row-wrap gap-xs">
+            <button class="btn btn-sm" type="button" data-local-model-refresh>{{if $ru}}Обновить{{else}}Refresh{{end}}</button>
+            <button class="btn btn-sm" type="button" data-local-model-updates>{{if $ru}}Обновления{{else}}Updates{{end}}</button>
+            <button class="btn btn-primary btn-sm" type="button" data-local-model-catalog>{{if $ru}}Скачать Julia INT8{{else}}Download Julia INT8{{end}}</button>
+            <button class="btn btn-danger btn-sm" type="button" data-local-model-cancel hidden>{{if $ru}}Отмена{{else}}Cancel{{end}}</button>
+            <button class="btn btn-sm" type="button" data-local-model-import-toggle>{{if $ru}}Импорт{{else}}Import{{end}}</button>
+            <button class="btn btn-sm" type="button" data-local-model-disable>{{if $ru}}Отключить локальную{{else}}Disable local{{end}}</button>
+          </div>
+        </div>
+        <div class="lm-progress-box" data-local-model-progress hidden>
+          <div class="lm-progress-head">
+            <span class="lm-progress-title" data-local-progress-title>{{if $ru}}Скачивание модели…{{else}}Downloading model…{{end}}</span>
+            <span class="lm-progress-metrics mono tabular-nums" data-local-progress-metrics></span>
+          </div>
+          <div class="lm-progress-bar">
+            <div class="lm-progress-fill" data-local-progress-fill></div>
+          </div>
+          <div class="lm-progress-sub muted" data-local-progress-sub></div>
+        </div>
+        <form data-local-model-import hidden class="mt-sm" enctype="multipart/form-data">
+          <div class="grid-2">
+            <div class="field"><label>{{if $ru}}ID модели{{else}}Model ID{{end}}</label><input class="input" name="model_id" value="local/julia-1.5" required></div>
+            <div class="field"><label>{{if $ru}}Версия{{else}}Version{{end}}</label><input class="input" name="version" value="onnx-int8-import-1" required></div>
+          </div>
+          <div class="field"><label>{{if $ru}}Файл ONNX и tokenizer.json{{else}}ONNX model and tokenizer.json{{end}}</label><input class="input" name="files" type="file" multiple required></div>
+          <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Проверить и импортировать{{else}}Validate and import{{end}}</button>
+        </form>
+        <div data-local-model-status class="lm-status-banner muted text-xs my-xs" aria-live="polite"></div>
+        <div data-local-model-list class="lm-model-list"></div>
+      </div>
+
+      <div id="cloudflare-decision-settings" data-cf-decision data-decision-cloud-section hidden class="pt-sm mt-sm border-top">
+        <div class="row-between row-wrap gap-xs mb-xs">
+          <strong class="text-sm">{{if $ru}}Облачная модель (Cloudflare Workers AI · Clef){{else}}Cloud Model (Cloudflare Workers AI · Clef){{end}}</strong>
+          <span class="muted text-xs">{{if $ru}}Рекомендуется Clef Flash · Workers Free{{else}}Clef Flash recommended · Workers Free{{end}}</span>
+        </div>
+
+        <div data-cf-warning class="lm-status-banner alert-warning-inline text-xs mb-sm" hidden></div>
+        <div data-cf-error class="text-danger text-xs mb-xs" hidden></div>
+        <div data-cf-fallback class="muted text-xs mb-xs" hidden></div>
+
+        <div class="lm-progress-box mb-sm" data-cf-budget-box>
+          <div class="lm-progress-head">
+            <span class="lm-progress-title">{{if $ru}}Квота Neurons (сутки){{else}}Daily Neuron Quota{{end}}</span>
+            <span class="lm-progress-metrics mono tabular-nums" data-cf-budget-metrics>—</span>
+          </div>
+          <div class="lm-progress-bar">
+            <div class="lm-progress-fill" data-cf-budget-fill></div>
+          </div>
+          <div class="lm-progress-sub muted text-xs mt-xs" data-cf-budget-sub>—</div>
+        </div>
+
+        <details class="mb-sm" data-cf-curl-box>
+          <summary class="muted text-sm cursor-pointer">{{if $ru}}Импорт из cURL (из Cloudflare Dashboard){{else}}Import from cURL (from Cloudflare Dashboard){{end}}</summary>
+          <div class="mt-xs">
+            <textarea class="input mono text-xs" rows="3" data-cf-curl-input placeholder="curl https://api.cloudflare.com/client/v4/accounts/.../ai/run/@cf/cloudflare/clef-flash -H 'Authorization: Bearer ...' -d '{&quot;model&quot;:&quot;clef-flash&quot;,...}'"></textarea>
+            <div class="toolbar-row gap-xs mt-xs">
+              <button class="btn btn-sm" type="button" data-cf-curl-import>{{if $ru}}Извлечь параметры{{else}}Extract fields{{end}}</button>
+              <span class="muted text-xs" data-cf-curl-status></span>
+            </div>
+          </div>
+        </details>
+
+        <form data-cf-form>
+          <div class="grid-2">
+            <div class="field">
+              <label>Cloudflare Account ID</label>
+              <input class="input" type="text" name="account_id" data-cf-account-id placeholder="32-char Cloudflare Account ID">
+            </div>
+            <div class="field">
+              <label>Cloudflare API Token <span class="muted text-xs" data-cf-token-hint></span></label>
+              <input class="input" type="password" name="api_token" data-cf-token autocomplete="off" placeholder="{{if $ru}}Оставьте пустым, чтобы сохранить текущий{{else}}Leave blank to keep existing token{{end}}">
+            </div>
+            <div class="field">
+              <label>{{if $ru}}Модель решений{{else}}Decision Model{{end}}</label>
+              <select class="select" name="model_id" data-cf-model-select></select>
+            </div>
+          </div>
+          <div class="toolbar-row row-wrap gap-xs mt-xs">
+            <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Сохранить настройки Cloudflare{{else}}Save Cloudflare Settings{{end}}</button>
+            <button class="btn btn-sm" type="button" data-cf-test>{{if $ru}}Проверить соединение{{else}}Test Connection{{end}}</button>
+          </div>
+          <div data-cf-test-result class="muted text-xs mt-xs" aria-live="polite"></div>
+        </form>
+      </div>
+
+      <details class="mt-sm pt-sm border-top" data-details-key="decision-advanced">
+        <summary class="muted text-sm cursor-pointer font-medium">{{if $ru}}Дополнительные параметры Decision Service{{else}}Decision Service advanced parameters{{end}}</summary>
+        <div class="stack-md mt-sm">
+          <div>
+            <div class="muted text-xs mb-xs">{{if $ru}}Локальный runtime{{else}}Local runtime{{end}}</div>
+            <form data-local-decision-settings class="toolbar-row row-wrap gap-xs">
+              <label class="muted">{{if $ru}}Потоки CPU{{else}}CPU threads{{end}} <input class="input input-w-5" name="cpu_threads" type="number" min="1" max="64" value="2"></label>
+              <label class="muted">{{if $ru}}Таймаут (мс){{else}}Timeout ms{{end}} <input class="input input-w-7" name="timeout_ms" type="number" min="100" max="30000" value="750"></label>
+              <button class="btn btn-sm" type="submit">{{if $ru}}Сохранить{{else}}Save{{end}}</button>
+            </form>
+            <div data-local-runtime-list class="lm-runtime-list muted text-xs mt-xs"></div>
+          </div>
+
+          <div>
+            <div class="muted text-xs mb-xs">{{if $ru}}Cloudflare: таймаут, лимит бюджета, ручная модель и тарифы{{else}}Cloudflare: timeout, budget limit, manual model &amp; tariffs{{end}}</div>
+            <div class="grid-2">
+              <div class="field">
+                <label>{{if $ru}}Ручной Model ID (необязательно){{else}}Manual Model ID (optional){{end}}</label>
+                <input class="input" type="text" name="custom_model_add" data-cf-custom-model placeholder="@cf/cloudflare/clef-flash-v2">
+              </div>
+              <div class="field">
+                <label>Model Selector</label>
+                <input class="input" type="text" name="model_selector" data-cf-model-selector placeholder="clef-flash">
+              </div>
+              <div class="field">
+                <label>{{if $ru}}Лимит дневного бюджета (%){{else}}Daily Budget Limit (%){{end}}</label>
+                <input class="input" type="number" name="usage_limit_pct" data-cf-limit-pct min="1" max="100" step="1" value="80">
+              </div>
+              <div class="field">
+                <label>{{if $ru}}Таймаут облачного запроса (мс){{else}}Cloud Timeout (ms){{end}}</label>
+                <input class="input" type="number" name="timeout_ms" data-cf-timeout-ms min="200" max="60000" value="5000">
+              </div>
+              <div class="field">
+                <label>Context Window (tokens)</label>
+                <input class="input" type="number" name="context_window" data-cf-context-window min="512" max="1000000" placeholder="24576">
+              </div>
+              <div class="field">
+                <label>Max Questions / State</label>
+                <input class="input" type="number" name="max_questions" data-cf-max-questions min="1" max="64" placeholder="64">
+              </div>
+              <div class="field">
+                <label>Neurons / 1K Input Tokens</label>
+                <input class="input" type="number" name="neurons_per_1k_input" data-cf-neurons-in min="0" step="0.0001" placeholder="3.4545">
+              </div>
+            </div>
+            <div class="toolbar-row row-wrap gap-xs mt-xs">
+              <button class="btn btn-sm" type="button" data-cf-adv-save>{{if $ru}}Сохранить параметры Cloudflare{{else}}Save Cloudflare parameters{{end}}</button>
+              <button class="btn btn-sm" type="button" data-cf-refresh-catalog>{{if $ru}}Обновить каталог моделей{{else}}Refresh model catalog{{end}}</button>
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+  </details>
 
   <div class="card">
     <h3 class="card-subtitle">{{call .T "admin.limits_title"}}</h3>
