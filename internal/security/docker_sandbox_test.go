@@ -1,0 +1,56 @@
+package security
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestWrapCommandDockerMountsAndEnvNormalization(t *testing.T) {
+	ws := t.TempDir()
+	cacheDir := filepath.Join(t.TempDir(), "gocache")
+
+	res, err := WrapCommand(SandboxSpec{
+		Mode:         string(SandboxDocker),
+		WorkspaceDir: ws,
+		ExecID:       "exec_1",
+		MaxMemoryMB:  256,
+		MaxProcesses: 64,
+		ContainerMounts: []ContainerMount{
+			{HostPath: cacheDir, ContainerPath: "/gocache"},
+		},
+		ExtraEnv: map[string]string{
+			"GOCACHE":     "/gocache",
+			"GOTOOLCHAIN": "local",
+			"PATH":        "C:\\Windows\\System32",
+		},
+	}, "go", []string{"run", "./script.go"})
+	if err != nil {
+		t.Fatalf("WrapCommand docker: %v", err)
+	}
+	defer res.Cleanup()
+
+	if res.Binary != "docker" {
+		t.Fatalf("expected docker binary, got %q", res.Binary)
+	}
+	wantMount := resolveRealPath(cacheDir) + ":/gocache"
+	if !slices.Contains(res.Args, wantMount) {
+		t.Fatalf("expected container mount %q in args %v", wantMount, res.Args)
+	}
+	if !slices.Contains(res.Args, "GOCACHE=/gocache") || !slices.Contains(res.Args, "GOTOOLCHAIN=local") {
+		t.Fatalf("expected GOCACHE and GOTOOLCHAIN in docker args %v", res.Args)
+	}
+	if !slices.Contains(res.Args, "TMPDIR=/tmp") || !slices.Contains(res.Args, "--network=none") || !slices.Contains(res.Args, "--cap-drop=ALL") {
+		t.Fatalf("missing required container hardening flags in %v", res.Args)
+	}
+	for _, a := range res.Args {
+		if strings.Contains(a, "C:\\Windows") {
+			t.Fatalf("host PATH leaked into docker container args: %v", res.Args)
+		}
+	}
+
+	if got := dockerSafeContainerTarget(`C:\Users\alice\cache`, 0); got != "/mnt/akes-extra-0" {
+		t.Fatalf("expected sanitized container path for Windows host path, got %q", got)
+	}
+}

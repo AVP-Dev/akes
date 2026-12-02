@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.4.13] - 2026-12-02
+
+### Added
+- **Unified Desktop & Cross-Platform Client Bridge on `master`**: Merged `feat/cross-platform` into `master` (`migrations/022_client_bridges.sql`, Tauri Desktop launcher + Core sidecar, Client Bridge framework, and remote mode support).
+- **Independent Desktop App Updater (`desktop/src-tauri/src/updater.rs`, `desktop/src-tauri/src/lib.rs`, `desktop/ui/index.html`)**: Added a dedicated Desktop App Updates panel (`#app-update-card`) in the Desktop launcher with manual Check / Apply actions, auto-update toggle (`desktop_auto_update`), native macOS dialogs via tray/menu ("Check Desktop Update..."), background update notifications, and explicit errors when release assets are absent.
+- **macOS Desktop CI Release Pipeline (`.github/workflows/release.yml`, `desktop/scripts/package-darwin-release.sh`)**: Added automated `akes-desktop-darwin-arm64.tar.gz`, `akes-desktop-darwin-amd64.tar.gz`, and `akes-desktop-SHA256SUMS.txt` packaging and GitHub Release attachment on `v*` tags without requiring paid signing secrets.
+
+### Changed
+- **Server vs. Desktop Update Disambiguation (`web/templates/settings.html`, `web/templates/layout.html`, `web/static/app.js`)**: Clearly labeled web UI update banners/settings as `AKES Core` (server) updates with guidance for `AKES Desktop` updates, and added an automatic one-shot `?refresh=1` fetch when cached release info is empty.
+
 ## [0.4.12] - 2026-12-02
 
 ### Added & Fixed

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -47,7 +48,7 @@ func (c *Client) runGit(ctx context.Context, dir string, args ...string) (string
 	// metadata can never execute arbitrary commands on the AKES host.
 	safeArgs := make([]string, 0, 8+len(args))
 	safeArgs = append(safeArgs,
-		"-c", "core.hooksPath=/dev/null",
+		"-c", "core.hooksPath="+os.DevNull,
 		"-c", "core.fsmonitor=false",
 		"-c", "advice.detachedHead=false",
 		"-c", "submodule.recurse=false",
@@ -328,7 +329,7 @@ func (c *Client) WorktreeDiff(ctx context.Context, worktreePath, baseSHA string)
 				break
 			}
 			// `git diff --no-index` exits with code 1 when differences exist.
-			uDiff, _, _ := c.runGit(ctx, worktreePath, "diff", "--no-index", "--", "/dev/null", f)
+			uDiff, _, _ := c.runGit(ctx, worktreePath, "diff", "--no-index", "--", os.DevNull, f)
 			if uDiff != "" {
 				if sb.Len() > 0 && !strings.HasSuffix(sb.String(), "\n") {
 					sb.WriteByte('\n')

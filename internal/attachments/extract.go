@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -585,15 +586,20 @@ func extractTextFile(name string, data []byte) string {
 	return Excerpt(string(data), ExcerptBytes)
 }
 
-// VideoMetadata and VideoFrame use a seekable descriptor. The process can
-// access only that descriptor and its output pipe, including for MP4 seeking.
+// VideoMetadata and VideoFrame use a seekable descriptor on POSIX or a private temp file on Windows.
 func VideoMetadata(ctx context.Context, att Attachment, data []byte) (string, error) {
 	format, err := videoDemuxer(att)
 	if err != nil {
 		return "", err
 	}
-	b, err := runVideo(ctx, data, ExcerptBytes, "ffprobe", "-v", "error", "-max_alloc", "67108864", "-protocol_whitelist", "fd,pipe",
-		"-f", format, "-fd", "0", "-show_entries", "format=duration:stream=codec_name,codec_type,width,height", "-of", "json", "fd:")
+	b, err := runVideo(ctx, data, ExcerptBytes, "ffprobe", func(fileArg string) []string {
+		if fileArg != "" {
+			return []string{"-v", "error", "-max_alloc", "67108864", "-protocol_whitelist", "file,pipe",
+				"-f", format, "-show_entries", "format=duration:stream=codec_name,codec_type,width,height", "-of", "json", fileArg}
+		}
+		return []string{"-v", "error", "-max_alloc", "67108864", "-protocol_whitelist", "fd,pipe",
+			"-f", format, "-fd", "0", "-show_entries", "format=duration:stream=codec_name,codec_type,width,height", "-of", "json", "fd:"}
+	})
 	if err != nil {
 		return "", err
 	}
@@ -605,22 +611,43 @@ func VideoFrame(ctx context.Context, att Attachment, data []byte, timestamp stri
 	if err != nil {
 		return nil, err
 	}
-	png, err := runVideo(ctx, data, 6<<20, "ffmpeg", "-v", "error", "-nostdin", "-max_alloc", "67108864", "-protocol_whitelist", "fd,pipe",
-		"-threads", "1", "-f", format, "-ss", timestamp, "-fd", "0", "-i", "fd:", "-map", "0:v:0", "-frames:v", "1",
-		"-vf", "scale=960:960:force_original_aspect_ratio=decrease", "-c:v", "png", "-f", "image2pipe", "pipe:1")
+	png, err := runVideo(ctx, data, 6<<20, "ffmpeg", func(fileArg string) []string {
+		if fileArg != "" {
+			return []string{"-v", "error", "-nostdin", "-max_alloc", "67108864", "-protocol_whitelist", "file,pipe",
+				"-threads", "1", "-f", format, "-ss", timestamp, "-i", fileArg, "-map", "0:v:0", "-frames:v", "1",
+				"-vf", "scale=960:960:force_original_aspect_ratio=decrease", "-c:v", "png", "-f", "image2pipe", "pipe:1"}
+		}
+		return []string{"-v", "error", "-nostdin", "-max_alloc", "67108864", "-protocol_whitelist", "fd,pipe",
+			"-threads", "1", "-f", format, "-ss", timestamp, "-fd", "0", "-i", "fd:", "-map", "0:v:0", "-frames:v", "1",
+			"-vf", "scale=960:960:force_original_aspect_ratio=decrease", "-c:v", "png", "-f", "image2pipe", "pipe:1"}
+	})
 	if err == nil && len(png) == 0 {
 		err = errors.New("no video frame at the requested time")
 	}
 	return png, err
 }
 
-func runVideo(ctx context.Context, data []byte, limit int, binary string, args ...string) ([]byte, error) {
+func runVideo(ctx context.Context, data []byte, limit int, binary string, buildArgs func(fileArg string) []string) ([]byte, error) {
 	f, err := os.CreateTemp("", "akes-video-*")
 	if err != nil {
 		return nil, err
 	}
+	tempPath := f.Name()
+	if runtime.GOOS == "windows" {
+		if _, err := f.Write(data); err != nil {
+			_ = f.Close()
+			_ = os.Remove(tempPath)
+			return nil, err
+		}
+		if err := f.Close(); err != nil {
+			_ = os.Remove(tempPath)
+			return nil, err
+		}
+		defer os.Remove(tempPath)
+		return runExtractor(ctx, nil, limit, binary, buildArgs(tempPath)...)
+	}
 	defer f.Close()
-	if err := os.Remove(f.Name()); err != nil {
+	if err := os.Remove(tempPath); err != nil {
 		return nil, err
 	}
 	if _, err := f.Write(data); err != nil {
@@ -629,7 +656,7 @@ func runVideo(ctx context.Context, data []byte, limit int, binary string, args .
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	return runExtractor(ctx, f, limit, binary, args...)
+	return runExtractor(ctx, f, limit, binary, buildArgs("")...)
 }
 
 func videoDemuxer(att Attachment) (string, error) {

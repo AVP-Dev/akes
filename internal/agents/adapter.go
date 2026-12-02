@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/AVP-Dev/akes/internal/oscompat"
 )
 
 // Capabilities describes what a CLI agent adapter supports.
@@ -111,11 +113,23 @@ func resolveBinaryPath(binary string) (string, error) {
 			filepath.Join(home, ".npm-global", "bin"),
 		)
 	}
-	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+	if runtime.GOOS == "windows" {
+		if appData := strings.TrimSpace(os.Getenv("APPDATA")); appData != "" {
+			dirs = append(dirs, filepath.Join(appData, "npm"))
+		}
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			dirs = append(dirs, filepath.Join(localAppData, "Programs"))
+		}
+	} else {
+		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+	}
+	candidates := oscompat.ExecutableCandidates(binary)
 	for _, dir := range dirs {
-		cand := filepath.Join(dir, binary)
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-			return cand, nil
+		for _, name := range candidates {
+			cand := filepath.Join(dir, name)
+			if oscompat.IsExecutableFile(cand) {
+				return cand, nil
+			}
 		}
 	}
 	return "", exec.ErrNotFound

@@ -1,7 +1,6 @@
 package decision
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -11,8 +10,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/AVP-Dev/akes/internal/oscompat"
 )
 
 // Required RAM in megabytes for text-only decision models.
@@ -56,70 +56,11 @@ func CheckSystemResources(path string, precision string) error {
 }
 
 func availableDiskBytes(path string) (int64, error) {
-	checkPath := path
-	for {
-		if st, err := os.Stat(checkPath); err == nil && st.IsDir() {
-			break
-		}
-		parent := checkPath[:strings.LastIndex(checkPath, string(os.PathSeparator))]
-		if parent == "" || parent == checkPath {
-			checkPath = "."
-			break
-		}
-		checkPath = parent
-	}
-
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(checkPath, &st); err != nil {
-		return 0, err
-	}
-	return int64(st.Bavail) * int64(st.Bsize), nil
+	return oscompat.AvailableDiskBytes(path)
 }
 
 func availableRAMMB() (int, error) {
-	switch runtime.GOOS {
-	case "linux":
-		f, err := os.Open("/proc/meminfo")
-		if err != nil {
-			return 0, err
-		}
-		defer f.Close()
-		scanner := bufio.NewScanner(f)
-		for scanner.Scan() {
-			line := scanner.Text()
-			if strings.HasPrefix(line, "MemAvailable:") {
-				fields := strings.Fields(line)
-				if len(fields) >= 2 {
-					kb, err := strconv.Atoi(fields[1])
-					if err == nil {
-						return kb / 1024, nil
-					}
-				}
-			}
-		}
-		return 0, errors.New("MemAvailable not found in /proc/meminfo")
-	case "darwin":
-		// On macOS parse vm_stat to calculate actual available memory (free + inactive + purgeable + speculative)
-		out, err := exec.Command("vm_stat").Output()
-		if err == nil {
-			availMB, parseErr := parseVMStatOutput(string(out))
-			if parseErr == nil && availMB > 0 {
-				return availMB, nil
-			}
-		}
-		// Fallback to sysctl hw.memsize if vm_stat is unavailable
-		cmd := exec.Command("sysctl", "-n", "hw.memsize")
-		out, err = cmd.Output()
-		if err == nil {
-			bytes, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-			if err == nil {
-				return int(bytes / (1024 * 1024) / 4), nil
-			}
-		}
-		return 0, err
-	default:
-		return 0, nil // Unsupported OS; do not block
-	}
+	return oscompat.AvailableRAMMB()
 }
 
 // parseVMStatOutput parses macOS vm_stat output to compute available RAM in megabytes.

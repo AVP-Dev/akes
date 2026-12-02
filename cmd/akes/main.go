@@ -3,15 +3,18 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,11 +26,12 @@ import (
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/execruntime"
+	"github.com/AVP-Dev/akes/internal/hybrid"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/users"
 	"github.com/AVP-Dev/akes/internal/web"
-	"golang.org/x/sys/unix"
 )
 
 func main() {
@@ -43,13 +47,25 @@ func run(args []string) error {
 		sub = args[0]
 		args = args[1:]
 	}
+	if sub == "bridge" {
+		return runBridge(args)
+	}
 
 	fs := flag.NewFlagSet("akes "+sub, flag.ContinueOnError)
 	cfgPath := fs.String("config", defaultConfigPath(), "path to akes.yaml")
+	appMode := fs.String("mode", defaultAppMode(), "deployment mode: server or desktop")
+	listenOverride := ""
+	readyJSON := false
+	shutdownOnStdinEOF := false
 	forceFlag := false
 	includeSecretsFlag := false
 	stdinFlag := false
 	userFlag := ""
+	if sub == "serve" {
+		fs.StringVar(&listenOverride, "listen", "", "override server.listen_addr (supports 127.0.0.1:0 ephemeral port)")
+		fs.BoolVar(&readyJSON, "ready-json", false, "emit one JSON readiness line to stdout once HTTP listener is bound")
+		fs.BoolVar(&shutdownOnStdinEOF, "shutdown-on-stdin-eof", false, "shut down gracefully when stdin reaches EOF (for desktop sidecar supervision)")
+	}
 	if sub == "backup" {
 		fs.BoolVar(&forceFlag, "force", false, "overwrite destination backup file if it already exists")
 		fs.BoolVar(&includeSecretsFlag, "include-secrets", false, "include secret values in backed-up config (discouraged)")
@@ -65,9 +81,55 @@ func run(args []string) error {
 		return err
 	}
 
-	cfg, err := config.Load(*cfgPath)
+	explicitConfig := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "config" {
+			explicitConfig = true
+		}
+	})
+	resolvedCfgPath := *cfgPath
+	var desktopDataDir string
+	if strings.EqualFold(strings.TrimSpace(*appMode), "desktop") {
+		dCfgDir, dDataDir, dErr := oscompat.ResolveDesktopDirs("AKES")
+		if dErr != nil {
+			return fmt.Errorf("resolve desktop directories: %w", dErr)
+		}
+		if (!explicitConfig && strings.TrimSpace(os.Getenv("AKES_CONFIG")) == "") || resolvedCfgPath == "" {
+			resolvedCfgPath = filepath.Join(dCfgDir, "akes.yaml")
+		}
+		if strings.TrimSpace(os.Getenv("AKES_DATA_DIR")) == "" {
+			desktopDataDir = dDataDir
+		}
+	}
+
+	cfg, err := config.Load(resolvedCfgPath)
 	if err != nil {
 		return err
+	}
+	modeClean := strings.ToLower(strings.TrimSpace(*appMode))
+	if modeClean != "desktop" {
+		modeClean = "server"
+	}
+	cfg.Server.RuntimeMode = modeClean
+	if sub == "serve" && modeClean == "desktop" {
+		if tok := strings.TrimSpace(os.Getenv("AKES_DESKTOP_HANDOFF_TOKEN")); tok != "" {
+			cfg.Server.DesktopHandoffToken = tok
+			_ = os.Unsetenv("AKES_DESKTOP_HANDOFF_TOKEN")
+		}
+	}
+	if desktopDataDir != "" && (cfg.Storage.DataDir == "data" || cfg.Storage.DataDir == "./data") {
+		cfg.Storage.DataDir = desktopDataDir
+		cfg.Storage.DBPath = ""
+		cfg.Storage.AttachmentsDir = ""
+		cfg.Storage.RepositoriesDir = ""
+		cfg.Storage.WorkspacesDir = ""
+		cfg.Storage.ArtifactsDir = ""
+		cfg.Storage.LogsDir = ""
+		cfg.Storage.BackupsDir = ""
+		cfg.ResolveStoragePaths()
+	}
+	if strings.TrimSpace(listenOverride) != "" {
+		cfg.Server.ListenAddr = strings.TrimSpace(listenOverride)
 	}
 	if err := cfg.EnsureStorageDirs(); err != nil {
 		return err
@@ -75,22 +137,32 @@ func run(args []string) error {
 
 	switch sub {
 	case "serve":
-		return runServe(cfg, *cfgPath)
+		return runServe(cfg, resolvedCfgPath, serveOptions{
+			ReadyJSON:          readyJSON,
+			ShutdownOnStdinEOF: shutdownOnStdinEOF,
+		})
 	case "health":
 		return runHealth(cfg)
 	case "backup":
-		return runBackup(cfg, *cfgPath, fs.Args(), forceFlag, includeSecretsFlag)
+		return runBackup(cfg, resolvedCfgPath, fs.Args(), forceFlag, includeSecretsFlag)
 	case "restore":
-		return runRestore(cfg, *cfgPath, fs.Args(), forceFlag)
+		return runRestore(cfg, resolvedCfgPath, fs.Args(), forceFlag)
 	case "doctor":
-		return runDoctor(cfg, *cfgPath)
+		return runDoctor(cfg, resolvedCfgPath)
 	case "set-password":
-		return runSetPasswordForUser(cfg, *cfgPath, userFlag, fs.Args(), stdinFlag, os.Stdin)
+		return runSetPasswordForUser(cfg, resolvedCfgPath, userFlag, fs.Args(), stdinFlag, os.Stdin)
 	case "cli-login":
 		return runCLILogin(cfg, userFlag, fs.Args())
 	default:
-		return fmt.Errorf("unknown command %q (supported: serve, health, backup, restore, doctor, set-password, cli-login)", sub)
+		return fmt.Errorf("unknown command %q (supported: serve, bridge, health, backup, restore, doctor, set-password, cli-login)", sub)
 	}
+}
+
+func defaultAppMode() string {
+	if v := strings.TrimSpace(os.Getenv("AKES_APP_MODE")); v != "" {
+		return v
+	}
+	return "server"
 }
 
 func defaultConfigPath() string {
@@ -103,28 +175,23 @@ func defaultConfigPath() string {
 	return ""
 }
 
-func acquireInstanceLock(dataDir string) (*os.File, error) {
-	lockPath := filepath.Join(dataDir, "akes.lock")
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open instance lock %s: %w", lockPath, err)
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("another AKES instance appears to be running (lock %s held): %w", lockPath, err)
-	}
-	return f, nil
+type serveOptions struct {
+	ReadyJSON          bool
+	ShutdownOnStdinEOF bool
 }
 
-func runServe(cfg *config.Config, cfgPath string) error {
+func acquireInstanceLock(dataDir string) (*oscompat.FileLock, error) {
+	return oscompat.AcquireFileLock(filepath.Join(dataDir, "akes.lock"))
+}
+
+func runServe(cfg *config.Config, cfgPath string, opts serveOptions) error {
 	lockFile, err := acquireInstanceLock(cfg.Storage.DataDir)
 	if err != nil {
 		return err
 	}
 	releaseLock := func() {
 		if lockFile != nil {
-			_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-			_ = lockFile.Close()
+			_ = lockFile.Release()
 			lockFile = nil
 		}
 	}
@@ -136,7 +203,7 @@ func runServe(cfg *config.Config, cfgPath string) error {
 	}
 	defer application.Close()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	var restartMu sync.Mutex
@@ -147,30 +214,53 @@ func runServe(cfg *config.Config, cfgPath string) error {
 		restartMu.Unlock()
 		stop()
 	})
+	if opts.ShutdownOnStdinEOF {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	}
 
 	if err := application.Start(ctx); err != nil {
 		return err
 	}
 
+	ln, err := net.Listen("tcp", cfg.Server.ListenAddr)
+	if err != nil {
+		return err
+	}
+	actualAddr := ln.Addr().String()
+
 	httpServer := &http.Server{
-		Addr:              cfg.Server.ListenAddr,
+		Addr:              actualAddr,
 		Handler:           application.Web.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
+	build := buildinfo.Current()
+	application.Logger.Info(ctx, "AKES server starting",
+		"version", build.Version,
+		"build_commit", build.BuildCommit,
+		"build_date", build.BuildDate,
+		"build_modified", build.BuildModified,
+		"listen_addr", actualAddr,
+		"sandbox_detected", string(security.DetectSandbox(cfg.Execution.SandboxMode)),
+	)
+	if opts.ReadyJSON {
+		readyPayload, _ := json.Marshal(map[string]any{
+			"event":       "listening",
+			"listen_addr": actualAddr,
+			"url":         "http://" + actualAddr,
+			"pid":         os.Getpid(),
+			"version":     build.Version,
+		})
+		fmt.Println(string(readyPayload))
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
-		build := buildinfo.Current()
-		application.Logger.Info(ctx, "AKES server starting",
-			"version", build.Version,
-			"build_commit", build.BuildCommit,
-			"build_date", build.BuildDate,
-			"build_modified", build.BuildModified,
-			"listen_addr", cfg.Server.ListenAddr,
-			"sandbox_detected", string(security.DetectSandbox(cfg.Execution.SandboxMode)),
-		)
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)
@@ -266,12 +356,8 @@ func checkBackupFreeSpace(dbPath, destDir string) error {
 		}
 	}
 	need += 4 * 1024 * 1024 // headroom for VACUUM INTO
-	var st unix.Statfs_t
-	if err := unix.Statfs(destDir, &st); err == nil {
-		avail := int64(st.Bavail) * int64(st.Bsize)
-		if avail > 0 && avail < need {
-			return fmt.Errorf("insufficient disk space in %s: available=%d bytes, required>=%d bytes", destDir, avail, need)
-		}
+	if avail, err := oscompat.AvailableDiskBytes(destDir); err == nil && avail > 0 && avail < need {
+		return fmt.Errorf("insufficient disk space in %s: available=%d bytes, required>=%d bytes", destDir, avail, need)
 	}
 	return nil
 }
@@ -286,8 +372,7 @@ func runRestore(cfg *config.Config, cfgPath string, args []string, force bool) e
 		return fmt.Errorf("cannot restore while AKES server is running; stop the service first (%w)", err)
 	}
 	defer func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
+		_ = lockFile.Release()
 	}()
 
 	src := args[0]
@@ -605,10 +690,132 @@ func runCLILogin(cfg *config.Config, targetUsername string, args []string) error
 		"XDG_DATA_HOME=" + filepath.Join(cliHome, ".local", "share"),
 		"XDG_CACHE_HOME=" + filepath.Join(cliHome, ".cache"),
 	}
+	if runtime.GOOS == "windows" {
+		cmd.Env = append(cmd.Env,
+			"USERPROFILE="+cliHome,
+			"APPDATA="+filepath.Join(cliHome, "AppData", "Roaming"),
+			"LOCALAPPDATA="+filepath.Join(cliHome, "AppData", "Local"),
+			"SystemRoot="+os.Getenv("SystemRoot"),
+			"COMSPEC="+os.Getenv("COMSPEC"),
+		)
+	}
 	if err := cmd.Run(); err != nil {
 		return err
 	}
 	st := agents.CheckUserCLIAuth(context.Background(), store, cfg.Storage.DataDir, u.ID, agentName, true)
 	fmt.Printf("cli-login complete: user=%s agent=%s status=%s cli_home=%s\n", u.Username, agentName, st.AuthStatus, st.CLIHomeDir)
 	return nil
+}
+
+type stringListFlag []string
+
+func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringListFlag) Set(val string) error {
+	val = strings.TrimSpace(val)
+	if val != "" {
+		*s = append(*s, val)
+	}
+	return nil
+}
+
+func runBridge(args []string) error {
+	fs := flag.NewFlagSet("akes bridge", flag.ContinueOnError)
+	serverURL := fs.String("server", "", "remote AKES server URL (https://... or loopback http://...)")
+	clientName := fs.String("name", "", "human-readable client bridge name")
+	enableFSRead := fs.Bool("enable-fs-read", false, "explicitly enable read-only client.fs.* access (default false)")
+	enableFSWrite := fs.Bool("enable-fs-write", false, "explicitly enable write client.fs.write access (default false)")
+	enableCLIExec := fs.Bool("enable-cli-exec", false, "explicitly enable allowlisted client.cli.exec access (default false)")
+	confirmStdioJSON := fs.Bool("confirm-stdio-json", false, "exchange local Confirmation Gate prompts as JSON lines over stdout/stdin (desktop shell mode)")
+	var rootPairs stringListFlag
+	var allowCmds stringListFlag
+	fs.Var(&rootPairs, "root", "allowed local filesystem root as alias=/abs/path (repeatable)")
+	fs.Var(&allowCmds, "allow-cmd", "explicit allowed CLI executable name (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	token := strings.TrimSpace(os.Getenv("AKES_BRIDGE_TOKEN"))
+	_ = os.Unsetenv("AKES_BRIDGE_TOKEN")
+	if token == "" {
+		return errors.New("AKES_BRIDGE_TOKEN environment variable is required")
+	}
+
+	roots := make(map[string]string, len(rootPairs))
+	for _, pair := range rootPairs {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok || strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+			return fmt.Errorf("invalid --root %q (expected alias=/path)", pair)
+		}
+		roots[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+
+	var confirmFn hybrid.ConfirmFunc
+	if *confirmStdioJSON {
+		dec := json.NewDecoder(os.Stdin)
+		confirmFn = func(ctx context.Context, req hybrid.CapabilityRequest) (bool, error) {
+			promptID := domain.NewID("cfm")
+			promptLine, _ := json.Marshal(map[string]any{
+				"event":      "confirm_request",
+				"id":         promptID,
+				"operation":  req.Operation,
+				"root_alias": req.RootAlias,
+				"rel_path":   req.RelPath,
+				"command":    req.Command,
+				"args":       req.Args,
+				"cwd_alias":  req.CwdAlias,
+				"reason":     req.Reason,
+			})
+			fmt.Println(string(promptLine))
+			type ackMsg struct {
+				ID       string `json:"id"`
+				Approved bool   `json:"approved"`
+			}
+			for {
+				var ack ackMsg
+				if err := dec.Decode(&ack); err != nil {
+					return false, err
+				}
+				if ack.ID == promptID {
+					return ack.Approved, nil
+				}
+			}
+		}
+	} else {
+		confirmFn = func(ctx context.Context, req hybrid.CapabilityRequest) (bool, error) {
+			fi, err := os.Stdin.Stat()
+			if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+				return false, errors.New("non-interactive bridge requires --confirm-stdio-json (fail closed)")
+			}
+			fmt.Fprintf(os.Stderr, "\n[AKES Hybrid Confirmation] op=%s root=%s path=%s cmd=%s args=%v reason=%q\nApprove? [y/N]: ",
+				req.Operation, req.RootAlias, req.RelPath, req.Command, req.Args, req.Reason)
+			reader := bufio.NewReader(os.Stdin)
+			ans, err := reader.ReadString('\n')
+			if err != nil {
+				return false, err
+			}
+			ans = strings.ToLower(strings.TrimSpace(ans))
+			return ans == "y" || ans == "yes", nil
+		}
+	}
+
+	agent, err := hybrid.NewBridgeAgent(hybrid.AgentConfig{
+		ServerURL:       *serverURL,
+		BridgeToken:     token,
+		ClientName:      *clientName,
+		Capabilities:    hybrid.CapabilitySet{FSRead: *enableFSRead, FSWrite: *enableFSWrite, CLIExec: *enableCLIExec},
+		Roots:           roots,
+		AllowedCommands: allowCmds,
+		ConfirmFunc:     confirmFn,
+	})
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *confirmStdioJSON {
+		ready, _ := json.Marshal(map[string]any{"event": "bridge_connecting", "server": *serverURL})
+		fmt.Println(string(ready))
+	}
+	return agent.Run(ctx)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/git"
 	"github.com/AVP-Dev/akes/internal/github"
 	"github.com/AVP-Dev/akes/internal/hosttools"
+	"github.com/AVP-Dev/akes/internal/hybrid"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/mcp"
 	"github.com/AVP-Dev/akes/internal/memory"
@@ -79,6 +81,7 @@ type Application struct {
 	Agents             *agents.Manager
 	Runner             *execution.Runner
 	ExecRuntime        *execruntime.Service
+	Hybrid             *hybrid.BridgeManager
 	Attachments        *attachments.Store
 	ASR                *speech.OpenAIASR
 	Conversation       *conversation.Service
@@ -120,11 +123,22 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		_ = logger.Close()
 		return nil, err
 	}
-	vault, vErr := security.OpenOrCreateVault(filepath.Join(cfg.Storage.DataDir, ".akes.master.key"))
+	vaultKeyPath := filepath.Join(cfg.Storage.DataDir, ".akes.master.key")
+	useKeyring := strings.EqualFold(strings.TrimSpace(cfg.Server.RuntimeMode), "desktop") ||
+		strings.TrimSpace(os.Getenv("AKES_VAULT_KEYRING")) == "1"
+	vault, vaultStatus, vErr := security.OpenOrCreateVaultWithOptions(security.VaultOptions{
+		KeyPath:      vaultKeyPath,
+		UseOSKeyring: useKeyring,
+	})
 	if vErr != nil {
 		_ = store.Close()
 		_ = logger.Close()
 		return nil, vErr
+	}
+	if vaultStatus.Warning != "" {
+		logger.Warn(context.Background(), "credential vault opened with fallback", "source", vaultStatus.Source, "warning", vaultStatus.Warning)
+	} else if vaultStatus.Migrated || vaultStatus.Recovered {
+		logger.Info(context.Background(), "credential vault state updated", "source", vaultStatus.Source, "migrated", vaultStatus.Migrated, "recovered", vaultStatus.Recovered)
 	}
 	provStore := providers.NewStore(store, vault, redactor)
 	usageStore := usage.NewStore(store)
@@ -743,6 +757,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	})
 
 	// Register all internal tools
+	bridgeMgr := hybrid.NewBridgeManager(store, redactor)
 	termDir := filepath.Join(cfg.Storage.WorkspacesDir, "terminal")
 	termActions := terminal.NewActionStore(store.DB(), termDir)
 	convSvc.SetTerminalActionStore(termActions)
@@ -769,6 +784,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		hosttools.RegisterDiagnostics(reg, store, cfg.Storage.DataDir, filepath.Join(cfg.Storage.LogsDir, "akes.log"), cfg.Server.ListenAddr),
 		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode),
 		execruntime.RegisterTools(reg, execSvc),
+		hybrid.RegisterTools(reg, bridgeMgr),
 		terminal.RegisterConversationFileTools(reg, termActions, func(ctx context.Context, state string) (terminal.FileScopeDecision, error) {
 			if decisionService == nil || !decisionService.Enabled() {
 				return terminal.FileScopeDecision{Status: "unavailable", Choice: "fallback_policy"}, nil
@@ -940,6 +956,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		_ = logger.Close()
 		return nil, err
 	}
+	webSrv.ConfigureDesktopHandoff(cfg.Server.RuntimeMode, cfg.Server.DesktopHandoffToken)
+	cfg.Server.DesktopHandoffToken = ""
 
 	app := &Application{
 		StartedAt:          time.Now().UTC(),
@@ -970,6 +988,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		Agents:             agentMgr,
 		Runner:             runner,
 		ExecRuntime:        execSvc,
+		Hybrid:             bridgeMgr,
 		Attachments:        attStore,
 		ASR:                asrProv,
 		Conversation:       convSvc,
@@ -1383,6 +1402,9 @@ func (a *Application) startAuthWatcher() {
 }
 
 func (a *Application) Close() {
+	if a.Hybrid != nil {
+		a.Hybrid.Close()
+	}
 	if a.ExecRuntime != nil {
 		a.ExecRuntime.Stop()
 	}

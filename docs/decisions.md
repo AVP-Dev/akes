@@ -699,3 +699,63 @@ AKES needed native local Python 3, Go, and Bash code execution directly inside t
 
 (+) Provider model lists and Free/Paid metadata survive restarts, personal rules are opt-in and isolated per user, and normal chat turns use substantially fewer system tokens while preserving all tool/security invariants when tools are active.
 (-) Background catalog refresh runs only while the server is running and skips accounts without saved credentials or failing network policy.
+
+## ADR-028: Desktop Loopback Authentication Handoff, Capabilities Metadata, and OS Keychain / DPAPI Vault (1B)
+
+**Date:** 2026-12-02
+**Status:** Accepted
+
+### Context
+
+Running AKES Core as a managed Tauri 2 desktop sidecar introduces a split origin/session problem: Server Edition relies on form login (`POST /login`) or first-run setup (`POST /setup`) backed by HMAC-signed session cookies (`akes_session`) and CSRF tokens. In Desktop Mode (`--mode desktop`), forcing an onboarding password prompt before opening the local workspace degrades native desktop UX, while disabling authentication altogether would break multi-user isolation guarantees, audit identity, and same-origin protections if any local process probed the port. Additionally, Vault master key protection on personal workstations should bind to OS-native credential stores (macOS Keychain, Linux Secret Service, Windows DPAPI) while maintaining safe migration from existing file-based keys (`.akes.master.key`) and headless recovery fallbacks.
+
+### Decision
+
+1. **One-time loopback-only handoff (`GET /auth/desktop-handoff`, `POST /auth/desktop-handoff`):** Enable handoff strictly when `--mode desktop` is active and a non-empty `AKES_DESKTOP_HANDOFF_TOKEN` (>= 32 hex bytes) is configured on the local sidecar process. Enforce loopback peer IP (`netip.Addr.IsLoopback()`) and loopback HTTP `Host` header, compare the presented token via constant-time comparison (`subtle.ConstantTimeCompare`), consume it atomically (single use), auto-provision the default desktop owner account (`desktop-owner`) only if zero users exist, issue the standard `akes_session` cookie, and immediately redirect (`303 See Other`) to `/` so the token is stripped from browser history. Never expose or forward `AKES_DESKTOP_HANDOFF_TOKEN` to remote origins or profiles; Server Edition leaves the route disabled (`404 Not Found`).
+2. **Capabilities metadata endpoint (`GET /api/capabilities`):** Expose unprivileged Core runtime capabilities (`core_version`, `api_version`, `mode`, `os`, `arch`, `sandbox_backend`, `sandbox_verified`, `hybrid_supported`) for desktop shell compatibility checks.
+3. **OS Keychain / DPAPI Vault wrapping with safe migration and recovery:** Protect/load the 32-byte Vault master key using OS-native storage (`security` Keychain on macOS, `secret-tool` Secret Service on Linux when available, Win32 `CryptProtectData`/`CryptUnprotectData` DPAPI on Windows when `--mode desktop` or keyring storage is enabled), transparently migrating plaintext file-wrapped or legacy `.akes.master.key` setups, keeping an encrypted or protected recovery key backup (`AKES_MASTER_KEY` env override preserved for headless CI/server automation), and falling back deterministically to `0600` key-file storage if the desktop keyring service is headless/locked.
+
+### Consequences
+
+(+) Server Edition authentication, cookie flags, CSRF verification, and audit identity remain 100% intact. Desktop launches authenticate seamlessly on localhost with zero static passwords stored in Tauri config or JS.
+(-) Requires verifying macOS Keychain, Linux `secret-tool`, and Windows DPAPI adapters on native targets; Linux headless/non-DBus environments rely on the tested `0600` file fallback.
+
+## ADR-029: Windows Fail-Closed Docker Sandbox Policy (2A)
+
+**Date:** 2026-12-02
+**Status:** Accepted
+
+### Context
+
+Linux provides `bwrap` + `systemd-run` cgroups and macOS provides `sandbox-exec` (Seatbelt) + Docker. Windows lacks native lightweight Linux-style namespace wrappers compatible with AKES's `CGO_ENABLED=0` CLI/execution sandbox contract. Weakening `sandbox.required` to false by default on Windows would violate System Invariant 4 and expose host files/registry to untrusted model-generated code or CLI agents.
+
+### Decision
+
+1. **Docker Desktop as required initial Windows isolation backend:** Set `SandboxDocker` as the auto-detected execution and CLI sandbox backend on Windows (`runtime.GOOS == "windows"`).
+2. **Preserve fail-closed enforcement:** Keep `sandbox.required=true` across all platforms including Windows. When Docker Desktop is missing, stopped, or fails live capability probing (`docker run ... echo akes-probe-ok`), `code_execute` and sandboxed CLI agent runs fail closed with actionable diagnostic guidance (`docker` / WSL2 backend required) and never silently degrade to unsandboxed host execution. Unisolated execution remains gated behind explicit user authorization (`--allow-unisolated` / explicit config override).
+3. **Host-to-container mount normalization:** For `SandboxDocker`, never pass raw host paths (such as Windows `C:\...` cache paths or non-`/workspace` Go cache paths) as both sides of Docker `-v` mounts when mounting writable caches; map `GoCacheRoot` to canonical POSIX container path `/gocache` and construct POSIX container environment variables inside the Linux container.
+
+### Consequences
+
+(+) Security guarantees remain uniform across Linux, macOS, and Windows: zero silent unsandboxed fallback.
+(-) Windows users wishing to use `code_execute` or sandboxed CLI agents must install and start Docker Desktop; non-Docker native Windows sandboxing (AppContainer / Restricted Tokens) is deferred to a future ADR.
+
+## ADR-030: Hybrid Mode Zero-Trust Client Capability Bridge (3B)
+
+**Date:** 2026-12-02
+**Status:** Accepted
+
+### Context
+
+Hybrid Mode connects a native Desktop Client to a remote AKES Server (e.g., Linux VPS / Orange Pi) so the user can leverage remote compute/memory/server workflows while optionally granting scoped access to local workstation files or local CLI tools. Granting a remote server ambient or unrestricted client access would turn any compromised VPS or prompt injection into local workstation compromise.
+
+### Decision
+
+1. **Outbound authenticated reverse bridge (`GET /api/client/bridge` WebSocket RFC 6455):** Introduce `migrations/022_client_bridges.sql` (`client_bridges` table binding `id`, `user_id`, `name`, `token_hash`, `allowed_capabilities_json`, `status`, `last_seen_at`, `created_at`, `revoked_at`). Paired devices connect outbound to their owning user's remote AKES server over pure-Go RFC 6455 WebSocket (`wss://` on remote origins, `ws://` permitted only for loopback in local tests), managed via `/api/client/bridges` and `/api/client/bridges/{id}/revoke`.
+2. **All local capabilities disabled by default:** Every newly paired profile/bridge starts with zero enabled capabilities (`fs.read=false`, `fs.write=false`, `cli.exec=false`) and zero allowed roots. Capabilities must be explicitly enabled per remote server profile on the local client.
+3. **Dual-layer zero-trust enforcement and local Confirmation Gate:** Even when the remote AKES server invokes `client.fs.list`, `client.fs.read`, `client.fs.write`, or `client.cli.exec`, the local client independently validates capability opt-in, confines filesystem operations strictly within user-selected roots via `os.Root` + `security.SafeJoin` + `security.IsSensitivePath` blocking (`.ssh`, `.gnupg`, `.akes.master.key`, etc.), screens commands via `security.InspectExecCommand` + explicit command allowlists, enforces cross-user isolation on the server, honors immediate revocation mid-session, and invokes a local interactive Confirmation Gate before executing filesystem writes, terminal commands, or other sensitive local actions. A compromised remote server cannot widen roots, toggle capabilities, or skip local confirmation.
+
+### Consequences
+
+(+) Remote AKES servers never hold persistent SSH/SMB/open-port credentials back to user laptops, and cannot perform unapproved local writes or command execution even under full server compromise.
+(-) Interactive local operations over Hybrid Mode require an active desktop bridge connection and user confirmation latency for sensitive steps; GUI prompt plumbing in Tauri complements headless CLI confirmation hooks.

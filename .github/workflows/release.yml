@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  verify-and-server:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,7 @@ jobs:
       - name: Run full verification gate
         run: ./scripts/verify-project.sh
 
-      - name: Build release binaries and checksums
+      - name: Build server release binaries and checksums
         run: |
           mkdir -p dist
           build_commit=$(git rev-parse HEAD)
@@ -31,11 +31,70 @@ jobs:
           build_ldflags="-s -w -X=github.com/AVP-Dev/akes/internal/buildinfo.BuildCommit=${build_commit} -X=github.com/AVP-Dev/akes/internal/buildinfo.BuildDate=${build_date}"
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=true -trimpath -ldflags="$build_ldflags" -o dist/akes-linux-amd64 ./cmd/akes
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=true -trimpath -ldflags="$build_ldflags" -o dist/akes-linux-arm64 ./cmd/akes
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -buildvcs=true -trimpath -ldflags="$build_ldflags" -o dist/akes-darwin-amd64 ./cmd/akes
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -buildvcs=true -trimpath -ldflags="$build_ldflags" -o dist/akes-darwin-arm64 ./cmd/akes
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=true -trimpath -ldflags="$build_ldflags" -o dist/akes-windows-amd64.exe ./cmd/akes
           (cd dist && sha256sum akes-* > SHA256SUMS.txt)
 
-      - name: Publish GitHub Release
+      - name: Publish server binaries to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: dist/*
+
+  desktop-macos-build:
+    needs: verify-and-server
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-14
+            target: aarch64-apple-darwin
+            arch: arm64
+          - platform: macos-13
+            target: x86_64-apple-darwin
+            arch: amd64
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Package AKES.app tarball and SHA-256
+        run: ./desktop/scripts/package-darwin-release.sh dist "${{ matrix.target }}"
+
+      - name: Upload macOS desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-${{ matrix.arch }}
+          path: |
+            dist/akes-desktop-darwin-${{ matrix.arch }}.tar.gz
+            dist/akes-desktop-SHA256SUMS.txt
+
+  desktop-macos-publish:
+    needs: desktop-macos-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Combine macOS desktop tarballs and checksums
+        run: |
+          mkdir -p dist-macos
+          cp artifacts/desktop-macos-*/akes-desktop-darwin-*.tar.gz dist-macos/
+          (cd dist-macos && sha256sum akes-desktop-darwin-*.tar.gz > akes-desktop-SHA256SUMS.txt)
+          cat dist-macos/akes-desktop-SHA256SUMS.txt
+
+      - name: Attach macOS desktop bundles to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-macos/*

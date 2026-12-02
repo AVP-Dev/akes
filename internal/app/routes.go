@@ -8,17 +8,20 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/agents"
+	"github.com/AVP-Dev/akes/internal/buildinfo"
 	"github.com/AVP-Dev/akes/internal/capabilities"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/execruntime"
 	"github.com/AVP-Dev/akes/internal/github"
+	"github.com/AVP-Dev/akes/internal/hybrid"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/projects"
@@ -64,6 +67,11 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("GET /api/version/check", authWrap(a.handleVersionCheck))
 		mux.HandleFunc("POST /api/version/update", a.Web.RequireAdmin(a.handleVersionUpdate))
 		mux.HandleFunc("POST /api/version/auto-update", a.Web.RequireAdmin(a.handleSetAutoUpdate))
+		mux.HandleFunc("GET /api/capabilities", a.handleCapabilities)
+		mux.HandleFunc("GET /api/client/bridges", authWrap(a.handleListClientBridges))
+		mux.HandleFunc("POST /api/client/bridges", authWrap(a.handleCreateClientBridge))
+		mux.HandleFunc("POST /api/client/bridges/{id}/revoke", authWrap(a.handleRevokeClientBridge))
+		mux.HandleFunc("GET /api/client/bridge", a.handleClientBridgeWS)
 		mux.HandleFunc("POST /api/speech/transcribe", authWrap(a.handleTranscribe))
 
 		// Projects
@@ -129,6 +137,129 @@ func (a *Application) mountWebRoutes() {
 
 		a.mountProviderRoutes(mux, authWrap)
 	})
+}
+
+func (a *Application) handleCapabilities(w http.ResponseWriter, r *http.Request) {
+	cfgSnap := a.currentConfig()
+	mode := strings.ToLower(strings.TrimSpace(cfgSnap.Server.RuntimeMode))
+	if mode != "desktop" {
+		mode = "server"
+	}
+	sandboxBackend := strings.TrimSpace(cfgSnap.Sandbox.EffectiveBackend(cfgSnap.Execution.SandboxMode))
+	var sandboxVerified bool
+	if a.ExecRuntime != nil {
+		caps := a.ExecRuntime.ProbeCapabilities(r.Context())
+		if string(caps.SandboxBackend) != "" {
+			sandboxBackend = string(caps.SandboxBackend)
+		}
+		sandboxVerified = caps.SandboxVerified
+	}
+	vaultSource := ""
+	if a.Vault != nil {
+		vaultSource = a.Vault.Status.Source
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"core_version":     buildinfo.Current().Version,
+		"api_version":      1,
+		"mode":             mode,
+		"os":               runtime.GOOS,
+		"arch":             runtime.GOARCH,
+		"sandbox_backend":  sandboxBackend,
+		"sandbox_verified": sandboxVerified,
+		"hybrid_supported": true,
+		"desktop_handoff":  a.Web != nil && a.Web.DesktopHandoffEnabled(),
+		"vault_source":     vaultSource,
+	})
+}
+
+func (a *Application) handleListClientBridges(w http.ResponseWriter, r *http.Request) {
+	u := domain.UserFromContext(r.Context())
+	if u == nil || a.Hybrid == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	list, err := a.Hybrid.ListBridges(r.Context(), u.ID)
+	if err != nil {
+		http.Error(w, "failed to list client bridges", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{"bridges": list})
+}
+
+func (a *Application) handleCreateClientBridge(w http.ResponseWriter, r *http.Request) {
+	u := domain.UserFromContext(r.Context())
+	if u == nil || a.Hybrid == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var body struct {
+		Name    string `json:"name"`
+		FSRead  bool   `json:"fs_read"`
+		FSWrite bool   `json:"fs_write"`
+		CLIExec bool   `json:"cli_exec"`
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+	} else {
+		body.Name = r.FormValue("name")
+		body.FSRead = r.FormValue("fs_read") == "1" || strings.EqualFold(r.FormValue("fs_read"), "true")
+		body.FSWrite = r.FormValue("fs_write") == "1" || strings.EqualFold(r.FormValue("fs_write"), "true")
+		body.CLIExec = r.FormValue("cli_exec") == "1" || strings.EqualFold(r.FormValue("cli_exec"), "true")
+	}
+	bridge, rawToken, err := a.Hybrid.PairBridge(r.Context(), u.ID, body.Name, hybrid.CapabilitySet{
+		FSRead:  body.FSRead,
+		FSWrite: body.FSWrite,
+		CLIExec: body.CLIExec,
+	})
+	if err != nil {
+		http.Error(w, "failed to pair client bridge", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"bridge": bridge,
+		"token":  rawToken,
+	})
+}
+
+func (a *Application) handleRevokeClientBridge(w http.ResponseWriter, r *http.Request) {
+	u := domain.UserFromContext(r.Context())
+	if u == nil || a.Hybrid == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		http.Error(w, "bridge id is required", http.StatusBadRequest)
+		return
+	}
+	if err := a.Hybrid.RevokeBridge(r.Context(), u.ID, id); err != nil {
+		if errors.Is(err, hybrid.ErrBridgeNotFound) {
+			http.Error(w, "bridge not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "failed to revoke bridge", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "revoked", "id": id})
+}
+
+func (a *Application) handleClientBridgeWS(w http.ResponseWriter, r *http.Request) {
+	if a.Hybrid == nil {
+		http.Error(w, "client bridge unsupported", http.StatusNotFound)
+		return
+	}
+	a.Hybrid.ServeBridgeWS(w, r)
 }
 
 func (a *Application) loadPageData(ctx context.Context, section string, r *http.Request) any {

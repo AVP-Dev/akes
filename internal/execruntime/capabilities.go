@@ -193,7 +193,11 @@ func resolveToolBinary(candidates ...string) (string, error) {
 }
 
 func probePython(ctx context.Context) RuntimeCapability {
-	bin, err := resolveToolBinary("python3", "/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3")
+	candidates := []string{"python3", "/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"}
+	if runtime.GOOS == "windows" {
+		candidates = []string{"python3", "python", "py"}
+	}
+	bin, err := resolveToolBinary(candidates...)
 	if err != nil {
 		return RuntimeCapability{Available: false, Error: err.Error()}
 	}
@@ -220,14 +224,23 @@ func probePython(ctx context.Context) RuntimeCapability {
 }
 
 func probeGo(ctx context.Context) RuntimeCapability {
-	bin, err := resolveToolBinary("/usr/local/go/bin/go", "/opt/homebrew/bin/go", "/usr/bin/go", "go")
+	candidates := []string{"/usr/local/go/bin/go", "/opt/homebrew/bin/go", "/usr/bin/go", "go"}
+	if runtime.GOOS == "windows" {
+		candidates = []string{"go.exe", "go", `C:\Program Files\Go\bin\go.exe`}
+	}
+	bin, err := resolveToolBinary(candidates...)
 	if err != nil {
 		return RuntimeCapability{Available: false, Error: err.Error()}
 	}
 	pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(pCtx, bin, "version")
-	cmd.Env = []string{"PATH=" + filepath.Dir(bin) + ":/usr/local/bin:/usr/bin:/bin", "GOTOOLCHAIN=local"}
+	pathPrefix := filepath.Dir(bin) + string(os.PathListSeparator)
+	if runtime.GOOS == "windows" {
+		cmd.Env = []string{"PATH=" + pathPrefix + os.Getenv("PATH"), "GOTOOLCHAIN=local"}
+	} else {
+		cmd.Env = []string{"PATH=" + pathPrefix + "/usr/local/bin:/usr/bin:/bin", "GOTOOLCHAIN=local"}
+	}
 	out, runErr := cmd.CombinedOutput()
 	if runErr != nil {
 		return RuntimeCapability{Available: false, Binary: bin, Error: runErr.Error()}
@@ -236,7 +249,11 @@ func probeGo(ctx context.Context) RuntimeCapability {
 }
 
 func probeBash(ctx context.Context) RuntimeCapability {
-	bin, err := resolveToolBinary("bash", "/bin/bash", "/usr/bin/bash", "/opt/homebrew/bin/bash")
+	candidates := []string{"bash", "/bin/bash", "/usr/bin/bash", "/opt/homebrew/bin/bash"}
+	if runtime.GOOS == "windows" {
+		candidates = []string{"bash.exe", "bash", `C:\Program Files\Git\bin\bash.exe`}
+	}
+	bin, err := resolveToolBinary(candidates...)
 	if err != nil {
 		return RuntimeCapability{Available: false, Error: err.Error()}
 	}

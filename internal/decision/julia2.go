@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/AVP-Dev/akes/internal/oscompat"
 )
 
 //go:embed julia2_runner.py
@@ -46,6 +48,7 @@ type Julia2Adapter struct {
 	cfg              Julia2Config
 	mu               sync.Mutex
 	cmd              *exec.Cmd
+	procTree         *oscompat.ProcessTree
 	stdin            io.WriteCloser
 	stdout           *bufio.Scanner
 	closed           bool
@@ -435,6 +438,7 @@ func (a *Julia2Adapter) ensureRunningLocked(ctx context.Context) error {
 	}
 
 	cmd := exec.Command(a.cfg.PythonPath, args...)
+	oscompat.ConfigureProcessGroup(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -454,6 +458,7 @@ func (a *Julia2Adapter) ensureRunningLocked(ctx context.Context) error {
 		_ = stdout.Close()
 		return fmt.Errorf("start runner process: %w", err)
 	}
+	tree := oscompat.AttachProcessTree(cmd)
 
 	scanner := bufio.NewScanner(stdout)
 	// Enlarge buffer for large batch responses
@@ -491,14 +496,16 @@ func (a *Julia2Adapter) ensureRunningLocked(ctx context.Context) error {
 
 	select {
 	case <-initCtx.Done():
-		_ = cmd.Process.Kill()
+		_ = tree.Kill()
+		tree.Release()
 		_ = stdin.Close()
 		_ = stdout.Close()
 		_ = cmd.Wait()
 		return fmt.Errorf("runner start timed out: %w", initCtx.Err())
 	case err := <-readyCh:
 		if err != nil {
-			_ = cmd.Process.Kill()
+			_ = tree.Kill()
+			tree.Release()
 			_ = stdin.Close()
 			_ = stdout.Close()
 			_ = cmd.Wait()
@@ -507,6 +514,7 @@ func (a *Julia2Adapter) ensureRunningLocked(ctx context.Context) error {
 	}
 
 	a.cmd = cmd
+	a.procTree = tree
 	a.stdin = stdin
 	a.stdout = scanner
 	a.resetIdleTimerLocked()
@@ -547,11 +555,19 @@ func (a *Julia2Adapter) stopProcessLocked() {
 
 	select {
 	case <-time.After(2 * time.Second):
-		_ = a.cmd.Process.Kill()
+		if a.procTree != nil {
+			_ = a.procTree.Kill()
+		} else {
+			_ = a.cmd.Process.Kill()
+		}
 		<-done
 	case <-done:
 	}
 
+	if a.procTree != nil {
+		a.procTree.Release()
+		a.procTree = nil
+	}
 	a.cmd = nil
 	a.stdin = nil
 	a.stdout = nil
@@ -562,8 +578,16 @@ func (a *Julia2Adapter) killProcessLocked() {
 		if a.stdin != nil {
 			_ = a.stdin.Close()
 		}
-		_ = a.cmd.Process.Kill()
+		if a.procTree != nil {
+			_ = a.procTree.Kill()
+		} else {
+			_ = a.cmd.Process.Kill()
+		}
 		_ = a.cmd.Wait()
+	}
+	if a.procTree != nil {
+		a.procTree.Release()
+		a.procTree = nil
 	}
 	a.cmd = nil
 	a.stdin = nil

@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AKES Desktop</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111416;
+      --surface: #1b1f23;
+      --surface-2: #22272c;
+      --border: #323940;
+      --text: #e8ecef;
+      --muted: #98a2ad;
+      --accent: #9ecbf5;
+      --accent-ink: #003351;
+      --ok: #5cd69d;
+      --warn: #f4bf4f;
+      --err: #f27474;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .panel {
+      width: 100%;
+      max-width: 680px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+    }
+    .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+    .head-right { display: flex; align-items: center; gap: 10px; }
+    h1 { margin: 0; font-size: 1.3rem; }
+    .subtitle { margin: 0 0 18px; color: var(--muted); font-size: 0.88rem; line-height: 1.45; }
+    .meta { color: var(--muted); font-size: 0.82rem; }
+    .section-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin: 18px 0 8px;
+      font-weight: 600;
+    }
+    .local-card {
+      border: 1px solid var(--border);
+      background: rgba(158, 203, 245, 0.05);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .local-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .local-title { font-weight: 600; font-size: 1rem; margin-bottom: 3px; }
+    .local-desc { color: var(--muted); font-size: 0.83rem; line-height: 1.4; }
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255,255,255,0.08);
+      font-size: 0.84rem;
+      color: var(--muted);
+      word-break: break-word;
+    }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--err); }
+    .profiles { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+    .profile-card {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .profile {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .profile-title { font-weight: 600; font-size: 0.95rem; }
+    .profile-url { color: var(--muted); font-size: 0.8rem; word-break: break-all; }
+    .bridge-badge {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button {
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    button.lang-btn { padding: 4px 9px; font-size: 0.78rem; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .hint { color: var(--muted); font-size: 0.8rem; line-height: 1.45; margin-bottom: 10px; }
+    form.add-remote {
+      display: grid;
+      grid-template-columns: 1fr 1.6fr auto;
+      gap: 8px;
+    }
+    input {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.85rem;
+      min-width: 0;
+    }
+    .bridge-drawer {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 0.84rem;
+    }
+    .caps-row { display: flex; gap: 14px; flex-wrap: wrap; }
+    .caps-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .roots-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .root-chip {
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.78rem;
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .guide {
+      margin-top: 16px;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      color: var(--muted);
+      font-size: 0.8rem;
+      line-height: 1.5;
+    }
+    .guide summary { cursor: pointer; color: var(--text); font-weight: 600; font-size: 0.84rem; }
+    .guide ul { margin: 8px 0 0; padding-left: 18px; }
+    .error-msg { color: var(--err); font-size: 0.84rem; margin-top: 10px; min-height: 1.1em; }
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <div class="head">
+      <h1>AKES Desktop</h1>
+      <div class="head-right">
+        <span id="sys-meta" class="meta">…</span>
+        <button id="lang-btn" class="lang-btn" type="button">EN</button>
+      </div>
+    </div>
+    <p id="subtitle" class="subtitle"></p>
+
+    <div id="sec-app-upd" class="section-label"></div>
+    <section class="local-card" id="app-update-card">
+      <div class="local-top">
+        <div>
+          <div id="app-upd-title" class="local-title"></div>
+          <div id="app-upd-desc" class="local-desc"></div>
+        </div>
+        <div class="actions">
+          <button id="app-upd-check-btn" type="button"></button>
+          <button id="app-upd-apply-btn" class="primary" type="button" hidden></button>
+        </div>
+      </div>
+      <div class="status-line">
+        <span id="app-upd-dot" class="dot"></span>
+        <span id="app-upd-status"></span>
+      </div>
+      <div class="caps-row" style="margin-top:8px;">
+        <label style="font-size:0.82rem;color:var(--muted);">
+          <input id="app-upd-auto-cb" type="checkbox">
+          <span id="app-upd-auto-lbl"></span>
+        </label>
+      </div>
+    </section>
+
+    <div id="sec-local" class="section-label"></div>
+    <section class="local-card">
+      <div class="local-top">
+        <div>
+          <div id="local-title" class="local-title"></div>
+          <div id="local-desc" class="local-desc"></div>
+        </div>
+        <div class="actions">
+          <button id="open-local-btn" class="primary" type="button" disabled></button>
+          <button id="restart-btn" type="button"></button>
+        </div>
+      </div>
+      <div class="status-line">
+        <span id="core-dot" class="dot"></span>
+        <span id="core-status"></span>
+      </div>
+    </section>
+
+    <div id="sec-remote" class="section-label"></div>
+    <div id="remote-hint" class="hint"></div>
+    <section id="profiles" class="profiles"></section>
+
+    <form id="add-form" class="add-remote" novalidate>
+      <input id="srv-name" type="text">
+      <input id="srv-url" type="text" autocomplete="off" spellcheck="false">
+      <button id="add-btn" type="submit"></button>
+    </form>
+    <div id="err-box" class="error-msg"></div>
+
+    <details class="guide">
+      <summary id="guide-title"></summary>
+      <ul id="guide-list"></ul>
+    </details>
+  </main>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+
+    const I18N = {
+      ru: {
+        subtitle: "Единое приложение AKES: работайте полностью локально на этом компьютере (без сервера) или подключайтесь к своему серверу в режиме Hybrid.",
+        secAppUpd: "Обновление приложения (AKES Desktop)",
+        appUpdTitle: (v) => `Приложение AKES Desktop (v${v})`,
+        appUpdDesc: "Независимое обновление самой программы на этом устройстве (отдельно от обновлений удалённого или локального сервера).",
+        appUpdCheck: "Проверить обновление",
+        appUpdChecking: "Проверяю релизы на GitHub…",
+        appUpdUpToDate: (v) => `Установлена актуальная версия v${v}`,
+        appUpdAvailable: (l, c) => `Доступна новая версия приложения v${l} (сейчас v${c})`,
+        appUpdApply: (l) => `Обновить приложение до v${l}`,
+        appUpdUpdating: "Скачиваю и перезапускаю приложение…",
+        appUpdAuto: "Автоматически обновлять приложение в фоне",
+        appUpdMissingAsset: (l, a) => `Релиз v${l} вышел, но пакет ${a} ещё не опубликован.`,
+        secLocal: "1. Работа без сервера (локально)",
+        localTitle: "Локальный AKES на этом устройстве",
+        localDesc: "Собственная база SQLite, память, ключи и инструменты работают на вашем ПК. Пароль не требуется — вход выполняется автоматически.",
+        enterLocal: "Войти локально",
+        restart: "Перезапустить",
+        starting: "Запуск локального ядра AKES…",
+        ready: (u) => `Локальное ядро готово (${u}) — можно входить`,
+        failed: (e) => `Ошибка запуска ядра: ${e || "неизвестная ошибка"}`,
+        secRemote: "2. Подключение к удалённому серверу (необязательно)",
+        remoteHint: "Укажите https://... для публичного сервера или IP в VPN / локальной сети (например 10.13.13.9:8090 для WireGuard/LAN). Доступ сервера к локальным файлам (Bridge) по умолчанию отключён.",
+        srvNamePh: "Название (напр. Nyx)",
+        srvUrlPh: "https://akes.example.com или 10.13.13.9:8090",
+        addServer: "Добавить сервер",
+        openRemote: "Открыть",
+        remove: "Удалить",
+        bridgeOpen: "Настроить Bridge",
+        bridgeClose: "Скрыть Bridge",
+        bridgeStatus: (s) => `Hybrid Bridge: ${s}`,
+        bridgeDisabled: "отключён (по умолчанию)",
+        bridgeEnabled: "включён",
+        enableBridge: "Включить Bridge",
+        fsRead: "Чтение файлов (fs.read)",
+        fsWrite: "Запись файлов (подтверждение)",
+        cliExec: "Локальные команды (подтверждение)",
+        addFolder: "+ Добавить папку",
+        cmdsPh: "Разрешённые команды через запятую (напр. git,python3)",
+        tokSaved: "Токен Bridge сохранён (введите новый, чтобы заменить)",
+        tokPh: "Токен сопряжения (akes_br_...)",
+        saveBridge: "Сохранить Bridge",
+        disconnectBridge: "Отключить Bridge",
+        noRemotes: "Удалённые серверы пока не добавлены — используйте локальный режим выше или добавьте адрес сервера ниже.",
+        guideTitle: "Как войти, переключить сервер и подключить домашний сервер",
+        guideItems: [
+          "Если у вас НЕТ сервера: просто нажмите «Войти локально». При первом запуске локальный аккаунт создаётся автоматически без пароля.",
+          "Как подключить домашний/удалённый сервер со всей его базой и проектами: введите его адрес (например 10.13.13.9:8090 по WireGuard/LAN или https://...), нажмите «Добавить сервер» и затем «Открыть». Клиент подключится напрямую к базе сервера (войдите вашим логином/паролем сервера).",
+          "Как вернуться на экран серверов из открытого чата: меню Servers → Switch Server… (Cmd+Shift+L на Mac / Ctrl+Shift+L) или через иконку AKES в системном трее.",
+          "Режим Hybrid (Bridge): доступ удалённого сервера к дискам и терминалу вашего ПК отключён по умолчанию. Нажмите «Настроить Bridge» у сервера и вставьте токен сопряжения из настроек сервера только если хотите дать доступ к выбранным папкам."
+        ],
+        switchTo: "EN",
+        errMissingInputs: "Укажите название и адрес сервера."
+      },
+      en: {
+        subtitle: "Unified AKES workspace: run completely locally on this machine (no server required), or connect to your existing remote AKES server and its database.",
+        secAppUpd: "Desktop App Updates (AKES Desktop)",
+        appUpdTitle: (v) => `AKES Desktop App (v${v})`,
+        appUpdDesc: "Independent updater for this desktop application itself (separate from remote or local server updates).",
+        appUpdCheck: "Check App Update",
+        appUpdChecking: "Checking GitHub releases…",
+        appUpdUpToDate: (v) => `Desktop app is up to date (v${v})`,
+        appUpdAvailable: (l, c) => `New app version v${l} is available (installed: v${c})`,
+        appUpdApply: (l) => `Update App to v${l}`,
+        appUpdUpdating: "Downloading, verifying SHA-256, and restarting…",
+        appUpdAuto: "Automatically update desktop app in background",
+        appUpdMissingAsset: (l, a) => `Release v${l} is published, but asset ${a} is not available yet.`,
+        secLocal: "1. Work Locally (No Server Required)",
+        localTitle: "Local AKES on This Device",
+        localDesc: "Your private SQLite database, memory, vault keys, and tools run on your machine. No password setup needed — click Open Local Workspace.",
+        enterLocal: "Open Local Workspace",
+        restart: "Restart",
+        starting: "Starting local AKES Core…",
+        ready: (u) => `Local Core ready (${u}) — click Open Local Workspace`,
+        failed: (e) => `Local Core failed: ${e || "unknown error"}`,
+        secRemote: "2. Connect Your Remote / Home Server (Server DB & Projects)",
+        remoteHint: "Connecting here opens your remote AKES server directly with all its existing conversations, projects, and SQLite DB. Use https:// for public domains or host:port (e.g. 10.13.13.9:8090) on WireGuard/LAN. Local Bridge access stays off by default.",
+        srvNamePh: "Server name (e.g. Home)",
+        srvUrlPh: "https://akes.example.com or 10.13.13.9:8090",
+        addServer: "Add Server",
+        openRemote: "Open",
+        remove: "Remove",
+        bridgeOpen: "Bridge",
+        bridgeClose: "Close Bridge",
+        bridgeStatus: (s) => `Hybrid Bridge: ${s}`,
+        bridgeDisabled: "disabled (zero-trust default)",
+        bridgeEnabled: "enabled",
+        enableBridge: "Enable Bridge",
+        fsRead: "fs.read",
+        fsWrite: "fs.write (Confirm Gate)",
+        cliExec: "cli.exec (Confirm Gate)",
+        addFolder: "+ Add Folder Root",
+        cmdsPh: "Allowed commands (comma-separated, e.g. git,python3)",
+        tokSaved: "Bridge token saved (enter new to replace)",
+        tokPh: "Paste pairing token (akes_br_...)",
+        saveBridge: "Save Bridge",
+        disconnectBridge: "Disconnect Bridge",
+        noRemotes: "No remote servers added yet — use Local Mode above or add your server address below.",
+        guideTitle: "Quick Guide: Local vs Remote Server & Switching",
+        guideItems: [
+          "No server? Wait until status turns green and click \"Open Local Workspace\". First launch auto-provisions your local owner account with zero password prompts.",
+          "Connect a running server and its existing DB/projects: enter its IP/port (e.g. 10.13.13.9:8090 via WireGuard/Tailscale/LAN) or https:// URL, click Add Server, then Open and sign in with that server's account.",
+          "Switch back to this launcher anytime from an active workspace via menu bar Servers → Switch Server… (Cmd+Shift+L / Ctrl+Shift+L) or the system tray icon.",
+          "Hybrid Mode (Bridge): remote servers have zero access to local files or CLI unless you explicitly configure Bridge, pick folders/commands, and approve sensitive operations locally."
+        ],
+        switchTo: "RU",
+        errMissingInputs: "Please enter both server name and address."
+      }
+    };
+
+    function detectSystemLanguage() {
+      const candidates = Array.isArray(navigator.languages) && navigator.languages.length
+        ? navigator.languages
+        : [navigator.language || "en"];
+      const primary = String(candidates[0] || "en").trim().toLowerCase();
+      return primary.startsWith("ru") ? "ru" : "en";
+    }
+
+    let lang = localStorage.getItem("akes_desktop_lang") || detectSystemLanguage();
+    if (!I18N[lang]) lang = "en";
+
+    const stayOnLauncher = new URLSearchParams(window.location.search).get("launcher") === "1";
+    let autoConnected = false;
+    let expandedProfileId = null;
+
+    function t() { return I18N[lang]; }
+
+    let lastAppUpdateStatus = null;
+    let appUpdateBusy = false;
+
+    function renderAppUpdateStatus(st) {
+      if (st) lastAppUpdateStatus = st;
+      const tr = t();
+      const s = lastAppUpdateStatus;
+      const dot = document.getElementById("app-upd-dot");
+      const statusEl = document.getElementById("app-upd-status");
+      const applyBtn = document.getElementById("app-upd-apply-btn");
+      const checkBtn = document.getElementById("app-upd-check-btn");
+      const autoCb = document.getElementById("app-upd-auto-cb");
+      if (!s) {
+        dot.className = "dot";
+        statusEl.textContent = tr.appUpdChecking;
+        applyBtn.hidden = true;
+        return;
+      }
+      document.getElementById("app-upd-title").textContent = tr.appUpdTitle(s.current_version);
+      autoCb.checked = !!s.auto_update;
+      checkBtn.disabled = appUpdateBusy;
+      if (appUpdateBusy) {
+        dot.className = "dot";
+        statusEl.textContent = tr.appUpdUpdating;
+        applyBtn.disabled = true;
+        return;
+      }
+      if (s.error) {
+        dot.className = "dot err";
+        statusEl.textContent = (s.update_available && !s.asset_available)
+          ? tr.appUpdMissingAsset(s.latest_version, s.asset_name)
+          : s.error;
+        applyBtn.hidden = true;
+      } else if (s.update_available && s.can_self_update) {
+        dot.className = "dot";
+        statusEl.textContent = tr.appUpdAvailable(s.latest_version, s.current_version);
+        applyBtn.hidden = false;
+        applyBtn.disabled = false;
+        applyBtn.textContent = tr.appUpdApply(s.latest_version);
+      } else if (s.update_available) {
+        dot.className = "dot";
+        statusEl.textContent = s.status_note;
+        applyBtn.hidden = true;
+      } else {
+        dot.className = "dot ok";
+        statusEl.textContent = tr.appUpdUpToDate(s.current_version);
+        applyBtn.hidden = true;
+      }
+    }
+
+    async function checkDesktopUpdateNow() {
+      const tr = t();
+      document.getElementById("app-upd-status").textContent = tr.appUpdChecking;
+      document.getElementById("app-upd-check-btn").disabled = true;
+      try {
+        const res = await invoke("check_desktop_update");
+        renderAppUpdateStatus(res);
+      } catch (e) {
+        document.getElementById("app-upd-dot").className = "dot err";
+        document.getElementById("app-upd-status").textContent = String(e);
+      } finally {
+        document.getElementById("app-upd-check-btn").disabled = appUpdateBusy;
+      }
+    }
+
+    function applyStaticText() {
+      const tr = t();
+      document.documentElement.lang = lang;
+      document.getElementById("lang-btn").textContent = tr.switchTo;
+      document.getElementById("subtitle").textContent = tr.subtitle;
+      document.getElementById("sec-app-upd").textContent = tr.secAppUpd;
+      document.getElementById("app-upd-title").textContent = tr.appUpdTitle(lastAppUpdateStatus?.current_version || "…");
+      document.getElementById("app-upd-desc").textContent = tr.appUpdDesc;
+      document.getElementById("app-upd-check-btn").textContent = tr.appUpdCheck;
+      document.getElementById("app-upd-auto-lbl").textContent = tr.appUpdAuto;
+      renderAppUpdateStatus(lastAppUpdateStatus);
+      document.getElementById("sec-local").textContent = tr.secLocal;
+      document.getElementById("local-title").textContent = tr.localTitle;
+      document.getElementById("local-desc").textContent = tr.localDesc;
+      document.getElementById("open-local-btn").textContent = tr.enterLocal;
+      document.getElementById("restart-btn").textContent = tr.restart;
+      document.getElementById("sec-remote").textContent = tr.secRemote;
+      document.getElementById("remote-hint").textContent = tr.remoteHint;
+      document.getElementById("srv-name").placeholder = tr.srvNamePh;
+      document.getElementById("srv-url").placeholder = tr.srvUrlPh;
+      document.getElementById("add-btn").textContent = tr.addServer;
+      document.getElementById("guide-title").textContent = tr.guideTitle;
+      const ul = document.getElementById("guide-list");
+      ul.innerHTML = "";
+      for (const line of tr.guideItems) {
+        const li = document.createElement("li");
+        li.textContent = line;
+        ul.appendChild(li);
+      }
+    }
+
+    function setError(msg) {
+      document.getElementById("err-box").textContent = msg || "";
+    }
+
+    async function openLocalCore() {
+      setError("");
+      try { await invoke("connect_profile", { profileId: "local", lang }); }
+      catch (e) { setError(String(e)); }
+    }
+
+    async function refresh() {
+      applyStaticText();
+      const tr = t();
+      try {
+        const st = await invoke("get_desktop_state");
+        document.getElementById("sys-meta").textContent = `v${st.version} · ${st.os}/${st.arch}`;
+        document.getElementById("app-upd-title").textContent = tr.appUpdTitle(st.version);
+        document.getElementById("app-upd-auto-cb").checked = !!st.desktop_auto_update;
+        const dot = document.getElementById("core-dot");
+        const statusEl = document.getElementById("core-status");
+        const openLocalBtn = document.getElementById("open-local-btn");
+
+        dot.className = "dot" + (st.local_status === "running" ? " ok" : st.local_status === "failed" ? " err" : "");
+        openLocalBtn.disabled = st.local_status !== "running";
+        if (st.local_status === "running") {
+          statusEl.textContent = tr.ready(st.local_url);
+        } else if (st.local_status === "failed") {
+          statusEl.textContent = tr.failed(st.local_error);
+        } else {
+          statusEl.textContent = tr.starting;
+        }
+
+        const list = document.getElementById("profiles");
+        list.innerHTML = "";
+        const remotes = st.profiles.filter(p => p.kind !== "local");
+        if (remotes.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "hint";
+          empty.textContent = tr.noRemotes;
+          list.appendChild(empty);
+        }
+
+        for (const p of remotes) {
+          const card = document.createElement("div");
+          card.className = "profile-card";
+
+          const row = document.createElement("div");
+          row.className = "profile";
+          const info = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "profile-title";
+          title.textContent = p.name;
+          const url = document.createElement("div");
+          url.className = "profile-url";
+          url.textContent = p.url;
+          info.appendChild(title);
+          info.appendChild(url);
+
+          const badge = document.createElement("div");
+          badge.className = "bridge-badge";
+          const activeBridge = st.bridge_profile_id === p.id ? st.bridge_status : (p.bridge?.enabled ? tr.bridgeEnabled : tr.bridgeDisabled);
+          badge.textContent = tr.bridgeStatus(activeBridge);
+          info.appendChild(badge);
+
+          const acts = document.createElement("div");
+          acts.className = "actions";
+          const connBtn = document.createElement("button");
+          connBtn.className = "primary";
+          connBtn.textContent = tr.openRemote;
+          connBtn.addEventListener("click", async () => {
+            setError("");
+            try { await invoke("connect_profile", { profileId: p.id, lang }); }
+            catch (e) { setError(String(e)); }
+          });
+          acts.appendChild(connBtn);
+
+          const cfgBtn = document.createElement("button");
+          cfgBtn.textContent = expandedProfileId === p.id ? tr.bridgeClose : tr.bridgeOpen;
+          cfgBtn.addEventListener("click", () => {
+            expandedProfileId = expandedProfileId === p.id ? null : p.id;
+            refresh();
+          });
+          acts.appendChild(cfgBtn);
+
+          const rmBtn = document.createElement("button");
+          rmBtn.textContent = tr.remove;
+          rmBtn.addEventListener("click", async () => {
+            setError("");
+            try {
+              await invoke("remove_profile", { profileId: p.id });
+              if (expandedProfileId === p.id) expandedProfileId = null;
+              await refresh();
+            } catch (e) { setError(String(e)); }
+          });
+          acts.appendChild(rmBtn);
+
+          row.appendChild(info);
+          row.appendChild(acts);
+          card.appendChild(row);
+
+          if (expandedProfileId === p.id) {
+            card.appendChild(renderBridgeDrawer(p, st));
+          }
+          list.appendChild(card);
+        }
+
+        if (!stayOnLauncher && !autoConnected) {
+          const activeTarget = (st.profiles || []).find((p) => p.id === st.active_profile_id);
+          if (activeTarget && (activeTarget.kind === "remote" || (activeTarget.kind === "local" && st.profiles_configured && st.local_status === "running"))) {
+            autoConnected = true;
+            await invoke("connect_profile", { profileId: activeTarget.id, lang });
+            return;
+          }
+        }
+      } catch (e) {
+        setError(String(e));
+      }
+    }
+
+    function renderBridgeDrawer(profile, st) {
+      const tr = t();
+      const b = profile.bridge || {};
+      const roots = Array.isArray(b.roots) ? [...b.roots] : [];
+      const wrap = document.createElement("div");
+      wrap.className = "bridge-drawer";
+
+      const caps = document.createElement("div");
+      caps.className = "caps-row";
+      const mkCheck = (id, label, checked) => {
+        const lbl = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.id = id;
+        cb.checked = !!checked;
+        lbl.appendChild(cb);
+        lbl.append(" " + label);
+        return { lbl, cb };
+      };
+      const en = mkCheck("br-en-" + profile.id, tr.enableBridge, b.enabled);
+      const fr = mkCheck("br-fr-" + profile.id, tr.fsRead, b.fs_read);
+      const fw = mkCheck("br-fw-" + profile.id, tr.fsWrite, b.fs_write);
+      const ce = mkCheck("br-ce-" + profile.id, tr.cliExec, b.cli_exec);
+      caps.append(en.lbl, fr.lbl, fw.lbl, ce.lbl);
+      wrap.appendChild(caps);
+
+      const rootsBox = document.createElement("div");
+      rootsBox.className = "roots-row";
+      const renderRoots = () => {
+        rootsBox.innerHTML = "";
+        for (let i = 0; i < roots.length; i++) {
+          const r = roots[i];
+          const chip = document.createElement("span");
+          chip.className = "root-chip";
+          chip.textContent = `${r.alias}=${r.path}`;
+          const del = document.createElement("button");
+          del.type = "button";
+          del.textContent = "×";
+          del.addEventListener("click", () => { roots.splice(i, 1); renderRoots(); });
+          chip.appendChild(del);
+          rootsBox.appendChild(chip);
+        }
+        const addRootBtn = document.createElement("button");
+        addRootBtn.type = "button";
+        addRootBtn.textContent = tr.addFolder;
+        addRootBtn.addEventListener("click", async () => {
+          const picked = await invoke("pick_directory");
+          if (picked) {
+            const alias = "root" + (roots.length + 1);
+            roots.push({ alias, path: picked });
+            renderRoots();
+          }
+        });
+        rootsBox.appendChild(addRootBtn);
+      };
+      renderRoots();
+      wrap.appendChild(rootsBox);
+
+      const cmdsInput = document.createElement("input");
+      cmdsInput.type = "text";
+      cmdsInput.placeholder = tr.cmdsPh;
+      cmdsInput.value = (b.allowed_commands || []).join(",");
+      wrap.appendChild(cmdsInput);
+
+      const tokInput = document.createElement("input");
+      tokInput.type = "password";
+      tokInput.placeholder = b.token_configured ? tr.tokSaved : tr.tokPh;
+      wrap.appendChild(tokInput);
+
+      const btnRow = document.createElement("div");
+      btnRow.className = "actions";
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "primary";
+      saveBtn.type = "button";
+      saveBtn.textContent = tr.saveBridge;
+      saveBtn.addEventListener("click", async () => {
+        setError("");
+        try {
+          const cmds = cmdsInput.value.split(",").map(s => s.trim()).filter(Boolean);
+          await invoke("configure_profile_bridge", {
+            profileId: profile.id,
+            enabled: en.cb.checked,
+            fsRead: fr.cb.checked,
+            fsWrite: fw.cb.checked,
+            cliExec: ce.cb.checked,
+            roots,
+            allowedCommands: cmds,
+            bridgeToken: tokInput.value.trim() || null,
+          });
+          tokInput.value = "";
+          await refresh();
+        } catch (e) { setError(String(e)); }
+      });
+      btnRow.appendChild(saveBtn);
+
+      if (st.bridge_profile_id === profile.id && (st.bridge_status === "connected" || st.bridge_status === "connecting")) {
+        const stopBtn = document.createElement("button");
+        stopBtn.type = "button";
+        stopBtn.textContent = tr.disconnectBridge;
+        stopBtn.addEventListener("click", async () => {
+          await invoke("stop_profile_bridge");
+          await refresh();
+        });
+        btnRow.appendChild(stopBtn);
+      }
+      wrap.appendChild(btnRow);
+      return wrap;
+    }
+
+    document.getElementById("lang-btn").addEventListener("click", () => {
+      lang = lang === "ru" ? "en" : "ru";
+      localStorage.setItem("akes_desktop_lang", lang);
+      refresh();
+    });
+
+    document.getElementById("open-local-btn").addEventListener("click", openLocalCore);
+
+    document.getElementById("restart-btn").addEventListener("click", async () => {
+      setError("");
+      try { await invoke("restart_local_core"); } catch (e) { setError(String(e)); }
+      setTimeout(refresh, 400);
+    });
+
+    document.getElementById("add-form").addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      setError("");
+      const name = document.getElementById("srv-name").value.trim();
+      const url = document.getElementById("srv-url").value.trim();
+      if (!name || !url) {
+        setError(t().errMissingInputs);
+        return;
+      }
+      try {
+        await invoke("add_remote_profile", { name, url });
+        document.getElementById("srv-name").value = "";
+        document.getElementById("srv-url").value = "";
+        await refresh();
+      } catch (e) {
+        setError(String(e));
+      }
+    });
+
+    document.getElementById("app-upd-check-btn").addEventListener("click", checkDesktopUpdateNow);
+    document.getElementById("app-upd-apply-btn").addEventListener("click", async () => {
+      appUpdateBusy = true;
+      renderAppUpdateStatus();
+      setError("");
+      try {
+        await invoke("apply_desktop_update");
+      } catch (e) {
+        appUpdateBusy = false;
+        setError(String(e));
+        renderAppUpdateStatus();
+      }
+    });
+    document.getElementById("app-upd-auto-cb").addEventListener("change", async (evt) => {
+      setError("");
+      try {
+        const nextVal = await invoke("set_desktop_auto_update", { enabled: evt.target.checked });
+        if (lastAppUpdateStatus) lastAppUpdateStatus.auto_update = !!nextVal;
+      } catch (e) {
+        evt.target.checked = !evt.target.checked;
+        setError(String(e));
+      }
+    });
+
+    listen("akes-core-ready", () => refresh());
+    listen("akes-core-error", () => refresh());
+    listen("akes-bridge-status", () => refresh());
+    listen("akes-desktop-update-status", (ev) => renderAppUpdateStatus(ev.payload));
+    refresh();
+    checkDesktopUpdateNow();
+    setInterval(() => {
+      if (!expandedProfileId) refresh();
+    }, 2000);
+  </script>
+</body>
+</html>

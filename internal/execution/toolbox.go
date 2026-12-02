@@ -16,13 +16,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/approvals"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/git"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
@@ -110,6 +110,7 @@ type execProcess struct {
 	FinishedAt string   `json:"finished_at,omitempty"`
 	cancel     context.CancelFunc
 	pid        int
+	tree       *oscompat.ProcessTree
 	mu         sync.Mutex
 }
 
@@ -151,12 +152,15 @@ func (m *WorkspaceExecManager) KillAll() {
 		p.mu.Lock()
 		c := p.cancel
 		pid := p.pid
+		tree := p.tree
 		p.mu.Unlock()
 		if c != nil {
 			c()
 		}
-		if pid > 0 {
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
+		if tree != nil {
+			_ = tree.Kill()
+		} else if pid > 0 {
+			_ = oscompat.KillProcessGroup(pid)
 		}
 	}
 }
@@ -221,13 +225,7 @@ func (m *WorkspaceExecManager) run(ctx context.Context, toolName string, args []
 	cmd := exec.CommandContext(procCtx, sbRes.Binary, sbRes.Args...)
 	cmd.Dir = workDir
 	cmd.Env = sbRes.Env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process != nil && cmd.Process.Pid > 0 {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
-		return nil
-	}
+	oscompat.ConfigureProcessGroupCancel(cmd)
 	cmd.WaitDelay = 2 * time.Second
 
 	stdoutPipe, sErr := cmd.StdoutPipe()
@@ -243,9 +241,11 @@ func (m *WorkspaceExecManager) run(ctx context.Context, toolName string, args []
 		cancel()
 		return nil, fmt.Errorf("start %s: %w", toolName, err)
 	}
+	tree := oscompat.AttachProcessTree(cmd)
 	proc.mu.Lock()
 	proc.pid = cmd.Process.Pid
 	proc.PID = cmd.Process.Pid
+	proc.tree = tree
 	proc.mu.Unlock()
 
 	m.mu.Lock()
@@ -284,6 +284,7 @@ func (m *WorkspaceExecManager) run(ctx context.Context, toolName string, args []
 	waitAndFinish := func() {
 		defer sbRes.Cleanup()
 		defer cancel()
+		defer tree.Release()
 		wg.Wait()
 		waitErr := cmd.Wait()
 		exitCode := 0
@@ -367,12 +368,15 @@ func (m *WorkspaceExecManager) cancel(execID string) (map[string]any, error) {
 	proc.mu.Lock()
 	c := proc.cancel
 	pid := proc.pid
+	tree := proc.tree
 	proc.mu.Unlock()
 	if c != nil {
 		c()
 	}
-	if pid > 0 {
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	if tree != nil {
+		_ = tree.Kill()
+	} else if pid > 0 {
+		_ = oscompat.KillProcessGroup(pid)
 	}
 	time.Sleep(50 * time.Millisecond)
 	return m.status(execID)

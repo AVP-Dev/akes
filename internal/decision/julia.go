@@ -1,3 +1,5 @@
+//go:build !windows
+
 package decision
 
 import (
@@ -18,7 +20,6 @@ import (
 const (
 	juliaMaxTokens       = 1024
 	juliaHeadTokens      = 512
-	juliaMaxOptions      = 20
 	juliaMaxOptionTokens = 48
 )
 

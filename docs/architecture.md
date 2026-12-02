@@ -4,11 +4,14 @@ AKES is built as a modular Go monolith (`Lightweight Multi-User, Single Binary, 
 
 ## Package Map (`internal/` and `cmd/`)
 
-- `cmd/akes/main.go` — CLI entrypoint (`serve`, `health`, `backup`, `restore`, `doctor`, `set-password`, `cli-login`).
+- `cmd/akes/main.go` — CLI entrypoint (`serve`, `bridge`, `health`, `backup`, `restore`, `doctor`, `set-password`, `cli-login`), including `--mode desktop` (OS directories, ephemeral loopback `--listen 127.0.0.1:0`, `--ready-json`, `--shutdown-on-stdin-eof`, and `AKES_DESKTOP_HANDOFF_TOKEN`).
+- `internal/oscompat/` — cross-platform OS primitives (`darwin`, `linux`, `windows`) for disk free space, instance/backup locking, RAM metrics, Job-Object / PGID process-tree cleanup, and OS desktop config/data directories without CGO.
+- `internal/hybrid/` — zero-trust Hybrid Mode client capability bridge (`client.*` tools, pure-Go RFC 6455 WebSocket server/client, SHA-256 `client_bridges` token store, per-user isolation, live revocation, local `os.Root` confinement, and mandatory local Confirmation Gate).
+- `desktop/` — unified Tauri 2 native desktop shell (`akes-desktop`) managing `akes-core` as a sidecar binary, loopback auth handoff, native tray/menu bar, shortcuts, file dialogs, and Hybrid Mode bridge supervision (`akes-core bridge --confirm-stdio-json`).
 - `internal/app/` — composition root (`Application`) wiring subsystems, background lifecycles, and HTTP routes.
 - `internal/config/` — YAML config (`akes.yaml`) loading, `AKES_*` env overrides, validation, and secret resolution.
 - `internal/domain/` — shared domain enums (`AccessLevel`, `TaskStatus`, `MemoryScope`, `MemoryStatus`), user/correlation IDs.
-- `internal/storage/` — single SQLite database (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL, FK, `busy_timeout`), versioned migrations (`migrations/001..020`), `VACUUM INTO` and `.tar.gz` backups with crash-safe restore journal, audit journal (`audit_events`).
+- `internal/storage/` — single SQLite database (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL, FK, `busy_timeout`), versioned migrations (`migrations/001..022`) with automatic pre-migration `VACUUM INTO` snapshots, crash-safe restore journal, audit journal (`audit_events`).
 - `internal/decision/` + `internal/modelmanager/` — shared capability-based decision API and versioned profiles, Julia 1.5 ONNX INT8 adapter, plus hash-verified local model/runtime lifecycle outside SQLite.
 - `internal/users/` — user accounts (`admin` / `user`), idempotent Single-User -> Multi-User migration, status and passphrase management.
 - `internal/providers/` + `internal/usage/` — personal provider connections (`cloud_api`, `local`, `subscription`), `role_profiles` hierarchy, usage accounting, quotas, and atomic budget reservations.

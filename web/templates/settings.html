@@ -415,7 +415,7 @@
   <div class="card mb-md" id="akes-updates-card">
     <div class="row-between row-wrap gap-sm mb-sm">
       <div>
-        <h2 class="card-title m-0">{{if $ru}}Обновления приложения{{else}}Application Updates{{end}}</h2>
+        <h2 class="card-title m-0">{{if $ru}}Обновления сервера (AKES Core){{else}}Server Updates (AKES Core){{end}}</h2>
         <div class="muted text-xs mt-xs">
           {{if $ru}}Текущая версия{{else}}Installed{{end}}: <code class="mono tabular-nums" data-version-current>v{{.Version}}</code>
           <span class="ml-sm" data-version-status></span>
@@ -429,7 +429,7 @@
         <a class="btn btn-sm" data-version-release-link hidden target="_blank" rel="noopener noreferrer">{{if $ru}}Открыть релиз{{else}}Open release{{end}}</a>
       </div>
     </div>
-    <p class="muted text-xs m-0">{{if $ru}}При нажатии «Скачать и обновить» AKES скачивает бинарный файл релиза с GitHub, проверяет SHA-256 контрольную сумму, сохраняет резервную копию и перезапускается на новой версии.{{else}}Clicking Download &amp; Update fetches the GitHub Release binary, verifies its SHA-256 checksum, creates a rollback copy, and restarts AKES in place.{{end}}</p>
+    <p class="muted text-xs m-0">{{if $ru}}При нажатии «Скачать и обновить» обновляется именно серверный бинарник (AKES Core): скачивается релиз с GitHub, проверяется SHA-256, сохраняется резервная копия и сервер перезапускается. Само приложение AKES Desktop обновляется отдельно в окне выбора сервера или через меню Servers → Check Desktop Update…{{else}}Clicking Download &amp; Update updates the AKES Core server binary (verifies SHA-256, creates a rollback copy, and restarts the server). The AKES Desktop app itself updates independently from the launcher or Servers → Check Desktop Update…{{end}}</p>
     {{if $.IsAdmin}}
     <label class="checkbox-row text-xs mt-sm">
       <input type="checkbox" data-version-auto-update>

@@ -2,7 +2,16 @@
 
 ## Target Platforms
 
-The binary builds without CGO (`CGO_ENABLED=0`) for `linux/amd64`, `linux/arm64` (including Orange Pi / Raspberry Pi / VPS), and `darwin/arm64`.
+The Go Core binary builds without CGO (`CGO_ENABLED=0`) for `linux/amd64`, `linux/arm64` (including Orange Pi / Raspberry Pi / VPS), `darwin/arm64`, `darwin/amd64`, and `windows/amd64`.
+
+The Tauri 2 Desktop Shell (`desktop/`) embeds the same Go Core binary as a managed `externalBin` sidecar for macOS (`.app`/`.dmg`), Linux (`.deb`, `.rpm`, `AppImage`), and Windows (`.msi`, NSIS installer). See [desktop/README.md](../desktop/README.md).
+
+Desktop mode (`akes serve --mode desktop`) stores user configuration and SQLite state in OS-standard user directories (`~/Library/Application Support/AKES` on macOS, `$XDG_CONFIG_HOME/akes` + `$XDG_DATA_HOME/akes` on Linux, `%APPDATA%\AKES` + `%LOCALAPPDATA%\AKES` on Windows), integrates OS Keychain / Secret Service / Windows DPAPI vault wrapping with automatic legacy `.akes.master.key` migration and `AKES_MASTER_KEY` recovery, and uses a per-launch loopback-only `AKES_DESKTOP_HANDOFF_TOKEN` for zero-password local session startup. Server upgrades run an automatic `VACUUM INTO` pre-migration snapshot in `<db_dir>/backups/` before applying pending SQLite migrations.
+
+## Windows Isolation & Hybrid Mode
+
+- **Windows Sandbox (`ADR-028`):** Docker Desktop (`docker`) is the required isolation backend for `code_execute` and sandboxed CLI runs on Windows (`sandbox.required: true` stays enforced; missing/stopped Docker fails closed).
+- **Hybrid Mode Client Bridge (`ADR-029`):** Desktop users can pair with a remote AKES server (`POST /api/client/bridges`) and run `akes bridge --server https://... --root work=/path --allow-cmd git --enable-fs-read ...` (with `AKES_BRIDGE_TOKEN` in env, or managed automatically by the Tauri shell) while keeping all local capabilities disabled by default and gated by local `os.Root` confinement and interactive user confirmation.
 
 ## Linux Installation
 

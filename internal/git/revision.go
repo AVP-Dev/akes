@@ -55,7 +55,7 @@ type RevisionSnapshot struct {
 
 func (c *Client) runGitBounded(ctx context.Context, dir string, maxBytes int, allowExit1 bool, args ...string) ([]byte, string, int, error) {
 	safeArgs := make([]string, 0, 6+len(args))
-	safeArgs = append(safeArgs, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "advice.detachedHead=false")
+	safeArgs = append(safeArgs, "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false", "-c", "advice.detachedHead=false")
 	safeArgs = append(safeArgs, args...)
 	cmd := exec.CommandContext(ctx, "git", safeArgs...)
 	if dir != "" {
@@ -190,7 +190,7 @@ func (c *Client) CaptureRevisionSnapshot(ctx context.Context, worktreePath, base
 			return RevisionSnapshot{}, ErrPatchTooLarge
 		}
 		uPatch, _, _, uDiffErr := c.runGitBounded(ctx, worktreePath, rem, true,
-			"diff", "--binary", "--no-ext-diff", "--no-index", "--", "/dev/null", p)
+			"diff", "--binary", "--no-ext-diff", "--no-index", "--", os.DevNull, p)
 		if uDiffErr != nil {
 			return RevisionSnapshot{}, uDiffErr
 		}

@@ -29,6 +29,24 @@ type Store struct {
 
 // Open initializes SQLite at dbPath with WAL mode, foreign keys, busy timeout, and runs migrations.
 func Open(dbPath string) (*Store, error) {
+	s, err := openRaw(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Migrate(context.Background()); err != nil {
+		_ = s.db.Close()
+		return nil, fmt.Errorf("migrate sqlite: %w", err)
+	}
+	// Restrict SQLite database and sidecar files to owner-only access.
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if _, stErr := os.Stat(p); stErr == nil {
+			_ = os.Chmod(p, 0o600)
+		}
+	}
+	return s, nil
+}
+
+func openRaw(dbPath string) (*Store, error) {
 	if dbPath == "" {
 		return nil, fmt.Errorf("dbPath is required")
 	}
@@ -53,19 +71,7 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
-
-	s := &Store{db: db, dbPath: dbPath}
-	if err := s.Migrate(context.Background()); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("migrate sqlite: %w", err)
-	}
-	// Restrict SQLite database and sidecar files to owner-only access.
-	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
-		if _, stErr := os.Stat(p); stErr == nil {
-			_ = os.Chmod(p, 0o600)
-		}
-	}
-	return s, nil
+	return &Store{db: db, dbPath: dbPath}, nil
 }
 
 // DB returns the underlying *sql.DB handle.
@@ -135,6 +141,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 	}
 	sort.Strings(files)
 
+	var appliedCount, maxApplied int
+	_ = s.db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&appliedCount, &maxApplied)
+	preMigrateBackedUp := false
+
 	for _, name := range files {
 		verStr := strings.SplitN(name, "_", 2)[0]
 		ver, err := strconv.Atoi(verStr)
@@ -147,6 +157,14 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 		if count > 0 {
 			continue
+		}
+		if appliedCount > 0 && !preMigrateBackedUp {
+			preMigrateBackedUp = true
+			backupDir := filepath.Join(filepath.Dir(s.dbPath), "backups")
+			snapName := fmt.Sprintf("pre-migrate-v%d-%s.db", maxApplied, time.Now().UTC().Format("20060102-150405"))
+			if bErr := s.backupSnapshot(ctx, filepath.Join(backupDir, snapName), true, true); bErr != nil {
+				return fmt.Errorf("pre-migration backup before %s: %w", name, bErr)
+			}
 		}
 		sqlBytes, err := fs.ReadFile(migrations.FS, name)
 		if err != nil {
@@ -243,8 +261,8 @@ func (s *Store) backupSnapshot(ctx context.Context, destFile string, overwrite b
 		_ = os.Remove(tmpFile)
 		return err
 	}
-	// Verify snapshot integrity before committing to final destination.
-	checkStore, err := Open(tmpFile)
+	// Verify snapshot integrity without running migrations against the backup copy.
+	checkStore, err := openRaw(tmpFile)
 	if err != nil {
 		_ = os.Remove(tmpFile)
 		return fmt.Errorf("verify backup snapshot: %w", err)

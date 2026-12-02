@@ -254,8 +254,8 @@
     });
   });
 
-  // Register minimal static-only PWA service worker
-  if ("serviceWorker" in navigator) {
+  // Register minimal static-only PWA service worker (skip inside native Tauri desktop WebView)
+  if ("serviceWorker" in navigator && !window.__TAURI_INTERNALS__ && !window.__TAURI__) {
     navigator.serviceWorker.register("/sw.js").catch(function () {});
   }
 
@@ -6078,6 +6078,7 @@
   var lastVersionCheckAt = 0;
   var activeUpdatePolling = false;
   var updateProgressTimer = null;
+  var autoInitialRefreshTried = false;
 
   function setUpdatePopoverOpen(open) {
     var pop = document.getElementById("akes-update-popover");
@@ -6327,6 +6328,11 @@
           lastVersionCheckAt = Date.now();
           lastVersionCheckPayload = data;
           renderVersionCheckUI(data);
+          if (!forceRefresh && !data.latest_version && !data.error && !autoInitialRefreshTried) {
+            autoInitialRefreshTried = true;
+            fetchVersionCheck(true, onDone, true);
+            return;
+          }
         }
         if (onDone) onDone(data);
       })
