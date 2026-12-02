@@ -2,6 +2,7 @@ package hosttools
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,7 +35,11 @@ func TestHostInfoAndBrowseRespectsAllowedRoots(t *testing.T) {
 		t.Fatalf("host.info failed: %+v", infoRes)
 	}
 
-	browseRes := reg.Execute(ctx, "host.browse", `{"path":"`+workDir+`"}`)
+	browseArgs, err := json.Marshal(map[string]string{"path": workDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	browseRes := reg.Execute(ctx, "host.browse", string(browseArgs))
 	if !browseRes.OK {
 		t.Fatalf("host.browse failed: %+v", browseRes)
 	}

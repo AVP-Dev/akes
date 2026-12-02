@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -49,8 +50,14 @@ func TestClaudeAdapterBuildCommandAndResumeMatrix(t *testing.T) {
 		t.Fatalf("expected sh without claude --help flags to report CapabilitiesVerified=false, got %+v", st.Matrix)
 	}
 
-	fakeBin := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho 'claude 2.1.0 --print --output-format --permission-mode --resume'\n"), 0o755); err != nil {
+	binDir := t.TempDir()
+	fakeBin := filepath.Join(binDir, "claude")
+	payload := "#!/bin/sh\necho 'claude 2.1.0 --print --output-format --permission-mode --resume'\n"
+	if runtime.GOOS == "windows" {
+		fakeBin = filepath.Join(binDir, "claude.cmd")
+		payload = "@echo off\r\necho claude 2.1.0 --print --output-format --permission-mode --resume\r\n"
+	}
+	if err := os.WriteFile(fakeBin, []byte(payload), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stFake := (ClaudeAdapter{Binary: fakeBin}).Detect(context.Background())

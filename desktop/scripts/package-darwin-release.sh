@@ -53,10 +53,30 @@ cp "$CORE_BIN" "$APP_BUNDLE/Contents/MacOS/akes-core"
 chmod +x "$APP_BUNDLE/Contents/MacOS/akes-desktop" "$APP_BUNDLE/Contents/MacOS/akes-core"
 
 PKG_VER="$(sed -n 's/^version = "\(.*\)"/\1/p' "$TAURI_DIR/Cargo.toml" | head -n1)"
+PLIST="$APP_BUNDLE/Contents/Info.plist"
+set_plist_string() {
+  local key="$1" val="$2"
+  plutil -replace "$key" -string "$val" "$PLIST" 2>/dev/null || plutil -insert "$key" -string "$val" "$PLIST"
+}
+set_plist_bool() {
+  local key="$1" val="$2"
+  plutil -replace "$key" -bool "$val" "$PLIST" 2>/dev/null || plutil -insert "$key" -bool "$val" "$PLIST"
+}
+set_plist_string CFBundleExecutable "akes-desktop"
+set_plist_string CFBundleIdentifier "com.avpdev.akes"
+set_plist_string CFBundleName "AKES"
+set_plist_string CFBundleDisplayName "AKES"
+set_plist_string CFBundlePackageType "APPL"
+set_plist_string CFBundleInfoDictionaryVersion "6.0"
+set_plist_string CFBundleIconFile "icon.icns"
+set_plist_string CFBundleDevelopmentRegion "en"
+set_plist_string LSMinimumSystemVersion "12.0"
+set_plist_bool NSHighResolutionCapable YES
 if [ -n "$PKG_VER" ]; then
-  plutil -replace CFBundleShortVersionString -string "$PKG_VER" "$APP_BUNDLE/Contents/Info.plist"
-  plutil -replace CFBundleVersion -string "$PKG_VER" "$APP_BUNDLE/Contents/Info.plist"
+  set_plist_string CFBundleShortVersionString "$PKG_VER"
+  set_plist_string CFBundleVersion "$PKG_VER"
 fi
+plutil -lint "$PLIST"
 
 codesign --force --deep --sign - "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
@@ -74,6 +94,8 @@ if [ "${INSTALL_TO_APPLICATIONS:-0}" = "1" ]; then
     codesign --force --deep --sign - /Applications/AKES.app
     codesign --verify --deep --strict /Applications/AKES.app
     rm -rf /Applications/AKES.app.bak
+    LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    [ -x "$LSREGISTER" ] && "$LSREGISTER" -f /Applications/AKES.app || true
     echo "Updated /Applications/AKES.app to v${PKG_VER:-unknown}"
   else
     [ -d /Applications/AKES.app.bak ] && mv /Applications/AKES.app.bak /Applications/AKES.app

@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.14 — Default Server Auto-Update & Desktop Bundle Isolation
+## Current Release: v0.4.15 — Valid macOS Bundle Metadata & Green Multi-OS CI
+- **macOS `.app` Bundle Fix (`desktop/scripts/package-darwin-release.sh`, `desktop/src-tauri/src/updater.rs`):** Populated all required macOS bundle keys (`CFBundleExecutable`, `CFBundleIdentifier`, `CFBundlePackageType`, `CFBundleName`, `CFBundleIconFile`) into packaged `Info.plist`, validated with `plutil -lint`, registered `/Applications/AKES.app` via `lsregister`, and updated relaunch to `open "$target"`.
+- **Cross-Platform Security & CI (`internal/security/sandbox.go`, `internal/security/paths.go`, `.github/workflows/ci.yml`):** Permitted verified read-only `GOROOT` toolchains under `$HOME` (for `hostedtoolcache`/version managers), hardened `SafeJoin` for Windows root/volume paths, and updated `verify-macos`/`verify-windows` tests and runner scope cleanly.
+
+## Previous Release: v0.4.14 — Default Server Auto-Update & Desktop Bundle Isolation
 - **Server Auto-Update Defaults (`internal/app/version_check.go`, `internal/app/version_check_test.go`):** Enabled `updates.auto_update` by default for standalone servers with explicit opt-out support.
 - **Desktop Bundle Sidecar Isolation (`internal/app/version_check.go`, `web/static/app.js`):** Classified `--mode desktop` / `.app/Contents/MacOS` binaries as `install_kind = "desktop_bundle"` so server-side auto-update skips sidecar self-overwrite cleanly and delegates updates to `AKES Desktop`.
 

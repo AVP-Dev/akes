@@ -414,8 +414,10 @@ fn apply_resolved_update(
 
         let new_app = find_extracted_app(&extract_dir)
             .ok_or_else(|| "AKES.app bundle not found in archive".to_string())?;
-        if !new_app.join("Contents/MacOS/akes-desktop").exists() {
-            return Err("extracted bundle missing Contents/MacOS/akes-desktop".to_string());
+        if !new_app.join("Contents/MacOS/akes-desktop").exists()
+            || !new_app.join("Contents/Info.plist").exists()
+        {
+            return Err("extracted bundle missing AKES.app executable or Info.plist".to_string());
         }
 
         let sign_status = Command::new("codesign")
@@ -557,7 +559,7 @@ fi
 if mv "$new_app" "$target"; then
   rm -rf "$backup" "$staging"
   touch "$target"
-  open -a "$target"
+  open "$target" || open -a "$target"
 else
   [ -d "$backup" ] && mv "$backup" "$target"
   rm -rf "$staging"

@@ -737,6 +737,22 @@ func isSensitiveRoot(p, realData, realCfg, realHome string) bool {
 	return false
 }
 
+func isVerifiedGoToolchainDir(p string) bool {
+	if p == "" {
+		return false
+	}
+	fmtDir, err := os.Stat(filepath.Join(p, "src", "fmt"))
+	if err != nil || !fmtDir.IsDir() {
+		return false
+	}
+	for _, name := range []string{"go", "go.exe"} {
+		if info, err := os.Stat(filepath.Join(p, "bin", name)); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 func isAllowedExtraROPath(p, realData, realCfg, realHome string) bool {
 	if isSensitiveRoot(p, realData, realCfg, realHome) {
 		return false
@@ -745,7 +761,9 @@ func isAllowedExtraROPath(p, realData, realCfg, realHome string) bool {
 		return false
 	}
 	if realHome != "" && isWithin(realHome, p) {
-		return false
+		// Allow a verified read-only Go toolchain directory (e.g. GitHub hostedtoolcache, mise, asdf)
+		// without permitting arbitrary paths inside the host user's home directory.
+		return isVerifiedGoToolchainDir(p)
 	}
 	return true
 }

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.4.15] - 2026-12-02
+
+### Fixed
+- **macOS App Bundle Packaging (`desktop/scripts/package-darwin-release.sh`, `desktop/src-tauri/src/updater.rs`)**: Populated required `Info.plist` bundle keys (`CFBundleExecutable`, `CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`, `CFBundlePackageType`, `CFBundleIconFile`, `LSMinimumSystemVersion`, `NSHighResolutionCapable`), validated with `plutil -lint`, registered `/Applications/AKES.app` with `lsregister`, and launched exact bundle path on self-update swap.
+- **macOS & Cross-Platform CI Verification (`internal/security/sandbox.go`, `internal/security/paths.go`, `.github/workflows/ci.yml`)**: Allowed verified read-only Go toolchain (`GOROOT`) roots under `$HOME` in Seatbelt/bwrap, rejected leading `/` and Windows volume prefixes in `SafeJoin`, avoided host Docker dependency in `TestWrapCommandDockerMountsAndEnvNormalization`, fixed Windows test helpers in `internal/agents` and `internal/hosttools`, and scoped `verify-windows` to Windows-host packages.
+
 ## [0.4.14] - 2026-12-02
 
 ### Changed

@@ -69,8 +69,12 @@ func SafeJoin(baseRoot, rel string) (string, error) {
 		absBase = realBase
 	}
 
+	trimmedRel := strings.TrimSpace(rel)
+	if strings.HasPrefix(trimmedRel, "/") || strings.HasPrefix(trimmedRel, `\`) || filepath.VolumeName(trimmedRel) != "" {
+		return "", ErrPathTraversal
+	}
 	cleaned := filepath.Clean(rel)
-	if filepath.IsAbs(cleaned) {
+	if filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, `\`) || filepath.VolumeName(cleaned) != "" {
 		return "", ErrPathTraversal
 	}
 	joined := filepath.Join(absBase, cleaned)

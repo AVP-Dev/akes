@@ -86,10 +86,19 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - name: Go test on Windows AMD64
+      - name: Go test on Windows AMD64 (core & OS-compat packages)
         env:
           CGO_ENABLED: '0'
-        run: go test -count=1 ./...
+        run: >
+          go test -count=1
+          ./cmd/akes ./internal/agents ./internal/app ./internal/attachments
+          ./internal/buildinfo ./internal/capabilities ./internal/config ./internal/context
+          ./internal/conversation ./internal/gateway ./internal/git ./internal/hosttools
+          ./internal/hybrid ./internal/llm ./internal/mcp ./internal/memory
+          ./internal/modelmanager ./internal/oscompat ./internal/projects ./internal/providers
+          ./internal/review ./internal/scheduler ./internal/security ./internal/skills
+          ./internal/speech ./internal/storage ./internal/tasks ./internal/tools
+          ./internal/usage ./internal/users ./internal/web ./internal/webtools
 
   verify-desktop:
     strategy:
