@@ -1081,6 +1081,56 @@
     return out;
   }
 
+  function splitInlineThink(raw) {
+    var s = String(raw || "");
+    var thinkParts = [];
+    var out = "";
+    var insideThink = false;
+    var tags = [
+      { open: "<think>", close: "</think>" },
+      { open: "<thought>", close: "</thought>" },
+      { open: "<reasoning>", close: "</reasoning>" }
+    ];
+    while (s.length > 0) {
+      var bestIdx = -1;
+      var bestTag = null;
+      for (var i = 0; i < tags.length; i++) {
+        var idx = s.indexOf(tags[i].open);
+        if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+          bestIdx = idx;
+          bestTag = tags[i];
+        }
+      }
+      if (bestIdx === -1) {
+        var lt = s.lastIndexOf("<");
+        if (lt !== -1) {
+          var tail = s.slice(lt);
+          var mayBeOpen = tags.some(function (tg) { return tg.open.indexOf(tail) === 0; });
+          if (mayBeOpen) {
+            out += s.slice(0, lt);
+            insideThink = true;
+            break;
+          }
+        }
+        out += s;
+        break;
+      }
+      if (bestIdx > 0) out += s.slice(0, bestIdx);
+      var afterOpen = s.slice(bestIdx + bestTag.open.length);
+      var closeIdx = afterOpen.indexOf(bestTag.close);
+      if (closeIdx === -1) {
+        var tBody = afterOpen.trim();
+        if (tBody) thinkParts.push(tBody);
+        insideThink = true;
+        break;
+      }
+      var closedBody = afterOpen.slice(0, closeIdx).trim();
+      if (closedBody) thinkParts.push(closedBody);
+      s = afterOpen.slice(closeIdx + bestTag.close.length).replace(/^\n+/, "");
+    }
+    return { answer: out, thinking: thinkParts.join("\n\n"), insideThink: insideThink };
+  }
+
   function renderSafeMarkdown(text) {
     if (!text) return "";
     var out = "";
@@ -1109,16 +1159,57 @@
     return out;
   }
 
-  function groupHistoryTools() {
-    document.querySelectorAll(".msg-body[data-md='1']").forEach(function (el) {
+  function foldHistoryThoughtsIntoPill(msgEl, bodyEl, prevActivityEl) {
+    if (!msgEl || !bodyEl) return;
+    var thinkBlocks = Array.from(bodyEl.querySelectorAll(".thinking-block"));
+    if (thinkBlocks.length === 0) return;
+    var ru = isRU();
+    if (prevActivityEl && prevActivityEl.classList.contains("agent-activity")) {
+      var actList = prevActivityEl.querySelector(".activity-list") || prevActivityEl;
+      thinkBlocks.forEach(function (tb) { actList.appendChild(tb); });
+      var sumEl = prevActivityEl.querySelector(".activity-summary");
+      if (sumEl && sumEl.textContent.indexOf(ru ? "мысл" : "thought") === -1) {
+        sumEl.textContent = sumEl.textContent + (ru ? " · мысли" : " · thoughts");
+      }
+      return;
+    }
+    var pill = document.createElement("details");
+    pill.className = "turn-status-pill is-done";
+    pill.open = false;
+    pill.innerHTML =
+      '<summary class="turn-status-summary">' +
+        '<span class="turn-status-dot" aria-hidden="true"></span>' +
+        '<span class="turn-status-text"></span>' +
+        '<span class="turn-status-meta muted"></span>' +
+      '</summary>' +
+      '<div class="turn-status-body"></div>';
+    pill.querySelector(".turn-status-text").textContent = ru ? "Мысли модели" : "Model thoughts";
+    var bodyWrap = pill.querySelector(".turn-status-body");
+    thinkBlocks.forEach(function (tb) {
+      tb.open = true;
+      bodyWrap.appendChild(tb);
+    });
+    if (bodyEl.parentNode === msgEl) {
+      msgEl.insertBefore(pill, bodyEl);
+    } else {
+      msgEl.appendChild(pill);
+    }
+  }
+
+  function groupHistoryTools(scopeRoot) {
+    var root = scopeRoot || document;
+    root.querySelectorAll(".msg-body[data-md='1']").forEach(function (el) {
+      if (el.dataset.mdReady === "1") return;
       el.innerHTML = renderSafeMarkdown(el.textContent || "");
+      el.dataset.mdReady = "1";
     });
 
-    var list = document.getElementById("akes-messages");
+    var list = root.querySelector ? (root.id === "akes-messages" ? root : root.querySelector("#akes-messages")) : document.getElementById("akes-messages");
     if (!list) return;
     var nodes = Array.from(list.children);
     var run = [];
     var firstTarget = null;
+    var lastActivityEl = null;
 
     function flushRun() {
       if (run.length === 0) return;
@@ -1241,6 +1332,7 @@
         } else {
           list.appendChild(det);
         }
+        lastActivityEl = det;
       }
 
       run.forEach(function (el) {
@@ -1256,6 +1348,13 @@
         run.push(el);
       } else {
         flushRun();
+        if (el.classList.contains("msg-assistant")) {
+          var ab = el.querySelector(".msg-body");
+          if (ab) foldHistoryThoughtsIntoPill(el, ab, lastActivityEl);
+          lastActivityEl = null;
+        } else if (!el.classList.contains("agent-activity")) {
+          lastActivityEl = null;
+        }
       }
     });
     flushRun();
@@ -2464,13 +2563,14 @@
     }
 
     var waitTimer = setInterval(function () {
-      if (finished || accumulated) return;
+      if (finished) return;
+      var splitNow = accumulated ? splitInlineThink(accumulated) : { answer: "", thinking: "", insideThink: false };
+      if (splitNow.answer) return;
       var secs = Math.max(1, Math.round((Date.now() - waitStartedAt) / 1000));
-      if (thinkingText) {
-        if (thinkStartedAt && !thinkCollapsed) {
-          var tSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
-          thinkSummary.textContent = (ru ? "Размышляет… (" : "Thinking… (") + tSecs + secUnit + ")";
-        }
+      if (thinkingText || splitNow.thinking || splitNow.insideThink) {
+        if (!thinkStartedAt) thinkStartedAt = Date.now();
+        var tSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
+        thinkSummary.textContent = (ru ? "Размышляет… (" : "Thinking… (") + tSecs + secUnit + ")";
         setLiveStatus(ru ? "Размышляю…" : "Thinking…");
       } else if (secs >= 15) {
         setLiveStatus(ru
@@ -2482,15 +2582,15 @@
 
     var thinkEl = document.createElement("details");
     thinkEl.className = "thinking-block";
-    thinkEl.open = false;
+    thinkEl.open = true;
     thinkEl.hidden = true;
     thinkEl.innerHTML = '<summary>' + (ru ? "Размышляет…" : "Thinking…") + '</summary><div class="thinking-content"></div>';
     var thinkSummary = thinkEl.querySelector("summary");
     var thinkContent = thinkEl.querySelector(".thinking-content");
 
     aBody.textContent = "";
+    statusPill.querySelector(".turn-status-body").insertBefore(thinkEl, techDetailsEl);
     aDiv.insertBefore(statusPill, aBody);
-    aDiv.insertBefore(thinkEl, aBody);
 
     function cancelStreamPaint() {
       if (streamRafId) {
@@ -2504,17 +2604,23 @@
     function flushStreamPaint() {
       streamRafId = 0;
       var updated = false;
-      if (pendingThinkPaint) {
+      var split = accumulated ? splitInlineThink(accumulated) : { answer: "", thinking: "", insideThink: false };
+      var combinedThink = [thinkingText, split.thinking].filter(Boolean).join("\n\n");
+      if (pendingThinkPaint || (pendingDeltaPaint && combinedThink)) {
         pendingThinkPaint = false;
-        thinkContent.textContent = thinkingText;
-        if (thinkContent.scrollHeight - thinkContent.scrollTop - thinkContent.clientHeight < 60) {
-          thinkContent.scrollTop = thinkContent.scrollHeight;
+        if (combinedThink) {
+          thinkEl.hidden = false;
+          thinkContent.textContent = combinedThink;
+          if (thinkContent.scrollHeight - thinkContent.scrollTop - thinkContent.clientHeight < 60) {
+            thinkContent.scrollTop = thinkContent.scrollHeight;
+          }
+          updated = true;
         }
-        updated = true;
       }
       if (pendingDeltaPaint) {
         pendingDeltaPaint = false;
-        aBody.innerHTML = accumulated ? renderSafeMarkdown(accumulated) : "";
+        aBody.innerHTML = split.answer ? renderSafeMarkdown(split.answer) : "";
+        if (!split.answer) aBody.classList.remove("streaming-cursor");
         updated = true;
       }
       if (updated) scrollMsgListIfPinned();
@@ -2587,6 +2693,7 @@
         techDetailsEl.hidden = false;
       } else if (ev.type === "thinking") {
         if (!thinkStartedAt) thinkStartedAt = Date.now();
+        statusPill.hidden = false;
         thinkEl.hidden = false;
         setLiveStatus(ru ? "Размышляю…" : "Thinking…");
         thinkingText += ev.content || "";
@@ -2595,26 +2702,39 @@
         pendingThinkPaint = true;
         scheduleStreamPaint();
       } else if (ev.type === "delta") {
-        if (!accumulated && !stepCount) {
-          statusPill.hidden = true;
-        } else if (!accumulated) {
-          setLiveStatus(ru ? "Пишу ответ…" : "Writing response…");
-        }
-        if (thinkingText && !thinkCollapsed) {
-          thinkCollapsed = true;
-          thinkEl.open = false;
-          var totalSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
-          thinkSummary.textContent = (ru ? "Мысли (" : "Thoughts (") + totalSecs + secUnit + ")";
-        }
-        aBody.classList.add("streaming-cursor");
         accumulated += ev.content || "";
+        var deltaSplit = splitInlineThink(accumulated);
+        var hasDeltaThink = Boolean(thinkingText || deltaSplit.thinking || deltaSplit.insideThink);
+        if (hasDeltaThink && !thinkStartedAt) thinkStartedAt = Date.now();
+        if (!deltaSplit.answer) {
+          if (hasDeltaThink) {
+            statusPill.hidden = false;
+            setLiveStatus(ru ? "Размышляю…" : "Thinking…");
+          } else if (!stepCount) {
+            statusPill.hidden = true;
+          }
+        } else {
+          if (stepCount > 0 || hasDeltaThink) {
+            statusPill.hidden = false;
+            setLiveStatus(ru ? "Пишу ответ…" : "Writing response…");
+          } else {
+            statusPill.hidden = true;
+          }
+          aBody.classList.add("streaming-cursor");
+          if (hasDeltaThink && !thinkCollapsed) {
+            thinkCollapsed = true;
+            var totalSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
+            thinkSummary.textContent = (ru ? "Мысли (" : "Thoughts (") + totalSecs + secUnit + ")";
+          }
+        }
         pendingDeltaPaint = true;
         scheduleStreamPaint();
       } else if (ev.type === "replace") {
         cancelStreamPaint();
         accumulated = ev.content || "";
-        aBody.innerHTML = accumulated ? renderSafeMarkdown(accumulated) : "";
-        if (!accumulated) aBody.classList.remove("streaming-cursor");
+        var repSplit = splitInlineThink(accumulated);
+        aBody.innerHTML = repSplit.answer ? renderSafeMarkdown(repSplit.answer) : "";
+        if (!repSplit.answer) aBody.classList.remove("streaming-cursor");
       } else if (ev.type === "progress") {
         var stages = document.documentElement.lang === "ru" ? {
           vision: "Анализирую изображение…", video_frame: "Анализирую кадр…", document: "Обрабатываю документ…",
@@ -2708,35 +2828,54 @@
           cleanupUI();
           return;
         }
-        if (ev.content && !accumulated) aBody.innerHTML = renderSafeMarkdown(ev.content);
+        var doneSource = accumulated || ev.content || "";
+        var doneSplit = splitInlineThink(doneSource);
+        var finalThink = [thinkingText, doneSplit.thinking].filter(Boolean).join("\n\n");
+        if (ev.content && !accumulated) {
+          aBody.innerHTML = doneSplit.answer ? renderSafeMarkdown(doneSplit.answer) : "";
+          if (finalThink) {
+            thinkEl.hidden = false;
+            thinkContent.textContent = finalThink;
+          }
+        }
         if (Array.isArray(ev.artifacts) && ev.artifacts.length > 0) {
           appendArtifactChips(aDiv, aBody, ev.artifacts);
         }
-        if (!accumulated && !ev.content && !aBody.textContent.trim()) {
+        if (!doneSplit.answer && !aBody.textContent.trim()) {
           aDiv.remove();
           streamSource.close();
           cleanupUI();
           return;
         }
-        if (thinkingText && !thinkCollapsed) {
-          thinkEl.open = false;
-          var doneSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
+        var doneSecs = thinkStartedAt ? Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000)) : 1;
+        if (finalThink) {
+          thinkEl.hidden = false;
           thinkSummary.textContent = (ru ? "Мысли (" : "Thoughts (") + doneSecs + secUnit + ")";
         }
         var totalDurSec = ((Date.now() - waitStartedAt) / 1000).toFixed(1);
-        if (stepCount > 0) {
+        if (stepCount > 0 || finalThink) {
           statusPill.hidden = false;
           statusPill.classList.add("is-done");
-          setLiveStatus(ru
-            ? ("Готово · шагов: " + stepCount)
-            : ("Done · " + stepCount + (stepCount === 1 ? " step" : " steps")));
+          if (stepCount > 0 && finalThink) {
+            setLiveStatus(ru
+              ? ("Готово · шагов: " + stepCount + " · мысли")
+              : ("Done · " + stepCount + (stepCount === 1 ? " step" : " steps") + " · thoughts"));
+          } else if (stepCount > 0) {
+            setLiveStatus(ru
+              ? ("Готово · шагов: " + stepCount)
+              : ("Done · " + stepCount + (stepCount === 1 ? " step" : " steps")));
+          } else {
+            setLiveStatus(ru
+              ? ("Мысли (" + doneSecs + secUnit + ")")
+              : ("Thoughts (" + doneSecs + secUnit + ")"));
+          }
           statusMetaEl.textContent = totalDurSec + secUnit;
         } else {
           statusPill.hidden = true;
         }
         appendMsgActions(aDiv, "assistant", ev.msg_id || "live", Date.now() - waitStartedAt);
         scrollMsgListIfPinned();
-        var doneSnippet = accumulated || ev.content || "";
+        var doneSnippet = doneSplit.answer || doneSource;
         if (doneSnippet) {
           sendDesktopNotification(
             activeModelLabel() + (ru ? " · ответ готов" : " · response ready"),
@@ -4120,10 +4259,14 @@
             bodyEl.className = "msg-body";
             if (m.role === "assistant") {
               bodyEl.innerHTML = renderSafeMarkdown(m.content);
+              bodyEl.dataset.mdReady = "1";
             } else {
               bodyEl.textContent = m.content;
             }
             div.appendChild(bodyEl);
+            if (m.role === "assistant") {
+              foldHistoryThoughtsIntoPill(div, bodyEl, null);
+            }
             appendMsgActions(div, m.role, m.id, m.duration_ms || 0);
             msgList.appendChild(div);
             appended = true;
@@ -5480,6 +5623,7 @@
             }
           }
 
+          groupHistoryTools(nextMain);
           mainContent.innerHTML = nextMain.innerHTML;
           mainContent.classList.remove("is-entering");
           void mainContent.offsetWidth;

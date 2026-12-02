@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-02
+
+### Fixed
+- **Single-Row Reasoning & Zero Raw-Text Flash ([app.js](web/static/app.js), [app.css](web/static/app.css)):** Folded live SSE reasoning blocks (`thinking`) and saved/synced `<think>` accordions directly inside `.turn-status-pill` so model thoughts and system steps never stack into two separate rows. Added `splitInlineThink` stream buffering for inline `<think>` / `<thought>` / `<reasoning>` tags (including partial opening prefixes at chunk boundaries) and pre-render hiding (`data-md-ready`) plus PJAX pre-parsing so raw tags/markdown never flash before formatting.
+
 ## [0.4.2] - 2026-12-02
 
 ### Added

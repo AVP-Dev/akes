@@ -521,6 +521,33 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 29: Smooth UX, top-right toasts, unfocused OS notifications, and PJAX forms passed");
 })();
 
+// TEST 30: Inline <think> splitting, single-row thought folding, and raw-markdown pre-hide
+(function testSingleRowThinkingAndNoRawFlash() {
+  const splitMatch = appJsSource.match(/function splitInlineThink\([\s\S]*?\n  \}/);
+  assert(splitMatch, "Must find splitInlineThink in app.js");
+  const splitFn = new Function(splitMatch[0] + "\nreturn splitInlineThink;")();
+
+  const partial = splitFn("Hello <think>secret reasoning");
+  assert.strictEqual(partial.answer, "Hello ", "Unclosed <think> must never leak into answer body");
+  assert.strictEqual(partial.thinking, "secret reasoning", "Unclosed <think> must route to thinking panel");
+  assert.strictEqual(partial.insideThink, true, "Must report insideThink=true");
+
+  const prefix = splitFn("Wait<thi");
+  assert.strictEqual(prefix.answer, "Wait", "Partial <think opening prefix must stay buffered");
+  assert.strictEqual(prefix.insideThink, true, "Partial tag must keep insideThink=true");
+
+  const closed = splitFn("<think>\nstep 1\n</think>\n\nFinal answer");
+  assert.strictEqual(closed.answer, "Final answer", "Closed <think> must extract clean final answer");
+  assert.strictEqual(closed.thinking, "step 1", "Closed <think> must preserve thought body");
+  assert.strictEqual(closed.insideThink, false, "Closed <think> must set insideThink=false");
+
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+  assert(cssSource.includes('.msg-body[data-md="1"]:not([data-md-ready="1"])'), "app.css must hide unrendered markdown to prevent raw flash");
+  assert(appJsSource.includes('statusPill.querySelector(".turn-status-body").insertBefore(thinkEl, techDetailsEl)'), "Live thinking block must live inside statusPill instead of below it");
+  assert(appJsSource.includes("function foldHistoryThoughtsIntoPill("), "Saved/synced thinking blocks must fold into single status pill");
+  console.log("✔ Test 30: Inline <think> splitting, single-row thought folding, and zero-flash markdown passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 29 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 30 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

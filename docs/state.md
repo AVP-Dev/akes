@@ -1,11 +1,15 @@
 # State Ledger — AKES
 
+## Current Release: v0.4.3 — Single-Row Thoughts & Zero-Flash Rendering
+
+- **Single-Row Thoughts & Zero Raw-Flash Rendering (`v0.4.3`, 2026-12-02):**
+  - Moved live and history/synced reasoning accordions inside `.turn-status-pill` (`foldHistoryThoughtsIntoPill`), added `splitInlineThink` live stream tag extraction/buffering, and pre-formatted PJAX/SSR `.msg-body[data-md="1"]` (`data-md-ready`) so raw `<think>` or markdown text never flashes before rendering (`node tests/frontend_test.js` `30/30`, `go test -count=1 ./internal/web/...` `ok`).
+  - Published `v0.4.2` GitHub Release (and fixed Linux Ubuntu CI `systemd-run --user` env & `TestSecurityResourceLimitsMemoryAndProcesses`), added `Formula/akes.rb` + `.github/workflows/update-akes.yml` to `AVP-Dev/homebrew-apps`, and deployed to `nyxos`.
+
 - **Release Readiness v0.4.2 — Responsive UX, Notification Split, CI Gate & Version Bump (2026-12-02):**
   - Audited and hardened chat/settings frontend responsiveness ([app.js](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/static/app.js), [app.css](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/static/app.css), [chat.html](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/templates/chat.html), [settings.html](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/templates/settings.html), [layout.html](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/templates/layout.html)): `requestAnimationFrame`-batched SSE Markdown paint, non-blocking upward scroll + `#akes-scroll-bottom-btn`, desktop `focusin` scroll-yank fix, top-right/mobile-center `#akes-toast-stack` + unified `showToast`, unfocused desktop OS notifications (`Notification` API), tactile `:active` button states, optimistic welcome submit, and PJAX management form submissions (`window.akesSubmitForm`) verified via `node tests/frontend_test.js` (`29/29`).
   - Resolved the two failing `internal/conversation` tests from `45754c0` by scoping synthetic `requiresCurrentWebSearch` overrides in [service.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/conversation/service.go) to `webSearchAvailable == true` and preserving `"use web.search"` in `DecisionHints.Text`.
   - Bumped version to `0.4.2` ([info.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/buildinfo/info.go), [client.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/mcp/client.go), [client.go](file:///Users/AVP-Dev/Downloads/Github/My/akes/internal/github/client.go), [about.html](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/templates/about.html), [README.md](file:///Users/AVP-Dev/Downloads/Github/My/akes/README.md), [CHANGELOG.md](file:///Users/AVP-Dev/Downloads/Github/My/akes/CHANGELOG.md), [AGENTS.md](file:///Users/AVP-Dev/Downloads/Github/My/akes/AGENTS.md)).
-
-## Current Release: v0.4.2 — Responsive UX, Persistent Model Catalog & Modular Prompt
 
 - **Decision/UX Polish, Persistent Provider Catalog, Opt-In User Rules & Modular Prompt (2026-12-02, ADR-027):**
   - Added SQLite migration `migrations/021_provider_models_and_user_rules.sql` (`provider_models`, `user_prompt_rules`) and recorded **ADR-027** in [decisions.md](decisions.md) under Confirmation Gate approval.

@@ -1064,12 +1064,22 @@ textarea {
 
 .model-picker { display: inline-flex; align-items: center; gap: 0.3rem; flex-wrap: wrap; }
 
+.msg-body[data-md="1"]:not([data-md-ready="1"]) {
+  visibility: hidden;
+  max-height: 1.5em;
+  overflow: hidden;
+}
 .thinking-block {
   margin: 0.35rem 0 0.6rem;
   border-left: 2px solid var(--border);
   padding: 0.2rem 0 0.2rem 0.75rem;
   color: var(--muted-foreground);
   font-size: 0.86rem;
+}
+.turn-status-body .thinking-block {
+  margin: 0.15rem 0 0;
+  border-left-color: var(--border);
+  font-size: 0.8rem;
 }
 .thinking-block summary {
   cursor: pointer;
