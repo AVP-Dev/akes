@@ -57,8 +57,14 @@ func (k *darwinKeyring) Set(service, account, secret string) error {
 	if !k.Available() {
 		return ErrKeyringUnavailable
 	}
-	// Pass the secret on the login keychain; -U updates existing entries idempotently.
-	cmd := exec.Command("security", "add-generic-password", "-U", "-s", service, "-a", account, "-w", secret)
+	for _, field := range []string{service, account, secret} {
+		if strings.ContainsAny(field, "\r\n\"\\") {
+			return fmt.Errorf("%w: unsupported characters for macOS Keychain interactive input", ErrKeyringUnavailable)
+		}
+	}
+	// Use `security -i` over stdin so the secret never appears in process argv (`ps`).
+	cmd := exec.Command("security", "-i")
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -U -s \"%s\" -a \"%s\" -w \"%s\"\n", service, account, secret))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

@@ -80,6 +80,12 @@ func run(args []string) error {
 		return err
 	}
 
+	explicitConfig := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "config" {
+			explicitConfig = true
+		}
+	})
 	resolvedCfgPath := *cfgPath
 	var desktopDataDir string
 	if strings.EqualFold(strings.TrimSpace(*appMode), "desktop") {
@@ -87,7 +93,7 @@ func run(args []string) error {
 		if dErr != nil {
 			return fmt.Errorf("resolve desktop directories: %w", dErr)
 		}
-		if resolvedCfgPath == "" {
+		if (!explicitConfig && strings.TrimSpace(os.Getenv("AKES_CONFIG")) == "") || resolvedCfgPath == "" {
 			resolvedCfgPath = filepath.Join(dCfgDir, "akes.yaml")
 		}
 		if strings.TrimSpace(os.Getenv("AKES_DATA_DIR")) == "" {
@@ -110,7 +116,7 @@ func run(args []string) error {
 			_ = os.Unsetenv("AKES_DESKTOP_HANDOFF_TOKEN")
 		}
 	}
-	if desktopDataDir != "" && cfg.Storage.DataDir == "./data" {
+	if desktopDataDir != "" && (cfg.Storage.DataDir == "data" || cfg.Storage.DataDir == "./data") {
 		cfg.Storage.DataDir = desktopDataDir
 		cfg.Storage.DBPath = ""
 		cfg.Storage.AttachmentsDir = ""

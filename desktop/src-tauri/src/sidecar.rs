@@ -27,6 +27,7 @@ pub struct SidecarInner {
     pub status: SidecarStatus,
     pub local_url: Option<String>,
     pub handoff_token: Option<String>,
+    pub last_stderr: Option<String>,
     pub pid: Option<u32>,
     pub version: Option<String>,
     pub child: Option<CommandChild>,
@@ -38,6 +39,7 @@ impl Default for SidecarInner {
             status: SidecarStatus::Stopped,
             local_url: None,
             handoff_token: None,
+            last_stderr: None,
             pid: None,
             version: None,
             child: None,
@@ -160,6 +162,7 @@ impl SidecarManager {
             guard.status = SidecarStatus::Starting;
             guard.local_url = None;
             guard.handoff_token = Some(handoff_token);
+            guard.last_stderr = None;
             guard.pid = Some(child_pid);
             guard.child = Some(child);
         }
@@ -186,6 +189,13 @@ impl SidecarManager {
                     CommandEvent::Stderr(bytes) => {
                         let line = String::from_utf8_lossy(&bytes);
                         eprint!("[akes-core] {line}");
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty() {
+                            if let Ok(mut guard) = mgr.inner.lock() {
+                                let truncated: String = trimmed.chars().take(280).collect();
+                                guard.last_stderr = Some(truncated);
+                            }
+                        }
                     }
                     CommandEvent::Error(err) => {
                         if let Ok(mut guard) = mgr.inner.lock() {
@@ -197,7 +207,15 @@ impl SidecarManager {
                     CommandEvent::Terminated(payload) => {
                         if let Ok(mut guard) = mgr.inner.lock() {
                             if !matches!(guard.status, SidecarStatus::Stopped) {
-                                let msg = format!("akes-core exited (code={:?}, signal={:?})", payload.code, payload.signal);
+                                let stderr_note = guard
+                                    .last_stderr
+                                    .as_deref()
+                                    .map(|s| format!(": {s}"))
+                                    .unwrap_or_default();
+                                let msg = format!(
+                                    "akes-core exited (code={:?}, signal={:?}){stderr_note}",
+                                    payload.code, payload.signal
+                                );
                                 guard.status = if payload.code == Some(0) {
                                     SidecarStatus::Stopped
                                 } else {

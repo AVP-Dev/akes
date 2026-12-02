@@ -137,7 +137,7 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 		theme:       theme,
 		userStreams: make(map[string]map[chan struct{}]struct{}),
 	}
-	if !srv.hasPasswordConfigured() {
+	if !srv.hasPasswordConfigured() && !strings.EqualFold(strings.TrimSpace(cfg.Server.RuntimeMode), "desktop") {
 		srv.initBootstrapToken()
 	}
 	return srv, nil
@@ -974,6 +974,7 @@ func (s *Server) DesktopHandoffEnabled() bool {
 func (s *Server) handleDesktopHandoff(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 
 	s.desktopHandoffMu.Lock()
 	enabled := s.desktopMode && (len(s.handoffTokenHash) == 32 || s.handoffUsed)

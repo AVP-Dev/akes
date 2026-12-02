@@ -337,8 +337,10 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(feature = "updater")]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = builder
         .plugin(nav_plugin)
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -393,7 +395,7 @@ pub fn run() {
                     }
                     "launcher" => {
                         if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.navigate(Url::parse("tauri://localhost/index.html").unwrap());
+                            let _ = win.navigate(Url::parse("tauri://localhost/index.html?launcher=1").unwrap());
                         }
                         focus_main_window(app);
                     }

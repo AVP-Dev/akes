@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,6 +9,7 @@
       color-scheme: dark;
       --bg: #111416;
       --surface: #1b1f23;
+      --surface-2: #22272c;
       --border: #323940;
       --text: #e8ecef;
       --muted: #98a2ad;
@@ -32,32 +33,58 @@
     }
     .panel {
       width: 100%;
-      max-width: 660px;
+      max-width: 680px;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 16px;
       padding: 24px;
     }
-    .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px; }
-    h1 { margin: 0; font-size: 1.25rem; }
-    .meta { color: var(--muted); font-size: 0.85rem; }
-    .status-row {
+    .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+    .head-right { display: flex; align-items: center; gap: 10px; }
+    h1 { margin: 0; font-size: 1.3rem; }
+    .subtitle { margin: 0 0 18px; color: var(--muted); font-size: 0.88rem; line-height: 1.45; }
+    .meta { color: var(--muted); font-size: 0.82rem; }
+    .section-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin: 18px 0 8px;
+      font-weight: 600;
+    }
+    .local-card {
+      border: 1px solid var(--border);
+      background: rgba(158, 203, 245, 0.05);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .local-top {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 12px 14px;
-      border-radius: 10px;
-      background: rgba(255,255,255,0.03);
-      border: 1px solid var(--border);
-      margin-bottom: 18px;
-      font-size: 0.92rem;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .local-title { font-weight: 600; font-size: 1rem; margin-bottom: 3px; }
+    .local-desc { color: var(--muted); font-size: 0.83rem; line-height: 1.4; }
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255,255,255,0.08);
+      font-size: 0.84rem;
+      color: var(--muted);
+      word-break: break-word;
     }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
     .dot.ok { background: var(--ok); }
     .dot.err { background: var(--err); }
-    .profiles { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+    .profiles { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
     .profile-card {
       border: 1px solid var(--border);
+      background: var(--surface-2);
       border-radius: 10px;
       padding: 12px 14px;
     }
@@ -75,25 +102,26 @@
       font-size: 0.75rem;
       color: var(--muted);
     }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     button {
       border: 1px solid var(--border);
       background: transparent;
       color: var(--text);
-      padding: 7px 11px;
+      padding: 7px 12px;
       border-radius: 8px;
       cursor: pointer;
       font-size: 0.85rem;
       font-weight: 600;
     }
+    button:hover:not(:disabled) { border-color: var(--accent); }
     button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    button.lang-btn { padding: 4px 9px; font-size: 0.78rem; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .hint { color: var(--muted); font-size: 0.8rem; line-height: 1.45; margin-bottom: 10px; }
     form.add-remote {
       display: grid;
       grid-template-columns: 1fr 1.6fr auto;
       gap: 8px;
-      padding-top: 14px;
-      border-top: 1px solid var(--border);
     }
     input {
       background: var(--bg);
@@ -125,60 +153,231 @@
       gap: 6px;
       align-items: center;
     }
-    .error-msg { color: var(--err); font-size: 0.85rem; margin-top: 10px; min-height: 1.1em; }
+    .guide {
+      margin-top: 16px;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      color: var(--muted);
+      font-size: 0.8rem;
+      line-height: 1.5;
+    }
+    .guide summary { cursor: pointer; color: var(--text); font-weight: 600; font-size: 0.84rem; }
+    .guide ul { margin: 8px 0 0; padding-left: 18px; }
+    .error-msg { color: var(--err); font-size: 0.84rem; margin-top: 10px; min-height: 1.1em; }
   </style>
 </head>
 <body>
   <main class="panel">
     <div class="head">
       <h1>AKES Desktop</h1>
-      <span id="sys-meta" class="meta">Starting…</span>
+      <div class="head-right">
+        <span id="sys-meta" class="meta">…</span>
+        <button id="lang-btn" class="lang-btn" type="button">EN</button>
+      </div>
     </div>
+    <p id="subtitle" class="subtitle"></p>
 
-    <div class="status-row">
-      <span id="core-dot" class="dot"></span>
-      <span id="core-status">Starting local AKES Core…</span>
-      <button id="restart-btn" type="button" style="margin-left:auto">Restart</button>
-    </div>
+    <div id="sec-local" class="section-label"></div>
+    <section class="local-card">
+      <div class="local-top">
+        <div>
+          <div id="local-title" class="local-title"></div>
+          <div id="local-desc" class="local-desc"></div>
+        </div>
+        <div class="actions">
+          <button id="open-local-btn" class="primary" type="button" disabled></button>
+          <button id="restart-btn" type="button"></button>
+        </div>
+      </div>
+      <div class="status-line">
+        <span id="core-dot" class="dot"></span>
+        <span id="core-status"></span>
+      </div>
+    </section>
 
+    <div id="sec-remote" class="section-label"></div>
+    <div id="remote-hint" class="hint"></div>
     <section id="profiles" class="profiles"></section>
 
-    <form id="add-form" class="add-remote">
-      <input id="srv-name" type="text" placeholder="Server name" required>
-      <input id="srv-url" type="url" placeholder="https://akes.example.com" required>
-      <button type="submit">Add Server</button>
+    <form id="add-form" class="add-remote" novalidate>
+      <input id="srv-name" type="text">
+      <input id="srv-url" type="text" autocomplete="off" spellcheck="false">
+      <button id="add-btn" type="submit"></button>
     </form>
     <div id="err-box" class="error-msg"></div>
+
+    <details class="guide">
+      <summary id="guide-title"></summary>
+      <ul id="guide-list"></ul>
+    </details>
   </main>
 
   <script>
     const { invoke } = window.__TAURI__.core;
     const { listen } = window.__TAURI__.event;
+
+    const I18N = {
+      ru: {
+        subtitle: "Единое приложение AKES: работайте полностью локально на этом компьютере (без сервера) или подключайтесь к своему серверу в режиме Hybrid.",
+        secLocal: "1. Работа без сервера (локально)",
+        localTitle: "Локальный AKES на этом устройстве",
+        localDesc: "Собственная база SQLite, память, ключи и инструменты работают на вашем ПК. Пароль не требуется — вход выполняется автоматически.",
+        enterLocal: "Войти локально",
+        restart: "Перезапустить",
+        starting: "Запуск локального ядра AKES…",
+        ready: (u) => `Локальное ядро готово (${u}) — можно входить`,
+        failed: (e) => `Ошибка запуска ядра: ${e || "неизвестная ошибка"}`,
+        secRemote: "2. Подключение к удалённому серверу (необязательно)",
+        remoteHint: "Укажите https://... для публичного сервера или IP в VPN / локальной сети (например 10.13.13.9:8090 для WireGuard/LAN). Доступ сервера к локальным файлам (Bridge) по умолчанию отключён.",
+        srvNamePh: "Название (напр. Nyx)",
+        srvUrlPh: "https://akes.example.com или 10.13.13.9:8090",
+        addServer: "Добавить сервер",
+        openRemote: "Открыть",
+        remove: "Удалить",
+        bridgeOpen: "Настроить Bridge",
+        bridgeClose: "Скрыть Bridge",
+        bridgeStatus: (s) => `Hybrid Bridge: ${s}`,
+        bridgeDisabled: "отключён (по умолчанию)",
+        bridgeEnabled: "включён",
+        enableBridge: "Включить Bridge",
+        fsRead: "Чтение файлов (fs.read)",
+        fsWrite: "Запись файлов (подтверждение)",
+        cliExec: "Локальные команды (подтверждение)",
+        addFolder: "+ Добавить папку",
+        cmdsPh: "Разрешённые команды через запятую (напр. git,python3)",
+        tokSaved: "Токен Bridge сохранён (введите новый, чтобы заменить)",
+        tokPh: "Токен сопряжения (akes_br_...)",
+        saveBridge: "Сохранить Bridge",
+        disconnectBridge: "Отключить Bridge",
+        noRemotes: "Удалённые серверы пока не добавлены — используйте локальный режим выше или добавьте адрес сервера ниже.",
+        guideTitle: "Как войти и что выбрать (краткая подсказка)",
+        guideItems: [
+          "Если у вас НЕТ сервера: просто нажмите «Войти локально». При первом запуске локальный владелец создаётся автоматически без пароля.",
+          "Если у вас ЕСТЬ сервер по WireGuard / Tailscale / LAN (например 10.13.13.9:8090): введите его IP и порт в поле справа — приложение само подключится по http:// в приватной сети. Для внешнего интернета требуется https://.",
+          "Режим Hybrid (Bridge): удалённый сервер не получает доступа к вашему диску или терминалу, пока вы явно не включите Bridge, не выберете папки/команды и не подтвердите операцию в окне."
+        ],
+        switchTo: "EN",
+        errMissingInputs: "Укажите название и адрес сервера."
+      },
+      en: {
+        subtitle: "Unified AKES workspace: run completely locally on this machine (no server required), or connect to your remote AKES server in Hybrid Mode.",
+        secLocal: "1. Work Locally (No Server Required)",
+        localTitle: "Local AKES on This Device",
+        localDesc: "Your private SQLite database, memory, vault keys, and tools run on your machine. No password setup needed — sign-in happens automatically.",
+        enterLocal: "Open Local Workspace",
+        restart: "Restart",
+        starting: "Starting local AKES Core…",
+        ready: (u) => `Local Core ready (${u})`,
+        failed: (e) => `Local Core failed: ${e || "unknown error"}`,
+        secRemote: "2. Connect Remote Server (Optional)",
+        remoteHint: "Use https:// for public hosts, or a private VPN / LAN address (e.g. 10.13.13.9:8090 over WireGuard/Tailscale). Local file/CLI access (Bridge) is off by default.",
+        srvNamePh: "Server name (e.g. Nyx)",
+        srvUrlPh: "https://akes.example.com or 10.13.13.9:8090",
+        addServer: "Add Server",
+        openRemote: "Open",
+        remove: "Remove",
+        bridgeOpen: "Bridge",
+        bridgeClose: "Close Bridge",
+        bridgeStatus: (s) => `Hybrid Bridge: ${s}`,
+        bridgeDisabled: "disabled (zero-trust default)",
+        bridgeEnabled: "enabled",
+        enableBridge: "Enable Bridge",
+        fsRead: "fs.read",
+        fsWrite: "fs.write (Confirm Gate)",
+        cliExec: "cli.exec (Confirm Gate)",
+        addFolder: "+ Add Folder Root",
+        cmdsPh: "Allowed commands (comma-separated, e.g. git,python3)",
+        tokSaved: "Bridge token saved (enter new to replace)",
+        tokPh: "Paste pairing token (akes_br_...)",
+        saveBridge: "Save Bridge",
+        disconnectBridge: "Disconnect Bridge",
+        noRemotes: "No remote servers added yet — use Local Mode above or add a server below.",
+        guideTitle: "Quick Guide: How to Sign In",
+        guideItems: [
+          "No server? Click \"Open Local Workspace\". First launch auto-provisions your local owner account with loopback one-time sign-in.",
+          "Using WireGuard / Tailscale / LAN (e.g. 10.13.13.9:8090)? Enter host:port directly — private VPN/LAN addresses allow http://, while public domains require https://.",
+          "Hybrid Mode (Bridge): remote servers have zero access to local files or CLI unless you explicitly enable Bridge, pick allowed folders/commands, and approve sensitive operations locally."
+        ],
+        switchTo: "RU",
+        errMissingInputs: "Please enter both server name and address."
+      }
+    };
+
+    let lang = localStorage.getItem("akes_desktop_lang") || ((navigator.language || "").toLowerCase().startsWith("ru") ? "ru" : "en");
+    if (!I18N[lang]) lang = "ru";
+
+    const stayOnLauncher = new URLSearchParams(window.location.search).get("launcher") === "1";
     let autoConnected = false;
     let expandedProfileId = null;
+
+    function t() { return I18N[lang]; }
+
+    function applyStaticText() {
+      const tr = t();
+      document.documentElement.lang = lang;
+      document.getElementById("lang-btn").textContent = tr.switchTo;
+      document.getElementById("subtitle").textContent = tr.subtitle;
+      document.getElementById("sec-local").textContent = tr.secLocal;
+      document.getElementById("local-title").textContent = tr.localTitle;
+      document.getElementById("local-desc").textContent = tr.localDesc;
+      document.getElementById("open-local-btn").textContent = tr.enterLocal;
+      document.getElementById("restart-btn").textContent = tr.restart;
+      document.getElementById("sec-remote").textContent = tr.secRemote;
+      document.getElementById("remote-hint").textContent = tr.remoteHint;
+      document.getElementById("srv-name").placeholder = tr.srvNamePh;
+      document.getElementById("srv-url").placeholder = tr.srvUrlPh;
+      document.getElementById("add-btn").textContent = tr.addServer;
+      document.getElementById("guide-title").textContent = tr.guideTitle;
+      const ul = document.getElementById("guide-list");
+      ul.innerHTML = "";
+      for (const line of tr.guideItems) {
+        const li = document.createElement("li");
+        li.textContent = line;
+        ul.appendChild(li);
+      }
+    }
 
     function setError(msg) {
       document.getElementById("err-box").textContent = msg || "";
     }
 
+    async function openLocalCore() {
+      setError("");
+      try { await invoke("connect_profile", { profileId: "local" }); }
+      catch (e) { setError(String(e)); }
+    }
+
     async function refresh() {
+      applyStaticText();
+      const tr = t();
       try {
         const st = await invoke("get_desktop_state");
         document.getElementById("sys-meta").textContent = `v${st.version} · ${st.os}/${st.arch}`;
         const dot = document.getElementById("core-dot");
         const statusEl = document.getElementById("core-status");
+        const openLocalBtn = document.getElementById("open-local-btn");
+
         dot.className = "dot" + (st.local_status === "running" ? " ok" : st.local_status === "failed" ? " err" : "");
+        openLocalBtn.disabled = st.local_status !== "running";
         if (st.local_status === "running") {
-          statusEl.textContent = `Local Core ready (${st.local_url})`;
+          statusEl.textContent = tr.ready(st.local_url);
         } else if (st.local_status === "failed") {
-          statusEl.textContent = `Local Core failed: ${st.local_error || "unknown error"}`;
+          statusEl.textContent = tr.failed(st.local_error);
         } else {
-          statusEl.textContent = "Starting local AKES Core…";
+          statusEl.textContent = tr.starting;
         }
 
         const list = document.getElementById("profiles");
         list.innerHTML = "";
-        for (const p of st.profiles) {
+        const remotes = st.profiles.filter(p => p.kind !== "local");
+        if (remotes.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "hint";
+          empty.textContent = tr.noRemotes;
+          list.appendChild(empty);
+        }
+
+        for (const p of remotes) {
           const card = document.createElement("div");
           card.className = "profile-card";
 
@@ -190,24 +389,21 @@
           title.textContent = p.name;
           const url = document.createElement("div");
           url.className = "profile-url";
-          url.textContent = p.kind === "local" ? (st.local_url || "Managed local sidecar") : p.url;
+          url.textContent = p.url;
           info.appendChild(title);
           info.appendChild(url);
 
-          if (p.kind !== "local") {
-            const badge = document.createElement("div");
-            badge.className = "bridge-badge";
-            const activeBridge = st.bridge_profile_id === p.id ? st.bridge_status : (p.bridge?.enabled ? "enabled" : "disabled (zero-trust default)");
-            badge.textContent = `Hybrid Bridge: ${activeBridge}`;
-            info.appendChild(badge);
-          }
+          const badge = document.createElement("div");
+          badge.className = "bridge-badge";
+          const activeBridge = st.bridge_profile_id === p.id ? st.bridge_status : (p.bridge?.enabled ? tr.bridgeEnabled : tr.bridgeDisabled);
+          badge.textContent = tr.bridgeStatus(activeBridge);
+          info.appendChild(badge);
 
           const acts = document.createElement("div");
           acts.className = "actions";
           const connBtn = document.createElement("button");
           connBtn.className = "primary";
-          connBtn.textContent = "Open";
-          connBtn.disabled = p.kind === "local" && st.local_status !== "running";
+          connBtn.textContent = tr.openRemote;
           connBtn.addEventListener("click", async () => {
             setError("");
             try { await invoke("connect_profile", { profileId: p.id }); }
@@ -215,41 +411,39 @@
           });
           acts.appendChild(connBtn);
 
-          if (p.kind !== "local") {
-            const cfgBtn = document.createElement("button");
-            cfgBtn.textContent = expandedProfileId === p.id ? "Close Bridge" : "Bridge";
-            cfgBtn.addEventListener("click", () => {
-              expandedProfileId = expandedProfileId === p.id ? null : p.id;
-              refresh();
-            });
-            acts.appendChild(cfgBtn);
+          const cfgBtn = document.createElement("button");
+          cfgBtn.textContent = expandedProfileId === p.id ? tr.bridgeClose : tr.bridgeOpen;
+          cfgBtn.addEventListener("click", () => {
+            expandedProfileId = expandedProfileId === p.id ? null : p.id;
+            refresh();
+          });
+          acts.appendChild(cfgBtn);
 
-            const rmBtn = document.createElement("button");
-            rmBtn.textContent = "Remove";
-            rmBtn.addEventListener("click", async () => {
-              setError("");
-              try {
-                await invoke("remove_profile", { profileId: p.id });
-                if (expandedProfileId === p.id) expandedProfileId = null;
-                await refresh();
-              } catch (e) { setError(String(e)); }
-            });
-            acts.appendChild(rmBtn);
-          }
+          const rmBtn = document.createElement("button");
+          rmBtn.textContent = tr.remove;
+          rmBtn.addEventListener("click", async () => {
+            setError("");
+            try {
+              await invoke("remove_profile", { profileId: p.id });
+              if (expandedProfileId === p.id) expandedProfileId = null;
+              await refresh();
+            } catch (e) { setError(String(e)); }
+          });
+          acts.appendChild(rmBtn);
 
           row.appendChild(info);
           row.appendChild(acts);
           card.appendChild(row);
 
-          if (p.kind !== "local" && expandedProfileId === p.id) {
+          if (expandedProfileId === p.id) {
             card.appendChild(renderBridgeDrawer(p, st));
           }
           list.appendChild(card);
         }
 
-        if (!autoConnected && st.active_profile_id === "local" && st.local_status === "running") {
+        if (!stayOnLauncher && !autoConnected && st.active_profile_id === "local" && st.local_status === "running") {
           autoConnected = true;
-          await invoke("connect_profile", { profileId: "local" });
+          await openLocalCore();
         }
       } catch (e) {
         setError(String(e));
@@ -257,6 +451,7 @@
     }
 
     function renderBridgeDrawer(profile, st) {
+      const tr = t();
       const b = profile.bridge || {};
       const roots = Array.isArray(b.roots) ? [...b.roots] : [];
       const wrap = document.createElement("div");
@@ -274,10 +469,10 @@
         lbl.append(" " + label);
         return { lbl, cb };
       };
-      const en = mkCheck("br-en-" + profile.id, "Enable Bridge", b.enabled);
-      const fr = mkCheck("br-fr-" + profile.id, "fs.read", b.fs_read);
-      const fw = mkCheck("br-fw-" + profile.id, "fs.write (Confirm Gate)", b.fs_write);
-      const ce = mkCheck("br-ce-" + profile.id, "cli.exec (Confirm Gate)", b.cli_exec);
+      const en = mkCheck("br-en-" + profile.id, tr.enableBridge, b.enabled);
+      const fr = mkCheck("br-fr-" + profile.id, tr.fsRead, b.fs_read);
+      const fw = mkCheck("br-fw-" + profile.id, tr.fsWrite, b.fs_write);
+      const ce = mkCheck("br-ce-" + profile.id, tr.cliExec, b.cli_exec);
       caps.append(en.lbl, fr.lbl, fw.lbl, ce.lbl);
       wrap.appendChild(caps);
 
@@ -299,7 +494,7 @@
         }
         const addRootBtn = document.createElement("button");
         addRootBtn.type = "button";
-        addRootBtn.textContent = "+ Add Folder Root";
+        addRootBtn.textContent = tr.addFolder;
         addRootBtn.addEventListener("click", async () => {
           const picked = await invoke("pick_directory");
           if (picked) {
@@ -315,13 +510,13 @@
 
       const cmdsInput = document.createElement("input");
       cmdsInput.type = "text";
-      cmdsInput.placeholder = "Allowed commands (comma-separated, e.g. git,python3)";
+      cmdsInput.placeholder = tr.cmdsPh;
       cmdsInput.value = (b.allowed_commands || []).join(",");
       wrap.appendChild(cmdsInput);
 
       const tokInput = document.createElement("input");
       tokInput.type = "password";
-      tokInput.placeholder = b.token_configured ? "Bridge token saved (enter new to replace)" : "Paste bridge token (akes_br_...)";
+      tokInput.placeholder = b.token_configured ? tr.tokSaved : tr.tokPh;
       wrap.appendChild(tokInput);
 
       const btnRow = document.createElement("div");
@@ -329,7 +524,7 @@
       const saveBtn = document.createElement("button");
       saveBtn.className = "primary";
       saveBtn.type = "button";
-      saveBtn.textContent = "Save Bridge";
+      saveBtn.textContent = tr.saveBridge;
       saveBtn.addEventListener("click", async () => {
         setError("");
         try {
@@ -353,7 +548,7 @@
       if (st.bridge_profile_id === profile.id && (st.bridge_status === "connected" || st.bridge_status === "connecting")) {
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
-        stopBtn.textContent = "Disconnect Bridge";
+        stopBtn.textContent = tr.disconnectBridge;
         stopBtn.addEventListener("click", async () => {
           await invoke("stop_profile_bridge");
           await refresh();
@@ -363,6 +558,14 @@
       wrap.appendChild(btnRow);
       return wrap;
     }
+
+    document.getElementById("lang-btn").addEventListener("click", () => {
+      lang = lang === "ru" ? "en" : "ru";
+      localStorage.setItem("akes_desktop_lang", lang);
+      refresh();
+    });
+
+    document.getElementById("open-local-btn").addEventListener("click", openLocalCore);
 
     document.getElementById("restart-btn").addEventListener("click", async () => {
       autoConnected = false;
@@ -374,8 +577,12 @@
     document.getElementById("add-form").addEventListener("submit", async (evt) => {
       evt.preventDefault();
       setError("");
-      const name = document.getElementById("srv-name").value;
-      const url = document.getElementById("srv-url").value;
+      const name = document.getElementById("srv-name").value.trim();
+      const url = document.getElementById("srv-url").value.trim();
+      if (!name || !url) {
+        setError(t().errMissingInputs);
+        return;
+      }
       try {
         await invoke("add_remote_profile", { name, url });
         document.getElementById("srv-name").value = "";

@@ -45,6 +45,9 @@ type WSConn struct {
 
 // AcceptWebSocket upgrades an HTTP request into a server-side RFC 6455 WebSocket connection.
 func AcceptWebSocket(w http.ResponseWriter, r *http.Request) (*WSConn, error) {
+	if r.Method != http.MethodGet {
+		return nil, errors.New("websocket handshake requires GET")
+	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || !headerContainsToken(r.Header.Get("Connection"), "upgrade") {
 		return nil, errors.New("missing websocket upgrade headers")
 	}
@@ -397,9 +400,24 @@ func headerContainsToken(hdr, token string) bool {
 
 func isLoopbackURLHost(host string) bool {
 	h := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(host), "]"), "[")
-	if strings.EqualFold(h, "localhost") {
+	low := strings.ToLower(h)
+	if low == "localhost" || strings.HasSuffix(low, ".local") || strings.HasSuffix(low, ".internal") {
 		return true
 	}
 	addr, err := netip.ParseAddr(h)
-	return err == nil && addr.Unmap().IsLoopback()
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() {
+		return true
+	}
+	// Tailscale / CGNAT range 100.64.0.0/10
+	if addr.Is4() {
+		b := addr.As4()
+		if b[0] == 100 && (b[1]&0xC0) == 64 {
+			return true
+		}
+	}
+	return false
 }

@@ -98,6 +98,9 @@ func (m *BridgeManager) PairBridge(ctx context.Context, userID, name string, all
 	if name == "" {
 		name = "Desktop Client"
 	}
+	if len(name) > 128 {
+		name = strings.TrimSpace(name[:128])
+	}
 	rawBytes := make([]byte, 32)
 	if _, err := rand.Read(rawBytes); err != nil {
 		return ClientBridge{}, "", err
@@ -310,7 +313,9 @@ func (m *BridgeManager) ServeBridgeWS(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	for {
-		msg, err := ws.ReadEnvelope(context.Background())
+		readCtx, readCancel := context.WithTimeout(context.Background(), 90*time.Second)
+		msg, err := ws.ReadEnvelope(readCtx)
+		readCancel()
 		if err != nil {
 			return
 		}
@@ -351,12 +356,12 @@ func (m *BridgeManager) Invoke(ctx context.Context, userID, bridgeID string, req
 		return CapabilityResponse{}, err
 	}
 
-	// Re-verify live DB status before dispatching to catch external revocation immediately.
-	var status string
+	// Re-verify live DB status and user active status before dispatching to catch revocation or blocked user accounts immediately.
+	var status, userStatus string
 	if dbErr := m.store.DB().QueryRowContext(ctx,
-		`SELECT status FROM client_bridges WHERE id = ? AND user_id = ?`,
+		`SELECT b.status, u.status FROM client_bridges b JOIN users u ON u.id = b.user_id WHERE b.id = ? AND b.user_id = ?`,
 		sess.bridgeID, userID,
-	).Scan(&status); dbErr != nil || status != "active" {
+	).Scan(&status, &userStatus); dbErr != nil || status != "active" || userStatus != string(domain.UserStatusActive) {
 		return CapabilityResponse{}, ErrBridgeRevoked
 	}
 

@@ -1715,11 +1715,12 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		decisionHints.WebSearchRequired = &webRequired
 		decisionHints.Text = withoutDecisionHint(decisionHints.Text, "web_search_required")
 	}
+	var webSearchNote string
 	if decisionHints.WebSearchRequired != nil && *decisionHints.WebSearchRequired {
 		if webSearchAvailable {
-			decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nweb_search_required: true — AKES will retrieve web results for this request. Use those results to answer current facts.")
+			webSearchNote = "Web search policy: web_search_required=true; use web.search results retrieved by AKES to answer current facts."
 		} else {
-			decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nweb_search_required: true, but web search is unavailable for this model or turn; do not imply that current facts were verified.")
+			webSearchNote = "Web search policy: web_search_required=true, but web search is unavailable for this model or turn; do not imply that current facts were verified."
 		}
 	}
 	var userPrefs, relMem []contextbuilder.MemorySnippet
@@ -1822,7 +1823,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		status := "completed"
 		if !searchResult.OK {
 			status = "error"
-			decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nAKES web search failed: " + s.redactor.Redact(searchResult.Error) + ". Do not claim current facts were verified.")
+			webSearchNote = strings.TrimSpace(webSearchNote + "\nAKES web search failed: " + s.redactor.Redact(searchResult.Error) + ". Do not claim current facts were verified.")
 			webEvidence = ""
 		}
 		emitRun(StreamEvent{Type: "tool_result", Tool: "web.search", OK: searchResult.OK, Content: truncatePreview(webEvidence, 400), RawPayload: webEvidence, Error: searchResult.Error, Duration: searchResult.Duration, Status: status})
@@ -1869,8 +1870,12 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			}
 		}
 
+		sysInstr := systemPromptForLang(conv.Language)
+		if webSearchNote != "" {
+			sysInstr += "\n" + webSearchNote
+		}
 		built := contextbuilder.Build(contextbuilder.BuildInput{
-			SystemInstructions: systemPromptForLang(conv.Language),
+			SystemInstructions: sysInstr,
 			UserPreferences:    userPrefs,
 			Project:            projCtx,
 			RelevantMemory:     relMem,

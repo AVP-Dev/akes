@@ -97,6 +97,7 @@ func IsLocalSensitivePath(fullPath, relPath string) bool {
 	}
 	checkSegments := func(p string) bool {
 		slash := strings.ToLower(filepath.ToSlash(p))
+		slash = strings.NewReplacer("=", "/", ":", "/", "@", "/").Replace(slash)
 		for _, seg := range strings.Split(slash, "/") {
 			seg = strings.TrimSpace(seg)
 			if seg == "" || seg == "." {
@@ -109,7 +110,7 @@ func IsLocalSensitivePath(fullPath, relPath string) bool {
 				"credentials", "secrets":
 				return true
 			}
-			if strings.HasPrefix(seg, ".akes.") || strings.HasSuffix(seg, ".dpapi") || strings.HasSuffix(seg, ".pem") || strings.HasSuffix(seg, ".key") {
+			if strings.HasPrefix(seg, ".akes.") || strings.HasPrefix(seg, ".env.") || strings.HasSuffix(seg, ".dpapi") || strings.HasSuffix(seg, ".pem") || strings.HasSuffix(seg, ".key") {
 				return true
 			}
 		}

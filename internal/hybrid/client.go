@@ -174,6 +174,21 @@ func (a *BridgeAgent) Run(ctx context.Context) error {
 		return err
 	}
 
+	pingCtx, pingCancel := context.WithCancel(ctx)
+	defer pingCancel()
+	go func() {
+		ticker := time.NewTicker(DefaultProtocolPing * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pingCtx.Done():
+				return
+			case <-ticker.C:
+				_ = conn.WriteEnvelope(BridgeEnvelope{Type: "ping"})
+			}
+		}
+	}()
+
 	for {
 		env, err := conn.ReadEnvelope(ctx)
 		if err != nil {
@@ -288,8 +303,10 @@ func (a *BridgeAgent) handleFSList(ctx context.Context, req CapabilityRequest) C
 	}
 	defer root.Close()
 
+	targetRel := "."
 	if cleanRel != "." {
-		info, stErr := root.Lstat(filepath.FromSlash(cleanRel))
+		targetRel = filepath.FromSlash(cleanRel)
+		info, stErr := root.Lstat(targetRel)
 		if stErr != nil {
 			return CapabilityResponse{OK: false, Error: stErr.Error()}
 		}
@@ -298,7 +315,13 @@ func (a *BridgeAgent) handleFSList(ctx context.Context, req CapabilityRequest) C
 		}
 	}
 
-	entries, err := os.ReadDir(joined)
+	dirFile, err := root.Open(targetRel)
+	if err != nil {
+		return CapabilityResponse{OK: false, Error: err.Error()}
+	}
+	defer dirFile.Close()
+
+	entries, err := dirFile.ReadDir(MaxListEntries)
 	if err != nil {
 		return CapabilityResponse{OK: false, Error: err.Error()}
 	}
@@ -408,7 +431,13 @@ func (a *BridgeAgent) handleFSWrite(ctx context.Context, req CapabilityRequest) 
 	}
 	defer root.Close()
 
-	// Create any missing parent directories strictly inside os.Root.
+	osRel := filepath.FromSlash(cleanRel)
+	// Reject existing symlinks inside root before creating directories or opening for write.
+	if info, stErr := root.Lstat(osRel); stErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return CapabilityResponse{OK: false, Error: "refusing to write through symlink", DeniedReason: "target is a symlink"}
+	}
+
+	// Create any missing parent directories strictly inside os.Root (verifying no segment is a symlink).
 	parts := strings.Split(cleanRel, "/")
 	if len(parts) > 1 {
 		cur := ""
@@ -418,11 +447,18 @@ func (a *BridgeAgent) handleFSWrite(ctx context.Context, req CapabilityRequest) 
 			} else {
 				cur += "/" + p
 			}
-			_ = root.Mkdir(filepath.FromSlash(cur), 0o750)
+			curOS := filepath.FromSlash(cur)
+			if pInfo, pErr := root.Lstat(curOS); pErr == nil {
+				if pInfo.Mode()&os.ModeSymlink != 0 || !pInfo.IsDir() {
+					return CapabilityResponse{OK: false, Error: "parent path contains non-directory or symlink", DeniedReason: "parent symlink rejected"}
+				}
+			} else {
+				_ = root.Mkdir(curOS, 0o750)
+			}
 		}
 	}
 
-	f, err := root.OpenFile(filepath.FromSlash(cleanRel), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := root.OpenFile(osRel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return CapabilityResponse{OK: false, Error: err.Error()}
 	}

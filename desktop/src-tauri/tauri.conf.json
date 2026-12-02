@@ -27,7 +27,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "externalBin": [
       "binaries/akes-core"
     ],
@@ -69,13 +69,6 @@
       "nsis": {
         "installMode": "currentUser"
       }
-    }
-  },
-  "plugins": {
-    "updater": {
-      "endpoints": [
-        "https://github.com/AVP-Dev/akes/releases/latest/download/latest.json"
-      ]
     }
   }
 }
