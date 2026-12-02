@@ -7,10 +7,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 )
 
 var ErrSandboxUnavailable = errors.New("no reliable OS or container sandbox available and unisolated execution is disabled")
+
+// ContainerMount maps a host directory to an explicit POSIX path inside a Docker container.
+type ContainerMount struct {
+	HostPath      string
+	ContainerPath string
+	ReadOnly      bool
+}
 
 // SandboxKind identifies the isolation mechanism used for a subprocess.
 type SandboxKind string
@@ -38,10 +46,11 @@ type SandboxSpec struct {
 	DockerImage       string
 	AllowedEnvVars    []string
 	ExtraEnv          map[string]string
-	ExtraROPaths      []string // Optional additional read-only host paths (e.g. non-standard GOROOT toolchain)
-	ExtraRWPaths      []string // Optional additional read-write host paths (e.g. isolated per-user Go build cache)
-	UserCLIHome       string   // Per-user isolated CLI HOME directory (never shared with host $HOME or other users)
-	AllowedHomePaths  []string // Explicit relative subpaths under UserCLIHome (or real $HOME when UserCLIHome is empty)
+	ExtraROPaths      []string         // Optional additional read-only host paths (e.g. non-standard GOROOT toolchain)
+	ExtraRWPaths      []string         // Optional additional read-write host paths (e.g. isolated per-user Go build cache)
+	ContainerMounts   []ContainerMount // Explicit host -> container mount mappings for SandboxDocker
+	UserCLIHome       string           // Per-user isolated CLI HOME directory (never shared with host $HOME or other users)
+	AllowedHomePaths  []string         // Explicit relative subpaths under UserCLIHome (or real $HOME when UserCLIHome is empty)
 }
 
 // SandboxResult holds the wrapped command ready for exec.CommandContext.
@@ -404,7 +413,7 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 		}
 		containerWorkDir := "/workspace"
 		if relWorkDir != "" && relWorkDir != "." {
-			containerWorkDir = "/workspace/" + relWorkDir
+			containerWorkDir = "/workspace/" + filepath.ToSlash(relWorkDir)
 		}
 		pidsLimit := 256
 		if spec.MaxProcesses > 0 {
@@ -416,16 +425,45 @@ func WrapCommand(spec SandboxSpec, targetBinary string, targetArgs []string) (*S
 			"--security-opt=no-new-privileges",
 			fmt.Sprintf("--pids-limit=%d", pidsLimit),
 			"-e", "HOME=/tmp",
+			"-e", "TMPDIR=/tmp",
 			"-e", "XDG_CONFIG_HOME=/tmp/.config",
 			"-e", "XDG_DATA_HOME=/tmp/.local/share",
 			"-e", "XDG_CACHE_HOME=/tmp/.cache",
 			"-v", realWS + ":/workspace",
 			"-w", containerWorkDir,
 		}
-		for _, extra := range spec.ExtraRWPaths {
+		if len(spec.ExtraEnv) > 0 {
+			envKeys := make([]string, 0, len(spec.ExtraEnv))
+			for k := range spec.ExtraEnv {
+				if strings.EqualFold(k, "PATH") || strings.EqualFold(k, "HOME") || strings.EqualFold(k, "TMPDIR") {
+					continue
+				}
+				envKeys = append(envKeys, k)
+			}
+			sort.Strings(envKeys)
+			for _, k := range envKeys {
+				args = append(args, "-e", k+"="+spec.ExtraEnv[k])
+			}
+		}
+		for _, cm := range spec.ContainerMounts {
+			if strings.TrimSpace(cm.HostPath) == "" || strings.TrimSpace(cm.ContainerPath) == "" {
+				continue
+			}
+			cPath := filepath.ToSlash(strings.TrimSpace(cm.ContainerPath))
+			if !strings.HasPrefix(cPath, "/") {
+				cPath = "/" + cPath
+			}
+			specArg := resolveRealPath(cm.HostPath) + ":" + cPath
+			if cm.ReadOnly {
+				specArg += ":ro"
+			}
+			args = append(args, "-v", specArg)
+		}
+		for idx, extra := range spec.ExtraRWPaths {
 			if strings.TrimSpace(extra) != "" {
 				realExtra := resolveRealPath(extra)
-				args = append(args, "-v", realExtra+":"+realExtra)
+				containerExtra := dockerSafeContainerTarget(realExtra, idx)
+				args = append(args, "-v", realExtra+":"+containerExtra)
 			}
 		}
 		if spec.UserCLIHome != "" {
@@ -475,6 +513,14 @@ func resolveRealPath(p string) string {
 		return real
 	}
 	return abs
+}
+
+func dockerSafeContainerTarget(hostPath string, idx int) string {
+	// Never mirror Windows drive-letter or UNC prefixes (e.g. C:\...) as the Linux container target path.
+	if vol := filepath.VolumeName(hostPath); vol != "" || !strings.HasPrefix(hostPath, "/") {
+		return fmt.Sprintf("/mnt/akes-extra-%d", idx)
+	}
+	return filepath.ToSlash(hostPath)
 }
 
 func resolveSandboxWorkingDir(realWS, workingDir string) (absWorkDir, relWorkDir string, err error) {

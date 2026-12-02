@@ -213,6 +213,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 
 	var extraRW []string
 	var extraRO []string
+	var containerMounts []security.ContainerMount
 	// Set GOMEMLIMIT to 80% of MaxMemoryMB as a cooperative Go runtime GC soft target;
 	// hard enforcement comes from cgroups/Docker and the host-side RSS watchdog below.
 	goMemSoftMB := r.cfg.MaxMemoryMB
@@ -235,18 +236,22 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 	}
 
 	// Construct explicit minimal PATH containing system dirs + detected language binary dir.
-	var pathDirs []string
-	if runtime.GOOS == "windows" && caps.SandboxBackend != string(security.SandboxDocker) {
-		if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
-			pathDirs = append(pathDirs, filepath.Join(sysRoot, "System32"), sysRoot)
-		}
+	if caps.SandboxBackend == string(security.SandboxDocker) {
+		extraEnv["PATH"] = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	} else {
-		pathDirs = []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+		var pathDirs []string
+		if runtime.GOOS == "windows" {
+			if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
+				pathDirs = append(pathDirs, filepath.Join(sysRoot, "System32"), sysRoot)
+			}
+		} else {
+			pathDirs = []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+		}
+		if dir := filepath.Dir(langCap.Binary); dir != "" && dir != "." {
+			pathDirs = append([]string{dir}, pathDirs...)
+		}
+		extraEnv["PATH"] = dedupJoinPath(pathDirs)
 	}
-	if dir := filepath.Dir(langCap.Binary); dir != "" && dir != "." {
-		pathDirs = append([]string{dir}, pathDirs...)
-	}
-	extraEnv["PATH"] = dedupJoinPath(pathDirs)
 
 	if req.Language == LangGo {
 		extraEnv["GOTOOLCHAIN"] = "local"
@@ -264,10 +269,19 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 		if r.cfg.GoCacheRoot != "" {
 			userCache := filepath.Join(r.cfg.GoCacheRoot, sanitizePathSegment(ws.UserID))
 			if mkErr := os.MkdirAll(userCache, 0o750); mkErr == nil {
-				extraRW = append(extraRW, userCache)
-				extraEnv["GOCACHE"] = userCache
-				extraEnv["GOPATH"] = filepath.Join(userCache, "gopath")
-				_ = os.MkdirAll(extraEnv["GOPATH"], 0o750)
+				_ = os.MkdirAll(filepath.Join(userCache, "gopath"), 0o750)
+				if caps.SandboxBackend == string(security.SandboxDocker) {
+					containerMounts = append(containerMounts, security.ContainerMount{
+						HostPath:      userCache,
+						ContainerPath: "/gocache",
+					})
+					extraEnv["GOCACHE"] = "/gocache"
+					extraEnv["GOPATH"] = "/gocache/gopath"
+				} else {
+					extraRW = append(extraRW, userCache)
+					extraEnv["GOCACHE"] = userCache
+					extraEnv["GOPATH"] = filepath.Join(userCache, "gopath")
+				}
 			}
 		}
 	}
@@ -291,6 +305,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 		ExtraEnv:          extraEnv,
 		ExtraROPaths:      extraRO,
 		ExtraRWPaths:      extraRW,
+		ContainerMounts:   containerMounts,
 	}
 
 	sbRes, err := security.WrapCommand(sbSpec, targetBinary, targetArgs)

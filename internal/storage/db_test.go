@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -208,7 +209,11 @@ func TestPreMigrationBackupCreatedOnUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB().Exec(`DELETE FROM schema_migrations WHERE version = 20`); err != nil {
+	var maxVer int
+	if err := store.DB().QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&maxVer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().Exec(`DELETE FROM schema_migrations WHERE version = ?`, maxVer); err != nil {
 		t.Fatal(err)
 	}
 	_ = store.Close()
@@ -219,7 +224,7 @@ func TestPreMigrationBackupCreatedOnUpgrade(t *testing.T) {
 	}
 	defer upgraded.Close()
 
-	matches, err := filepath.Glob(filepath.Join(dir, "backups", "pre-migrate-v19-*.db"))
+	matches, err := filepath.Glob(filepath.Join(dir, "backups", fmt.Sprintf("pre-migrate-v%d-*.db", maxVer-1)))
 	if err != nil || len(matches) != 1 {
 		t.Fatalf("expected 1 pre-migration backup snapshot, got matches=%v err=%v", matches, err)
 	}

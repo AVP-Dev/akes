@@ -26,6 +26,7 @@ pub enum SidecarStatus {
 pub struct SidecarInner {
     pub status: SidecarStatus,
     pub local_url: Option<String>,
+    pub handoff_token: Option<String>,
     pub pid: Option<u32>,
     pub version: Option<String>,
     pub child: Option<CommandChild>,
@@ -36,11 +37,73 @@ impl Default for SidecarInner {
         Self {
             status: SidecarStatus::Stopped,
             local_url: None,
+            handoff_token: None,
             pid: None,
             version: None,
             child: None,
         }
     }
+}
+
+fn fill_csprng(buf: &mut [u8]) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut f = std::fs::File::open("/dev/urandom")
+            .map_err(|e| format!("open /dev/urandom: {e}"))?;
+        f.read_exact(buf)
+            .map_err(|e| format!("read /dev/urandom: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x00000002;
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                hAlgorithm: *mut core::ffi::c_void,
+                pbBuffer: *mut u8,
+                cbBuffer: u32,
+                dwFlags: u32,
+            ) -> i32;
+        }
+        let status = unsafe {
+            BCryptGenRandom(
+                core::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            return Err(format!("BCryptGenRandom failed: status=0x{status:x}"));
+        }
+        return Ok(());
+    }
+}
+
+pub fn generate_handoff_token() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    fill_csprng(&mut bytes)?;
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+fn is_loopback_base_url(raw: &str) -> bool {
+    if let Ok(parsed) = url::Url::parse(raw) {
+        if parsed.scheme() != "http" {
+            return false;
+        }
+        if let Some(host) = parsed.host_str() {
+            let h = host.to_ascii_lowercase();
+            return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]";
+        }
+    }
+    false
 }
 
 #[derive(Clone, Default)]
@@ -70,10 +133,13 @@ impl SidecarManager {
             }
         }
 
+        let handoff_token = generate_handoff_token()?;
+
         let cmd = app
             .shell()
             .sidecar("akes-core")
             .map_err(|e| format!("locate akes-core sidecar: {e}"))?
+            .env("AKES_DESKTOP_HANDOFF_TOKEN", &handoff_token)
             .args([
                 "serve",
                 "--mode",
@@ -93,6 +159,7 @@ impl SidecarManager {
             let mut guard = self.inner.lock().map_err(|_| "sidecar lock poisoned".to_string())?;
             guard.status = SidecarStatus::Starting;
             guard.local_url = None;
+            guard.handoff_token = Some(handoff_token);
             guard.pid = Some(child_pid);
             guard.child = Some(child);
         }
@@ -150,6 +217,27 @@ impl SidecarManager {
         Ok(())
     }
 
+    pub fn take_local_navigation_url(&self) -> Result<(String, String), String> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "sidecar lock poisoned".to_string())?;
+        let base = guard
+            .local_url
+            .clone()
+            .ok_or_else(|| "Local AKES Core is still starting".to_string())?;
+        if !is_loopback_base_url(&base) {
+            guard.handoff_token = None;
+            return Err("Refusing local desktop handoff to non-loopback URL".to_string());
+        }
+        let clean_base = base.trim_end_matches('/').to_string();
+        if let Some(tok) = guard.handoff_token.take() {
+            let handoff_url = format!("{clean_base}/auth/desktop-handoff?token={tok}");
+            return Ok((clean_base, handoff_url));
+        }
+        Ok((clean_base.clone(), clean_base))
+    }
+
     pub fn shutdown(&self) {
         // Dropping CommandChild closes the child's stdin pipe, triggering
         // `--shutdown-on-stdin-eof` graceful shutdown + SQLite WAL checkpoint in AKES Core.
@@ -157,6 +245,7 @@ impl SidecarManager {
             if let Ok(mut guard) = self.inner.lock() {
                 guard.status = SidecarStatus::Stopped;
                 guard.local_url = None;
+                guard.handoff_token = None;
                 guard.child.take()
             } else {
                 None
@@ -192,5 +281,38 @@ mod tests {
         .expect("should parse ready event");
         assert_eq!(ev.url, "http://127.0.0.1:54321");
         assert_eq!(ev.pid, 4242);
+    }
+
+    #[test]
+    fn generates_high_entropy_token_and_enforces_single_use_loopback_handoff() {
+        let tok = generate_handoff_token().expect("generate token");
+        assert_eq!(tok.len(), 64);
+        assert!(tok.chars().all(|c| c.is_ascii_hexdigit()));
+
+        let mgr = SidecarManager::default();
+        {
+            let mut guard = mgr.inner.lock().unwrap();
+            guard.local_url = Some("http://127.0.0.1:54321".to_string());
+            guard.handoff_token = Some(tok.clone());
+        }
+
+        let (base1, nav1) = mgr.take_local_navigation_url().expect("first navigation");
+        assert_eq!(base1, "http://127.0.0.1:54321");
+        assert_eq!(
+            nav1,
+            format!("http://127.0.0.1:54321/auth/desktop-handoff?token={tok}")
+        );
+
+        let (base2, nav2) = mgr.take_local_navigation_url().expect("second navigation");
+        assert_eq!(base2, "http://127.0.0.1:54321");
+        assert_eq!(nav2, "http://127.0.0.1:54321");
+
+        // Never allow handoff token delivery to a non-loopback URL.
+        {
+            let mut guard = mgr.inner.lock().unwrap();
+            guard.local_url = Some("https://remote.example.com".to_string());
+            guard.handoff_token = Some(tok);
+        }
+        assert!(mgr.take_local_navigation_url().is_err());
     }
 }

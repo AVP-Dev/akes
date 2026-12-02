@@ -2,7 +2,10 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +13,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,20 +35,24 @@ const Version = buildinfo.Version
 
 // Server implements the HTTP/SSE/HTML server for AKES.
 type Server struct {
-	cfg            *config.Config
-	cfgPath        string
-	store          *storage.Store
-	users          *users.Store
-	sessions       *SessionStore
-	limiter        *security.LoginLimiter
-	logger         *observability.Logger
-	templates      *template.Template
-	staticFS       http.Handler
-	mu             sync.RWMutex
-	lang           domain.Language
-	theme          string
-	extraMuxFn     func(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc)
-	pageDataLoader func(ctx context.Context, section string, r *http.Request) any
+	cfg              *config.Config
+	cfgPath          string
+	store            *storage.Store
+	users            *users.Store
+	sessions         *SessionStore
+	limiter          *security.LoginLimiter
+	logger           *observability.Logger
+	templates        *template.Template
+	staticFS         http.Handler
+	desktopHandoffMu sync.Mutex
+	desktopMode      bool
+	handoffTokenHash []byte
+	handoffUsed      bool
+	mu               sync.RWMutex
+	lang             domain.Language
+	theme            string
+	extraMuxFn       func(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc)
+	pageDataLoader   func(ctx context.Context, section string, r *http.Request) any
 
 	bootstrapMu        sync.Mutex
 	bootstrapTokenHash string
@@ -223,6 +231,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /setup", s.handleSetupSubmit)
 	mux.HandleFunc("GET /login", s.handleLoginPage)
 	mux.HandleFunc("POST /login", s.handleLoginSubmit)
+	mux.HandleFunc("GET /auth/desktop-handoff", s.handleDesktopHandoff)
+	mux.HandleFunc("POST /auth/desktop-handoff", s.handleDesktopHandoff)
 	mux.HandleFunc("POST /logout", s.requireAuth(s.handleLogout))
 
 	mux.HandleFunc("POST /ui/theme", s.requireAuth(s.handleTheme))
@@ -934,4 +944,188 @@ func safeRedirectPath(p string) string {
 		return "/"
 	}
 	return p
+}
+
+// ConfigureDesktopHandoff enables one-time loopback authentication handoff exclusively when running in desktop mode
+// with a high-entropy token. Server mode never enables this endpoint.
+func (s *Server) ConfigureDesktopHandoff(mode, token string) {
+	s.desktopHandoffMu.Lock()
+	defer s.desktopHandoffMu.Unlock()
+	cleanToken := strings.TrimSpace(token)
+	if !strings.EqualFold(strings.TrimSpace(mode), "desktop") || len(cleanToken) < 32 {
+		s.desktopMode = false
+		s.handoffTokenHash = nil
+		s.handoffUsed = false
+		return
+	}
+	sum := sha256.Sum256([]byte(cleanToken))
+	s.desktopMode = true
+	s.handoffTokenHash = sum[:]
+	s.handoffUsed = false
+}
+
+// DesktopHandoffEnabled reports whether one-time desktop handoff authentication is armed and unused.
+func (s *Server) DesktopHandoffEnabled() bool {
+	s.desktopHandoffMu.Lock()
+	defer s.desktopHandoffMu.Unlock()
+	return s.desktopMode && !s.handoffUsed && len(s.handoffTokenHash) == 32
+}
+
+func (s *Server) handleDesktopHandoff(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+
+	s.desktopHandoffMu.Lock()
+	enabled := s.desktopMode && (len(s.handoffTokenHash) == 32 || s.handoffUsed)
+	s.desktopHandoffMu.Unlock()
+	if !enabled {
+		http.NotFound(w, r)
+		return
+	}
+
+	remoteIP, ok := directLoopbackIP(r.RemoteAddr)
+	if !ok || !isLoopbackHostHeader(r.Host) {
+		http.Error(w, "desktop handoff requires loopback origin", http.StatusForbidden)
+		return
+	}
+
+	if s.limiter != nil && !s.limiter.Allow(remoteIP) {
+		http.Error(w, "too many failed desktop handoff attempts", http.StatusTooManyRequests)
+		return
+	}
+
+	presented := strings.TrimSpace(r.Header.Get("X-AKES-Desktop-Handoff"))
+	if presented == "" && r.Method == http.MethodPost {
+		_ = r.ParseForm()
+		presented = strings.TrimSpace(r.FormValue("token"))
+	}
+	if presented == "" {
+		presented = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+	if len(presented) < 32 {
+		if s.limiter != nil {
+			s.limiter.RecordFailure(remoteIP)
+		}
+		http.Error(w, "invalid desktop handoff token", http.StatusUnauthorized)
+		return
+	}
+
+	presentedHash := sha256.Sum256([]byte(presented))
+
+	s.desktopHandoffMu.Lock()
+	used := s.handoffUsed || len(s.handoffTokenHash) != 32
+	var match bool
+	if !used {
+		match = subtle.ConstantTimeCompare(presentedHash[:], s.handoffTokenHash) == 1
+	}
+	if match {
+		s.handoffUsed = true
+		for i := range s.handoffTokenHash {
+			s.handoffTokenHash[i] = 0
+		}
+		s.handoffTokenHash = nil
+	}
+	s.desktopHandoffMu.Unlock()
+
+	if !match {
+		if s.limiter != nil {
+			s.limiter.RecordFailure(remoteIP)
+		}
+		http.Error(w, "desktop handoff token invalid or already consumed", http.StatusUnauthorized)
+		return
+	}
+	if s.limiter != nil {
+		s.limiter.Reset(remoteIP)
+	}
+
+	u, err := s.resolveOrInitDesktopUser(r.Context())
+	if err != nil {
+		http.Error(w, "failed to provision desktop session user", http.StatusForbidden)
+		return
+	}
+	s.store.RecordAudit(r.Context(), "auth", "desktop_handoff", u.Username, "user", u.ID, "ok", nil)
+	s.issueSessionAndRedirect(w, r, u.ID, "/")
+}
+
+func (s *Server) resolveOrInitDesktopUser(ctx context.Context) (*domain.User, error) {
+	count, err := s.users.Count(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		rnd := make([]byte, 32)
+		if _, err := rand.Read(rnd); err != nil {
+			return nil, err
+		}
+		pwHash, err := security.HashPassword(hex.EncodeToString(rnd))
+		if err != nil {
+			return nil, err
+		}
+		lang := "en"
+		theme := "dark"
+		if s.cfg != nil {
+			if s.cfg.UI.DefaultLanguage != "" {
+				lang = s.cfg.UI.DefaultLanguage
+			}
+			if s.cfg.UI.DefaultTheme != "" {
+				theme = s.cfg.UI.DefaultTheme
+			}
+		}
+		return s.users.CreateFirstAdmin(ctx, "desktop-owner", pwHash, lang, theme)
+	}
+
+	list, err := s.users.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var activeFallback *domain.User
+	for i := range list {
+		u := &list[i]
+		if u.Status != domain.UserStatusActive {
+			continue
+		}
+		if u.Role == domain.RoleAdmin {
+			return u, nil
+		}
+		if activeFallback == nil {
+			activeFallback = u
+		}
+	}
+	if activeFallback != nil {
+		return activeFallback, nil
+	}
+	return nil, errors.New("no active desktop user")
+}
+
+func directLoopbackIP(remoteAddr string) (string, bool) {
+	raw := strings.TrimSpace(remoteAddr)
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	raw = strings.TrimPrefix(strings.TrimSuffix(raw, "]"), "[")
+	if zoneIdx := strings.IndexByte(raw, '%'); zoneIdx > 0 {
+		raw = raw[:zoneIdx]
+	}
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return "", false
+	}
+	addr = addr.Unmap()
+	return addr.String(), addr.IsLoopback()
+}
+
+func isLoopbackHostHeader(hostHeader string) bool {
+	h := strings.TrimSpace(hostHeader)
+	if h == "" {
+		return false
+	}
+	if hostOnly, _, err := net.SplitHostPort(h); err == nil {
+		h = hostOnly
+	}
+	h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	return err == nil && addr.Unmap().IsLoopback()
 }

@@ -92,11 +92,13 @@ type TelegramGatewayConfig struct {
 }
 
 type ServerConfig struct {
-	ListenAddr   string `yaml:"listen_addr"`
-	BaseURL      string `yaml:"base_url"`
-	TrustProxy   bool   `yaml:"trust_proxy"`
-	CookieSecure string `yaml:"cookie_secure"` // "auto", "true", "false"
-	SessionTTL   int    `yaml:"session_ttl_hours"`
+	ListenAddr          string `yaml:"listen_addr"`
+	BaseURL             string `yaml:"base_url"`
+	TrustProxy          bool   `yaml:"trust_proxy"`
+	CookieSecure        string `yaml:"cookie_secure"` // "auto", "true", "false"
+	SessionTTL          int    `yaml:"session_ttl_hours"`
+	RuntimeMode         string `yaml:"-"` // runtime-only: "server" or "desktop"
+	DesktopHandoffToken string `yaml:"-"` // runtime-only: never serialized to config files
 }
 
 type AuthConfig struct {
@@ -774,6 +776,7 @@ func (c *Config) KnownSecrets() []string {
 		}
 	}
 	add(c.Auth.SessionSecret)
+	add(c.Server.DesktopHandoffToken)
 	add(ResolveSecret(c.Telegram.BotToken, c.Telegram.BotTokenEnv))
 	add(ResolveSecret(c.LLM.Chat.APIKey, c.LLM.Chat.APIKeyEnv))
 	if c.LLM.Vision != nil {
