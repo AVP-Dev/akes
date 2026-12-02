@@ -93,7 +93,7 @@
           {{if $ru}}Модель{{else}}Model{{end}}: <code class="mono">{{.ModelID}}</code>{{if .LastError}} · {{if $ru}}Ошибка{{else}}Error{{end}}: <code class="mono">{{.LastError}}</code>{{end}}
         </div>
         <div id="akes-models-{{.ID}}" hidden class="mt-sm"></div>
-        <details class="mt-xs">
+        <details class="mt-xs" data-details-key="provider-{{.ID}}">
           <summary class="muted text-xs cursor-pointer">{{if $ru}}Настроить{{else}}Configure{{end}}</summary>
           <div class="toolbar-row mt-xs gap-xs">
             <form method="post" action="/providers/{{.ID}}/check" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-sm">{{if $ru}}Проверить соединение{{else}}Test connection{{end}}</button></form>
@@ -129,20 +129,23 @@
     {{end}}
   </div>
 
-  <div class="card my-md" id="local-decision-models">
-    <div class="row-between row-wrap gap-xs mb-xs">
-      <div>
-        <h2 class="card-title m-0">{{if $ru}}Модели решений (Decision Service){{else}}Decision Models (Decision Service){{end}}</h2>
-        <div class="muted text-xs mt-xs" data-decision-summary>
-          <span>{{if $ru}}Активная{{else}}Active{{end}}: <strong data-decision-active-label>{{if $ru}}Проверка…{{else}}Checking…{{end}}</strong></span>
-          <span class="ml-sm">{{if $ru}}Резервная{{else}}Fallback{{end}}: <strong data-decision-fallback-label>—</strong></span>
+  <details class="card my-md" id="local-decision-models" data-details-key="decision-service">
+    <summary class="cursor-pointer decision-summary-head">
+      <div class="row-between row-wrap gap-xs flex-1 min-w-0">
+        <div class="min-w-0">
+          <span class="font-semibold">{{if $ru}}Модели решений (Decision Service){{else}}Decision Models (Decision Service){{end}}</span>
+          <div class="muted text-xs mt-xs" data-decision-summary>
+            <span>{{if $ru}}Активная{{else}}Active{{end}}: <strong data-decision-active-label>{{if $ru}}Проверка…{{else}}Checking…{{end}}</strong></span>
+            <span class="ml-sm">{{if $ru}}Резервная{{else}}Fallback{{end}}: <strong data-decision-fallback-label>—</strong></span>
+          </div>
+        </div>
+        <div class="toolbar-row gap-xs">
+          <span class="badge lm-service-badge" data-local-service-badge>{{if $ru}}Проверка…{{else}}Checking…{{end}}</span>
+          <span class="badge" data-cf-status-badge hidden></span>
         </div>
       </div>
-      <div class="toolbar-row gap-xs">
-        <span class="badge lm-service-badge" data-local-service-badge>{{if $ru}}Проверка…{{else}}Checking…{{end}}</span>
-        <span class="badge" data-cf-status-badge hidden></span>
-      </div>
-    </div>
+    </summary>
+    <div class="mt-sm">
 
     <div class="field max-w-28rem my-sm">
       <label>{{if $ru}}Режим работы{{else}}Mode{{end}}</label>
@@ -246,9 +249,10 @@
         <div data-cf-test-result class="muted text-xs mt-xs" aria-live="polite"></div>
       </form>
     </div>
-  </div>
+    </div>
+  </details>
 
-  <details class="card">
+  <details class="card" data-details-key="advanced-settings">
     <summary class="cursor-pointer font-semibold">{{if $ru}}Расширенные настройки{{else}}Advanced Settings{{end}}</summary>
     <div class="mt-sm">
       <h3 class="card-subtitle mb-xs">{{if $ru}}Модели по ролям{{else}}Per-role model overrides{{end}}</h3>
@@ -407,6 +411,25 @@
   </section>
 
   <section class="settings-panel" data-settings-panel="system" hidden>
+  <div class="card mb-md" id="akes-updates-card">
+    <div class="row-between row-wrap gap-sm mb-xs">
+      <div>
+        <h2 class="card-title m-0">{{if $ru}}Версия и обновления{{else}}Version &amp; Updates{{end}}</h2>
+        <div class="muted text-xs mt-xs">
+          {{if $ru}}Установлена{{else}}Installed{{end}}: <code class="mono tabular-nums">v{{.Version}}</code>
+          <span class="ml-sm" data-version-status></span>
+        </div>
+      </div>
+      <div class="toolbar-row row-wrap gap-xs">
+        <button type="button" class="btn btn-sm" data-version-check-btn>{{if $ru}}Проверить обновления{{else}}Check for updates{{end}}</button>
+        <a class="btn btn-primary btn-sm" data-version-release-link hidden target="_blank" rel="noopener noreferrer">{{if $ru}}Открыть релиз{{else}}Open release{{end}}</a>
+      </div>
+    </div>
+    <div class="muted text-xs mt-xs" data-version-cmd-wrap hidden>
+      Homebrew / CLI: <code class="mono">brew update &amp;&amp; brew upgrade akes</code>
+    </div>
+  </div>
+
   <div class="card">
     <h2 class="card-title mb-xs">{{if $ru}}Папки на сервере{{else}}Server Folders{{end}}</h2>
     <p class="muted text-sm mb-md">{{if $ru}}Укажите, какие папки на сервере можно добавлять в «Проекты». Для обычного общения и просмотра файлов это не требуется.{{else}}Specify which host directories can be registered in Projects. Not required for normal chat or read-only inspection.{{end}}</p>

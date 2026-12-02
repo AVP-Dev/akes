@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-02
+
+### Added
+- **Background Version Check & Corner Update Pill ([version_check.go](internal/app/version_check.go), [layout.html](web/templates/layout.html), [settings.html](web/templates/settings.html)):** Periodically checks GitHub Releases (`GET /api/version/check`, 6h cache inside `Application.Start()`, strictly read-only in `New()`) via `security.NewSafeHTTPClient`; surfaces a non-intrusive top-right update badge (`#akes-update-pill`) when a newer version exists and adds a Version & Updates panel in Settings → Folders & Limits with manual live re-check (`?refresh=1`).
+
+### Improved & Fixed
+- **Collapsible Decision Service Card ([settings.html](web/templates/settings.html), [app.css](web/static/app.css)):** Converted `#local-decision-models` to a collapsible `<details>` block displaying active/fallback summary and live status badges consistently with other Settings panels.
+- **Mobile Settings Editing & Scroll Stability ([app.js](web/static/app.js), [app.css](web/static/app.css)):** Scoped `initVisualViewportSync` `window.scrollTo(0, 0)` locking strictly to active chat views (stopping mobile keyboard snaps to page top while editing Settings), clamped wide inputs (`.min-w-200`, `.min-w-180`, `.grid-2 > *`) cleanly on mobile viewports, and preserved open `<details>` state across PJAX saves.
+
 ## [0.4.3] - 2026-12-02
 
 ### Fixed

@@ -97,6 +97,7 @@ type Application struct {
 	modelsCache     map[string][]string
 	modelsMetaCache map[string][]providers.ModelInfo
 	modelsUpdatedAt map[string]string
+	verCache        versionCache
 }
 
 // New initializes the complete AKES application stack.
@@ -1241,6 +1242,7 @@ func (a *Application) Start(ctx context.Context) error {
 		a.Telegram.Start(ctx)
 	}
 	a.startCatalogRefreshLoop()
+	a.startVersionCheckLoop()
 	return a.Runner.Start(ctx)
 }
 

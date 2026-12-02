@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.3 — Single-Row Thoughts & Zero-Flash Rendering
+## Current Release: v0.4.4 — Background Update Check, Collapsible Decision UI & Mobile Fix
+
+- **Background Update Check, Collapsible Decision Card & Mobile Editing Fix (`v0.4.4`, 2026-12-02):**
+  - Added SSRF-safe cached GitHub release checker (`GET /api/version/check`, `internal/app/version_check.go`, `startVersionCheckLoop()`), top-right `#akes-update-pill` indicator ([layout.html](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/templates/layout.html)), and Settings Version & Updates panel ([settings.html](file:///Users/AVP-Dev/Downloads/Github/My/akes/web/templates/settings.html)).
+  - Converted `#local-decision-models` into a collapsible `<details>` block, scoped mobile `initVisualViewportSync` scroll lock strictly to `.chat-main` so mobile Settings editing never snaps back to top, clamped `.grid-2`/`.min-w-200`/`.min-w-180` overflow on mobile, and preserved open `<details>` state across PJAX saves (`node tests/frontend_test.js` `31/31`, `internal/app` focused + `internal/web` `ok`).
 
 - **Single-Row Thoughts & Zero Raw-Flash Rendering (`v0.4.3`, 2026-12-02):**
   - Moved live and history/synced reasoning accordions inside `.turn-status-pill` (`foldHistoryThoughtsIntoPill`), added `splitInlineThink` live stream tag extraction/buffering, and pre-formatted PJAX/SSR `.msg-body[data-md="1"]` (`data-md-ready`) so raw `<think>` or markdown text never flashes before rendering (`node tests/frontend_test.js` `30/30`, `go test -count=1 ./internal/web/...` `ok`).

@@ -429,6 +429,12 @@
     var baseH = window.innerHeight;
     var sync = function () {
       if (window.innerHeight > baseH) baseH = window.innerHeight;
+      var isChatView = Boolean(document.querySelector(".chat-main"));
+      if (!isChatView) {
+        root.classList.remove("keyboard-open");
+        root.style.removeProperty("--app-vh");
+        return;
+      }
       var kbOpen = (baseH - vv.height > 100) || (window.innerHeight - vv.height > 80);
       if (kbOpen) {
         root.classList.add("keyboard-open");
@@ -443,7 +449,7 @@
     };
     vv.addEventListener("resize", sync);
     vv.addEventListener("scroll", function () {
-      if (root.classList.contains("keyboard-open") && (window.scrollY !== 0 || vv.offsetTop !== 0)) {
+      if (document.querySelector(".chat-main") && root.classList.contains("keyboard-open") && (window.scrollY !== 0 || vv.offsetTop !== 0)) {
         window.scrollTo(0, 0);
       }
     });
@@ -451,7 +457,7 @@
       if (evt.target && evt.target.id === "akes-chat-input") {
         setTimeout(function () {
           sync();
-          if (root.classList.contains("keyboard-open")) {
+          if (document.querySelector(".chat-main") && root.classList.contains("keyboard-open")) {
             window.scrollTo(0, 0);
             var chatPage = document.querySelector(".main-area:has(.chat-main)");
             if (chatPage) chatPage.scrollTop = chatPage.scrollHeight;
@@ -5712,6 +5718,11 @@
           window.location.href = res.finalUrl;
           return;
         }
+        var openDetailsKeys = [];
+        mainContent.querySelectorAll("details[open]").forEach(function (d) {
+          var key = d.getAttribute("data-details-key") || d.id || "";
+          if (key) openDetailsKeys.push(key);
+        });
         runPageCleanups();
         document.title = doc.title || document.title;
         var curCsrf = document.querySelector('meta[name="csrf-token"]');
@@ -5727,6 +5738,10 @@
         }
 
         mainContent.innerHTML = nextMain.innerHTML;
+        openDetailsKeys.forEach(function (key) {
+          var match = mainContent.querySelector('details[data-details-key="' + CSS.escape(key) + '"]') || document.getElementById(key);
+          if (match && match.tagName === "DETAILS") match.open = true;
+        });
         var noticeEl = mainContent.querySelector(".alert-success");
         var errEl = mainContent.querySelector(".alert-error");
         if (errEl && errEl.textContent.trim()) {
@@ -5860,6 +5875,94 @@
     });
   })();
 
+  function renderVersionCheckUI(data) {
+    var ru = isRU();
+    var pill = document.getElementById("akes-update-pill");
+    if (pill) {
+      var pillText = pill.querySelector(".akes-update-pill-text");
+      if (data && data.update_available && data.latest_version) {
+        pill.hidden = false;
+        if (pillText) pillText.textContent = "v" + data.latest_version;
+        pill.title = (ru ? "Доступно обновление AKES v" : "AKES update available: v") + data.latest_version;
+      } else {
+        pill.hidden = true;
+      }
+    }
+    var statusEl = document.querySelector("[data-version-status]");
+    var relLink = document.querySelector("[data-version-release-link]");
+    var cmdWrap = document.querySelector("[data-version-cmd-wrap]");
+    if (statusEl && data) {
+      if (data.error && !data.latest_version) {
+        statusEl.textContent = (ru ? "Ошибка проверки: " : "Check error: ") + data.error;
+        statusEl.className = "ml-sm text-danger";
+      } else if (data.update_available && data.latest_version) {
+        statusEl.textContent = (ru ? "Доступна новая версия: v" : "New version available: v") + data.latest_version;
+        statusEl.className = "ml-sm status-pill status-warning";
+      } else if (data.latest_version) {
+        statusEl.textContent = (ru ? "Актуальная (v" : "Up to date (v") + data.latest_version + ")";
+        statusEl.className = "ml-sm status-pill status-success";
+      } else {
+        statusEl.textContent = ru ? "Не проверялось" : "Not checked yet";
+        statusEl.className = "ml-sm muted";
+      }
+    }
+    if (relLink) {
+      if (data && data.release_url) {
+        relLink.href = data.release_url;
+        relLink.hidden = false;
+      } else {
+        relLink.hidden = true;
+      }
+    }
+    if (cmdWrap) {
+      cmdWrap.hidden = !(data && data.update_available);
+    }
+  }
+
+  var lastVersionCheckPayload = null;
+  function fetchVersionCheck(forceRefresh, onDone) {
+    if (!forceRefresh && lastVersionCheckPayload) {
+      renderVersionCheckUI(lastVersionCheckPayload);
+      if (onDone) onDone(lastVersionCheckPayload);
+      return;
+    }
+    var url = "/api/version/check" + (forceRefresh ? "?refresh=1" : "");
+    fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (data) {
+          lastVersionCheckPayload = data;
+          renderVersionCheckUI(data);
+        }
+        if (onDone) onDone(data);
+      })
+      .catch(function () {
+        if (onDone) onDone(null);
+      });
+  }
+
+  function initVersionUpdates() {
+    var btn = document.querySelector("[data-version-check-btn]");
+    fetchVersionCheck(false);
+    if (btn && !btn.dataset.bound) {
+      btn.dataset.bound = "1";
+      var ru = isRU();
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        btn.classList.add("is-busy");
+        fetchVersionCheck(true, function (data) {
+          btn.disabled = false;
+          btn.classList.remove("is-busy");
+          if (data && data.update_available && data.latest_version) {
+            uiToast((ru ? "Доступна версия v" : "Update available: v") + data.latest_version, "info");
+          } else if (data && data.latest_version) {
+            uiToast((ru ? "У вас актуальная версия v" : "You are on the latest version v") + data.current_version, "success");
+          }
+        });
+      });
+    }
+  }
+
   function initPageModules() {
     groupHistoryTools();
     initSettingsTabs();
@@ -5868,8 +5971,10 @@
     initLocalModelsManager();
     initTaskEvidence();
     initDesktopNotificationsUI();
+    initVersionUpdates();
     syncThemeUI();
   }
 
   initPageModules();
+  setInterval(function () { fetchVersionCheck(false); }, 30 * 60 * 1000);
 })();

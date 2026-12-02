@@ -210,6 +210,10 @@
 </div>
 {{template "modals_shared" .}}
 <div id="akes-toast-stack" class="akes-toast-stack" role="region" aria-label="Notifications" aria-live="polite"></div>
+<a id="akes-update-pill" class="akes-update-pill" href="/settings#system" hidden title="{{if eq .Lang "ru"}}Доступно обновление AKES{{else}}AKES update available{{end}}">
+  <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-download"/></svg>
+  <span class="akes-update-pill-text"></span>
+</a>
 <div id="akes-ui-modal" class="akes-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="akes-modal-title">
   <div class="akes-modal-card">
     <h3 id="akes-modal-title" class="akes-modal-title"></h3>

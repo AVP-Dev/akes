@@ -548,6 +548,20 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 30: Inline <think> splitting, single-row thought folding, and zero-flash markdown passed");
 })();
 
+// TEST 31: Collapsible Decision Service, mobile viewport scroll guard, and background version check UI
+(function testCollapsibleDecisionMobileFixAndUpdatesUI() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+  const layoutHtml = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
+  const settingsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/settings.html"), "utf-8");
+
+  assert(settingsHtml.includes('<details class="card my-md" id="local-decision-models"'), "Decision Service block must be collapsible <details>");
+  assert(settingsHtml.includes('data-details-key="provider-{{.ID}}"') && appJsSource.includes("openDetailsKeys"), "PJAX form saves must preserve open <details> state");
+  assert(cssSource.includes(".min-w-200, .min-w-180") && cssSource.includes("min-width: 0 !important"), "Mobile CSS must prevent wide input overflow in settings");
+  assert(appJsSource.includes('var isChatView = Boolean(document.querySelector(".chat-main"))'), "VisualViewport scroll lock must only apply to chat view, not settings");
+  assert(layoutHtml.includes('id="akes-update-pill"') && settingsHtml.includes("data-version-check-btn") && appJsSource.includes('"/api/version/check"'), "UI must wire background update badge and settings version check");
+  console.log("✔ Test 31: Collapsible Decision Service, mobile scroll guard, and update check UI passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 30 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 31 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

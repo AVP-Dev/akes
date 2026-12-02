@@ -61,6 +61,7 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("GET /attachments/{id}", authWrap(a.handleServeAttachment))
 		mux.HandleFunc("GET /artifacts/{id}", authWrap(a.handleServeArtifact))
 		mux.HandleFunc("GET /api/execution/capabilities", authWrap(a.handleExecutionCapabilities))
+		mux.HandleFunc("GET /api/version/check", authWrap(a.handleVersionCheck))
 		mux.HandleFunc("POST /api/speech/transcribe", authWrap(a.handleTranscribe))
 
 		// Projects
