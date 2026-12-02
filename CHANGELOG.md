@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.4.12] - 2026-12-02
+
+### Added & Fixed
+- **Resilient LLM Streaming, Agent Loop Wrap-Up & Cursor SSE Replay ([openai.go](internal/llm/openai.go), [fallback.go](internal/llm/fallback.go), [service.go](internal/conversation/service.go), [routes.go](internal/app/routes.go), [app.js](web/static/app.js)):**
+  - Raised default `Execution.LoopTimeoutSeconds` from `180` to `420` (`60..3600` configurable in Admin Settings and persisted in `akes.runtime.yaml`, hot-reloaded via `Service.SetLoopTimeout`) and separated user `Stop`/shutdown cancellation (`stopCtx`) from loop deadline (`runCtx`). Added soft-deadline and `maxIter` tool-free wrap-up synthesis (`wrapUpReserve = 60s`) so long multi-tool turns still deliver a final answer instead of failing mid-stream with `read stream: context deadline exceeded`.
+  - Split `OpenAIClient.Stream` first-token timeout (`90s`) from inter-chunk idle timeout (`60s`), added up to 3 pre-delta stream retries on transient errors, parsed mid-stream `data: {"error": ...}` / non-SSE HTTP-200 JSON errors / empty `HTTP 200` EOFs, and preserved accumulated `Content` and `Reasoning` on stream deadline/abort (also across `FallbackProvider.Stream` and `conversation.Service`, saving partial responses with an interruption notice and `Partial: true`).
+  - Replaced drop-prone SSE buffering with monotonic `StreamEvent.Seq`, `SubscribeCursor`, 45-second `completedEvents` replay retention, `id: <seq>` SSE framing, and `Last-Event-ID` resumption in `handleStreamConversation`. Updated `web/static/app.js` with `seq` deduplication, automatic `EventSource` reconnects (up to 6 attempts) without wiping streamed output, non-destructive error banners, Test 34 in [frontend_test.js](tests/frontend_test.js), and `sw.js` cache bump (`akes-static-v15`).
+
 ## [0.4.11] - 2026-12-02
 
 ### Added & Fixed

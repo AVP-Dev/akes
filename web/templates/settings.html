@@ -510,6 +510,7 @@
               </div>
               <div class="field"><label>Макс. вызовов LLM на задачу</label><input class="input" type="number" name="max_llm_calls_per_task" value="{{$d.Config.Execution.MaxLLMCallsPerTask}}"></div>
               <div class="field"><label>Макс. токенов на задачу</label><input class="input" type="number" name="max_tokens_per_task" value="{{$d.Config.Execution.MaxTokensPerTask}}"></div>
+              <div class="field"><label>Таймаут цикла диалога (сек)</label><input class="input" type="number" min="60" max="3600" name="loop_timeout_seconds" value="{{$d.Config.Execution.LoopTimeoutSeconds}}"></div>
             </div>
             <div class="toolbar-row mt-xs gap-md">
               <label class="checkbox-row"><input type="checkbox" name="allow_unisolated" {{if $d.Config.Execution.AllowUnisolated}}checked{{end}}><span>Разрешить запуск без изоляции</span></label>

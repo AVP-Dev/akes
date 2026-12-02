@@ -1,6 +1,12 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.11 — Unified Update Indicator, Popover & Version Sync
+## Current Release: v0.4.12 — Resilient LLM Streaming, Loop Wrap-Up & Cursor SSE Replay
+
+- **LLM Streaming & Agent Loop Resilience (`v0.4.12`, 2026-12-02):**
+  - Raised default `Execution.LoopTimeoutSeconds` from `180` to `420` (configurable `60..3600` in Settings UI and persisted in `akes.runtime.yaml`, hot-updated via `Service.SetLoopTimeout`) and added a soft-deadline / `maxIter` tool-free wrap-up synthesis (`wrapUpReserve = 60s` or `loopTimeout/3`) linked to user `Stop`/`Shutdown` via `stopCtx` ([config.go](internal/config/config.go), [service.go](internal/conversation/service.go), [routes.go](internal/app/routes.go), [settings.html](web/templates/settings.html)).
+  - Hardened `OpenAIClient.Stream` and `FallbackProvider.Stream` with split TTFT (`90s`) vs chunk-idle (`60s`) timeouts, pre-delta stream retries (up to 3 attempts), mid-stream SSE `error` / non-SSE HTTP-200 JSON / empty-EOF error detection, and preservation of accumulated `Content`/`Reasoning` on deadline/abort ([openai.go](internal/llm/openai.go), [fallback.go](internal/llm/fallback.go)).
+  - Added cursor-based SSE replay (`StreamEvent.Seq`, `StreamEvent.Partial`, `SubscribeCursor`, 45s `completedEvents` TTL, `id: <seq>` + `Last-Event-ID` resumption) and non-destructive `EventSource` auto-reconnect (up to 6 attempts) + partial answer preservation in [app.js](web/static/app.js) with `akes-static-v15` cache bump ([sw.js](web/static/sw.js), [frontend_test.js](tests/frontend_test.js)).
+  - Verified with new tests across [config_test.go](internal/config/config_test.go), [openai_test.go](internal/llm/openai_test.go), [fallback_test.go](internal/llm/fallback_test.go), [loop_test.go](internal/conversation/loop_test.go), [routes_test.go](internal/app/routes_test.go), and [frontend_test.js](tests/frontend_test.js), plus full `./scripts/verify-project.sh` Acceptance Gate.
 
 - **Unified Update Indicator, Popover & Version Sync (`v0.4.11`, 2026-12-02):**
   - Fixed PJAX version desync between sidebar footer (`v0.4.9`) and Settings body (`v0.4.10`) via `data-app-version`, `?v={{.Version}}` cache busting for `/static/app.css` & `/static/app.js`, full reload on cross-version PJAX/background updates (`syncShellVersionOrReload`), and `[data-app-version-label]` / `[data-version-current]` DOM syncing ([layout.html](web/templates/layout.html), [settings.html](web/templates/settings.html), [app.js](web/static/app.js)).

@@ -68,7 +68,12 @@ func isFallbackEligibleError(ctx context.Context, err error) bool {
 		strings.Contains(msg, "503") ||
 		strings.Contains(msg, "504") ||
 		strings.Contains(msg, "timeout") ||
+		strings.Contains(msg, "timed out") ||
+		strings.Contains(msg, "stalled") ||
+		strings.Contains(msg, "llm stream error") ||
 		strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe") ||
 		strings.Contains(msg, "eof") {
 		return true
 	}
@@ -111,7 +116,7 @@ func (f *FallbackProvider) Stream(ctx context.Context, req ChatRequest, onDelta 
 		lastErr = err
 		// Never switch providers mid-stream after tokens have already been emitted to the user.
 		if emitted || !isFallbackEligibleError(ctx, err) {
-			return ChatResponse{}, err
+			return resp, err
 		}
 	}
 	return ChatResponse{}, lastErr

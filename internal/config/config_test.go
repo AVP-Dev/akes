@@ -89,3 +89,34 @@ func TestDecisionModelRuntimeOverridesSurviveRestart(t *testing.T) {
 		t.Fatal("explicit deactivation was not persisted")
 	}
 }
+
+func TestLoopTimeoutSecondsDefaultValidationAndPersistence(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("AKES_DATA_DIR", dataDir)
+	basePath := filepath.Join(dataDir, "akes.yaml")
+	if err := os.WriteFile(basePath, []byte("storage:\n  data_dir: "+dataDir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Execution.LoopTimeoutSeconds != 420 {
+		t.Fatalf("expected default LoopTimeoutSeconds=420, got %d", cfg.Execution.LoopTimeoutSeconds)
+	}
+	cfg.Execution.LoopTimeoutSeconds = 600
+	if err := cfg.SaveRuntimeOverrides(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Execution.LoopTimeoutSeconds != 600 {
+		t.Fatalf("expected persisted LoopTimeoutSeconds=600, got %d", reloaded.Execution.LoopTimeoutSeconds)
+	}
+	reloaded.Execution.LoopTimeoutSeconds = 5
+	if err := reloaded.Validate(); err == nil {
+		t.Fatal("expected Validate to reject LoopTimeoutSeconds < 10")
+	}
+}

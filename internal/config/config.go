@@ -310,7 +310,7 @@ func Default() *Config {
 			MaxConcurrentTasks:         1,
 			TaskTimeoutSeconds:         900,
 			MaxAgentLoopIterations:     15,
-			LoopTimeoutSeconds:         180,
+			LoopTimeoutSeconds:         420,
 			DefaultExecutor:            "auto",
 			MaxNativeIterations:        20,
 			DefaultMaxCorrections:      3,
@@ -398,6 +398,7 @@ type RuntimeOverrides struct {
 	SandboxMode           string                   `yaml:"sandbox_mode,omitempty"`
 	AllowUnisolated       *bool                    `yaml:"allow_unisolated,omitempty"`
 	AllowNetworkInSandbox *bool                    `yaml:"allow_network_in_sandbox,omitempty"`
+	LoopTimeoutSeconds    int                      `yaml:"loop_timeout_seconds,omitempty"`
 }
 
 type RuntimeDecisionOverrides struct {
@@ -514,6 +515,9 @@ func (c *Config) loadRuntimeOverrides() {
 	if rt.AllowNetworkInSandbox != nil {
 		c.Execution.AllowNetworkInSandbox = *rt.AllowNetworkInSandbox
 	}
+	if rt.LoopTimeoutSeconds > 0 {
+		c.Execution.LoopTimeoutSeconds = rt.LoopTimeoutSeconds
+	}
 }
 
 // SaveRuntimeOverrides persists UI-edited non-secret settings to DataDir/akes.runtime.yaml.
@@ -557,6 +561,7 @@ func (c *Config) SaveRuntimeOverrides() error {
 		SandboxMode:           c.Execution.SandboxMode,
 		AllowUnisolated:       boolPtr(c.Execution.AllowUnisolated),
 		AllowNetworkInSandbox: boolPtr(c.Execution.AllowNetworkInSandbox),
+		LoopTimeoutSeconds:    c.Execution.LoopTimeoutSeconds,
 	}
 	data, err := yaml.Marshal(rt)
 	if err != nil {
@@ -696,7 +701,10 @@ func (c *Config) Validate() error {
 		c.Execution.MaxAgentLoopIterations = 15
 	}
 	if c.Execution.LoopTimeoutSeconds <= 0 {
-		c.Execution.LoopTimeoutSeconds = 180
+		c.Execution.LoopTimeoutSeconds = 420
+	}
+	if c.Execution.LoopTimeoutSeconds < 10 || c.Execution.LoopTimeoutSeconds > 3600 {
+		return errors.New("execution.loop_timeout_seconds must be between 10 and 3600")
 	}
 	if c.Execution.TaskTimeoutSeconds <= 0 {
 		c.Execution.TaskTimeoutSeconds = 900

@@ -100,6 +100,8 @@ type DecisionDiagnostics struct {
 // StreamEvent is emitted over SSE to connected clients.
 type StreamEvent struct {
 	Type         string                 `json:"type"` // "user_saved", "thinking", "delta", "tool_start", "tool_result", "done", "error", "idle", "approval_required", "activity_step", "decision_diag"
+	Seq          int64                  `json:"seq,omitempty"`
+	Partial      bool                   `json:"partial,omitempty"`
 	Content      string                 `json:"content,omitempty"`
 	MsgID        string                 `json:"msg_id,omitempty"`
 	Tool         string                 `json:"tool,omitempty"`
@@ -247,6 +249,20 @@ type TodoItem struct {
 	Status string `json:"status"` // "pending", "in_progress", "done", "skipped"
 }
 
+type completedTurnReplay struct {
+	events    []StreamEvent
+	expiresAt time.Time
+}
+
+type cursorSub struct {
+	ch chan struct{}
+}
+
+const (
+	completedReplayTTL = 45 * time.Second
+	maxActiveEventsCap = 16384
+)
+
 // Service manages conversations, persistence, SSE broadcasting, and the Core Agent Loop.
 type Service struct {
 	store            *storage.Store
@@ -276,11 +292,14 @@ type Service struct {
 	pendingRuns           map[string]bool
 	steerQueue            map[string][]string
 	activeEvents          map[string][]StreamEvent
+	activeSeq             map[string]int64
+	completedEvents       map[string]completedTurnReplay
 	activeOwners          map[string]string
 	lastPromptDiagnostics map[string]PromptDiagnostic
 	bgSeq                 uint64
 	bgCancels             map[string]map[uint64]context.CancelFunc
 	subscribers           map[string][]chan StreamEvent
+	cursorSubs            map[string][]*cursorSub
 	baseCtx               context.Context
 	cancelAll             context.CancelFunc
 	wg                    sync.WaitGroup
@@ -300,7 +319,7 @@ func NewService(
 		maxIter = 15
 	}
 	if loopTimeoutSec <= 0 {
-		loopTimeoutSec = 180
+		loopTimeoutSec = 420
 	}
 	if redactor == nil {
 		redactor = security.NewRedactor()
@@ -319,13 +338,26 @@ func NewService(
 		pendingRuns:           make(map[string]bool),
 		steerQueue:            make(map[string][]string),
 		activeEvents:          make(map[string][]StreamEvent),
+		activeSeq:             make(map[string]int64),
+		completedEvents:       make(map[string]completedTurnReplay),
 		activeOwners:          make(map[string]string),
 		lastPromptDiagnostics: make(map[string]PromptDiagnostic),
 		bgCancels:             make(map[string]map[uint64]context.CancelFunc),
 		subscribers:           make(map[string][]chan StreamEvent),
+		cursorSubs:            make(map[string][]*cursorSub),
 		baseCtx:               baseCtx,
 		cancelAll:             cancelAll,
 	}
+}
+
+// SetLoopTimeout updates the agent loop timeout used for subsequent turns.
+func (s *Service) SetLoopTimeout(loopTimeoutSec int) {
+	if loopTimeoutSec <= 0 {
+		loopTimeoutSec = 420
+	}
+	s.mu.Lock()
+	s.loopTimeout = time.Duration(loopTimeoutSec) * time.Second
+	s.mu.Unlock()
 }
 
 // StartTurnAsync launches RunTurn in a tracked background goroutine bound to the service lifecycle,
@@ -363,6 +395,8 @@ func (s *Service) startAsync(reqCtx context.Context, convID string, fn func(cont
 	s.mu.Lock()
 	s.pendingRuns[convID] = true
 	delete(s.activeEvents, convID)
+	delete(s.activeSeq, convID)
+	delete(s.completedEvents, convID)
 	s.mu.Unlock()
 	s.wg.Add(1)
 	go func() {
@@ -1230,11 +1264,13 @@ func (s *Service) Subscribe(convID string) (<-chan StreamEvent, func()) {
 
 // SubscribeWithReplay atomically returns any buffered events for the currently active turn along with a live channel.
 func (s *Service) SubscribeWithReplay(convID string) ([]StreamEvent, <-chan StreamEvent, func()) {
-	ch := make(chan StreamEvent, 256)
+	ch := make(chan StreamEvent, 1024)
 	s.mu.Lock()
 	var replay []StreamEvent
 	if _, running := s.activeRuns[convID]; running || s.pendingRuns[convID] {
 		replay = append([]StreamEvent(nil), s.activeEvents[convID]...)
+	} else if comp, ok := s.completedEvents[convID]; ok && time.Now().Before(comp.expiresAt) {
+		replay = append([]StreamEvent(nil), comp.events...)
 	}
 	s.subscribers[convID] = append(s.subscribers[convID], ch)
 	s.mu.Unlock()
@@ -1253,6 +1289,64 @@ func (s *Service) SubscribeWithReplay(convID string) ([]StreamEvent, <-chan Stre
 	return replay, ch, unsub
 }
 
+// SubscribeCursor returns events after afterSeq, whether the turn is active, a coalesced wakeup channel,
+// a cursor drain function that never drops events under backpressure, and an unsubscribe callback.
+func (s *Service) SubscribeCursor(convID string, afterSeq int64) (initial []StreamEvent, active bool, notify <-chan struct{}, drain func(sinceSeq int64) ([]StreamEvent, bool), unsub func()) {
+	cs := &cursorSub{ch: make(chan struct{}, 1)}
+	readEventsLocked := func(since int64) ([]StreamEvent, bool) {
+		now := time.Now()
+		for k, v := range s.completedEvents {
+			if !now.Before(v.expiresAt) {
+				delete(s.completedEvents, k)
+			}
+		}
+		_, running := s.activeRuns[convID]
+		isActive := running || s.pendingRuns[convID]
+		var src []StreamEvent
+		if isActive {
+			src = s.activeEvents[convID]
+		} else if comp, ok := s.completedEvents[convID]; ok && now.Before(comp.expiresAt) {
+			src = comp.events
+		}
+		if len(src) == 0 {
+			return nil, isActive
+		}
+		var out []StreamEvent
+		for _, ev := range src {
+			if ev.Seq > since {
+				out = append(out, ev)
+			}
+		}
+		return out, isActive
+	}
+
+	s.mu.Lock()
+	initial, active = readEventsLocked(afterSeq)
+	if s.cursorSubs == nil {
+		s.cursorSubs = make(map[string][]*cursorSub)
+	}
+	s.cursorSubs[convID] = append(s.cursorSubs[convID], cs)
+	s.mu.Unlock()
+
+	drain = func(sinceSeq int64) ([]StreamEvent, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return readEventsLocked(sinceSeq)
+	}
+	unsub = func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		subs := s.cursorSubs[convID]
+		for i, sub := range subs {
+			if sub == cs {
+				s.cursorSubs[convID] = append(subs[:i], subs[i+1:]...)
+				break
+			}
+		}
+	}
+	return initial, active, cs.ch, drain, unsub
+}
+
 func (s *Service) emit(convID string, evt StreamEvent) {
 	s.emitChecked(convID, "", evt)
 }
@@ -1262,20 +1356,29 @@ func (s *Service) emitForRun(convID, runID string, evt StreamEvent) {
 }
 
 func (s *Service) emitChecked(convID, expectedRunID string, evt StreamEvent) {
+	isTerminal := evt.Type == "done" || evt.Type == "error"
 	s.mu.Lock()
 	if expectedRunID != "" && s.activeIDs[convID] != expectedRunID {
 		s.mu.Unlock()
 		return
 	}
 	if _, running := s.activeRuns[convID]; running || s.pendingRuns[convID] {
+		s.activeSeq[convID]++
+		evt.Seq = s.activeSeq[convID]
 		buf := s.activeEvents[convID]
-		if len(buf) < 4096 {
+		if len(buf) < maxActiveEventsCap || isTerminal {
 			s.activeEvents[convID] = append(buf, evt)
 		}
 	}
 	subs := append([]chan StreamEvent(nil), s.subscribers[convID]...)
+	cSubs := append([]*cursorSub(nil), s.cursorSubs[convID]...)
 	s.mu.Unlock()
-	isTerminal := evt.Type == "done" || evt.Type == "error"
+	for _, cs := range cSubs {
+		select {
+		case cs.ch <- struct{}{}:
+		default:
+		}
+	}
 	for _, ch := range subs {
 		select {
 		case ch <- evt:
@@ -1433,7 +1536,19 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, s.loopTimeout)
+	s.mu.Lock()
+	loopTimeout := s.loopTimeout
+	s.mu.Unlock()
+	if loopTimeout <= 0 {
+		loopTimeout = 420 * time.Second
+	}
+	wrapUpReserve := 60 * time.Second
+	if loopTimeout < 120*time.Second {
+		wrapUpReserve = loopTimeout / 3
+	}
+	stopCtx, stopCancel := context.WithCancel(ctx)
+	defer stopCancel()
+	runCtx, cancel := context.WithTimeout(stopCtx, loopTimeout)
 	defer cancel()
 	runCtx = domain.WithConversationID(runCtx, convID)
 	if len(scopeIDs) > 1 && scopeIDs[1] != "" {
@@ -1565,9 +1680,11 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		prev()
 	}
 	delete(s.pendingRuns, convID)
-	s.activeRuns[convID] = cancel
+	delete(s.completedEvents, convID)
+	s.activeRuns[convID] = stopCancel
 	s.activeIDs[convID] = runID
 	s.activeEvents[convID] = nil
+	s.activeSeq[convID] = 0
 	s.activeOwners[convID] = domain.UserIDFromContext(ctx)
 	s.mu.Unlock()
 	emitRun := func(evt StreamEvent) { s.emitForRun(convID, runID, evt) }
@@ -1577,15 +1694,33 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 
 	defer func() {
 		s.mu.Lock()
+		var cSubs []*cursorSub
 		if s.activeIDs[convID] == runID {
+			if len(s.activeEvents[convID]) > 0 {
+				if s.completedEvents == nil {
+					s.completedEvents = make(map[string]completedTurnReplay)
+				}
+				s.completedEvents[convID] = completedTurnReplay{
+					events:    append([]StreamEvent(nil), s.activeEvents[convID]...),
+					expiresAt: time.Now().Add(completedReplayTTL),
+				}
+			}
 			delete(s.activeIDs, convID)
 			delete(s.activeRuns, convID)
 			delete(s.pendingRuns, convID)
 			delete(s.activeEvents, convID)
+			delete(s.activeSeq, convID)
 			delete(s.activeOwners, convID)
 			delete(s.steerQueue, convID)
+			cSubs = append([]*cursorSub(nil), s.cursorSubs[convID]...)
 		}
 		s.mu.Unlock()
+		for _, cs := range cSubs {
+			select {
+			case cs.ch <- struct{}{}:
+			default:
+			}
+		}
 	}()
 
 	progress := func(op string) { emitRun(StreamEvent{Type: "progress", Tool: op}) }
@@ -1927,22 +2062,75 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		emitRun(StreamEvent{Type: "tool_result", Tool: "web.search", OK: searchResult.OK, Content: truncatePreview(webEvidence, 400), RawPayload: webEvidence, Error: searchResult.Error, Duration: searchResult.Duration, Status: status})
 	}
 
-	for iter := 0; iter < s.maxIter; iter++ {
-		if runCtx.Err() != nil {
-			emitRun(StreamEvent{Type: "error", Error: runCtx.Err().Error()})
-			return finalMsg, runCtx.Err()
+	newWrapUpCtx := func(minTimeout time.Duration) (context.Context, func()) {
+		base := context.WithoutCancel(runCtx)
+		wCtx, wCancel := context.WithTimeout(base, minTimeout)
+		stopLink := context.AfterFunc(stopCtx, wCancel)
+		return wCtx, func() {
+			stopLink()
+			wCancel()
 		}
+	}
+
+	persistCtx := func(preferred context.Context) context.Context {
+		if preferred != nil && preferred.Err() == nil {
+			return preferred
+		}
+		if stopCtx.Err() == nil {
+			return stopCtx
+		}
+		return context.Background()
+	}
+
+	finishAssistantTurn := func(stepCtx context.Context, assistantMsg StoredMessage, visibleContent string, partial bool) {
+		for _, appr := range pendingApprovals {
+			emitRun(StreamEvent{Type: "approval_required", Approval: appr})
+		}
+		pendingApprovals = nil
+		turnArtifacts := artifactCollector.List()
+		if len(turnArtifacts) > 0 && s.execHook != nil {
+			artIDs := make([]string, 0, len(turnArtifacts))
+			for _, art := range turnArtifacts {
+				artIDs = append(artIDs, art.ID)
+			}
+			_ = s.execHook.BindMessageArtifacts(persistCtx(stepCtx), convID, assistantMsg.ID, artIDs)
+		}
+		emitRun(StreamEvent{Type: "done", Content: visibleContent, MsgID: assistantMsg.ID, Artifacts: turnArtifacts, Partial: partial})
+		dedicatedMemory := s.hasDedicatedMemoryRole(persistCtx(stepCtx), conv, resolved)
+		if dedicatedMemory && !simpleFileWorkflow {
+			s.scheduleSummaryBatch(ctx, convID)
+		}
+		if s.memHook != nil && dedicatedMemory && !backgroundContinuation {
+			bgUser := domain.UserFromContext(ctx)
+			bgCorr := domain.CorrelationID(ctx)
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				mCtx := providerhttp.Background(domain.WithCorrelationID(s.baseCtx, bgCorr))
+				if bgUser != nil {
+					mCtx = domain.WithUser(mCtx, bgUser)
+				}
+				mCtx, mCancel := context.WithTimeout(mCtx, 45*time.Second)
+				defer mCancel()
+				unreg := s.registerBGCancel(domain.UserIDFromContext(mCtx), mCancel)
+				defer unreg()
+				s.memHook.ProposeFromTurn(mCtx, conv.ProjectID, convID, userText, visibleContent)
+			}()
+		}
+	}
+
+	runModelStep := func(stepCtx context.Context, stepTools []llm.ToolDefinition, extraSys string) (StoredMessage, llm.ChatResponse, error, bool) {
 		if notes := s.drainSteer(convID); len(notes) > 0 {
-			_, _ = s.AppendMessage(runCtx, StoredMessage{
+			_, _ = s.AppendMessage(persistCtx(stepCtx), StoredMessage{
 				Conversation: convID,
 				Role:         "user",
 				Content:      "[STEERING]: " + strings.Join(notes, "\n"),
 			})
 		}
 
-		storedMsgs, err := s.ListMessages(runCtx, convID, 200)
+		storedMsgs, err := s.ListMessages(stepCtx, convID, 200)
 		if err != nil {
-			return finalMsg, err
+			return StoredMessage{}, llm.ChatResponse{}, err, false
 		}
 		if simpleFileWorkflow {
 			storedMsgs = messagesForCurrentFileTask(storedMsgs, userMsg.ID, queryText)
@@ -1951,15 +2139,15 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 
 		skillsIdx := ""
 		if s.skillsHook != nil && !simpleFileWorkflow {
-			skillsIdx, _ = s.skillsHook.FormatIndexForPrompt(runCtx, conv.ProjectID, 15)
+			skillsIdx, _ = s.skillsHook.FormatIndexForPrompt(stepCtx, conv.ProjectID, 15)
 		}
 		todoText := ""
 		if !simpleFileWorkflow {
-			todoText = s.FormatTodosForPrompt(runCtx, convID)
+			todoText = s.FormatTodosForPrompt(stepCtx, convID)
 		}
 		hintsText := decisionHints.Text
 		if s.termActions != nil {
-			if permSummary := s.termActions.FormatGrantSummaryForContext(domain.UserIDFromContext(runCtx), convID, domain.TaskID(runCtx), domain.ExecutionScopeID(runCtx)); permSummary != "" {
+			if permSummary := s.termActions.FormatGrantSummaryForContext(domain.UserIDFromContext(stepCtx), convID, domain.TaskID(stepCtx), domain.ExecutionScopeID(stepCtx)); permSummary != "" {
 				if hintsText != "" {
 					hintsText += "\n\n" + permSummary
 				} else {
@@ -1973,13 +2161,17 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		rulesHook := s.userRulesHook
 		s.mu.Unlock()
 		if rulesHook != nil && !simpleFileWorkflow {
-			if txt, enabled := rulesHook(runCtx); enabled {
+			if txt, enabled := rulesHook(stepCtx); enabled {
 				userRules = txt
 			}
 		}
 
+		sysPrompt := systemPromptForTurn(conv.Language, stepTools, conv.ProjectID != "")
+		if strings.TrimSpace(extraSys) != "" {
+			sysPrompt += "\n\n" + strings.TrimSpace(extraSys)
+		}
 		built := contextbuilder.Build(contextbuilder.BuildInput{
-			SystemInstructions: systemPromptForTurn(conv.Language, toolDefs, conv.ProjectID != ""),
+			SystemInstructions: sysPrompt,
 			UserRules:          userRules,
 			UserPreferences:    userPrefs,
 			Project:            projCtx,
@@ -1992,27 +2184,26 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			ExternalEvidence:   webEvidence,
 			CurrentDate:        time.Now().Format("2006-01-02 15:04 MST (-07:00)") + " | UTC: " + time.Now().UTC().Format("15:04"),
 			RecentMessages:     llmMsgs,
-			Tools:              toolDefs,
+			Tools:              stepTools,
 			ContextLimit:       provider.Profile().ContextLimit,
 			MaxOutputTokens:    provider.Profile().MaxOutputTokens,
 		})
 
 		if built.BudgetExceeded {
-			err := errors.New("message and system context exceed model context_limit; shorten message or remove large attachments")
-			emitRun(StreamEvent{Type: "error", Error: err.Error()})
-			return finalMsg, err
+			bErr := errors.New("message and system context exceed model context_limit; shorten message or remove large attachments")
+			return StoredMessage{}, llm.ChatResponse{}, bErr, false
 		}
-		if promptDiagnosticsEnabled(runCtx) {
-			s.savePromptDiagnostic(convID, provider.Profile(), built, toolDefs)
+		if promptDiagnosticsEnabled(stepCtx) {
+			s.savePromptDiagnostic(convID, provider.Profile(), built, stepTools)
 		}
 
 		progress("answer")
 		chatRequest := llm.ChatRequest{
 			Messages:       built.Messages,
-			Tools:          toolDefs,
+			Tools:          stepTools,
 			PromptCacheKey: "akes-conv-" + convID,
 		}
-		resp, err := provider.Stream(runCtx, chatRequest, func(d llm.StreamDelta) {
+		resp, err := provider.Stream(stepCtx, chatRequest, func(d llm.StreamDelta) {
 			if d.Reasoning != "" {
 				emitRun(StreamEvent{Type: "thinking", Content: d.Reasoning})
 			}
@@ -2022,18 +2213,37 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		})
 		if err != nil {
 			safeErr := s.redactor.Redact(err.Error())
-			emitRun(StreamEvent{Type: "error", Error: safeErr})
-			if !errors.Is(err, context.Canceled) && !errors.Is(runCtx.Err(), context.Canceled) {
-				if errMsg, aErr := s.AppendMessage(context.Background(), StoredMessage{
+			if !errors.Is(err, context.Canceled) && !errors.Is(stopCtx.Err(), context.Canceled) && len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) != "" {
+				notice := fmt.Sprintf("\n\n---\n⚠️ *Генерация прервалась (%s). Показан полученный фрагмент ответа.*", safeErr)
+				if conv.Language == "en" {
+					notice = fmt.Sprintf("\n\n---\n⚠️ *Generation interrupted (%s). Showing partial response.*", safeErr)
+				}
+				emitRun(StreamEvent{Type: "delta", Content: notice})
+				visiblePartial := resp.Content + notice
+				storedPartial := visiblePartial
+				if strings.TrimSpace(resp.Reasoning) != "" {
+					storedPartial = "<think>\n" + strings.TrimSpace(resp.Reasoning) + "\n</think>\n" + visiblePartial
+				}
+				durMS := time.Since(turnStarted).Milliseconds()
+				if durMS <= 0 {
+					durMS = 1
+				}
+				if partialMsg, aErr := s.AppendMessage(context.Background(), StoredMessage{
 					Conversation: convID,
 					Role:         "assistant",
-					Content:      "⚠️ Ошибка модели: " + safeErr,
+					Content:      storedPartial,
+					ModelID:      resp.Model,
+					TokenInput:   resp.Usage.PromptTokens,
+					TokenOutput:  resp.Usage.CompletionTokens,
+					DurationMS:   durMS,
 				}); aErr == nil {
-					finalMsg = errMsg
+					finishAssistantTurn(stepCtx, partialMsg, visiblePartial, true)
+					return partialMsg, resp, nil, true
 				}
 			}
-			return finalMsg, errors.New(safeErr)
+			return StoredMessage{}, resp, err, false
 		}
+
 		emptyAnswer := len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) == ""
 		unsupportedWebClaim := webEvidence != "" && responseClaimsNoWebAccess(resp.Content)
 		if emptyAnswer || unsupportedWebClaim {
@@ -2050,7 +2260,11 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			} else {
 				retryRequest.Messages = append([]llm.Message{{Role: "system", Content: retryInstruction}}, retryRequest.Messages...)
 			}
-			retryCtx, retryCancel := context.WithTimeout(runCtx, 30*time.Second)
+			retryBudget := 30 * time.Second
+			if wrapUpReserve > retryBudget {
+				retryBudget = wrapUpReserve
+			}
+			retryCtx, retryCancel := newWrapUpCtx(retryBudget)
 			retryResponse, retryErr := provider.Chat(retryCtx, retryRequest)
 			retryCancel()
 			if retryErr == nil {
@@ -2061,10 +2275,8 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				if resp.Content != "" {
 					emitRun(StreamEvent{Type: "delta", Content: resp.Content})
 				}
-			} else {
-				if s.logger != nil {
-					s.logger.Warn(runCtx, "retry after empty model response failed", "error", s.redactor.Redact(retryErr.Error()))
-				}
+			} else if s.logger != nil {
+				s.logger.Warn(stepCtx, "retry after empty model response failed", "error", s.redactor.Redact(retryErr.Error()))
 			}
 		}
 		if len(resp.ToolCalls) == 0 && webEvidence != "" && responseClaimsNoWebAccess(resp.Content) {
@@ -2074,7 +2286,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				emitRun(StreamEvent{Type: "delta", Content: fallback})
 			}
 		}
-		if promptDiagnosticsEnabled(runCtx) && strings.TrimSpace(resp.Model) != "" {
+		if promptDiagnosticsEnabled(stepCtx) && strings.TrimSpace(resp.Model) != "" {
 			s.setPromptDiagnosticModel(convID, resp.Model)
 		}
 
@@ -2097,9 +2309,9 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			verifier := s.responseVerifier
 			s.mu.Unlock()
 			if verifier != nil {
-				verifyCtx, cancel := context.WithTimeout(runCtx, 5*time.Second)
+				verifyCtx, vCancel := context.WithTimeout(persistCtx(stepCtx), 5*time.Second)
 				verifier(verifyCtx, queryText, resp.Content)
-				cancel()
+				vCancel()
 			}
 		}
 		var durMS int64
@@ -2109,7 +2321,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				durMS = 1
 			}
 		}
-		assistantMsg, err := s.AppendMessage(runCtx, StoredMessage{
+		assistantMsg, aErr := s.AppendMessage(persistCtx(stepCtx), StoredMessage{
 			Conversation: convID,
 			Role:         "assistant",
 			Content:      storedContent,
@@ -2119,8 +2331,51 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			TokenOutput:  resp.Usage.CompletionTokens,
 			DurationMS:   durMS,
 		})
-		if err != nil {
-			return finalMsg, err
+		if aErr != nil {
+			return StoredMessage{}, resp, aErr, false
+		}
+		return assistantMsg, resp, nil, false
+	}
+
+	usedTools := false
+	wrapUpReason := ""
+	softDeadline := turnStarted.Add(loopTimeout - wrapUpReserve)
+
+	for iter := 0; iter < s.maxIter; iter++ {
+		if stopCtx.Err() != nil {
+			emitRun(StreamEvent{Type: "error", Error: stopCtx.Err().Error()})
+			return finalMsg, stopCtx.Err()
+		}
+		if iter > 0 && usedTools && (runCtx.Err() != nil || time.Now().After(softDeadline)) {
+			wrapUpReason = "deadline"
+			break
+		}
+		if runCtx.Err() != nil {
+			emitRun(StreamEvent{Type: "error", Error: runCtx.Err().Error()})
+			return finalMsg, runCtx.Err()
+		}
+
+		assistantMsg, resp, stepErr, completedPartial := runModelStep(runCtx, toolDefs, "")
+		if completedPartial {
+			return assistantMsg, nil
+		}
+		if stepErr != nil {
+			if usedTools && stopCtx.Err() == nil && errors.Is(stepErr, context.DeadlineExceeded) {
+				wrapUpReason = "deadline"
+				break
+			}
+			safeErr := s.redactor.Redact(stepErr.Error())
+			emitRun(StreamEvent{Type: "error", Error: safeErr})
+			if !errors.Is(stepErr, context.Canceled) && !errors.Is(stopCtx.Err(), context.Canceled) && !strings.Contains(safeErr, "exceed model context_limit") {
+				if errMsg, aErr := s.AppendMessage(context.Background(), StoredMessage{
+					Conversation: convID,
+					Role:         "assistant",
+					Content:      "⚠️ Ошибка модели: " + safeErr,
+				}); aErr == nil {
+					finalMsg = errMsg
+				}
+			}
+			return finalMsg, errors.New(safeErr)
 		}
 		finalMsg = assistantMsg
 
@@ -2133,42 +2388,10 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				})
 				continue
 			}
-			for _, appr := range pendingApprovals {
-				emitRun(StreamEvent{Type: "approval_required", Approval: appr})
-			}
-			pendingApprovals = nil
-			turnArtifacts := artifactCollector.List()
-			if len(turnArtifacts) > 0 && s.execHook != nil {
-				artIDs := make([]string, 0, len(turnArtifacts))
-				for _, art := range turnArtifacts {
-					artIDs = append(artIDs, art.ID)
-				}
-				_ = s.execHook.BindMessageArtifacts(runCtx, convID, assistantMsg.ID, artIDs)
-			}
-			emitRun(StreamEvent{Type: "done", Content: resp.Content, MsgID: assistantMsg.ID, Artifacts: turnArtifacts})
-			dedicatedMemory := s.hasDedicatedMemoryRole(runCtx, conv, resolved)
-			if dedicatedMemory && !simpleFileWorkflow {
-				s.scheduleSummaryBatch(ctx, convID)
-			}
-			if s.memHook != nil && dedicatedMemory && !backgroundContinuation {
-				bgUser := domain.UserFromContext(ctx)
-				bgCorr := domain.CorrelationID(ctx)
-				s.wg.Add(1)
-				go func() {
-					defer s.wg.Done()
-					mCtx := providerhttp.Background(domain.WithCorrelationID(s.baseCtx, bgCorr))
-					if bgUser != nil {
-						mCtx = domain.WithUser(mCtx, bgUser)
-					}
-					mCtx, mCancel := context.WithTimeout(mCtx, 45*time.Second)
-					defer mCancel()
-					unreg := s.registerBGCancel(domain.UserIDFromContext(mCtx), mCancel)
-					defer unreg()
-					s.memHook.ProposeFromTurn(mCtx, conv.ProjectID, convID, userText, resp.Content)
-				}()
-			}
+			finishAssistantTurn(runCtx, assistantMsg, resp.Content, false)
 			return finalMsg, nil
 		}
+		usedTools = true
 
 		if s.registry == nil {
 			// A provider returned tool calls, so completing with its prose would
@@ -2379,13 +2602,45 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\n" + feedback.Text)
 			}
 		}
+		if iter == s.maxIter-1 {
+			wrapUpReason = "max_iter"
+		}
+	}
+
+	if wrapUpReason != "" && usedTools && stopCtx.Err() == nil {
+		wCtx, wCancel := newWrapUpCtx(wrapUpReserve)
+		wrapInstruction := "Time or iteration budget for tool calls has been reached. Do not request any more tools. Provide the best possible final answer directly from the tool results already collected above, and note any unresolved gaps briefly."
+		emitRun(StreamEvent{Type: "replace", Content: ""})
+		assistantMsg, wrapResp, wrapErr, completedPartial := runModelStep(wCtx, nil, wrapInstruction)
+		wCancel()
+		if completedPartial {
+			return assistantMsg, nil
+		}
+		if wrapErr == nil && len(wrapResp.ToolCalls) == 0 {
+			finishAssistantTurn(wCtx, assistantMsg, wrapResp.Content, false)
+			return assistantMsg, nil
+		}
+		if wrapErr != nil && wrapUpReason == "deadline" {
+			safeErr := s.redactor.Redact(wrapErr.Error())
+			emitRun(StreamEvent{Type: "error", Error: safeErr})
+			if !errors.Is(wrapErr, context.Canceled) && !errors.Is(stopCtx.Err(), context.Canceled) {
+				if errMsg, aErr := s.AppendMessage(context.Background(), StoredMessage{
+					Conversation: convID,
+					Role:         "assistant",
+					Content:      "⚠️ Ошибка модели: " + safeErr,
+				}); aErr == nil {
+					finalMsg = errMsg
+				}
+			}
+			return finalMsg, errors.New(safeErr)
+		}
 	}
 
 	limitNote := fmt.Sprintf("Достигнут лимит итераций цикла (%d).", s.maxIter)
 	if conv.Language == "en" {
 		limitNote = fmt.Sprintf("Reached maximum agent loop iterations (%d).", s.maxIter)
 	}
-	finalMsg, _ = s.AppendMessage(runCtx, StoredMessage{
+	finalMsg, _ = s.AppendMessage(persistCtx(nil), StoredMessage{
 		Conversation: convID,
 		Role:         "assistant",
 		Content:      limitNote,
@@ -2393,7 +2648,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	for _, appr := range pendingApprovals {
 		emitRun(StreamEvent{Type: "approval_required", Approval: appr})
 	}
-	emitRun(StreamEvent{Type: "done", Content: limitNote})
+	emitRun(StreamEvent{Type: "done", Content: limitNote, MsgID: finalMsg.ID})
 	return finalMsg, nil
 }
 

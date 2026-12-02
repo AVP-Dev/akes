@@ -647,7 +647,17 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Connection", "keep-alive")
 
 	uid := domain.UserIDFromContext(r.Context())
-	replay, ch, unsub := a.Conversation.SubscribeWithReplay(convID)
+	var afterSeq int64
+	if rawLastID := strings.TrimSpace(r.Header.Get("Last-Event-ID")); rawLastID != "" {
+		if parsed, pErr := strconv.ParseInt(rawLastID, 10, 64); pErr == nil && parsed > 0 {
+			afterSeq = parsed
+		}
+	} else if rawQ := strings.TrimSpace(r.URL.Query().Get("last_event_id")); rawQ != "" {
+		if parsed, pErr := strconv.ParseInt(rawQ, 10, 64); pErr == nil && parsed > 0 {
+			afterSeq = parsed
+		}
+	}
+	initial, active, notify, drain, unsub := a.Conversation.SubscribeCursor(convID, afterSeq)
 	defer unsub()
 	revokedCh, unregStream := a.Web.RegisterUserStream(uid)
 	defer unregStream()
@@ -657,20 +667,34 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
 
-	for _, evt := range replay {
+	lastSeq := afterSeq
+	writeSSEEvent := func(evt conversation.StreamEvent) bool {
 		b, _ := json.Marshal(evt)
+		if evt.Seq > 0 {
+			_, _ = fmt.Fprintf(w, "id: %d\n", evt.Seq)
+			if evt.Seq > lastSeq {
+				lastSeq = evt.Seq
+			}
+		}
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 		flusher.Flush()
-		if evt.Type == "done" || evt.Type == "error" {
+		return evt.Type == "done" || evt.Type == "error"
+	}
+
+	for _, evt := range initial {
+		if writeSSEEvent(evt) {
 			return
 		}
 	}
 
-	if !a.Conversation.IsRunning(convID) {
-		// Emit a sync hint if the client connected right as a turn finished, while keeping stream open for new events if triggered immediately.
+	if !active {
+		// Emit a sync hint if the client connected after a turn finished (or after completed replay TTL expired).
 		b, _ := json.Marshal(conversation.StreamEvent{Type: "idle"})
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 		flusher.Flush()
+		if afterSeq > 0 {
+			return
+		}
 	}
 
 	keepAlive := time.NewTicker(15 * time.Second)
@@ -698,16 +722,20 @@ func (a *Application) handleStreamConversation(w http.ResponseWriter, r *http.Re
 		case <-keepAlive.C:
 			_, _ = fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
-		case evt, open := <-ch:
-			if !open {
+		case <-notify:
+			events, stillActive := drain(lastSeq)
+			for _, evt := range events {
+				if writeSSEEvent(evt) {
+					return
+				}
+			}
+			if active && !stillActive {
+				b, _ := json.Marshal(conversation.StreamEvent{Type: "idle"})
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+				flusher.Flush()
 				return
 			}
-			b, _ := json.Marshal(evt)
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
-			flusher.Flush()
-			if evt.Type == "done" || evt.Type == "error" {
-				return
-			}
+			active = stillActive
 		}
 	}
 }
@@ -1722,6 +1750,14 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 		}
 		candidate.Execution.MaxTokensPerTask = v
 	}
+	if raw := strings.TrimSpace(r.FormValue("loop_timeout_seconds")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 60 || v > 3600 {
+			http.Error(w, "invalid loop_timeout_seconds: must be between 60 and 3600", http.StatusBadRequest)
+			return
+		}
+		candidate.Execution.LoopTimeoutSeconds = v
+	}
 	if vm := strings.TrimSpace(r.FormValue("vision_model_id")); vm != "" {
 		if candidate.LLM.Vision == nil {
 			cp := candidate.LLM.Chat
@@ -1752,6 +1788,7 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 
 	*a.Config = candidate
 	a.Projects.SetAllowedRoots(a.Config.Execution.AllowedProjectRoots)
+	a.Conversation.SetLoopTimeout(a.Config.Execution.LoopTimeoutSeconds)
 	a.LLM.Reload(a.Config.LLM)
 	a.ASR = speech.NewOpenAIASR(a.Config.ASR, a.Redactor)
 	a.GitHub = github.NewClient(a.Config.GitHub, a.Redactor)

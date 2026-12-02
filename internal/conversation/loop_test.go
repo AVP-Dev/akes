@@ -1177,3 +1177,136 @@ func TestRecallPromptRetainsRecallToolsAndStripsToolRequiredFalse(t *testing.T) 
 		t.Fatalf("expected recall guidance in system prompt, got: %s", gotSystem)
 	}
 }
+
+func TestRunTurnWrapUpOnSoftDeadlineReturnsSynthesizedAnswer(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "wrapup.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), store)
+	if err := reg.Register(tools.Tool{
+		Name:        "project.slow_lookup",
+		Description: "slow lookup",
+		AccessLevel: domain.AccessRead,
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+		Handler: func(context.Context, map[string]any) (any, error) {
+			time.Sleep(1500 * time.Millisecond)
+			return map[string]any{"fact": "Alexey, age 32, Go developer"}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	profile := config.Default().LLM.Chat
+	profile.SupportsTools = true
+	var wrapUpToolsCount = -1
+	mock := &mockLLM{profile: profile, handler: func(req llm.ChatRequest, step int) (llm.ChatResponse, error) {
+		if step == 1 {
+			return llm.ChatResponse{
+				Model: "mock",
+				ToolCalls: []llm.ToolCall{{
+					ID:       "tc_slow",
+					Type:     "function",
+					Function: llm.FunctionCall{Name: "project.slow_lookup", Arguments: `{}`},
+				}},
+			}, nil
+		}
+		wrapUpToolsCount = len(req.Tools)
+		return llm.ChatResponse{Model: "mock", Content: "Итог по найденным данным: Alexey, 32."}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	// loopTimeout = 2s -> softDeadline = ~1.33s, wrapUpReserve = ~0.66s.
+	svc := NewService(store, mgr, reg, nil, security.NewRedactor(), 5, 2)
+	defer svc.Shutdown(context.Background())
+
+	conv, err := svc.CreateConversation(context.Background(), "", "Wrap up test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := svc.RunTurn(context.Background(), conv.ID, "Найди инфо обо мне", nil)
+	if err != nil {
+		t.Fatalf("expected wrap-up synthesis instead of error, got %v", err)
+	}
+	if wrapUpToolsCount != 0 {
+		t.Fatalf("expected wrap-up call to have 0 tools, got %d", wrapUpToolsCount)
+	}
+	if !strings.Contains(msg.Content, "Alexey, 32") {
+		t.Fatalf("expected synthesized answer, got %q", msg.Content)
+	}
+}
+
+func TestRunTurnPreservesPartialStreamedAnswerOnDeadline(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "partial.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	profile := config.Default().LLM.Chat
+	profile.SupportsStream = true
+	mock := &mockLLM{profile: profile, handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "mock", Content: "Частичный ответ уже получен"}, context.DeadlineExceeded
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+
+	conv, err := svc.CreateConversation(context.Background(), "", "Partial test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, _, _, _, unsub := svc.SubscribeCursor(conv.ID, 0)
+	_ = initial
+	defer unsub()
+
+	final, err := svc.RunTurn(context.Background(), conv.ID, "Расскажи", nil)
+	if err != nil {
+		t.Fatalf("expected partial preservation to succeed cleanly, got err=%v", err)
+	}
+	if !strings.Contains(final.Content, "Частичный ответ уже получен") || !strings.Contains(final.Content, "Генерация прервалась") {
+		t.Fatalf("expected partial content + interruption notice, got %q", final.Content)
+	}
+
+	// Post-completion cursor replay within TTL should still expose the terminal partial done event.
+	replay, active, _, _, unsub2 := svc.SubscribeCursor(conv.ID, 0)
+	defer unsub2()
+	if active {
+		t.Fatal("expected active=false after turn finished")
+	}
+	var sawPartialDone bool
+	for _, ev := range replay {
+		if ev.Type == "done" && ev.Partial {
+			sawPartialDone = true
+		}
+	}
+	if !sawPartialDone {
+		t.Fatalf("expected done(Partial=true) in post-completion cursor replay, got %+v", replay)
+	}
+}
+
+func TestSubscribeCursorReplayFromSeqWithoutDrops(t *testing.T) {
+	svc := NewService(nil, nil, nil, nil, security.NewRedactor(), 5, 30)
+	convID := "conv_cursor"
+	svc.mu.Lock()
+	svc.activeRuns[convID] = func() {}
+	svc.activeIDs[convID] = "run_1"
+	svc.mu.Unlock()
+
+	for i := 0; i < 400; i++ {
+		svc.emitForRun(convID, "run_1", StreamEvent{Type: "delta", Content: "x"})
+	}
+	initial, active, _, drain, unsub := svc.SubscribeCursor(convID, 395)
+	defer unsub()
+	if !active || len(initial) != 5 {
+		t.Fatalf("expected active=true and 5 events after seq=395, got active=%v len=%d", active, len(initial))
+	}
+	svc.emitForRun(convID, "run_1", StreamEvent{Type: "done", Content: "done"})
+	tail, _ := drain(400)
+	if len(tail) != 1 || tail[0].Type != "done" || tail[0].Seq != 401 {
+		t.Fatalf("expected done at seq=401, got %+v", tail)
+	}
+}

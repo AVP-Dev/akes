@@ -30,10 +30,12 @@ var (
 
 // OpenAIClient implements Provider for OpenAI-compatible HTTP/SSE endpoints (including NVIDIA NIM).
 type OpenAIClient struct {
-	profile  config.LLMProfile
-	apiKey   string
-	client   *http.Client
-	redactor *security.Redactor
+	profile           config.LLMProfile
+	apiKey            string
+	client            *http.Client
+	redactor          *security.Redactor
+	firstChunkTimeout time.Duration
+	chunkIdleTimeout  time.Duration
 }
 
 // NewOpenAIClient constructs an OpenAI-compatible client from an LLMProfile.
@@ -135,37 +137,130 @@ func (c *OpenAIClient) Stream(ctx context.Context, req ChatRequest, onDelta func
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	resp, err := c.doWithRetryStream(ctx, bodyBytes)
-	if err != nil {
-		return ChatResponse{}, err
-	}
-	defer resp.Body.Close()
 
-	var timedOut atomic.Bool
-	idleTimer := time.AfterFunc(60*time.Second, func() {
-		timedOut.Store(true)
+	firstTimeout := c.firstChunkTimeout
+	if firstTimeout <= 0 {
+		firstTimeout = 90 * time.Second
+		if t := time.Duration(c.profile.TimeoutSeconds) * time.Second; t > firstTimeout {
+			firstTimeout = t
+		}
+	}
+	idleTimeout := c.chunkIdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = 60 * time.Second
+	}
+
+	const maxStreamAttempts = 3
+	var lastRes ChatResponse
+	var lastErr error
+	for attempt := 0; attempt < maxStreamAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return lastRes, ctx.Err()
+		}
+		resp, openErr := c.doWithRetryStream(ctx, bodyBytes)
+		if openErr != nil {
+			return ChatResponse{}, openErr
+		}
+
+		var timedOut atomic.Bool
+		var sawData atomic.Bool
+		idleTimer := time.AfterFunc(firstTimeout, func() {
+			timedOut.Store(true)
+			_ = resp.Body.Close()
+		})
+		emittedAny := false
+		wrappedDelta := func(d StreamDelta) {
+			if d.Content != "" || d.Reasoning != "" || len(d.ToolCalls) > 0 {
+				emittedAny = true
+			}
+			if onDelta != nil {
+				onDelta(d)
+			}
+		}
+
+		res, streamErr := parseSSEStream(ctx, &idleResetReader{
+			r: resp.Body,
+			onRead: func() {
+				if sawData.Load() {
+					idleTimer.Reset(idleTimeout)
+				} else {
+					idleTimer.Reset(firstTimeout)
+				}
+			},
+			onFirstSSE: func() {
+				if sawData.CompareAndSwap(false, true) {
+					idleTimer.Reset(idleTimeout)
+				}
+			},
+		}, c.profile.ModelID, wrappedDelta)
+		idleTimer.Stop()
 		_ = resp.Body.Close()
-	})
-	defer idleTimer.Stop()
 
-	res, err := parseSSEStream(ctx, &idleResetReader{r: resp.Body, onRead: func() { idleTimer.Reset(60 * time.Second) }}, c.profile.ModelID, onDelta)
-	if timedOut.Load() {
-		return res, errors.New("LLM stream stalled (no data for 60s)")
+		if timedOut.Load() {
+			if sawData.Load() {
+				streamErr = fmt.Errorf("LLM stream stalled (no data for %s)", idleTimeout.Round(time.Second))
+			} else {
+				streamErr = fmt.Errorf("LLM stream stalled waiting for first token (%s)", firstTimeout.Round(time.Second))
+			}
+		}
+
+		if streamErr == nil {
+			restoreToolCallNames(res.ToolCalls, wireToOrig)
+			res.ToolCalls, res.Content = finalizeToolCallsAndContent(res.Content, res.ToolCalls, req.Tools, wireToOrig)
+			return res, nil
+		}
+
+		lastRes = res
+		lastErr = streamErr
+		// Retry only when nothing was emitted to the caller yet and the error is transient.
+		if emittedAny || ctx.Err() != nil || !isRetryableStreamErr(streamErr) || attempt == maxStreamAttempts-1 {
+			if lastRes.Content != "" {
+				lastRes.Content = stripLeakedToolMarkup(lastRes.Content)
+			}
+			return lastRes, lastErr
+		}
+		if sleepErr := sleepBackoff(ctx, attempt, 0); sleepErr != nil {
+			return lastRes, sleepErr
+		}
 	}
-	restoreToolCallNames(res.ToolCalls, wireToOrig)
-	res.ToolCalls, res.Content = finalizeToolCallsAndContent(res.Content, res.ToolCalls, req.Tools, wireToOrig)
-	return res, err
+	return lastRes, lastErr
+}
+
+func isRetryableStreamErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "eof") ||
+		strings.Contains(msg, "stalled") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "overloaded") ||
+		strings.Contains(msg, "rate limit") ||
+		strings.Contains(msg, "timeout") ||
+		strings.Contains(msg, "temporarily") ||
+		strings.Contains(msg, "502") ||
+		strings.Contains(msg, "503") ||
+		strings.Contains(msg, "504") ||
+		strings.Contains(msg, "500") ||
+		strings.Contains(msg, "429")
 }
 
 type idleResetReader struct {
-	r      io.Reader
-	onRead func()
+	r          io.Reader
+	onRead     func()
+	onFirstSSE func()
 }
 
 func (ir *idleResetReader) Read(p []byte) (int, error) {
 	n, err := ir.r.Read(p)
-	if n > 0 && ir.onRead != nil {
-		ir.onRead()
+	if n > 0 {
+		if ir.onFirstSSE != nil && bytes.Contains(p[:n], []byte("data:")) {
+			ir.onFirstSSE()
+		}
+		if ir.onRead != nil {
+			ir.onRead()
+		}
 	}
 	return n, err
 }
@@ -394,7 +489,8 @@ type openAIChatResponse struct {
 }
 
 type openAIStreamChunk struct {
-	Model   string `json:"model"`
+	Model   string          `json:"model"`
+	Error   json.RawMessage `json:"error,omitempty"`
 	Choices []struct {
 		Delta struct {
 			Content          string `json:"content"`
@@ -415,12 +511,47 @@ type openAIStreamChunk struct {
 	Usage *Usage `json:"usage"`
 }
 
+func formatSSEErrorPayload(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var obj struct {
+		Message string `json:"message"`
+		Error   string `json:"error"`
+		Type    string `json:"type"`
+		Code    any    `json:"code"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		msg := strings.TrimSpace(obj.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(obj.Error)
+		}
+		if msg != "" {
+			if obj.Code != nil {
+				return fmt.Sprintf("%s (code=%v)", msg, obj.Code)
+			}
+			return msg
+		}
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil && strings.TrimSpace(str) != "" {
+		return strings.TrimSpace(str)
+	}
+	if len(trimmed) > 240 {
+		trimmed = trimmed[:240] + "..."
+	}
+	return trimmed
+}
+
 func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDelta func(StreamDelta)) (ChatResponse, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 
 	var contentBuf strings.Builder
 	var reasoningBuf strings.Builder
+	var nonSSEBuf strings.Builder
+	var sawSSEData bool
 	var thinkSplitter thinkStreamSplitter
 	var dsmlFilter dsmlStreamSuppressor
 	toolMap := make(map[int]*ToolCall)
@@ -444,15 +575,47 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 			onDelta(StreamDelta{Content: visible})
 		}
 	}
+	finalizePartial := func(emitTail bool) {
+		tTail, cTail := thinkSplitter.Flush()
+		if emitTail {
+			emitThinking(tTail)
+			emitContent(cTail)
+			if visibleTail := dsmlFilter.Flush(); visibleTail != "" && onDelta != nil {
+				onDelta(StreamDelta{Content: visibleTail})
+			}
+		} else {
+			if tTail != "" {
+				reasoningBuf.WriteString(tTail)
+			}
+			if cTail != "" {
+				contentBuf.WriteString(cTail)
+			}
+		}
+		res.Content = strings.TrimLeft(contentBuf.String(), "\n")
+		if !emitTail && res.Content != "" {
+			res.Content = stripLeakedToolMarkup(res.Content)
+		}
+		res.Reasoning = strings.TrimSpace(reasoningBuf.String())
+	}
 
 	for scanner.Scan() {
 		if ctx.Err() != nil {
+			finalizePartial(false)
 			return res, ctx.Err()
 		}
 		line := strings.TrimSpace(scanner.Text())
-		if line == "" || !strings.HasPrefix(line, "data:") {
+		if line == "" {
 			continue
 		}
+		if !strings.HasPrefix(line, "data:") {
+			if !sawSSEData && !strings.HasPrefix(line, ":") && !strings.HasPrefix(line, "event:") && !strings.HasPrefix(line, "id:") && !strings.HasPrefix(line, "retry:") {
+				if nonSSEBuf.Len()+len(line) < 8192 {
+					nonSSEBuf.WriteString(line)
+				}
+			}
+			continue
+		}
+		sawSSEData = true
 		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if payload == "[DONE]" {
 			break
@@ -460,6 +623,10 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 		var chunk openAIStreamChunk
 		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 			continue
+		}
+		if errMsg := formatSSEErrorPayload(chunk.Error); errMsg != "" {
+			finalizePartial(false)
+			return res, fmt.Errorf("LLM stream error: %s", errMsg)
 		}
 		if chunk.Model != "" {
 			res.Model = chunk.Model
@@ -505,17 +672,26 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		finalizePartial(false)
 		return res, fmt.Errorf("read stream: %w", err)
 	}
-	tTail, cTail := thinkSplitter.Flush()
-	emitThinking(tTail)
-	emitContent(cTail)
-	if visibleTail := dsmlFilter.Flush(); visibleTail != "" && onDelta != nil {
-		onDelta(StreamDelta{Content: visibleTail})
+	if !sawSSEData {
+		if nonSSEBuf.Len() > 0 {
+			var env struct {
+				Error json.RawMessage `json:"error"`
+			}
+			if json.Unmarshal([]byte(nonSSEBuf.String()), &env) == nil && len(env.Error) > 0 {
+				if errMsg := formatSSEErrorPayload(env.Error); errMsg != "" {
+					return res, fmt.Errorf("LLM stream error: %s", errMsg)
+				}
+			}
+			if errMsg := formatSSEErrorPayload(json.RawMessage(nonSSEBuf.String())); errMsg != "" {
+				return res, fmt.Errorf("LLM stream error: %s", errMsg)
+			}
+		}
+		return res, errors.New("read stream: unexpected EOF (empty SSE stream)")
 	}
-
-	res.Content = strings.TrimLeft(contentBuf.String(), "\n")
-	res.Reasoning = strings.TrimSpace(reasoningBuf.String())
+	finalizePartial(true)
 	if len(toolMap) > 0 {
 		indices := make([]int, 0, len(toolMap))
 		for idx := range toolMap {

@@ -2700,9 +2700,23 @@
       }
     };
 
+    var reconnectAttempts = 0;
+    var lastSeenSeq = 0;
     streamSource = new EventSource("/api/conversations/" + convId + "/stream");
+    streamSource.onopen = function () {
+      if (reconnectAttempts > 0) {
+        reconnectAttempts = 0;
+        if (!finished) {
+          statusPill.hidden = false;
+          setLiveStatus(accumulated ? (ru ? "Пишу ответ…" : "Writing response…") : (ru ? "Поток восстановлен…" : "Stream reconnected…"));
+        }
+      }
+    };
     streamSource.onmessage = function (e) {
       var ev = JSON.parse(e.data);
+      if (ev.seq && ev.seq <= lastSeenSeq) return;
+      if (ev.seq) lastSeenSeq = ev.seq;
+      if (reconnectAttempts > 0) reconnectAttempts = 0;
       if (ev.type === "user_saved" && ev.msg_id && uDiv) {
         appendMsgActions(uDiv, "user", ev.msg_id);
         scrollMsgListIfPinned();
@@ -2947,9 +2961,19 @@
           finished = true;
           delete aDiv.dataset.liveTurn;
           aDiv.dataset.interruptedLive = "1";
-          aBody.textContent = ru
+          var idleNote = ru
             ? "Поток подключился после завершения запроса. Восстанавливаю сохранённый ответ…"
             : "The stream connected after the request ended. Restoring the saved response…";
+          var idleSplit = accumulated ? splitInlineThink(accumulated) : { answer: "" };
+          if (idleSplit.answer) {
+            aBody.innerHTML = renderSafeMarkdown(idleSplit.answer);
+            var idleStatus = document.createElement("div");
+            idleStatus.className = "muted";
+            idleStatus.textContent = idleNote;
+            aBody.appendChild(idleStatus);
+          } else {
+            aBody.textContent = idleNote;
+          }
           streamSource.close();
           cleanupUI();
           syncCrossDevice();
@@ -2958,8 +2982,20 @@
         finished = true;
         flushStreamPaint();
         delete aDiv.dataset.liveTurn;
+        aDiv.dataset.errorLive = "1";
         if (!stepCount) statusPill.hidden = true;
-        aBody.textContent = (ru ? "Ошибка: " : "Error: ") + (ev.error || "unknown");
+        var errText = (ru ? "Ошибка: " : "Error: ") + (ev.error || "unknown");
+        var errSplit = accumulated ? splitInlineThink(accumulated) : { answer: "" };
+        if (errSplit.answer) {
+          aBody.innerHTML = renderSafeMarkdown(errSplit.answer);
+          var errBanner = document.createElement("div");
+          errBanner.className = "muted";
+          errBanner.style.marginTop = "0.5rem";
+          errBanner.textContent = errText;
+          aBody.appendChild(errBanner);
+        } else {
+          aBody.textContent = errText;
+        }
         sendDesktopNotification(
           "AKES · " + (ru ? "ошибка ответа" : "response error"),
           ev.error || "unknown",
@@ -2971,8 +3007,16 @@
     };
     streamSource.onerror = function () {
       if (finished) return;
+      if (navigator.onLine !== false && streamSource && streamSource.readyState === 0 && reconnectAttempts < 6) {
+        reconnectAttempts++;
+        statusPill.hidden = false;
+        setLiveStatus(ru
+          ? ("Переподключаю поток (" + reconnectAttempts + "/6)…")
+          : ("Reconnecting stream (" + reconnectAttempts + "/6)…"));
+        return;
+      }
       delete aDiv.dataset.liveTurn;
-      streamSource.close();
+      if (streamSource) streamSource.close();
       cleanupUI();
       lastTurnFinishedAt = 0;
       if (reloadOnIdle) {
@@ -2983,8 +3027,9 @@
       var interruptedText = navigator.onLine === false
         ? (ru ? "Поток ответа прерван: нет сети. Проверяю, завершился ли запрос…" : "Response stream interrupted: offline. Checking whether the request finished…")
         : (ru ? "Поток ответа прерван. Проверяю, завершился ли запрос…" : "Response stream interrupted. Checking whether the request finished…");
-      if (accumulated) {
-        aBody.innerHTML = renderSafeMarkdown(accumulated);
+      var errOnSplit = accumulated ? splitInlineThink(accumulated) : { answer: "" };
+      if (errOnSplit.answer) {
+        aBody.innerHTML = renderSafeMarkdown(errOnSplit.answer);
         var status = document.createElement("div");
         status.className = "muted";
         status.textContent = interruptedText;

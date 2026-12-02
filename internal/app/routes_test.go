@@ -596,3 +596,66 @@ func TestHandleListProviderModelsPreservesManualModelID(t *testing.T) {
 		t.Fatalf("expected both listed and manual model in %+v", payload.Models)
 	}
 }
+
+func TestStreamConversationLastEventIDReplay(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+	conv, err := app.Conversation.CreateConversation(ctx, "", "SSE Replay", "ru")
+	if err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+
+	// Simulate a recently completed turn via direct cursor events saved into completedEvents on RunTurn completion.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Alpha \"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Beta\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	app.cfgMu.Lock()
+	app.Config.Execution.AllowedLocalEndpoints = []string{srv.URL}
+	app.cfgMu.Unlock()
+	conn, err := app.Providers.CreateConnection(ctx, providers.CreateConnectionInput{
+		Name: "Mock OpenAI", Kind: "local", BaseURL: srv.URL + "/v1", ModelID: "mock-model", AllowPrivateNetwork: true,
+	})
+	if err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	if err := app.Providers.SetRoleProfile(ctx, "user", "", "conversation", conn.ID, "mock-model", ""); err != nil {
+		t.Fatalf("set role: %v", err)
+	}
+
+	if _, err := app.Conversation.RunTurn(ctx, conv.ID, "Hello", nil); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	// First full replay (no Last-Event-ID): must emit id: lines and done event.
+	req1 := httptest.NewRequest(http.MethodGet, "/api/conversations/"+conv.ID+"/stream", nil).WithContext(ctx)
+	req1.SetPathValue("id", conv.ID)
+	rr1 := httptest.NewRecorder()
+	app.handleStreamConversation(rr1, req1)
+	body1 := rr1.Body.String()
+	if !strings.Contains(body1, "id: 1\n") || !strings.Contains(body1, `"type":"done"`) {
+		t.Fatalf("expected SSE id framing and done event in replay, got:\n%s", body1)
+	}
+
+	// Resume from Last-Event-ID: 2 must skip seq <= 2 and still deliver remaining events up to done.
+	req2 := httptest.NewRequest(http.MethodGet, "/api/conversations/"+conv.ID+"/stream", nil).WithContext(ctx)
+	req2.SetPathValue("id", conv.ID)
+	req2.Header.Set("Last-Event-ID", "2")
+	rr2 := httptest.NewRecorder()
+	app.handleStreamConversation(rr2, req2)
+	body2 := rr2.Body.String()
+	if strings.Contains(body2, "id: 1\n") || strings.Contains(body2, "id: 2\n") {
+		t.Fatalf("expected Last-Event-ID: 2 to skip seq <= 2, got:\n%s", body2)
+	}
+	if !strings.Contains(body2, `"type":"done"`) {
+		t.Fatalf("expected resumed SSE stream to still deliver terminal done event, got:\n%s", body2)
+	}
+}

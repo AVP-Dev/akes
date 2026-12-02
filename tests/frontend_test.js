@@ -641,6 +641,28 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 33: Sidebar footer version, Updates tab, and native self-update UI passed");
 })();
 
+// TEST 34: Resumable SSE reconnect, sequence deduplication, and loop timeout setting
+(function testResumableSSEReconnectAndLoopTimeoutSetting() {
+  const settingsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/settings.html"), "utf-8");
+  assert(
+    appJsSource.includes("var reconnectAttempts = 0;") &&
+      appJsSource.includes("var lastSeenSeq = 0;") &&
+      appJsSource.includes("if (ev.seq && ev.seq <= lastSeenSeq) return;") &&
+      appJsSource.includes("streamSource.readyState === 0 && reconnectAttempts < 6"),
+    "attachStream must deduplicate by seq and auto-reconnect transient SSE drops without resetting state"
+  );
+  assert(
+    appJsSource.includes('aDiv.dataset.errorLive = "1"') &&
+      appJsSource.includes("errSplit.answer"),
+    "Error events must preserve already-streamed answer markdown instead of wiping it"
+  );
+  assert(
+    settingsHtml.includes('name="loop_timeout_seconds"'),
+    "Settings execution panel must expose loop_timeout_seconds"
+  );
+  console.log("✔ Test 34: Resumable SSE reconnect, seq deduplication, and loop timeout setting passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 33 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 34 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

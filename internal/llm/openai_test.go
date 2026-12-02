@@ -475,3 +475,112 @@ func TestOpenAIChatStripsLeakedDSMLWhenToolsDisabled(t *testing.T) {
 		t.Fatalf("expected leaked DSML to be stripped from Content, got %q", res.Content)
 	}
 }
+
+func TestOpenAIStreamMidStreamAndNonSSEErrorsDetected(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			_, _ = fmt.Fprint(w, "data: {\"error\":{\"message\":\"upstream overloaded\",\"code\":503}}\n\n")
+			return
+		}
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	res, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err != nil || res.Content != "recovered" || attempts.Load() != 2 {
+		t.Fatalf("expected retry on pre-token SSE error and success on attempt 2, got res=%+v err=%v attempts=%d", res, err, attempts.Load())
+	}
+
+	// Non-SSE JSON error returned with HTTP 200 must surface as error rather than empty success.
+	srvJSONErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"error":{"message":"invalid model quota","type":"quota_error"}}`))
+	}))
+	defer srvJSONErr.Close()
+	prof.BaseURL = srvJSONErr.URL + "/v1"
+	clientErr := NewOpenAIClient(prof, security.NewRedactor())
+	if _, err := clientErr.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, nil); err == nil || !strings.Contains(err.Error(), "invalid model quota") {
+		t.Fatalf("expected non-SSE JSON error to surface, got %v", err)
+	}
+}
+
+func TestOpenAIStreamPartialContentPreservedOnContextDeadline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"<think>plan</think>Hello \"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	res, err := client.Stream(ctx, ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+	}
+	if res.Content != "Hello world" || res.Reasoning != "plan" {
+		t.Fatalf("expected preserved partial content and reasoning, got content=%q reasoning=%q", res.Content, res.Reasoning)
+	}
+}
+
+func TestOpenAIStreamRetriesPreDeltaEOFAndRespectsTTFTTimeout(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n == 1 {
+			// Close connection cleanly before sending any SSE data (EOF).
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, ": processing\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(110 * time.Millisecond) // > chunkIdleTimeout (60ms), < firstChunkTimeout (300ms)
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+	client.firstChunkTimeout = 300 * time.Millisecond
+	client.chunkIdleTimeout = 60 * time.Millisecond
+
+	res, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("expected stream to recover after pre-delta EOF and slow TTFT, got %v", err)
+	}
+	if res.Content != "ok" || attempts.Load() != 2 {
+		t.Fatalf("unexpected result=%+v attempts=%d", res, attempts.Load())
+	}
+}

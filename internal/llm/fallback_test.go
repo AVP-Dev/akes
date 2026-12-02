@@ -74,3 +74,41 @@ func TestFallbackProvider_NoMidStreamSwitch(t *testing.T) {
 		t.Fatal("expected error when stream failed mid-flight")
 	}
 }
+
+func TestFallbackProvider_StreamErrorEligibilityAndPartialPreserve(t *testing.T) {
+	primaryFail := &stubProvider{
+		profile: config.LLMProfile{ModelID: "p1"},
+		strFn: func(_ context.Context, _ ChatRequest, _ func(StreamDelta)) (ChatResponse, error) {
+			return ChatResponse{}, errors.New("LLM stream error: upstream stalled")
+		},
+	}
+	fbOK := &stubProvider{
+		profile: config.LLMProfile{ModelID: "p2"},
+		strFn: func(_ context.Context, _ ChatRequest, onDelta func(StreamDelta)) (ChatResponse, error) {
+			if onDelta != nil {
+				onDelta(StreamDelta{Content: "from fb"})
+			}
+			return ChatResponse{Model: "p2", Content: "from fb"}, nil
+		},
+	}
+	fp := NewFallbackProvider(primaryFail, []Provider{fbOK}, false)
+	resp, err := fp.Stream(context.Background(), ChatRequest{}, nil)
+	if err != nil || resp.Content != "from fb" {
+		t.Fatalf("expected fallback on pre-delta stream error, got resp=%+v err=%v", resp, err)
+	}
+
+	partialPrimary := &stubProvider{
+		profile: config.LLMProfile{ModelID: "p1"},
+		strFn: func(_ context.Context, _ ChatRequest, onDelta func(StreamDelta)) (ChatResponse, error) {
+			if onDelta != nil {
+				onDelta(StreamDelta{Content: "half answer"})
+			}
+			return ChatResponse{Model: "p1", Content: "half answer"}, errors.New("read stream: unexpected EOF")
+		},
+	}
+	fpPartial := NewFallbackProvider(partialPrimary, []Provider{fbOK}, false)
+	partialResp, partialErr := fpPartial.Stream(context.Background(), ChatRequest{}, nil)
+	if partialErr == nil || partialResp.Content != "half answer" {
+		t.Fatalf("expected partial response preserved on mid-stream error, got resp=%+v err=%v", partialResp, partialErr)
+	}
+}
