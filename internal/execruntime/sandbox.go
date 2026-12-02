@@ -300,7 +300,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 	if sbRes.Kind == security.SandboxSandboxExec || sbRes.Kind == security.SandboxNone {
 		cmd.Dir = sbRes.WorkDir
 	}
-	cmd.Env = sbRes.Env
+	cmd.Env = systemdUserSessionEnv(sbRes.Env, launchBin)
 	configureProcessGroup(cmd)
 
 	stdoutPipe, sErr := cmd.StdoutPipe()

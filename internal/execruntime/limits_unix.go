@@ -24,6 +24,30 @@ type procSample struct {
 	zombie   bool
 }
 
+func systemdUserSessionEnv(baseEnv []string, launchBin string) []string {
+	if runtime.GOOS != "linux" || launchBin != "systemd-run" {
+		return baseEnv
+	}
+	out := append([]string(nil), baseEnv...)
+	for _, k := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+		if v := os.Getenv(k); v != "" {
+			prefix := k + "="
+			replaced := false
+			for i, existing := range out {
+				if strings.HasPrefix(existing, prefix) {
+					out[i] = prefix + v
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				out = append(out, prefix+v)
+			}
+		}
+	}
+	return out
+}
+
 func probeSystemdCgroup(ctx context.Context) bool {
 	if runtime.GOOS != "linux" {
 		return false
@@ -31,9 +55,14 @@ func probeSystemdCgroup(ctx context.Context) bool {
 	if _, err := exec.LookPath("systemd-run"); err != nil {
 		return false
 	}
+	sessionEnv := systemdUserSessionEnv(nil, "systemd-run")
+	if len(sessionEnv) == 0 {
+		return false
+	}
 	pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(pCtx, "systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true")
+	cmd.Env = sessionEnv
 	return cmd.Run() == nil
 }
 
@@ -57,7 +86,7 @@ func wrapWithLinuxCgroup(cgroupBackend, binary string, args []string, maxMemoryM
 		}
 		wrapped = append(wrapped, fmt.Sprintf("--property=TasksMax=%d", tasksMax))
 	}
-	wrapped = append(wrapped, "--property=CPUQuota=100%", "--", binary)
+	wrapped = append(wrapped, "--property=CPUQuota=100%", "--", "env", "-u", "DBUS_SESSION_BUS_ADDRESS", "-u", "XDG_RUNTIME_DIR", binary)
 	wrapped = append(wrapped, args...)
 	return "systemd-run", wrapped
 }
