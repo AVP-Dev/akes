@@ -104,13 +104,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, req ChatRequest) (ChatResponse,
 		reasoning += inlineThink
 		content = cleanContent
 	}
-	toolCalls := choice.Message.ToolCalls
-	if len(toolCalls) == 0 && len(req.Tools) > 0 {
-		if recovered, cleaned := recoverTextToolCalls(content, req.Tools, wireToOrig); len(recovered) > 0 {
-			toolCalls = recovered
-			content = cleaned
-		}
-	}
+	toolCalls, content := finalizeToolCallsAndContent(content, choice.Message.ToolCalls, req.Tools, wireToOrig)
 	return ChatResponse{
 		Model:        parsed.Model,
 		Content:      content,
@@ -159,12 +153,7 @@ func (c *OpenAIClient) Stream(ctx context.Context, req ChatRequest, onDelta func
 		return res, errors.New("LLM stream stalled (no data for 60s)")
 	}
 	restoreToolCallNames(res.ToolCalls, wireToOrig)
-	if len(res.ToolCalls) == 0 && len(req.Tools) > 0 {
-		if recovered, cleaned := recoverTextToolCalls(res.Content, req.Tools, wireToOrig); len(recovered) > 0 {
-			res.ToolCalls = recovered
-			res.Content = cleaned
-		}
-	}
+	res.ToolCalls, res.Content = finalizeToolCallsAndContent(res.Content, res.ToolCalls, req.Tools, wireToOrig)
 	return res, err
 }
 
@@ -433,6 +422,7 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 	var contentBuf strings.Builder
 	var reasoningBuf strings.Builder
 	var thinkSplitter thinkStreamSplitter
+	var dsmlFilter dsmlStreamSuppressor
 	toolMap := make(map[int]*ToolCall)
 	res := ChatResponse{Model: defaultModel}
 
@@ -450,8 +440,8 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 			return
 		}
 		contentBuf.WriteString(c)
-		if onDelta != nil {
-			onDelta(StreamDelta{Content: c})
+		if visible := dsmlFilter.Feed(c); visible != "" && onDelta != nil {
+			onDelta(StreamDelta{Content: visible})
 		}
 	}
 
@@ -520,6 +510,9 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 	tTail, cTail := thinkSplitter.Flush()
 	emitThinking(tTail)
 	emitContent(cTail)
+	if visibleTail := dsmlFilter.Flush(); visibleTail != "" && onDelta != nil {
+		onDelta(StreamDelta{Content: visibleTail})
+	}
 
 	res.Content = strings.TrimLeft(contentBuf.String(), "\n")
 	res.Reasoning = strings.TrimSpace(reasoningBuf.String())
@@ -671,10 +664,195 @@ func restoreToolCallNames(calls []ToolCall, wireToOrig map[string]string) {
 var (
 	textToolCallRe    = regexp.MustCompile(`(?:<\|tool_call\|>\s*(?:call:)?)?([a-zA-Z0-9_.-]+)\s*(?:\{([^{}]*)\}|\(([^()]*)\))(?:\s*<\|/tool_call\|>)?`)
 	unquotedJSONKeyRe = regexp.MustCompile(`([\{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*[:=]`)
+
+	dsmlCallsBlockRe  = regexp.MustCompile(`(?s)<[｜|]DSML[｜|]\s*(?:function_)?calls\b[^>]*>.*?</[｜|]DSML[｜|]\s*(?:function_)?calls\s*>`)
+	dsmlInvokeRe      = regexp.MustCompile(`(?s)<[｜|]DSML[｜|]\s*invoke\s+([^>]*)>(.*?)</[｜|]DSML[｜|]\s*invoke\s*>`)
+	dsmlParamRe       = regexp.MustCompile(`(?s)<[｜|]DSML[｜|]\s*parameter\s+([^>]*)>(.*?)</[｜|]DSML[｜|]\s*parameter\s*>`)
+	dsmlCloseCallsRe  = regexp.MustCompile(`</[｜|]DSML[｜|]\s*(?:function_)?calls\s*>`)
+	dsmlCloseInvokeRe = regexp.MustCompile(`</[｜|]DSML[｜|]\s*invoke\s*>`)
+	dsmlTrailingRe    = regexp.MustCompile(`(?s)<[｜|]DSML[｜|].*$`)
+	dsmlNameAttrRe    = regexp.MustCompile(`\bname\s*=\s*"([^"]+)"`)
+	dsmlStringAttrRe  = regexp.MustCompile(`\bstring\s*=\s*"([^"]+)"`)
+	leakedToolBlockRe = regexp.MustCompile(`(?s)<\|tool_call\|>.*?<\|/tool_call\|>`)
 )
 
-// recoverTextToolCalls parses leaked text-format tool calls (e.g. "web_search{query:<|"|>...<|"|>}" or "web_search(query=\"...\")")
-// emitted by small models when they fail to use structured OpenAI tool_calls.
+func finalizeToolCallsAndContent(content string, toolCalls []ToolCall, tools []ToolDefinition, wireToOrig map[string]string) ([]ToolCall, string) {
+	if len(toolCalls) == 0 && len(tools) > 0 {
+		if recovered, cleaned := recoverTextToolCalls(content, tools, wireToOrig); len(recovered) > 0 {
+			toolCalls = recovered
+			content = cleaned
+		}
+	}
+	if len(toolCalls) == 0 {
+		content = stripLeakedToolMarkup(content)
+	}
+	return toolCalls, content
+}
+
+func stripLeakedToolMarkup(content string) string {
+	if !strings.Contains(content, "DSML") && !strings.Contains(content, "<|tool_call|>") {
+		return content
+	}
+	cleaned := dsmlCallsBlockRe.ReplaceAllString(content, "")
+	cleaned = dsmlInvokeRe.ReplaceAllString(cleaned, "")
+	cleaned = dsmlTrailingRe.ReplaceAllString(cleaned, "")
+	cleaned = leakedToolBlockRe.ReplaceAllString(cleaned, "")
+	return strings.TrimSpace(cleaned)
+}
+
+// dsmlStreamSuppressor hides DeepSeek DSML tool-call markup from live SSE content deltas
+// while parseSSEStream still records the raw text so recoverTextToolCalls can parse it at stream end.
+type dsmlStreamSuppressor struct {
+	inDSML   bool
+	rootKind string
+	pending  string
+}
+
+func (s *dsmlStreamSuppressor) Feed(chunk string) string {
+	s.pending += chunk
+	var out strings.Builder
+	for len(s.pending) > 0 {
+		if !s.inDSML {
+			idx := findFirstDSMLMarker(s.pending)
+			if idx >= 0 {
+				out.WriteString(s.pending[:idx])
+				s.pending = s.pending[idx:]
+				s.inDSML = true
+				s.rootKind = ""
+				continue
+			}
+			keep := max(partialSuffixLen(s.pending, "<｜DSML｜"), partialSuffixLen(s.pending, "<|DSML|"))
+			out.WriteString(s.pending[:len(s.pending)-keep])
+			s.pending = s.pending[len(s.pending)-keep:]
+			break
+		}
+		if s.rootKind == "" {
+			gt := strings.IndexByte(s.pending, '>')
+			if gt < 0 {
+				break
+			}
+			header := s.pending[:gt+1]
+			switch {
+			case strings.Contains(header, "calls"):
+				s.rootKind = "calls"
+			case strings.Contains(header, "invoke"):
+				s.rootKind = "invoke"
+			default:
+				s.pending = s.pending[gt+1:]
+				s.inDSML = false
+				continue
+			}
+		}
+		var closeLoc []int
+		if s.rootKind == "calls" {
+			closeLoc = dsmlCloseCallsRe.FindStringIndex(s.pending)
+		} else {
+			closeLoc = dsmlCloseInvokeRe.FindStringIndex(s.pending)
+		}
+		if closeLoc == nil {
+			break
+		}
+		s.pending = s.pending[closeLoc[1]:]
+		s.inDSML = false
+		s.rootKind = ""
+	}
+	return out.String()
+}
+
+func (s *dsmlStreamSuppressor) Flush() string {
+	rem := s.pending
+	s.pending = ""
+	if s.inDSML {
+		s.inDSML = false
+		s.rootKind = ""
+		return ""
+	}
+	return rem
+}
+
+func findFirstDSMLMarker(s string) int {
+	i1 := strings.Index(s, "<｜DSML｜")
+	i2 := strings.Index(s, "<|DSML|")
+	if i1 < 0 {
+		return i2
+	}
+	if i2 < 0 || i1 < i2 {
+		return i1
+	}
+	return i2
+}
+
+func resolveAllowedToolName(rawName string, allowed, wireToOrig map[string]string) (string, bool) {
+	if origName, ok := allowed[rawName]; ok {
+		return origName, true
+	}
+	if mapped, ok := wireToOrig[rawName]; ok {
+		return mapped, true
+	}
+	return "", false
+}
+
+func recoverDSMLToolCalls(content string, allowed, wireToOrig map[string]string) ([]ToolCall, string) {
+	if !strings.Contains(content, "DSML") {
+		return nil, content
+	}
+	invokes := dsmlInvokeRe.FindAllStringSubmatch(content, 8)
+	if len(invokes) == 0 {
+		return nil, content
+	}
+	var calls []ToolCall
+	for idx, inv := range invokes {
+		nameMatch := dsmlNameAttrRe.FindStringSubmatch(inv[1])
+		if len(nameMatch) < 2 {
+			continue
+		}
+		origName, ok := resolveAllowedToolName(strings.TrimSpace(nameMatch[1]), allowed, wireToOrig)
+		if !ok {
+			continue
+		}
+		args := make(map[string]any)
+		for _, p := range dsmlParamRe.FindAllStringSubmatch(inv[2], 32) {
+			pNameMatch := dsmlNameAttrRe.FindStringSubmatch(p[1])
+			if len(pNameMatch) < 2 {
+				continue
+			}
+			key := strings.TrimSpace(pNameMatch[1])
+			rawVal := p[2]
+			strAttr := ""
+			if sm := dsmlStringAttrRe.FindStringSubmatch(p[1]); len(sm) >= 2 {
+				strAttr = strings.ToLower(strings.TrimSpace(sm[1]))
+			}
+			if strAttr == "true" {
+				args[key] = rawVal
+				continue
+			}
+			trimmed := strings.TrimSpace(rawVal)
+			var parsed any
+			if trimmed != "" && json.Unmarshal([]byte(trimmed), &parsed) == nil {
+				args[key] = parsed
+			} else {
+				args[key] = rawVal
+			}
+		}
+		argBytes, _ := json.Marshal(args)
+		calls = append(calls, ToolCall{
+			ID:   fmt.Sprintf("call_dsml_%d", idx),
+			Type: "function",
+			Function: FunctionCall{
+				Name:      origName,
+				Arguments: string(argBytes),
+			},
+		})
+	}
+	if len(calls) == 0 {
+		return nil, content
+	}
+	return calls, stripLeakedToolMarkup(content)
+}
+
+// recoverTextToolCalls parses leaked text-format tool calls (e.g. DeepSeek DSML blocks,
+// "web_search{query:<|"|>...<|"|>}", or "web_search(query=\"...\")")
+// emitted by models when they fail to use structured OpenAI tool_calls.
 func recoverTextToolCalls(content string, tools []ToolDefinition, wireToOrig map[string]string) ([]ToolCall, string) {
 	if strings.TrimSpace(content) == "" || len(tools) == 0 {
 		return nil, content
@@ -689,6 +867,9 @@ func recoverTextToolCalls(content string, tools []ToolDefinition, wireToOrig map
 			allowed[sanitizeToolName(t.Function.Name)] = t.Function.Name
 		}
 	}
+	if dsmlCalls, cleaned := recoverDSMLToolCalls(content, allowed, wireToOrig); len(dsmlCalls) > 0 {
+		return dsmlCalls, cleaned
+	}
 	matches := textToolCallRe.FindAllStringSubmatchIndex(content, 4)
 	if len(matches) == 0 {
 		return nil, content
@@ -698,13 +879,7 @@ func recoverTextToolCalls(content string, tools []ToolDefinition, wireToOrig map
 	for idx := len(matches) - 1; idx >= 0; idx-- {
 		m := matches[idx]
 		rawName := content[m[2]:m[3]]
-		origName, ok := allowed[rawName]
-		if !ok {
-			if mapped, mok := wireToOrig[rawName]; mok {
-				origName = mapped
-				ok = true
-			}
-		}
+		origName, ok := resolveAllowedToolName(rawName, allowed, wireToOrig)
 		if !ok {
 			continue
 		}

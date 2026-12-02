@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Current Release: v0.4.6 — Native Self-Update, Dedicated Updates Tab & Footer Version
+## Current Release: v0.4.7 — DSML Tool-Call Recovery & macOS/PWA Squircle Icons
+
+- **DSML Tool-Call Recovery & macOS/PWA Squircle Icons (`v0.4.7`, 2026-12-02):**
+  - Added DeepSeek DSML (`<｜DSML｜ calls><｜DSML｜ invoke ...>`) recovery in `recoverTextToolCalls`, unified leaked markup stripping (`finalizeToolCallsAndContent` / `stripLeakedToolMarkup`) for `Chat` and `Stream`, and live `dsmlStreamSuppressor` filtering in `parseSSEStream` ([openai.go](internal/llm/openai.go), [openai_test.go](internal/llm/openai_test.go)).
+  - Regenerated PWA/Dock icons (`icon-192.png`, `icon-512.png`, new `icon-1024.png`) with macOS Dock squircle safe-area padding (~81% tile) and supersampled anti-aliasing, updated `icon-180.png` / `icon-maskable-512.png`, updated [manifest.webmanifest](web/static/manifest.webmanifest) and [sw.js](web/static/sw.js) (`akes-static-v11`), and verified with `./scripts/verify-project.sh` (8/8 checks passed).
 
 - **Native Self-Update, Updates Tab & Sidebar Footer Version (`v0.4.6`, 2026-12-02):**
   - Added admin-protected `POST /api/version/update` ([version_check.go](internal/app/version_check.go), [routes.go](internal/app/routes.go), [main.go](cmd/akes/main.go)) with `SHA256SUMS.txt` verification, rollback backup, atomic executable swap, clean shutdown + `syscall.Exec` in-place restart, and frontend `/healthz` readiness polling (`app.js`).

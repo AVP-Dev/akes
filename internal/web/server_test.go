@@ -301,7 +301,7 @@ func TestPWAAssetsAndLoginPageMeta(t *testing.T) {
 	}
 
 	// PNG icons
-	for _, iconPath := range []string{"/static/icon-180.png", "/static/icon-192.png", "/static/icon-512.png", "/static/icon-maskable-512.png"} {
+	for _, iconPath := range []string{"/static/icon-180.png", "/static/icon-192.png", "/static/icon-512.png", "/static/icon-1024.png", "/static/icon-maskable-512.png"} {
 		req = httptest.NewRequest(http.MethodGet, iconPath, nil)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, req)

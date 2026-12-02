@@ -323,6 +323,8 @@ func TestOpenAIClientSurfacesHTTP400BodyRedacted(t *testing.T) {
 	prof := config.Default().LLM.Chat
 	prof.BaseURL = srv.URL + "/v1"
 	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.SupportsTools = true
 	prof.AllowPrivateNetwork = true
 	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
 
@@ -364,5 +366,112 @@ func TestBuildWireToolMapsAvoidsDottedAndUnderscoreCollision(t *testing.T) {
 	restoreToolCallNames(calls, wireToOrig)
 	if calls[0].Function.Name != "file_write" || calls[1].Function.Name != "file.write" || calls[2].Function.Name != "memory.search" {
 		t.Fatalf("unexpected restored tool names: %+v", calls)
+	}
+}
+
+func TestRecoverDSMLToolCalls(t *testing.T) {
+	tools := []ToolDefinition{{
+		Type:     "function",
+		Function: FunctionSchema{Name: "web.search", Description: "search"},
+	}}
+	wireToOrig := buildWireToolMap(tools)
+
+	raw := `Checking online.<｜DSML｜ calls><｜DSML｜ invoke name="web_search"><｜DSML｜ parameter name="query" string="true">GPT-6 Astra OpenAI release</｜DSML｜ parameter><｜DSML｜ parameter name="limit" string="false">5</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>`
+	calls, cleaned := recoverTextToolCalls(raw, tools, wireToOrig)
+	if len(calls) != 1 || calls[0].Function.Name != "web.search" {
+		t.Fatalf("expected recovered web.search call, got %+v", calls)
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(calls[0].Function.Arguments), &args); err != nil {
+		t.Fatalf("invalid recovered json args %q: %v", calls[0].Function.Arguments, err)
+	}
+	if args["query"] != "GPT-6 Astra OpenAI release" {
+		t.Fatalf("unexpected query arg: %#v", args["query"])
+	}
+	if args["limit"] != float64(5) {
+		t.Fatalf("unexpected numeric limit arg: %#v", args["limit"])
+	}
+	if cleaned != "Checking online." {
+		t.Fatalf("expected cleaned content %q, got %q", "Checking online.", cleaned)
+	}
+}
+
+func TestOpenAIStreamSuppressesDSMLAndRecoversToolCall(t *testing.T) {
+	chunks := []string{
+		`{"model":"deepseek/deepseek-v4.1-flash","choices":[{"delta":{"content":"Let me check. <｜DS"},"finish_reason":""}]}`,
+		`{"model":"deepseek/deepseek-v4.1-flash","choices":[{"delta":{"content":"ML｜ calls><｜DSML｜ invoke name=\"web_search\">"},"finish_reason":""}]}`,
+		`{"model":"deepseek/deepseek-v4.1-flash","choices":[{"delta":{"content":"<｜DSML｜ parameter name=\"query\" string=\"true\">GPT-6 Astra</｜DSML｜ parameter>"},"finish_reason":""}]}`,
+		`{"model":"deepseek/deepseek-v4.1-flash","choices":[{"delta":{"content":"</｜DSML｜ invoke></｜DSML｜ calls>"},"finish_reason":"stop"}]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, ch := range chunks {
+			_, _ = w.Write([]byte("data: " + ch + "\n\n"))
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.SupportsTools = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	var streamed strings.Builder
+	res, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "check"}},
+		Tools: []ToolDefinition{{
+			Type:     "function",
+			Function: FunctionSchema{Name: "web.search", Description: "search"},
+		}},
+	}, func(d StreamDelta) {
+		streamed.WriteString(d.Content)
+	})
+	if err != nil {
+		t.Fatalf("Stream error: %v", err)
+	}
+	if strings.Contains(streamed.String(), "DSML") {
+		t.Fatalf("streamed deltas leaked DSML markup: %q", streamed.String())
+	}
+	if streamed.String() != "Let me check. " {
+		t.Fatalf("unexpected visible streamed text: %q", streamed.String())
+	}
+	if len(res.ToolCalls) != 1 || res.ToolCalls[0].Function.Name != "web.search" {
+		t.Fatalf("expected recovered web.search call, got %+v", res.ToolCalls)
+	}
+	if res.Content != "Let me check." {
+		t.Fatalf("unexpected cleaned Content: %q", res.Content)
+	}
+}
+
+func TestOpenAIChatStripsLeakedDSMLWhenToolsDisabled(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"role":"assistant","content":"<｜DSML｜ calls><｜DSML｜ invoke name=\"web_search\"><｜DSML｜ parameter name=\"query\" string=\"true\">test</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.SupportsTools = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	res, err := client.Chat(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("Chat error: %v", err)
+	}
+	if len(res.ToolCalls) != 0 {
+		t.Fatalf("expected no tool calls when req.Tools is empty, got %+v", res.ToolCalls)
+	}
+	if res.Content != "" {
+		t.Fatalf("expected leaked DSML to be stripped from Content, got %q", res.Content)
 	}
 }

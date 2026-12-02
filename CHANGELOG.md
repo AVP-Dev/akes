@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-02
+
+### Fixed
+- **DeepSeek DSML Tool-Call Recovery & Stream Suppression ([openai.go](internal/llm/openai.go)):** Added DSML (`<｜DSML｜ calls><｜DSML｜ invoke ...><｜DSML｜ parameter ...>`) parsing to `recoverTextToolCalls`, unified post-response cleanup (`finalizeToolCallsAndContent` / `stripLeakedToolMarkup`) across `Chat` and `Stream` so leaked DSML or `<|tool_call|>` blocks never persist to conversation history even when tools are disabled, and added `dsmlStreamSuppressor` to suppress raw DSML markup from live SSE `delta` events.
+- **macOS Dock & PWA Squircle Icons ([manifest.webmanifest](web/static/manifest.webmanifest), [sw.js](web/static/sw.js), `web/static/icon-*.png`):** Regenerated `icon-192.png`, `icon-512.png`, and new `icon-1024.png` with Apple macOS Dock safe-area padding (~81% squircle tile on transparent canvas) and 4x/8x supersampled LANCZOS anti-aliasing so the installed web app icon matches native macOS Dock icon scale and smooth edges; updated `icon-180.png` and `icon-maskable-512.png`, removed full-bleed `icon.svg` from `manifest.webmanifest`, and bumped `akes-static-v11`.
+
 ## [0.4.6] - 2026-12-02
 
 ### Added
