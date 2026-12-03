@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -51,11 +52,19 @@ type Store struct {
 	db     *storage.Store
 	vault  *security.Vault
 	client *OAuthClient
+
+	refreshMu sync.Mutex
+	// refreshInFlight serializes concurrent refresh attempts for the same account so two
+	// simultaneous AccessToken calls cannot both consume (and burn) the same refresh token.
+	refreshInFlight map[string]bool
+	refreshCond     *sync.Cond
 }
 
 // NewStore constructs a GitHub account Store. vault may be nil only for env_ref accounts.
 func NewStore(db *storage.Store, vault *security.Vault, oauth *OAuthClient) *Store {
-	return &Store{db: db, vault: vault, client: oauth}
+	s := &Store{db: db, vault: vault, client: oauth, refreshInFlight: make(map[string]bool)}
+	s.refreshCond = sync.NewCond(&s.refreshMu)
+	return s
 }
 
 // SetOAuthClient swaps the OAuth endpoint client when settings change at runtime.
@@ -145,19 +154,34 @@ func (s *Store) SaveToken(ctx context.Context, in SaveTokenInput) (Account, erro
 		if existing.AuthMethod != "env_ref" {
 			method = existing.AuthMethod
 		}
-		if existingSec.refreshExpiresAt != "" && in.RefreshToken == "" {
-			// Preserve refresh material when the grant omitted it.
-			in.RefreshToken = ""
-		}
 	}
 
 	nonce, ct, err := s.vault.Seal(in.AccessToken, userID+":"+id)
 	if err != nil {
 		return Account{}, err
 	}
+	// When the grant omitted a refresh token (some GitHub refresh responses do), keep the
+	// previously stored one: unseal and re-seal it into the new record. An empty ciphertext
+	// is indistinguishable from "no refresh token", so blank overwrite would lose it.
+	refreshToken := strings.TrimSpace(in.RefreshToken)
+	if refreshToken == "" && existing.ID != "" && existing.AuthMethod != "env_ref" {
+		if s.vault != nil {
+			if prev, pErr := s.vault.Open(existingSec.refreshNonce, existingSec.refreshCiphertext, userID+":"+existing.ID+":refresh"); pErr == nil {
+				refreshToken = prev
+			}
+		}
+	}
+	if in.RefreshExpiresAt.IsZero() && refreshToken != "" {
+		// Preserved refresh material keeps its previous expiry if the caller did not supply one.
+		if existing.ID != "" {
+			if exp, pErr := time.Parse(time.RFC3339Nano, existingSec.refreshExpiresAt); pErr == nil {
+				in.RefreshExpiresAt = exp
+			}
+		}
+	}
 	rNonce, rCt := "", ""
-	if strings.TrimSpace(in.RefreshToken) != "" {
-		rNonce, rCt, err = s.vault.Seal(in.RefreshToken, userID+":"+id+":refresh")
+	if refreshToken != "" {
+		rNonce, rCt, err = s.vault.Seal(refreshToken, userID+":"+id+":refresh")
 		if err != nil {
 			return Account{}, err
 		}
@@ -285,6 +309,32 @@ func (s *Store) getByLoginRaw(ctx context.Context, login string) (Account, accou
 	return s.getRaw(ctx, "login = ?", login)
 }
 
+// beginRefresh marks an account refresh in flight. While one runs, other callers wait and
+// take over the (already consumed) refresh state: they must re-read the rotated token from
+// storage instead of calling the token endpoint again.
+func (s *Store) beginRefresh(accountID string) (iAmFirst bool) {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	if s.refreshInFlight[accountID] {
+		// A refresh is (or was just) running: wait for it to finish, then report
+		// that this caller must re-read instead of refreshing.
+		for s.refreshInFlight[accountID] {
+			s.refreshCond.Wait()
+		}
+		return false
+	}
+	s.refreshInFlight[accountID] = true
+	return true
+}
+
+// endRefresh clears the in-flight marker and wakes all waiters.
+func (s *Store) endRefresh(accountID string) {
+	s.refreshMu.Lock()
+	delete(s.refreshInFlight, accountID)
+	s.refreshCond.Broadcast()
+	s.refreshMu.Unlock()
+}
+
 // AccessToken decrypts and returns the account's current access token.
 // Expired user tokens with a live refresh token trigger automatic refresh and persistence.
 func (s *Store) AccessToken(ctx context.Context, accountID string) (string, error) {
@@ -309,15 +359,29 @@ func (s *Store) AccessToken(ctx context.Context, accountID string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	// Auto-refresh expiring tokens when a refresh token is available.
+	// Auto-refresh expiring tokens when a refresh token is available. Concurrent callers
+	// wait for the in-flight refresh, then re-read the rotated token from storage
+	// instead of burning the same refresh token twice.
 	if a.TokenExpiresAt != "" {
 		if exp, pErr := time.Parse(time.RFC3339Nano, a.TokenExpiresAt); pErr == nil && time.Now().After(exp.Add(-2*time.Minute)) {
+			if !s.beginRefresh(a.ID) {
+				// Another caller refreshed: unseal the fresh token.
+				fresh, freshSec, fErr := s.getRaw(ctx, "id = ?", accountID)
+				if fErr != nil {
+					return "", fErr
+				}
+				if fresh.Status == "reauth_required" {
+					return "", ErrAccountReauth
+				}
+				return s.vault.Open(freshSec.tokenNonce, freshSec.tokenCiphertext, userID+":"+a.ID)
+			}
+			defer s.endRefresh(a.ID)
 			refreshed, rErr := s.refreshAccount(ctx, a, sec)
 			if rErr != nil {
 				_ = s.MarkStatus(ctx, a.ID, "reauth_required", rErr.Error())
 				return "", ErrAccountReauth
 			}
-			tok = refreshed
+			return refreshed, nil
 		}
 	}
 	return tok, nil

@@ -23,11 +23,12 @@ type AuthStore interface {
 
 // NewAccountClient builds an API client authorized as the given connected account.
 // The token stays server-side: it is never returned to callers, logged, or embedded in URLs.
-func NewAccountClient(cfg config.GitHubConfig, redactor *security.Redactor, store AuthStore, accountID string) (*Client, error) {
+// ctx must carry the authenticated user (token resolution is user-scoped).
+func NewAccountClient(ctx context.Context, cfg config.GitHubConfig, redactor *security.Redactor, store AuthStore, accountID string) (*Client, error) {
 	if store == nil {
 		return nil, ErrNoConnectedAccount
 	}
-	tok, err := store.AccessToken(context.Background(), accountID)
+	tok, err := store.AccessToken(ctx, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +38,10 @@ func NewAccountClient(cfg config.GitHubConfig, redactor *security.Redactor, stor
 	return NewClientWithToken(cfg, redactor, tok), nil
 }
 
-// NewDefaultAccountClient picks the user's newest active connected account.
+// NewDefaultAccountClient picks a deterministic default account: the first (newest
+// connected, per Store.List ordering) usable account, skipping accounts already marked
+// revoked. Prefer the returned Account to surface which identity is in use; callers that
+// need a specific account must use NewAccountClient with an explicit ID.
 func NewDefaultAccountClient(ctx context.Context, cfg config.GitHubConfig, redactor *security.Redactor, store AuthStore) (*Client, Account, error) {
 	if store == nil {
 		return nil, Account{}, ErrNoConnectedAccount
@@ -46,14 +50,21 @@ func NewDefaultAccountClient(ctx context.Context, cfg config.GitHubConfig, redac
 	if err != nil {
 		return nil, Account{}, err
 	}
+	var reauth Account
 	for _, a := range accounts {
-		if a.Status == "active" || a.Status == "reauth_required" {
-			c, cErr := NewAccountClient(cfg, redactor, store, a.ID)
+		if a.Status == "active" {
+			c, cErr := NewAccountClient(ctx, cfg, redactor, store, a.ID)
 			if cErr != nil {
 				return nil, a, cErr
 			}
 			return c, a, nil
 		}
+		if a.Status == "reauth_required" && reauth.ID == "" {
+			reauth = a
+		}
+	}
+	if reauth.ID != "" {
+		return nil, reauth, ErrAccountReauth
 	}
 	return nil, Account{}, ErrNoConnectedAccount
 }

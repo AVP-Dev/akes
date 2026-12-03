@@ -46,10 +46,53 @@ func NewClient() *Client { return &Client{} }
 
 // authToken describes per-operation HTTPS credentials. The token is passed to git exclusively
 // via process environment (http.extraHeader config scoped to this invocation) and is never
-// written to .git/config, remote URLs, argv, or logs.
+// written to .git/config, remote URLs, argv, or logs. host scopes the extraheader to the
+// remote host (github.com or a GitHub Enterprise Server host).
 type authToken struct {
 	user  string
 	token string
+	host  string
+}
+
+// newAuthToken derives the credential for remoteURL: token auth applies to any HTTPS remote
+// on a GitHub-compatible host (github.com or the configured GHES base host).
+func newAuthToken(remoteURL, token string) *authToken {
+	if strings.TrimSpace(token) == "" {
+		return nil
+	}
+	host := httpHostFromRemote(remoteURL)
+	if host == "" {
+		return nil
+	}
+	return &authToken{user: "x-access-token", token: token, host: host}
+}
+
+// httpHostFromRemote extracts the HTTPS host from a remote URL ("github.com" by default for
+// github remotes). Returns "" for non-HTTPS remotes (SSH, file, local paths).
+func httpHostFromRemote(remoteURL string) string {
+	u := strings.TrimSpace(remoteURL)
+	if !strings.HasPrefix(strings.ToLower(u), "https://") {
+		return ""
+	}
+	rest := u[len("https://"):]
+	if i := strings.IndexAny(rest, "/"); i >= 0 {
+		rest = rest[:i]
+	}
+	// Never authenticate remotes that embed userinfo credentials in the URL.
+	if strings.Contains(rest, "@") {
+		return ""
+	}
+	if i := strings.LastIndex(rest, ":"); i >= 0 {
+		rest = rest[:i] // strip port
+	}
+	rest = strings.ToLower(strings.TrimSpace(rest))
+	if rest == "" || strings.ContainsAny(rest, " \t\\") {
+		return ""
+	}
+	if rest == "www.github.com" {
+		return "github.com"
+	}
+	return rest
 }
 
 func (c *Client) runGit(ctx context.Context, dir string, args ...string) (string, string, error) {
@@ -74,10 +117,12 @@ func (c *Client) runGitToken(ctx context.Context, auth *authToken, dir string, a
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	if auth != nil && auth.token != "" {
 		// GIT_CONFIG_COUNT/KEY/VALUE injects http.extraheader only for this process.
+		// The header is scoped to the remote host (github.com or a GHES host) so the
+		// credential is sent only to the origin being authenticated.
 		// The credential never reaches disk or the repository configuration.
 		cmd.Env = append(cmd.Env,
 			"GIT_CONFIG_COUNT=1",
-			"GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+			"GIT_CONFIG_KEY_0=http.https://"+auth.host+"/.extraheader",
 			"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic "+basicAuth(auth.user, auth.token),
 		)
 	}
@@ -408,6 +453,36 @@ func (c *Client) PushBranch(ctx context.Context, worktreePath, branch string) er
 	return nil
 }
 
+// FetchWithToken updates remote refs safely without touching the working tree,
+// authenticating GitHub HTTPS remotes with the token (required for private repositories).
+func (c *Client) FetchWithToken(ctx context.Context, repoDir, token string) error {
+	// Skip if no remote configured (local-only project)
+	remOut, _, err := c.runGit(ctx, repoDir, "remote")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(remOut) == "" {
+		return nil
+	}
+	auth := c.newAuthTokenFromRepo(ctx, repoDir, token)
+	_, stderr, err := c.runGitToken(ctx, auth, repoDir, "fetch", "--prune")
+	if err != nil {
+		return fmt.Errorf("git fetch: %w (%s)", err, strings.TrimSpace(stderr))
+	}
+	return nil
+}
+
+// PullWithToken fast-forwards the current branch (git pull --ff-only) authenticating
+// GitHub HTTPS remotes with the token. Never merges or rebases, never force-updates.
+func (c *Client) PullWithToken(ctx context.Context, repoDir, token string) error {
+	auth := c.newAuthTokenFromRepo(ctx, repoDir, token)
+	_, stderr, err := c.runGitToken(ctx, auth, repoDir, "pull", "--ff-only")
+	if err != nil {
+		return fmt.Errorf("git pull: %w (%s)", err, strings.TrimSpace(stderr))
+	}
+	return nil
+}
+
 // Raw runs a git command in dir and returns stdout, stderr, and error, applying the same
 // hook/fsmonitor safety hardening as all other operations.
 func (c *Client) Raw(ctx context.Context, dir string, args ...string) (string, string, error) {
@@ -443,10 +518,7 @@ func (c *Client) clone(ctx context.Context, remoteURL, destDir, token string, al
 	if allowLocal && IsLocalPath(remoteURL) {
 		transportArgs = []string{"-c", "protocol.file.allow=always"}
 	}
-	var auth *authToken
-	if token != "" && isGitHubHTTPS(remoteURL) {
-		auth = &authToken{user: "x-access-token", token: token}
-	}
+	auth := newAuthToken(remoteURL, token)
 	args := append([]string{}, transportArgs...)
 	args = append(args, "clone", "--", remoteURL, destDir)
 	_, stderr, err := c.runGitToken(ctx, auth, "", args...)
@@ -467,10 +539,7 @@ func (c *Client) PushWithToken(ctx context.Context, worktreePath, branch, token 
 	if strings.TrimSpace(branch) == "" || strings.HasPrefix(branch, "-") {
 		return errors.New("valid branch name is required")
 	}
-	var auth *authToken
-	if token != "" {
-		auth = &authToken{user: "x-access-token", token: token}
-	}
+	auth := c.newAuthTokenFromRepo(ctx, worktreePath, token)
 	_, stderr, err := c.runGitToken(ctx, auth, worktreePath, "push", "-u", "origin", branch)
 	if err != nil {
 		return fmt.Errorf("git push: %w (%s)", err, strings.TrimSpace(stderr))
@@ -478,8 +547,16 @@ func (c *Client) PushWithToken(ctx context.Context, worktreePath, branch, token 
 	return nil
 }
 
-// isGitHubHTTPS reports whether remoteURL is an https GitHub remote eligible for token auth.
-func isGitHubHTTPS(remoteURL string) bool {
-	u := strings.ToLower(strings.TrimSpace(remoteURL))
-	return strings.HasPrefix(u, "https://github.com/") || strings.HasPrefix(u, "https://www.github.com/")
+// newAuthTokenFromRepo derives credentials from the repository's origin remote URL, so
+// fetch/pull/push authenticate against whatever host origin points at (github.com or GHES).
+// Returns nil when no token is configured or origin is not an HTTPS remote.
+func (c *Client) newAuthTokenFromRepo(ctx context.Context, repoDir, token string) *authToken {
+	if strings.TrimSpace(token) == "" {
+		return nil
+	}
+	out, _, err := c.runGit(ctx, repoDir, "remote", "get-url", "origin")
+	if err != nil {
+		return nil
+	}
+	return newAuthToken(out, token)
 }

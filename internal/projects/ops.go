@@ -423,7 +423,8 @@ func (o *Operations) Pull(ctx context.Context, projectID string) (SyncResult, er
 	}
 	defer unlock()
 
-	if err := o.git.Fetch(ctx, p.LocalPath); err != nil {
+	token := o.TokenFor(ctx)
+	if err := o.git.FetchWithToken(ctx, p.LocalPath, token); err != nil {
 		return SyncResult{}, err
 	}
 	st, err := o.git.Status(ctx, p.LocalPath)
@@ -442,8 +443,8 @@ func (o *Operations) Pull(ctx context.Context, projectID string) (SyncResult, er
 	if st.Ahead > 0 {
 		return SyncResult{}, git.ErrDivergedBranch
 	}
-	if _, _, err := o.git.Raw(ctx, p.LocalPath, "pull", "--ff-only"); err != nil {
-		return SyncResult{}, fmt.Errorf("git pull: %w", err)
+	if err := o.git.PullWithToken(ctx, p.LocalPath, token); err != nil {
+		return SyncResult{}, err
 	}
 	st2, err := o.git.Status(ctx, p.LocalPath)
 	if err != nil {

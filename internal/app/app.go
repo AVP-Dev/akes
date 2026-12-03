@@ -1003,9 +1003,11 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		bgCancel:           bgCancel,
 	}
 	appRef = app
-	projOps.SetTokenProvider(func(ctx context.Context) string {
+	tokenFn := func(ctx context.Context) string {
 		return app.githubTokenForUser(ctx)
-	})
+	}
+	projSvc.SetTokenProvider(tokenFn)
+	projOps.SetTokenProvider(tokenFn)
 	if decisionModel != nil {
 		warmupDecisionProvider(decisionModel)
 	}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -374,4 +376,136 @@ func TestOwnerRepoValidation(t *testing.T) {
 // userCtx builds an authenticated context for tests.
 func userCtx(id string) context.Context {
 	return domain.WithUser(context.Background(), &domain.User{ID: id, Username: id, Status: domain.UserStatusActive})
+}
+
+func TestRefreshPreservedWhenGrantOmitsIt(t *testing.T) {
+	db, vault := testStore(t)
+	s := NewStore(db, vault, nil)
+	acct, err := s.SaveToken(authCtx(), SaveTokenInput{
+		Login: "octo", AccessToken: "t1", RefreshToken: "r-keep", Scopes: "repo",
+		AccessExpiresAt: time.Now().Add(time.Hour), RefreshExpiresAt: time.Now().Add(48 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a refresh grant that returns only a new access token (no refresh token).
+	_, err = s.SaveToken(authCtx(), SaveTokenInput{
+		Login: "octo", AccessToken: "t2",
+		AccessExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := s.RefreshToken(authCtx(), acct.ID)
+	if err != nil || rt != "r-keep" {
+		t.Fatalf("refresh token lost when grant omitted it: %q err=%v", rt, err)
+	}
+	// A grant that again omits a refresh token keeps preserving the stored one (by design):
+	// only a real rotation or Disconnect removes it.
+	if _, err := s.SaveToken(authCtx(), SaveTokenInput{Login: "octo", AccessToken: "t3"}); err != nil {
+		t.Fatal(err)
+	}
+	if rt2, err2 := s.RefreshToken(authCtx(), acct.ID); err2 != nil || rt2 != "r-keep" {
+		t.Fatalf("preserved refresh token must survive repeated omits: %q err=%v", rt2, err2)
+	}
+	// Disconnect removes all sealed material.
+	if err := s.Disconnect(authCtx(), acct.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetByLogin(authCtx(), "octo"); !errors.Is(err, ErrAccountNotFound) {
+		t.Fatalf("disconnect must remove the account, got %v", err)
+	}
+}
+
+func TestConcurrentRefreshSingleFlight(t *testing.T) {
+	db, vault := testStore(t)
+	var endpointCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.URL.Path == "/login/oauth/access_token" {
+			// Each real refresh call must present the ORIGINAL refresh token (single-use burn).
+			n := atomic.AddInt32(&endpointCalls, 1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": fmt.Sprintf("t-new-%d", n), "refresh_token": fmt.Sprintf("r-new-%d", n),
+				"expires_in": 3600, "refresh_token_expires_in": 86400,
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	s := NewStore(db, vault, NewOAuthClient(srv.URL, "dev-id", "", "", security.NewRedactor()))
+	acct, _ := s.SaveToken(authCtx(), SaveTokenInput{
+		Login: "octo", AccessToken: "t-old", RefreshToken: "r-old",
+		AccessExpiresAt: time.Now().Add(-time.Minute), RefreshExpiresAt: time.Now().Add(24 * time.Hour),
+	})
+
+	var wg sync.WaitGroup
+	tokens := make([]string, 8)
+	for i := range tokens {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			tok, err := s.AccessToken(authCtx(), acct.ID)
+			if err == nil {
+				tokens[i] = tok
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	// Exactly one token-endpoint call for the single expiring token.
+	if got := atomic.LoadInt32(&endpointCalls); got != 1 {
+		t.Fatalf("expected exactly 1 refresh endpoint call, got %d", got)
+	}
+	// Every caller received the same rotated token.
+	for i, tok := range tokens {
+		if tok != "t-new-1" {
+			t.Fatalf("caller %d got %q, want t-new-1", i, tok)
+		}
+	}
+}
+
+func TestDefaultAccountSelection(t *testing.T) {
+	db, vault := testStore(t)
+	s := NewStore(db, vault, nil)
+
+	first, _ := s.SaveToken(authCtx(), SaveTokenInput{Login: "older-acct", AccessToken: "tA"})
+	second, _ := s.SaveToken(authCtx(), SaveTokenInput{Login: "newest-acct", AccessToken: "tB"})
+
+	// Default selection must be deterministic: newest connected (List order) wins.
+	cfg := config.GitHubConfig{APIBaseURL: "https://api.github.com"}
+	_, acct, err := NewDefaultAccountClient(authCtx(), cfg, nil, s)
+	if err != nil || acct.Login != "newest-acct" {
+		t.Fatalf("default selection: %q err=%v", acct.Login, err)
+	}
+	_ = second
+
+	// Newest revoked: selection falls through to the older active account.
+	if err := s.MarkStatus(authCtx(), second.ID, "revoked", "test"); err != nil {
+		t.Fatal(err)
+	}
+	_, acct, err = NewDefaultAccountClient(authCtx(), cfg, nil, s)
+	if err != nil || acct.Login != "older-acct" {
+		t.Fatalf("fallback selection: %q err=%v", acct.Login, err)
+	}
+
+	// All accounts revoked -> ErrNoConnectedAccount.
+	if err := s.MarkStatus(authCtx(), first.ID, "revoked", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := NewDefaultAccountClient(authCtx(), cfg, nil, s); !errors.Is(err, ErrNoConnectedAccount) {
+		t.Fatalf("expected ErrNoConnectedAccount, got %v", err)
+	}
+
+	// Only reauth_required accounts -> ErrAccountReauth.
+	revoked, _ := s.SaveToken(authCtx(), SaveTokenInput{Login: "stale-acct", AccessToken: "tC"})
+	_ = revoked
+	if err := s.MarkStatus(authCtx(), revoked.ID, "reauth_required", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := NewDefaultAccountClient(authCtx(), cfg, nil, s); !errors.Is(err, ErrAccountReauth) {
+		t.Fatalf("expected ErrAccountReauth, got %v", err)
+	}
 }

@@ -72,6 +72,9 @@ type Service struct {
 	restrictLocalPaths bool
 	allowedRoots       []string
 	storageQuotaFn     func(ctx context.Context, userID string) error
+	// tokenFn resolves the current user's GitHub token for private-remote fetch/clone
+	// (empty for anonymous access on public repositories). Optional.
+	tokenFn TokenProvider
 }
 
 // NewService constructs a Project Service.
@@ -167,6 +170,19 @@ func (s *Service) validateUserLocalPath(userID, rawPath string) (string, error) 
 		return "", fmt.Errorf("%w: project local_path must reside inside user repository directory or allowed_project_roots", security.ErrPathTraversal)
 	}
 	return security.SafeJoin(absRoot, rawPath)
+}
+
+// SetTokenProvider installs the per-user GitHub token resolver used for private-remote
+// fetch/clone (empty token = anonymous access).
+func (s *Service) SetTokenProvider(fn TokenProvider) {
+	s.tokenFn = fn
+}
+
+func (s *Service) tokenFor(ctx context.Context) string {
+	if s.tokenFn == nil {
+		return ""
+	}
+	return s.tokenFn(ctx)
 }
 
 // Register persists a new local, draft, or GitHub-linked project.
@@ -447,12 +463,22 @@ func (s *Service) SyncStatus(ctx context.Context, projectID string) (Project, gi
 		if err := os.MkdirAll(filepath.Dir(p.LocalPath), 0o750); err != nil {
 			return p, git.RepoStatus{}, err
 		}
-		if err := s.git.Clone(ctx, p.RemoteURL, p.LocalPath); err != nil {
-			return p, git.RepoStatus{}, err
+		if err := s.git.CloneWithToken(ctx, p.RemoteURL, p.LocalPath, s.tokenFor(ctx)); err != nil {
+			if git.IsLocalPath(p.RemoteURL) {
+				// Server-local mirror source: allow the file transport explicitly.
+				err = s.git.CloneWithTokenAllowLocal(ctx, p.RemoteURL, p.LocalPath, s.tokenFor(ctx))
+			}
+			if err != nil {
+				return p, git.RepoStatus{}, err
+			}
 		}
 	}
 
-	st, syncErr := s.git.SyncSafe(ctx, p.LocalPath)
+	var st git.RepoStatus
+	syncErr := s.git.FetchWithToken(ctx, p.LocalPath, s.tokenFor(ctx))
+	if syncErr == nil {
+		st, syncErr = s.git.SyncSafe(ctx, p.LocalPath)
+	}
 	statusLabel := "clean"
 	if syncErr != nil {
 		statusLabel = syncErr.Error()
