@@ -40,9 +40,56 @@ type CommitEntry struct {
 }
 
 // Client executes Git CLI operations safely without shell interpolation.
-type Client struct{}
+type Client struct {
+	// trustedTokenHosts are the only hosts that may receive a GitHub token in an
+	// Authorization header. Always includes github.com; GHES adds its configured host.
+	// Empty (zero value) means default: github.com only.
+	trustedTokenHosts map[string]struct{}
+}
 
 func NewClient() *Client { return &Client{} }
+
+// SetTrustedTokenHosts configures the hosts eligible for GitHub token authentication
+// (github.com is always implied; callers add the configured GHES API/OAuth host).
+// Pass nil to reset to the default.
+func (c *Client) SetTrustedTokenHosts(hosts []string) {
+	c.trustedTokenHosts = make(map[string]struct{}, len(hosts)+1)
+	c.trustedTokenHosts["github.com"] = struct{}{}
+	for _, h := range hosts {
+		h = normalizeHost(h)
+		if h != "" {
+			c.trustedTokenHosts[h] = struct{}{}
+		}
+	}
+}
+
+// isTrustedTokenHost reports whether host may receive the user's GitHub token.
+func (c *Client) isTrustedTokenHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if c.trustedTokenHosts == nil {
+		return host == "github.com"
+	}
+	_, ok := c.trustedTokenHosts[host]
+	return ok
+}
+
+// normalizeHost lowercases and strips scheme, port, userinfo, and trailing slashes.
+func normalizeHost(raw string) string {
+	u := strings.TrimSpace(raw)
+	u = strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(u), "https://"), "http://")
+	if i := strings.IndexAny(u, "/"); i >= 0 {
+		u = u[:i]
+	}
+	if strings.Contains(u, "@") {
+		return "" // userinfo in host configuration is never accepted
+	}
+	if i := strings.LastIndex(u, ":"); i >= 0 {
+		u = u[:i]
+	}
+	return strings.TrimSpace(u)
+}
 
 // authToken describes per-operation HTTPS credentials. The token is passed to git exclusively
 // via process environment (http.extraHeader config scoped to this invocation) and is never
@@ -54,21 +101,22 @@ type authToken struct {
 	host  string
 }
 
-// newAuthToken derives the credential for remoteURL: token auth applies to any HTTPS remote
-// on a GitHub-compatible host (github.com or the configured GHES base host).
-func newAuthToken(remoteURL, token string) *authToken {
+// newAuthToken derives the credential for remoteURL: token auth applies ONLY to HTTPS
+// remotes on trusted hosts (github.com, www.github.com, or the explicitly configured GHES
+// host). A token is never sent to an arbitrary origin host.
+func (c *Client) newAuthToken(remoteURL, token string) *authToken {
 	if strings.TrimSpace(token) == "" {
 		return nil
 	}
 	host := httpHostFromRemote(remoteURL)
-	if host == "" {
+	if !c.isTrustedTokenHost(host) {
 		return nil
 	}
 	return &authToken{user: "x-access-token", token: token, host: host}
 }
 
-// httpHostFromRemote extracts the HTTPS host from a remote URL ("github.com" by default for
-// github remotes). Returns "" for non-HTTPS remotes (SSH, file, local paths).
+// httpHostFromRemote extracts the HTTPS host from a remote URL. Returns "" for non-HTTPS
+// remotes (SSH, file, local paths) and for URLs embedding userinfo credentials.
 func httpHostFromRemote(remoteURL string) string {
 	u := strings.TrimSpace(remoteURL)
 	if !strings.HasPrefix(strings.ToLower(u), "https://") {
@@ -518,7 +566,7 @@ func (c *Client) clone(ctx context.Context, remoteURL, destDir, token string, al
 	if allowLocal && IsLocalPath(remoteURL) {
 		transportArgs = []string{"-c", "protocol.file.allow=always"}
 	}
-	auth := newAuthToken(remoteURL, token)
+	auth := c.newAuthToken(remoteURL, token)
 	args := append([]string{}, transportArgs...)
 	args = append(args, "clone", "--", remoteURL, destDir)
 	_, stderr, err := c.runGitToken(ctx, auth, "", args...)
@@ -558,5 +606,5 @@ func (c *Client) newAuthTokenFromRepo(ctx context.Context, repoDir, token string
 	if err != nil {
 		return nil
 	}
-	return newAuthToken(out, token)
+	return c.newAuthToken(out, token)
 }

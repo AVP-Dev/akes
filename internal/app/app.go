@@ -423,6 +423,16 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	memStore := memory.NewStore(store, llmMgr)
 	memStore.SetDecisionService(decisionService)
 	gitCli := git.NewClient()
+	// Token authentication is restricted to github.com plus the explicitly configured GHES
+	// API/OAuth host; tokens are never sent to arbitrary origin hosts.
+	ghTrustedHosts := make([]string, 0, 2)
+	if h := github.APIHostFromBaseURL(cfg.GitHub.APIBaseURL); h != "" && h != "api.github.com" {
+		ghTrustedHosts = append(ghTrustedHosts, h)
+	}
+	if h := github.APIHostFromBaseURL(cfg.GitHub.OAuthBaseURL); h != "" && h != "github.com" {
+		ghTrustedHosts = append(ghTrustedHosts, h)
+	}
+	gitCli.SetTrustedTokenHosts(ghTrustedHosts)
 	ghCli := github.NewClient(cfg.GitHub, redactor)
 	projSvc := projects.NewService(store, gitCli, ghCli, cfg.Storage.RepositoriesDir)
 	projSvc.SetRestrictLocalPath(true)

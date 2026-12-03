@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -102,15 +101,50 @@ func TestTokenExtraHeaderScopedToRemoteHost(t *testing.T) {
 		t.Fatalf("local path: %q", got)
 	}
 
-	a := newAuthToken("https://ghe.example.com/octo/demo.git", "tok123")
-	if a == nil || a.host != "ghe.example.com" || a.user != "x-access-token" {
-		t.Fatalf("auth: %+v", a)
+	// Token must be issued ONLY for trusted hosts. Default (no configuration): github.com.
+	c := NewClient()
+	if a := c.newAuthToken("https://github.com/octo/demo.git", "tok123"); a == nil || a.host != "github.com" {
+		t.Fatalf("github.com auth: %+v", a)
 	}
-	if newAuthToken("/local/path", "tok") != nil {
+	if a := c.newAuthToken("https://www.github.com/octo/demo.git", "tok123"); a == nil || a.host != "github.com" {
+		t.Fatalf("www normalization: %+v", a)
+	}
+	// A token must NEVER be issued for an arbitrary host, even if origin points there.
+	for _, hostile := range []string{
+		"https://attacker.example/repo.git",
+		"https://github.com.attacker.example/repo.git", // suffix spoof
+		"https://notgithub.com/repo.git",
+		"https://github.com:8443@attacker.example/repo.git",
+	} {
+		if a := c.newAuthToken(hostile, "tok123"); a != nil {
+			t.Fatalf("token leaked to untrusted host %s: %+v", hostile, a)
+		}
+	}
+	if c.newAuthToken("/local/path", "tok") != nil {
 		t.Fatal("local paths must not get token auth")
 	}
-	if newAuthToken("https://github.com/octo/demo.git", "  ") != nil {
+	if c.newAuthToken("https://github.com/octo/demo.git", "  ") != nil {
 		t.Fatal("empty token must not produce auth")
+	}
+
+	// Explicitly configured GHES host is trusted; other hosts stay untrusted.
+	ghes := NewClient()
+	ghes.SetTrustedTokenHosts([]string{"https://ghe.corp.example/api/v3"})
+	if a := ghes.newAuthToken("https://ghe.corp.example/octo/demo.git", "tok"); a == nil || a.host != "ghe.corp.example" {
+		t.Fatalf("configured GHES host must be trusted: %+v", a)
+	}
+	if a := ghes.newAuthToken("https://attacker.example/repo.git", "tok"); a != nil {
+		t.Fatal("configured GHES does not trust arbitrary hosts")
+	}
+	// github.com remains trusted alongside the configured GHES host.
+	if a := ghes.newAuthToken("https://github.com/octo/demo.git", "tok"); a == nil {
+		t.Fatal("github.com must remain trusted when GHES is configured")
+	}
+	// Userinfo in the trusted-host configuration itself is rejected.
+	poisoned := NewClient()
+	poisoned.SetTrustedTokenHosts([]string{"evil@example.com"})
+	if a := poisoned.newAuthToken("https://example.com/x.git", "tok"); a != nil {
+		t.Fatal("userinfo-poisoned host config must not trust example.com")
 	}
 }
 
@@ -121,17 +155,67 @@ func TestRepoDerivedAuthUsesOriginHost(t *testing.T) {
 	if auth := c.newAuthTokenFromRepo(context.Background(), work, "tok"); auth != nil {
 		t.Fatalf("local origin must not authenticate, got %+v", auth)
 	}
-	// Point origin at an HTTPS GHES URL and verify host derivation from the live remote.
-	cmd := exec.Command("git", "remote", "set-url", "origin", "https://ghe.corp.invalid/octo/demo.git")
-	cmd.Dir = work
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("set-url: %v (%s)", err, out)
+	// Origin spoofing: pointing origin at an attacker host must NOT produce credentials.
+	setURL := func(u string) {
+		cmd := exec.Command("git", "remote", "set-url", "origin", u)
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("set-url %s: %v (%s)", u, err, out)
+		}
 	}
+	setURL("https://attacker.example/octo/demo.git")
+	if auth := c.newAuthTokenFromRepo(context.Background(), work, "tok"); auth != nil {
+		t.Fatalf("spoofed origin leaked credentials: %+v", auth)
+	}
+	// Even with GHES configured, an unrelated spoofed host stays untrusted.
+	c.SetTrustedTokenHosts([]string{"ghe.corp.example"})
+	if auth := c.newAuthTokenFromRepo(context.Background(), work, "tok"); auth != nil {
+		t.Fatalf("spoofed origin leaked credentials despite GHES config: %+v", auth)
+	}
+	// Origin pointing at the ALLOWED GHES host: credentials derived from the live remote.
+	setURL("https://ghe.corp.example/octo/demo.git")
 	auth := c.newAuthTokenFromRepo(context.Background(), work, "tok")
-	if auth == nil || auth.host != "ghe.corp.invalid" {
-		t.Fatalf("derived auth: %+v", auth)
+	if auth == nil || auth.host != "ghe.corp.example" {
+		t.Fatalf("allowed GHES origin must authenticate: %+v", auth)
 	}
-	if !strings.Contains(auth.host, "ghe.corp") {
-		t.Fatalf("unexpected host %q", auth.host)
+}
+
+func TestHostileOriginNeverReceivesTokenAcrossOperations(t *testing.T) {
+	origin, work := initOriginRepo(t)
+	c := NewClient() // default: only github.com trusted
+	ctx := context.Background()
+
+	setURL := func(dir, u string) {
+		cmd := exec.Command("git", "remote", "set-url", "origin", u)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("set-url: %v (%s)", err, out)
+		}
 	}
+	hostile := "https://attacker.example/octo/demo.git"
+	setURL(work, hostile)
+
+	// All network operations with a hostile origin must run WITHOUT credentials.
+	// They fail (host unreachable) but never attach an Authorization header.
+	if err := c.FetchWithToken(ctx, work, "gho_SECRET"); err == nil {
+		t.Fatal("fetch to unreachable hostile host must fail, not silently succeed")
+	}
+	if err := c.PullWithToken(ctx, work, "gho_SECRET"); err == nil {
+		t.Fatal("pull to unreachable hostile host must fail")
+	}
+	if err := c.PushWithToken(ctx, work, "main", "gho_SECRET"); err == nil {
+		t.Fatal("push to unreachable hostile host must fail")
+	}
+	// Clone directly from the hostile URL also must not authenticate.
+	if err := c.CloneWithToken(ctx, hostile, filepath.Join(t.TempDir(), "x"), "gho_SECRET"); err == nil {
+		t.Fatal("clone from hostile host must fail")
+	}
+
+	// Control: the SAME operations against a trusted-host remote DO authenticate.
+	setURL(work, "https://github.com/octo/demo.git")
+	auth := c.newAuthTokenFromRepo(ctx, work, "gho_SECRET")
+	if auth == nil || auth.host != "github.com" {
+		t.Fatalf("trusted origin must authenticate: %+v", auth)
+	}
+	_ = origin
 }

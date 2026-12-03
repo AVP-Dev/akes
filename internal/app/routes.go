@@ -1965,6 +1965,15 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	a.LLM.Reload(a.Config.LLM)
 	a.ASR = speech.NewOpenAIASR(a.Config.ASR, a.Redactor)
 	a.GitHub = github.NewClient(a.Config.GitHub, a.Redactor)
+	// Re-derive trusted git token hosts from the freshly saved config (GHES hot-reload).
+	ghTrustedHosts := make([]string, 0, 2)
+	if h := github.APIHostFromBaseURL(a.Config.GitHub.APIBaseURL); h != "" && h != "api.github.com" {
+		ghTrustedHosts = append(ghTrustedHosts, h)
+	}
+	if h := github.APIHostFromBaseURL(a.Config.GitHub.OAuthBaseURL); h != "" && h != "github.com" {
+		ghTrustedHosts = append(ghTrustedHosts, h)
+	}
+	a.Git.SetTrustedTokenHosts(ghTrustedHosts)
 	a.Runner.SetGitHubClient(a.GitHub)
 	a.Redactor.AddSecrets(a.Config.KnownSecrets()...)
 	http.Redirect(w, r, safeInternalRedirect(r.FormValue("next"), "/settings?notice=saved"), http.StatusSeeOther)

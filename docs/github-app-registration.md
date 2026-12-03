@@ -82,6 +82,15 @@ and pick the account when cloning.
 | Browser (public URL, multi-user) | Device Flow, or Web Flow if `client_secret` is configured |
 | GitHub Enterprise Server | set `oauth_base_url` + `api_base_url` to your GHES host |
 
+### Token host restriction (security)
+
+AKES sends the connected account's GitHub token as an `Authorization` header **only** to
+`github.com` and to the host explicitly configured via `github.api_base_url` /
+`github.oauth_base_url` (i.e. your GHES host). A repository `origin` pointing at any other
+server — including look-alike hosts like `github.com.attacker.example` — never receives the
+token; git operations against such remotes run unauthenticated (and fail for private repos).
+This is enforced in `internal/git` (`SetTrustedTokenHosts`) and covered by regression tests.
+
 ## 5. Values you must provide after registering
 
 | # | Value | Required |

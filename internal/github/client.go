@@ -23,6 +23,30 @@ var (
 	ownerRepoRe     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 )
 
+// APIHostFromBaseURL extracts the HTTPS host from an API base URL ("" when unset/invalid).
+// Used to derive the trusted GHES host for git token authentication.
+func APIHostFromBaseURL(baseURL string) string {
+	u := strings.TrimSpace(baseURL)
+	if !strings.HasPrefix(strings.ToLower(u), "https://") {
+		return ""
+	}
+	rest := u[len("https://"):]
+	if i := strings.IndexAny(rest, "/"); i >= 0 {
+		rest = rest[:i]
+	}
+	if strings.Contains(rest, "@") {
+		return ""
+	}
+	if i := strings.LastIndex(rest, ":"); i >= 0 {
+		rest = rest[:i]
+	}
+	rest = strings.ToLower(strings.TrimSpace(rest))
+	if rest == "" || strings.ContainsAny(rest, " \t\\") {
+		return ""
+	}
+	return rest
+}
+
 // ValidateOwnerRepo checks and normalizes "owner/repo" identifiers.
 func ValidateOwnerRepo(ownerRepo string) (string, error) {
 	cleaned := strings.Trim(strings.TrimSpace(ownerRepo), "/")
