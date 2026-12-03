@@ -175,6 +175,12 @@ type GitHubConfig struct {
 	Token             string `yaml:"token,omitempty"`
 	TokenEnv          string `yaml:"token_env"`
 	DefaultVisibility string `yaml:"default_visibility"` // "private" or "public"
+	// GitHub App / OAuth app registration (user-provided after registration).
+	OAuthBaseURL    string `yaml:"oauth_base_url,omitempty"`    // default https://github.com
+	ClientID        string `yaml:"client_id,omitempty"`         // GitHub App client ID (web flow)
+	ClientSecret    string `yaml:"client_secret,omitempty"`     // web flow only; never for device flow
+	ClientSecretEnv string `yaml:"client_secret_env,omitempty"` // env name holding the client secret
+	DeviceClientID  string `yaml:"device_client_id,omitempty"`  // device-flow client ID (no secret)
 }
 
 type ExecutionConfig struct {
@@ -795,6 +801,7 @@ func (c *Config) KnownSecrets() []string {
 	}
 	add(ResolveSecret(c.ASR.APIKey, c.ASR.APIKeyEnv))
 	add(ResolveSecret(c.GitHub.Token, c.GitHub.TokenEnv))
+	add(ResolveSecret(c.GitHub.ClientSecret, c.GitHub.ClientSecretEnv))
 	return out
 }
 

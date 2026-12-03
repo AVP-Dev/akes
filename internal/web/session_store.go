@@ -241,3 +241,14 @@ func truncateStr(s string, max int) string {
 	}
 	return s[:max]
 }
+
+// SessionFromRequest extracts the authenticated Session from a request context (nil when absent).
+func SessionFromRequest(r *http.Request) *Session {
+	if r == nil {
+		return nil
+	}
+	if sess, ok := r.Context().Value(sessionCtxKey).(*Session); ok {
+		return sess
+	}
+	return nil
+}

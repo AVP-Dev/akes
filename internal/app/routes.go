@@ -17,6 +17,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/agents"
 	"github.com/AVP-Dev/akes/internal/buildinfo"
 	"github.com/AVP-Dev/akes/internal/capabilities"
+	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/execruntime"
@@ -38,6 +39,7 @@ import (
 func (a *Application) mountWebRoutes() {
 	a.Web.SetPageDataLoader(a.loadPageData)
 	a.Web.RegisterExtraRoutes(func(mux *http.ServeMux, authWrap func(http.HandlerFunc) http.HandlerFunc) {
+		a.registerGitHubRoutes(mux, authWrap)
 		// Conversations & Agent Loop
 		mux.HandleFunc("POST /conversations", authWrap(a.handleCreateConversation))
 		mux.HandleFunc("POST /conversations/{id}/delete", authWrap(a.handleDeleteConversation))
@@ -382,10 +384,19 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			}
 			views = append(views, projectView{Project: p, ChecksJSON: cj})
 		}
+		ghAccounts, _ := a.ghAccountStore().List(ctx)
+		cfgSnap := a.currentConfig()
 		return map[string]any{
 			"Projects": views,
 			"Agents":   a.Agents.DetectAll(ctx),
 			"Query":    q,
+			"View":     r.URL.Query().Get("view"),
+			"GitHub": map[string]any{
+				"Accounts":         ghAccounts,
+				"Connected":        len(ghAccounts) > 0,
+				"ClientIDSet":      strings.TrimSpace(cfgSnap.GitHub.ClientID) != "" || strings.TrimSpace(cfgSnap.GitHub.DeviceClientID) != "",
+				"WebFlowAvailable": strings.TrimSpace(cfgSnap.GitHub.ClientID) != "" && strings.TrimSpace(config.ResolveSecret(cfgSnap.GitHub.ClientSecret, cfgSnap.GitHub.ClientSecretEnv)) != "",
+			},
 		}
 
 	case "tasks":
@@ -1860,6 +1871,18 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if v := strings.TrimSpace(r.FormValue("github_token_env")); v != "" {
 		candidate.GitHub.TokenEnv = v
+	}
+	if r.Form.Has("github_client_id") {
+		candidate.GitHub.ClientID = strings.TrimSpace(r.FormValue("github_client_id"))
+	}
+	if r.Form.Has("github_device_client_id") {
+		candidate.GitHub.DeviceClientID = strings.TrimSpace(r.FormValue("github_device_client_id"))
+	}
+	if r.Form.Has("github_client_secret_env") {
+		candidate.GitHub.ClientSecretEnv = strings.TrimSpace(r.FormValue("github_client_secret_env"))
+	}
+	if r.Form.Has("github_oauth_base_url") {
+		candidate.GitHub.OAuthBaseURL = strings.TrimSpace(r.FormValue("github_oauth_base_url"))
 	}
 	if v := strings.TrimSpace(r.FormValue("sandbox_mode")); v != "" {
 		candidate.Execution.SandboxMode = v

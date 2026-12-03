@@ -74,6 +74,7 @@ type Application struct {
 	Git                *git.Client
 	GitHub             *github.Client
 	Projects           *projects.Service
+	ProjectOps         *projects.Operations
 	Approvals          *approvals.Service
 	Tasks              *tasks.Service
 	Reviews            *review.Store
@@ -93,6 +94,8 @@ type Application struct {
 
 	mcpWG           sync.WaitGroup
 	decisionModelMu sync.Mutex
+	ghStoreOnce     sync.Once
+	ghAccounts      *github.Store
 	authStop        chan struct{}
 	authDone        chan struct{}
 	bgCtx           context.Context
@@ -424,6 +427,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	projSvc := projects.NewService(store, gitCli, ghCli, cfg.Storage.RepositoriesDir)
 	projSvc.SetRestrictLocalPath(true)
 	projSvc.SetAllowedRoots(cfg.Execution.AllowedProjectRoots)
+	projOps := projects.NewOperations(projSvc, gitCli, nil)
 	aprSvc := approvals.NewService(store)
 	taskSvc := tasks.NewService(store, aprSvc)
 	revStore := review.NewStore(store)
@@ -980,6 +984,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		Git:                gitCli,
 		GitHub:             ghCli,
 		Projects:           projSvc,
+		ProjectOps:         projOps,
 		Approvals:          aprSvc,
 		Tasks:              taskSvc,
 		Reviews:            revStore,
@@ -998,6 +1003,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		bgCancel:           bgCancel,
 	}
 	appRef = app
+	projOps.SetTokenProvider(func(ctx context.Context) string {
+		return app.githubTokenForUser(ctx)
+	})
 	if decisionModel != nil {
 		warmupDecisionProvider(decisionModel)
 	}
