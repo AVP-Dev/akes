@@ -23,7 +23,8 @@ var (
 	ownerRepoRe     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 )
 
-func validateOwnerRepo(ownerRepo string) (string, error) {
+// ValidateOwnerRepo checks and normalizes "owner/repo" identifiers.
+func ValidateOwnerRepo(ownerRepo string) (string, error) {
 	cleaned := strings.Trim(strings.TrimSpace(ownerRepo), "/")
 	if !ownerRepoRe.MatchString(cleaned) || strings.Contains(cleaned, "..") {
 		return "", fmt.Errorf("invalid owner/repo format: %q", ownerRepo)
@@ -217,14 +218,23 @@ func hasNextPage(linkHeader string) bool {
 }
 
 func (c *Client) ListRepositories(ctx context.Context, page, perPage int) ([]Repository, error) {
+	return c.ListRepositoriesFiltered(ctx, page, perPage, "all")
+}
+
+// ListRepositoriesFiltered lists the authenticated user's repositories with visibility filter.
+func (c *Client) ListRepositoriesFiltered(ctx context.Context, page, perPage int, visibility string) ([]Repository, error) {
 	if page <= 0 {
 		page = 1
 	}
 	if perPage <= 0 || perPage > 100 {
 		perPage = 30
 	}
+	vis := strings.ToLower(strings.TrimSpace(visibility))
+	if vis != "public" && vis != "private" {
+		vis = "all"
+	}
 	var repos []Repository
-	err := c.do(ctx, http.MethodGet, fmt.Sprintf("/user/repos?sort=updated&page=%d&per_page=%d", page, perPage), nil, &repos, true)
+	err := c.do(ctx, http.MethodGet, fmt.Sprintf("/user/repos?sort=updated&visibility=%s&page=%d&per_page=%d", vis, page, perPage), nil, &repos, true)
 	return repos, err
 }
 
@@ -242,7 +252,7 @@ func (c *Client) SearchRepositories(ctx context.Context, query string, limit int
 
 func (c *Client) RepositoryInfo(ctx context.Context, ownerRepo string) (Repository, error) {
 	var repo Repository
-	clean, err := validateOwnerRepo(ownerRepo)
+	clean, err := ValidateOwnerRepo(ownerRepo)
 	if err != nil {
 		return repo, err
 	}
@@ -251,7 +261,7 @@ func (c *Client) RepositoryInfo(ctx context.Context, ownerRepo string) (Reposito
 }
 
 func (c *Client) ListBranches(ctx context.Context, ownerRepo string) ([]Branch, error) {
-	clean, err := validateOwnerRepo(ownerRepo)
+	clean, err := ValidateOwnerRepo(ownerRepo)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +281,7 @@ func (c *Client) ListBranches(ctx context.Context, ownerRepo string) ([]Branch, 
 }
 
 func (c *Client) ListPullRequests(ctx context.Context, ownerRepo, state string) ([]PullRequest, error) {
-	clean, err := validateOwnerRepo(ownerRepo)
+	clean, err := ValidateOwnerRepo(ownerRepo)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +304,7 @@ func (c *Client) ListPullRequests(ctx context.Context, ownerRepo, state string) 
 }
 
 func (c *Client) PullRequestInfo(ctx context.Context, ownerRepo string, number int) (PullRequest, error) {
-	clean, err := validateOwnerRepo(ownerRepo)
+	clean, err := ValidateOwnerRepo(ownerRepo)
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -305,7 +315,7 @@ func (c *Client) PullRequestInfo(ctx context.Context, ownerRepo string, number i
 
 // CreatePullRequest opens a PR (PUBLISH access level; caller must enforce approval).
 func (c *Client) CreatePullRequest(ctx context.Context, ownerRepo, title, head, base, body string) (PullRequest, error) {
-	clean, err := validateOwnerRepo(ownerRepo)
+	clean, err := ValidateOwnerRepo(ownerRepo)
 	if err != nil {
 		return PullRequest{}, err
 	}

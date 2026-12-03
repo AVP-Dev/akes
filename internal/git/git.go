@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -43,7 +44,19 @@ type Client struct{}
 
 func NewClient() *Client { return &Client{} }
 
+// authToken describes per-operation HTTPS credentials. The token is passed to git exclusively
+// via process environment (http.extraHeader config scoped to this invocation) and is never
+// written to .git/config, remote URLs, argv, or logs.
+type authToken struct {
+	user  string
+	token string
+}
+
 func (c *Client) runGit(ctx context.Context, dir string, args ...string) (string, string, error) {
+	return c.runGitToken(ctx, nil, dir, args...)
+}
+
+func (c *Client) runGitToken(ctx context.Context, auth *authToken, dir string, args ...string) (string, string, error) {
 	// Disable repo-local hooks and fsmonitor so untrusted repositories or tampered worktree
 	// metadata can never execute arbitrary commands on the AKES host.
 	safeArgs := make([]string, 0, 8+len(args))
@@ -59,6 +72,15 @@ func (c *Client) runGit(ctx context.Context, dir string, args ...string) (string
 		cmd.Dir = dir
 	}
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	if auth != nil && auth.token != "" {
+		// GIT_CONFIG_COUNT/KEY/VALUE injects http.extraheader only for this process.
+		// The credential never reaches disk or the repository configuration.
+		cmd.Env = append(cmd.Env,
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+			"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic "+basicAuth(auth.user, auth.token),
+		)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -384,4 +406,80 @@ func (c *Client) PushBranch(ctx context.Context, worktreePath, branch string) er
 		return fmt.Errorf("git push: %w (%s)", err, strings.TrimSpace(stderr))
 	}
 	return nil
+}
+
+// Raw runs a git command in dir and returns stdout, stderr, and error, applying the same
+// hook/fsmonitor safety hardening as all other operations.
+func (c *Client) Raw(ctx context.Context, dir string, args ...string) (string, string, error) {
+	return c.runGit(ctx, dir, args...)
+}
+
+// basicAuth encodes user/token for HTTP basic authentication (RFC 7617), in memory only.
+func basicAuth(user, token string) string {
+	return base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
+}
+
+// CloneWithToken clones remoteURL into destDir authenticating GitHub HTTPS remotes with the
+// given token. The token is injected per-process and never persisted.
+func (c *Client) CloneWithToken(ctx context.Context, remoteURL, destDir, token string) error {
+	return c.clone(ctx, remoteURL, destDir, token, false)
+}
+
+// CloneWithTokenAllowLocal clones from a local filesystem path (server-side mirrors and tests).
+// The file transport remains forbidden for regular clones so untrusted repositories can never
+// reference local paths.
+func (c *Client) CloneWithTokenAllowLocal(ctx context.Context, remoteURL, destDir, token string) error {
+	return c.clone(ctx, remoteURL, destDir, token, true)
+}
+
+func (c *Client) clone(ctx context.Context, remoteURL, destDir, token string, allowLocal bool) error {
+	if strings.TrimSpace(remoteURL) == "" || strings.TrimSpace(destDir) == "" {
+		return errors.New("remoteURL and destDir are required")
+	}
+	if strings.HasPrefix(remoteURL, "-") || strings.HasPrefix(destDir, "-") {
+		return errors.New("invalid git clone argument")
+	}
+	transportArgs := []string{"-c", "protocol.file.allow=never"}
+	if allowLocal && IsLocalPath(remoteURL) {
+		transportArgs = []string{"-c", "protocol.file.allow=always"}
+	}
+	var auth *authToken
+	if token != "" && isGitHubHTTPS(remoteURL) {
+		auth = &authToken{user: "x-access-token", token: token}
+	}
+	args := append([]string{}, transportArgs...)
+	args = append(args, "clone", "--", remoteURL, destDir)
+	_, stderr, err := c.runGitToken(ctx, auth, "", args...)
+	if err != nil {
+		return fmt.Errorf("git clone: %w (%s)", err, strings.TrimSpace(stderr))
+	}
+	return nil
+}
+
+// IsLocalPath reports whether remoteURL refers to a filesystem path rather than a network URL.
+func IsLocalPath(remoteURL string) bool {
+	return strings.HasPrefix(remoteURL, "/") || strings.HasPrefix(remoteURL, "./") || !strings.Contains(remoteURL, "://")
+}
+
+// PushWithToken pushes branch to origin authenticating GitHub HTTPS remotes with the token.
+// Never uses --force.
+func (c *Client) PushWithToken(ctx context.Context, worktreePath, branch, token string) error {
+	if strings.TrimSpace(branch) == "" || strings.HasPrefix(branch, "-") {
+		return errors.New("valid branch name is required")
+	}
+	var auth *authToken
+	if token != "" {
+		auth = &authToken{user: "x-access-token", token: token}
+	}
+	_, stderr, err := c.runGitToken(ctx, auth, worktreePath, "push", "-u", "origin", branch)
+	if err != nil {
+		return fmt.Errorf("git push: %w (%s)", err, strings.TrimSpace(stderr))
+	}
+	return nil
+}
+
+// isGitHubHTTPS reports whether remoteURL is an https GitHub remote eligible for token auth.
+func isGitHubHTTPS(remoteURL string) bool {
+	u := strings.ToLower(strings.TrimSpace(remoteURL))
+	return strings.HasPrefix(u, "https://github.com/") || strings.HasPrefix(u, "https://www.github.com/")
 }
