@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
 func initOriginRepo(t *testing.T) (origin, work string) {
@@ -218,4 +220,83 @@ func TestHostileOriginNeverReceivesTokenAcrossOperations(t *testing.T) {
 		t.Fatalf("trusted origin must authenticate: %+v", auth)
 	}
 	_ = origin
+}
+
+func TestTrustedHostsConcurrentUpdateAndValidate(t *testing.T) {
+	c := NewClient()
+	c.SetTrustedTokenHosts([]string{"ghe.initial.example"})
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+
+	// Writers: repeatedly hot-reload trusted hosts (as admin settings updates do).
+	writers := 4
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			hosts := []string{
+				"ghe.initial.example",
+				"ghe.alt1.example",
+				"ghe.alt2.example",
+			}
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				// Rotate between configurations; also exercise the nil reset path.
+				if i%7 == 6 {
+					c.SetTrustedTokenHosts(nil)
+				} else {
+					c.SetTrustedTokenHosts([]string{hosts[i%len(hosts)]})
+				}
+			}
+		}(w)
+	}
+
+	// Readers: hammer token-host validation while maps are being swapped.
+	readers := 8
+	for r := 0; r < readers; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			probes := []string{
+				"github.com",
+				"www.github.com",
+				"ghe.initial.example",
+				"ghe.alt1.example",
+				"ghe.alt2.example",
+				"attacker.example",
+				"github.com.attacker.example",
+			}
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				for _, h := range probes {
+					// newAuthToken is the single decision point (it normalizes www and
+					// consults one snapshot atomically). Per-call invariants only: a
+					// snapshot may legally change between iterations.
+					auth := c.newAuthToken("https://"+h+"/octo/demo.git", "tok")
+					if auth == nil {
+						continue
+					}
+					switch {
+					case auth.host == "github.com":
+						// always allowed (github.com / www.github.com)
+					case h == "attacker.example" || h == "github.com.attacker.example":
+						t.Errorf("hostile host %s produced credentials: %+v", h, auth)
+					}
+				}
+			}
+		}()
+	}
+
+	time.Sleep(1500 * time.Millisecond)
+	close(stop)
+	wg.Wait()
 }

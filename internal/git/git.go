@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 var (
@@ -41,26 +42,30 @@ type CommitEntry struct {
 
 // Client executes Git CLI operations safely without shell interpolation.
 type Client struct {
-	// trustedTokenHosts are the only hosts that may receive a GitHub token in an
-	// Authorization header. Always includes github.com; GHES adds its configured host.
-	// Empty (zero value) means default: github.com only.
-	trustedTokenHosts map[string]struct{}
+	// trustedTokenHosts is an immutable snapshot of the only hosts that may receive a
+	// GitHub token in an Authorization header. Always includes github.com; GHES adds its
+	// configured host. nil means default: github.com only. Replaced atomically (single
+	// pointer store) on configuration changes; readers never observe a partially
+	// built map, so no locking is required on the read path.
+	trustedTokenHosts atomic.Pointer[map[string]struct{}]
 }
 
 func NewClient() *Client { return &Client{} }
 
 // SetTrustedTokenHosts configures the hosts eligible for GitHub token authentication
 // (github.com is always implied; callers add the configured GHES API/OAuth host).
-// Pass nil to reset to the default.
+// Builds a fresh immutable map and swaps it atomically; concurrent readers keep using
+// the previous snapshot until the swap. Pass nil to reset to the default.
 func (c *Client) SetTrustedTokenHosts(hosts []string) {
-	c.trustedTokenHosts = make(map[string]struct{}, len(hosts)+1)
-	c.trustedTokenHosts["github.com"] = struct{}{}
+	snapshot := make(map[string]struct{}, len(hosts)+1)
+	snapshot["github.com"] = struct{}{}
 	for _, h := range hosts {
 		h = normalizeHost(h)
 		if h != "" {
-			c.trustedTokenHosts[h] = struct{}{}
+			snapshot[h] = struct{}{}
 		}
 	}
+	c.trustedTokenHosts.Store(&snapshot)
 }
 
 // isTrustedTokenHost reports whether host may receive the user's GitHub token.
@@ -68,10 +73,11 @@ func (c *Client) isTrustedTokenHost(host string) bool {
 	if host == "" {
 		return false
 	}
-	if c.trustedTokenHosts == nil {
+	snapshot := c.trustedTokenHosts.Load()
+	if snapshot == nil {
 		return host == "github.com"
 	}
-	_, ok := c.trustedTokenHosts[host]
+	_, ok := (*snapshot)[host]
 	return ok
 }
 
