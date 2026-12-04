@@ -73,6 +73,15 @@ fn toggle_main_window(app: &AppHandle) {
     }
 }
 
+fn open_launcher(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        if let Ok(url) = Url::parse("tauri://localhost/index.html?launcher=1") {
+            let _ = win.navigate(url);
+        }
+    }
+    focus_main_window(app);
+}
+
 fn should_hide_on_close(os: &str, window_label: &str) -> bool {
     os == "macos" && window_label == "main"
 }
@@ -147,7 +156,11 @@ fn get_desktop_state(app: AppHandle, state: tauri::State<'_, AppState>) -> Deskt
             SidecarStatus::Failed(msg) => ("failed".to_string(), None, Some(msg.clone())),
         }
     } else {
-        ("failed".to_string(), None, Some("sidecar state unavailable".to_string()))
+        (
+            "failed".to_string(),
+            None,
+            Some("sidecar state unavailable".to_string()),
+        )
     };
 
     let (bridge_status, bridge_profile_id, bridge_error) = state.bridge.status_snapshot();
@@ -346,11 +359,10 @@ fn stop_profile_bridge(state: tauri::State<'_, AppState>) -> Result<(), String> 
 
 #[tauri::command]
 async fn pick_directory(app: AppHandle) -> Result<Option<String>, String> {
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog().file().blocking_pick_folder()
-    })
-    .await
-    .map_err(|e| format!("directory picker failed: {e}"))?;
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|e| format!("directory picker failed: {e}"))?;
     Ok(picked.map(|fp| fp.to_string()))
 }
 
@@ -404,7 +416,10 @@ pub fn run() {
                 }
             }
             if scheme == "http" || scheme == "https" {
-                let _ = window.app_handle().opener().open_url(url.as_str(), None::<&str>);
+                let _ = window
+                    .app_handle()
+                    .opener()
+                    .open_url(url.as_str(), None::<&str>);
             }
             false
         })
@@ -449,24 +464,31 @@ pub fn run() {
             });
 
             // System Tray / macOS Menu Bar
-            let show_i = MenuItemBuilder::with_id("show", "Show AKES").build(app)?;
-            let local_i = MenuItemBuilder::with_id("connect_local", "Open Local Core").build(app)?;
-            let switcher_i = MenuItemBuilder::with_id("launcher", "Switch Server...").build(app)?;
-            let update_i = MenuItemBuilder::with_id("check_desktop_update", "Check Desktop Update...").build(app)?;
-            let quit_i = MenuItemBuilder::with_id("quit", "Quit AKES").build(app)?;
+            let show_i = MenuItemBuilder::with_id("tray_show", "Show AKES").build(app)?;
+            let local_i =
+                MenuItemBuilder::with_id("tray_connect_local", "Open Local Core").build(app)?;
+            let switcher_i =
+                MenuItemBuilder::with_id("tray_launcher", "Switch Server...").build(app)?;
+            let update_i =
+                MenuItemBuilder::with_id("tray_check_desktop_update", "Desktop App Updates...")
+                    .build(app)?;
+            let quit_i = MenuItemBuilder::with_id("tray_quit", "Quit AKES").build(app)?;
             let menu = MenuBuilder::new(app)
                 .items(&[&show_i, &local_i, &switcher_i, &update_i, &quit_i])
                 .build()?;
 
-            // Application menu bar ("Servers -> Switch Server... / Open Local Core / Check for Updates")
+            // Application menu bar; app and tray items use distinct IDs so the global app
+            // handler cannot also dispatch the tray action.
             if let Ok(app_menu) = Menu::default(app.handle()) {
-                let win_switcher = MenuItemBuilder::with_id("launcher", "Switch Server...")
+                let win_switcher = MenuItemBuilder::with_id("app_launcher", "Switch Server...")
                     .accelerator("CmdOrCtrl+Shift+L")
                     .build(app)?;
-                let win_local = MenuItemBuilder::with_id("connect_local", "Open Local AKES Core")
-                    .build(app)?;
-                let win_update = MenuItemBuilder::with_id("check_desktop_update", "Check Desktop Update...")
-                    .build(app)?;
+                let win_local =
+                    MenuItemBuilder::with_id("app_connect_local", "Open Local AKES Core")
+                        .build(app)?;
+                let win_update =
+                    MenuItemBuilder::with_id("app_check_desktop_update", "Desktop App Updates...")
+                        .build(app)?;
                 if let Ok(ws_sub) = SubmenuBuilder::new(app, "Servers")
                     .items(&[&win_switcher, &win_local, &win_update])
                     .build()
@@ -476,25 +498,15 @@ pub fn run() {
                 }
             }
             app.on_menu_event(|app, event| match event.id().as_ref() {
-                "connect_local" => {
+                "app_connect_local" => {
                     let st = app.state::<AppState>();
-                    if let Ok((origin_url, target_url)) = st.sidecar.take_local_navigation_url(None) {
+                    if let Ok((origin_url, target_url)) = st.sidecar.take_local_navigation_url(None)
+                    {
                         let _ = navigate_window(app, &st, &origin_url, &target_url);
                     }
                     focus_main_window(app);
                 }
-                "launcher" => {
-                    if let Some(win) = app.get_webview_window("main") {
-                        let _ = win.navigate(Url::parse("tauri://localhost/index.html?launcher=1").unwrap());
-                    }
-                    focus_main_window(app);
-                }
-                "check_desktop_update" => {
-                    let handle = app.clone();
-                    std::thread::spawn(move || {
-                        updater::check_interactive_from_menu(&handle);
-                    });
-                }
+                "app_launcher" | "app_check_desktop_update" => open_launcher(app),
                 _ => {}
             });
 
@@ -504,27 +516,18 @@ pub fn run() {
             }
             let _tray = tray_builder
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => focus_main_window(app),
-                    "connect_local" => {
+                    "tray_show" => focus_main_window(app),
+                    "tray_connect_local" => {
                         let st = app.state::<AppState>();
-                        if let Ok((origin_url, target_url)) = st.sidecar.take_local_navigation_url(None) {
+                        if let Ok((origin_url, target_url)) =
+                            st.sidecar.take_local_navigation_url(None)
+                        {
                             let _ = navigate_window(app, &st, &origin_url, &target_url);
                         }
                         focus_main_window(app);
                     }
-                    "launcher" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.navigate(Url::parse("tauri://localhost/index.html?launcher=1").unwrap());
-                        }
-                        focus_main_window(app);
-                    }
-                    "check_desktop_update" => {
-                        let handle = app.clone();
-                        std::thread::spawn(move || {
-                            updater::check_interactive_from_menu(&handle);
-                        });
-                    }
-                    "quit" => {
+                    "tray_launcher" | "tray_check_desktop_update" => open_launcher(app),
+                    "tray_quit" => {
                         let st = app.state::<AppState>();
                         st.bridge.stop();
                         st.sidecar.shutdown();
@@ -612,7 +615,8 @@ mod tests {
     #[test]
     fn builds_exact_origin_capability_patterns_for_loopback_and_remote_hosts() {
         assert_eq!(
-            origin_capability_pattern("http://127.0.0.1:54321/auth/desktop-handoff?token=abc").unwrap(),
+            origin_capability_pattern("http://127.0.0.1:54321/auth/desktop-handoff?token=abc")
+                .unwrap(),
             (
                 "http://127.0.0.1:54321".to_string(),
                 "http://127.0.0.1:54321/*".to_string()

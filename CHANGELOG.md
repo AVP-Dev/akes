@@ -1,10 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.5] - 2026-12-04
 
 ### Fixed
 - **Admin page responsiveness:** Removed the full SQLite integrity scan and recursive data-directory size walk from the synchronous page request. The page now shows bounded database/WAL file metadata; full integrity checking remains available through the explicit maintenance button.
-- **Sidebar and quick switch:** Replaced hover/focus flyout expansion with a stable collapsed rail, hid the collapse control while collapsed, and made the logo expand the rail. Quick switch destinations now work across pages and can route project/task searches.
+- **Sidebar and quick switch:** The collapsed rail now expands smoothly on hover or keyboard focus, reveals a directional toggle, and returns to the saved collapsed state when the pointer leaves. Quick switch destinations work across pages and can route project/task searches.
+- **Desktop/server update separation and feedback:** Tray and app-menu update actions now open the existing Desktop launcher instead of creating parallel native dialogs; unique menu IDs prevent duplicate dispatch. Desktop check/install progress and errors are shown in the update card, concurrent installs are rejected, and the macOS swap helper reports failures and restores the previous app. Server Core updates remain in the web Settings update panel.
+- **macOS update assets:** The release workflow now publishes both arm64 and amd64 Desktop bundles, matching the updater's architecture selection.
 
 ## [0.5.4] - 2026-12-04
 

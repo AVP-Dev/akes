@@ -159,7 +159,7 @@ a:hover { text-decoration: underline; }
   height: var(--app-vh, 100dvh);
   position: sticky;
   top: 0;
-  transition: width 200ms cubic-bezier(0.2, 0, 0, 1);
+  transition: width 200ms cubic-bezier(0.2, 0, 0, 1), flex-basis 200ms cubic-bezier(0.2, 0, 0, 1);
 }
 @media (min-width: 821px) {
   .sidebar[data-sidebar-collapsed="true"] {
@@ -172,6 +172,30 @@ a:hover { text-decoration: underline; }
   }
   .sidebar[data-sidebar-collapsed="true"] .sidebar-collapsible { display: none; }
   .sidebar[data-sidebar-collapsed="true"] #akes-sidebar-toggle { display: none; }
+  .sidebar[data-sidebar-collapsed="true"]:hover,
+  .sidebar[data-sidebar-collapsed="true"]:focus-within {
+    width: min(260px, calc(100vw - 80px));
+    flex-basis: min(260px, calc(100vw - 80px));
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+    box-shadow: 12px 0 36px rgba(0, 0, 0, 0.16);
+  }
+  .sidebar[data-sidebar-collapsed="true"]:hover .sidebar-collapsible,
+  .sidebar[data-sidebar-collapsed="true"]:focus-within .sidebar-collapsible { display: revert; }
+  .sidebar[data-sidebar-collapsed="true"]:hover .sidebar-history,
+  .sidebar[data-sidebar-collapsed="true"]:focus-within .sidebar-history,
+  .sidebar[data-sidebar-collapsed="true"]:hover .sidebar-utils,
+  .sidebar[data-sidebar-collapsed="true"]:focus-within .sidebar-utils { display: flex; }
+  .sidebar[data-sidebar-collapsed="true"]:hover #akes-sidebar-toggle,
+  .sidebar[data-sidebar-collapsed="true"]:focus-within #akes-sidebar-toggle { display: inline-flex; }
+  .sidebar[data-sidebar-collapsed="true"]:hover .sidebar-rail-center,
+  .sidebar[data-sidebar-collapsed="true"]:focus-within .sidebar-rail-center {
+    justify-content: flex-start;
+    padding-left: 0.65rem;
+    padding-right: 0.65rem;
+  }
+  .sidebar[data-sidebar-collapsed="true"]:hover .brand,
+  .sidebar[data-sidebar-collapsed="true"]:focus-within .brand { justify-content: space-between; }
   .sidebar[data-sidebar-collapsed="true"] .sidebar-rail-center {
     justify-content: center;
     padding-left: 0;
@@ -2516,6 +2540,8 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
 
 /* Sidebar Toggle & Grouped History */
 .sidebar-toggle-btn { flex-shrink: 0; }
+.sidebar-toggle-arrow { transition: transform 180ms ease; }
+.sidebar-toggle-btn[aria-expanded="true"] .sidebar-toggle-arrow { transform: rotate(180deg); }
 @media (max-width: 820px) {
   .sidebar-toggle-btn { display: none; }
 }

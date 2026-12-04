@@ -1,15 +1,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
-use tauri_plugin_opener::OpenerExt;
 
 use crate::profiles::load_profiles;
 use crate::AppState;
@@ -26,6 +25,7 @@ pub struct DesktopUpdateStatus {
     pub release_url: String,
     pub can_self_update: bool,
     pub auto_update: bool,
+    pub installing: bool,
     pub error: Option<String>,
     pub status_note: String,
 }
@@ -53,6 +53,7 @@ struct ResolvedRelease {
 }
 
 static NOTIFIED_VERSION: Mutex<Option<String>> = Mutex::new(None);
+static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 pub fn desktop_asset_name() -> Option<&'static str> {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -97,9 +98,7 @@ pub fn extract_checksum_for_asset(sums_text: &str, asset_name: &str) -> Option<S
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(file);
-        if base == asset_name
-            && digest.len() == 64
-            && digest.chars().all(|c| c.is_ascii_hexdigit())
+        if base == asset_name && digest.len() == 64 && digest.chars().all(|c| c.is_ascii_hexdigit())
         {
             return Some(digest.to_ascii_lowercase());
         }
@@ -146,6 +145,7 @@ fn resolve_desktop_release(app: &AppHandle) -> ResolvedRelease {
             release_url: String::new(),
             can_self_update: false,
             auto_update,
+            installing: false,
             error: Some(msg.clone()),
             status_note: msg,
         },
@@ -214,6 +214,7 @@ fn resolve_desktop_release(app: &AppHandle) -> ResolvedRelease {
             release_url: release.html_url,
             can_self_update,
             auto_update,
+            installing: false,
             error,
             status_note,
         },
@@ -240,8 +241,25 @@ pub fn spawn_background_updater(app: AppHandle) {
             let _ = app.emit("akes-desktop-update-status", &resolved.status);
             if resolved.status.update_available && resolved.status.can_self_update {
                 if resolved.status.auto_update {
+                    let mut installing = resolved.status.clone();
+                    installing.installing = true;
+                    installing.status_note = format!(
+                        "Automatically installing AKES Desktop v{}…",
+                        installing.latest_version
+                    );
+                    let _ = app.emit("akes-desktop-update-status", &installing);
                     if let Err(err) = apply_resolved_update(&app, &resolved, true) {
                         eprintln!("akes-desktop updater: {err}");
+                        let mut failed = resolved.status.clone();
+                        failed.error = Some(err.clone());
+                        failed.status_note = format!("Desktop app update failed: {err}");
+                        let _ = app.emit("akes-desktop-update-status", &failed);
+                        let _ = app
+                            .notification()
+                            .builder()
+                            .title("AKES Desktop Update Failed")
+                            .body(err)
+                            .show();
                     }
                 } else {
                     let should_notify = {
@@ -285,77 +303,20 @@ pub fn check_and_apply_update(app: &AppHandle, notify_on_apply: bool) -> Result<
     apply_resolved_update(app, &resolved, notify_on_apply)
 }
 
-pub fn check_interactive_from_menu(app: &AppHandle) {
-    let resolved = resolve_desktop_release(app);
-    let st = resolved.status.clone();
-    let _ = app.emit("akes-desktop-update-status", &st);
+struct UpdateGuard;
 
-    if let Some(err) = &st.error {
-        let _ = app
-            .dialog()
-            .message(err)
-            .title("AKES Desktop Update")
-            .kind(MessageDialogKind::Warning)
-            .blocking_show();
-        return;
+impl UpdateGuard {
+    fn acquire() -> Result<Self, String> {
+        UPDATE_IN_PROGRESS
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self)
+            .map_err(|_| "A desktop update is already in progress. Please wait.".to_string())
     }
+}
 
-    if !st.update_available {
-        let _ = app
-            .dialog()
-            .message(format!(
-                "AKES Desktop v{} is up to date.",
-                st.current_version
-            ))
-            .title("AKES Desktop Update")
-            .kind(MessageDialogKind::Info)
-            .blocking_show();
-        return;
-    }
-
-    if !st.can_self_update {
-        let open_rel = app
-            .dialog()
-            .message(format!(
-                "{}\n\nOpen release page on GitHub?",
-                st.status_note
-            ))
-            .title("AKES Desktop Update")
-            .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::OkCancelCustom(
-                "Open Release".to_string(),
-                "Close".to_string(),
-            ))
-            .blocking_show();
-        if open_rel && !st.release_url.is_empty() {
-            let _ = app.opener().open_url(&st.release_url, None::<&str>);
-        }
-        return;
-    }
-
-    let proceed = app
-        .dialog()
-        .message(format!(
-            "AKES Desktop v{} is available (installed: v{}).\n\nDownload, verify SHA-256, and restart AKES.app now?",
-            st.latest_version, st.current_version
-        ))
-        .title("AKES Desktop Update")
-        .kind(MessageDialogKind::Info)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Update & Restart".to_string(),
-            "Later".to_string(),
-        ))
-        .blocking_show();
-
-    if proceed {
-        if let Err(err) = apply_resolved_update(app, &resolved, true) {
-            let _ = app
-                .dialog()
-                .message(format!("Failed to install desktop update: {err}"))
-                .title("AKES Desktop Update")
-                .kind(MessageDialogKind::Error)
-                .blocking_show();
-        }
+impl Drop for UpdateGuard {
+    fn drop(&mut self) {
+        UPDATE_IN_PROGRESS.store(false, Ordering::Release);
     }
 }
 
@@ -364,6 +325,7 @@ fn apply_resolved_update(
     resolved: &ResolvedRelease,
     notify_on_apply: bool,
 ) -> Result<bool, String> {
+    let _update_guard = UpdateGuard::acquire()?;
     let asset_name = resolved.status.asset_name.as_str();
     let app_bundle = resolved
         .app_bundle
@@ -421,7 +383,13 @@ fn apply_resolved_update(
         }
 
         let sign_status = Command::new("codesign")
-            .args(["--force", "--deep", "--sign", "-", &new_app.to_string_lossy()])
+            .args([
+                "--force",
+                "--deep",
+                "--sign",
+                "-",
+                &new_app.to_string_lossy(),
+            ])
             .status()
             .map_err(|e| format!("run codesign: {e}"))?;
         if !sign_status.success() {
@@ -441,7 +409,7 @@ fn apply_resolved_update(
                 .builder()
                 .title("AKES Desktop")
                 .body(format!(
-                    "Updating AKES Desktop to v{} and restarting...",
+                    "AKES Desktop v{} is ready; verifying and installing the update, then restarting.",
                     resolved.status.latest_version
                 ))
                 .show();
@@ -549,21 +517,41 @@ target="$2"
 new_app="$3"
 backup="$4"
 staging="$5"
+log="$staging/desktop-update.log"
+exec >>"$log" 2>&1
+fail() {
+  message="$1 (details: $log)"
+  echo "$message"
+  /usr/bin/osascript - "$message" <<'APPLESCRIPT' >/dev/null 2>&1 || true
+on run argv
+  display dialog (item 1 of argv) with title "AKES Desktop Update Failed" buttons {"OK"} default button "OK" with icon stop
+end run
+APPLESCRIPT
+  exit 1
+}
+restore_previous() {
+  if [ -d "$backup" ]; then
+    mv "$backup" "$target" || fail "Could not restore the previous app. Its backup is at $backup"
+  fi
+}
 while kill -0 "$pid" 2>/dev/null; do
   sleep 0.2
 done
-rm -rf "$backup"
+rm -rf "$backup" || fail "Could not remove the previous update backup"
 if [ -d "$target" ]; then
-  mv "$target" "$backup" || exit 1
+  mv "$target" "$backup" || fail "Could not replace the app in $target. Check that you have permission to update it."
 fi
 if mv "$new_app" "$target"; then
-  rm -rf "$backup" "$staging"
-  touch "$target"
-  open "$target" || open -a "$target"
+  if open "$target" || open -a "$target"; then
+    rm -rf "$backup" "$staging"
+    exit 0
+  fi
+  rm -rf "$target"
+  restore_previous
+  fail "The new app could not be opened; the previous version was restored."
 else
-  [ -d "$backup" ] && mv "$backup" "$target"
-  rm -rf "$staging"
-  exit 1
+  restore_previous
+  fail "Could not install the new app in $target. The previous version was restored."
 fi
 "#;
     Command::new("/bin/sh")
@@ -604,6 +592,20 @@ mod tests {
             Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
         );
         assert!(extract_checksum_for_asset(sums, "missing.tar.gz").is_none());
+    }
+
+    #[test]
+    fn update_install_lock_rejects_parallel_apply_and_releases_after_drop() {
+        let guard = UpdateGuard::acquire().expect("first updater must acquire lock");
+        assert!(
+            UpdateGuard::acquire().is_err(),
+            "parallel updater must be rejected"
+        );
+        drop(guard);
+        assert!(
+            UpdateGuard::acquire().is_ok(),
+            "lock must release after completion"
+        );
     }
 
     #[test]

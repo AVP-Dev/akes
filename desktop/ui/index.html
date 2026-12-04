@@ -79,6 +79,9 @@
       word-break: break-word;
     }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
+    .dot.busy { background: var(--accent); animation: update-pulse 1s ease-in-out infinite; }
+    @keyframes update-pulse { 50% { opacity: 0.35; transform: scale(0.78); } }
+    @media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; } }
     .dot.ok { background: var(--ok); }
     .dot.err { background: var(--err); }
     .profiles { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
@@ -189,7 +192,7 @@
           <button id="app-upd-apply-btn" class="primary" type="button" hidden></button>
         </div>
       </div>
-      <div class="status-line">
+      <div class="status-line" aria-live="polite" aria-atomic="true">
         <span id="app-upd-dot" class="dot"></span>
         <span id="app-upd-status"></span>
       </div>
@@ -245,14 +248,14 @@
         subtitle: "Единое приложение AKES: работайте полностью локально на этом компьютере (без сервера) или подключайтесь к своему серверу в режиме Hybrid.",
         secAppUpd: "Обновление приложения (AKES Desktop)",
         appUpdTitle: (v) => `Приложение AKES Desktop (v${v})`,
-        appUpdDesc: "Независимое обновление самой программы на этом устройстве (отдельно от обновлений удалённого или локального сервера).",
+        appUpdDesc: "Обновляется только AKES Desktop, не сервер AKES Core. При включённом автообновлении приложение скачает релиз, проверит его и перезапустится; иначе покажет системное уведомление, а установить обновление можно здесь.",
         appUpdCheck: "Проверить обновление",
         appUpdChecking: "Проверяю релизы на GitHub…",
         appUpdUpToDate: (v) => `Установлена актуальная версия v${v}`,
         appUpdAvailable: (l, c) => `Доступна новая версия приложения v${l} (сейчас v${c})`,
         appUpdApply: (l) => `Обновить приложение до v${l}`,
         appUpdUpdating: "Скачиваю и перезапускаю приложение…",
-        appUpdAuto: "Автоматически обновлять приложение в фоне",
+        appUpdAuto: "Автоматически скачивать, проверять и перезапускать AKES Desktop",
         appUpdMissingAsset: (l, a) => `Релиз v${l} вышел, но пакет ${a} ещё не опубликован.`,
         secLocal: "1. Работа без сервера (локально)",
         localTitle: "Локальный AKES на этом устройстве",
@@ -299,14 +302,14 @@
         subtitle: "Unified AKES workspace: run completely locally on this machine (no server required), or connect to your existing remote AKES server and its database.",
         secAppUpd: "Desktop App Updates (AKES Desktop)",
         appUpdTitle: (v) => `AKES Desktop App (v${v})`,
-        appUpdDesc: "Independent updater for this desktop application itself (separate from remote or local server updates).",
+        appUpdDesc: "Updates only AKES Desktop, not the AKES Core server. When enabled, the app downloads, verifies, and restarts into the new release; otherwise it sends a system notification and you can install it here.",
         appUpdCheck: "Check App Update",
         appUpdChecking: "Checking GitHub releases…",
         appUpdUpToDate: (v) => `Desktop app is up to date (v${v})`,
         appUpdAvailable: (l, c) => `New app version v${l} is available (installed: v${c})`,
         appUpdApply: (l) => `Update App to v${l}`,
         appUpdUpdating: "Downloading, verifying SHA-256, and restarting…",
-        appUpdAuto: "Automatically update desktop app in background",
+        appUpdAuto: "Automatically download, verify, and restart AKES Desktop",
         appUpdMissingAsset: (l, a) => `Release v${l} is published, but asset ${a} is not available yet.`,
         secLocal: "1. Work Locally (No Server Required)",
         localTitle: "Local AKES on This Device",
@@ -369,7 +372,7 @@
     function t() { return I18N[lang]; }
 
     let lastAppUpdateStatus = null;
-    let appUpdateBusy = false;
+    let appUpdatePhase = "";
 
     function renderAppUpdateStatus(st) {
       if (st) lastAppUpdateStatus = st;
@@ -380,22 +383,30 @@
       const applyBtn = document.getElementById("app-upd-apply-btn");
       const checkBtn = document.getElementById("app-upd-check-btn");
       const autoCb = document.getElementById("app-upd-auto-cb");
+      checkBtn.disabled = !!appUpdatePhase;
+      if (appUpdatePhase) {
+        dot.className = "dot busy";
+        statusEl.textContent = appUpdatePhase === "checking" ? tr.appUpdChecking : tr.appUpdUpdating;
+        applyBtn.disabled = true;
+        if (appUpdatePhase === "applying") applyBtn.hidden = false;
+        return;
+      }
       if (!s) {
         dot.className = "dot";
         statusEl.textContent = tr.appUpdChecking;
         applyBtn.hidden = true;
         return;
       }
-      document.getElementById("app-upd-title").textContent = tr.appUpdTitle(s.current_version);
-      autoCb.checked = !!s.auto_update;
-      checkBtn.disabled = appUpdateBusy;
-      if (appUpdateBusy) {
-        dot.className = "dot";
-        statusEl.textContent = tr.appUpdUpdating;
-        applyBtn.disabled = true;
-        return;
+      if (s.current_version) {
+        document.getElementById("app-upd-title").textContent = tr.appUpdTitle(s.current_version);
       }
-      if (s.error) {
+      if (typeof s.auto_update === "boolean") autoCb.checked = s.auto_update;
+      if (s.installing) {
+        dot.className = "dot busy";
+        statusEl.textContent = s.status_note || tr.appUpdUpdating;
+        applyBtn.hidden = true;
+        applyBtn.disabled = true;
+      } else if (s.error) {
         dot.className = "dot err";
         statusEl.textContent = (s.update_available && !s.asset_available)
           ? tr.appUpdMissingAsset(s.latest_version, s.asset_name)
@@ -419,17 +430,18 @@
     }
 
     async function checkDesktopUpdateNow() {
-      const tr = t();
-      document.getElementById("app-upd-status").textContent = tr.appUpdChecking;
-      document.getElementById("app-upd-check-btn").disabled = true;
+      if (appUpdatePhase) return;
+      appUpdatePhase = "checking";
+      renderAppUpdateStatus();
       try {
         const res = await invoke("check_desktop_update");
         renderAppUpdateStatus(res);
       } catch (e) {
-        document.getElementById("app-upd-dot").className = "dot err";
-        document.getElementById("app-upd-status").textContent = String(e);
+        const message = String(e);
+        lastAppUpdateStatus = { ...(lastAppUpdateStatus || {}), error: message, status_note: message };
       } finally {
-        document.getElementById("app-upd-check-btn").disabled = appUpdateBusy;
+        appUpdatePhase = "";
+        renderAppUpdateStatus();
       }
     }
 
@@ -727,25 +739,28 @@
 
     document.getElementById("app-upd-check-btn").addEventListener("click", checkDesktopUpdateNow);
     document.getElementById("app-upd-apply-btn").addEventListener("click", async () => {
-      appUpdateBusy = true;
+      if (appUpdatePhase) return;
+      appUpdatePhase = "applying";
       renderAppUpdateStatus();
-      setError("");
       try {
-        await invoke("apply_desktop_update");
+        const applied = await invoke("apply_desktop_update");
+        if (!applied) throw new Error("No desktop update was installed. Check for updates and try again.");
       } catch (e) {
-        appUpdateBusy = false;
-        setError(String(e));
+        const message = String(e);
+        lastAppUpdateStatus = { ...(lastAppUpdateStatus || {}), error: message, status_note: message };
+        appUpdatePhase = "";
         renderAppUpdateStatus();
       }
     });
     document.getElementById("app-upd-auto-cb").addEventListener("change", async (evt) => {
-      setError("");
       try {
         const nextVal = await invoke("set_desktop_auto_update", { enabled: evt.target.checked });
         if (lastAppUpdateStatus) lastAppUpdateStatus.auto_update = !!nextVal;
       } catch (e) {
         evt.target.checked = !evt.target.checked;
-        setError(String(e));
+        const message = String(e);
+        lastAppUpdateStatus = { ...(lastAppUpdateStatus || {}), error: message, status_note: message };
+        renderAppUpdateStatus();
       }
     });
 

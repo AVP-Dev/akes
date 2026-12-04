@@ -19,6 +19,9 @@ const appJsSource = fs.readFileSync(appJsPath, "utf-8");
 const appCssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
 const serviceWorkerSource = fs.readFileSync(path.join(__dirname, "../web/static/sw.js"), "utf-8");
 const layoutSource = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
+const desktopUiSource = fs.readFileSync(path.join(__dirname, "../desktop/ui/index.html"), "utf-8");
+const desktopRustSource = fs.readFileSync(path.join(__dirname, "../desktop/src-tauri/src/lib.rs"), "utf-8");
+const releaseWorkflowSource = fs.readFileSync(path.join(__dirname, "../.github/workflows/release.yml"), "utf-8");
 
 function buildSandbox() {
   const sandbox = {
@@ -788,9 +791,11 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     desktopRail.includes('flex: 0 0 60px') &&
       desktopRail.includes('.sidebar[data-sidebar-collapsed="true"] .sidebar-collapsible { display: none; }') &&
       desktopRail.includes('.sidebar[data-sidebar-collapsed="true"] #akes-sidebar-toggle { display: none; }') &&
-      !desktopRail.includes(':hover') &&
-      !desktopRail.includes(':focus-within'),
-    "Collapsed desktop sidebar must remain a stable rail, hide the collapse button, and never fly out on hover/focus"
+      desktopRail.includes(':hover') &&
+      desktopRail.includes(':focus-within') &&
+      desktopRail.includes('flex-basis: min(260px, calc(100vw - 80px))') &&
+      desktopRail.includes(':hover #akes-sidebar-toggle'),
+    "Collapsed desktop sidebar must stay a compact rail until hover/focus, then smoothly expand with its toggle visible"
   );
   assert(
     appCssSource.includes('@media (max-width: 820px)') &&
@@ -798,7 +803,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Desktop collapse behavior must preserve the separate mobile drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v23";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v24";'),
     "Static PWA cache must be versioned for the corrected sidebar interaction"
   );
   assert(
@@ -807,7 +812,13 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
       appJsSource.includes('logo.setAttribute("aria-label", label)'),
     "Clicking the visible logo must expand a collapsed desktop rail accessibly"
   );
-  console.log("✔ Test 36: Stable collapsed sidebar, hidden toggle, and logo-to-expand passed");
+  assert(
+    layoutSource.includes('class="ico sidebar-toggle-arrow"') &&
+      layoutSource.includes('href="#ico-chevron-right"') &&
+      appCssSource.includes('.sidebar-toggle-btn[aria-expanded="true"] .sidebar-toggle-arrow'),
+    "The rail hover control must show a directional chevron that flips when the sidebar is pinned open"
+  );
+  console.log("✔ Test 36: Hover-expandable sidebar rail and directional toggle passed");
 })();
 
 (function testCommandPaletteAndRuntimeStatus() {
@@ -851,6 +862,34 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 37: Command palette, runtime status, and approval-card hierarchy passed");
 })();
 
+(function testDesktopUpdateRoutingAndVisibleErrors() {
+  assert(
+    desktopRustSource.includes('"app_launcher" | "app_check_desktop_update" => open_launcher(app)') &&
+      desktopRustSource.includes('"tray_launcher" | "tray_check_desktop_update" => open_launcher(app)') &&
+      !desktopRustSource.includes("check_interactive_from_menu"),
+    "App-menu and tray update actions must share the single launcher window, not spawn native dialogs"
+  );
+  assert(
+    desktopUiSource.includes('appUpdatePhase === "checking" ? tr.appUpdChecking : tr.appUpdUpdating') &&
+      desktopUiSource.includes('class="status-line" aria-live="polite"') &&
+      desktopUiSource.includes('dot.className = "dot busy"') &&
+      desktopUiSource.includes(': s.error;') &&
+      desktopUiSource.includes('lastAppUpdateStatus = { ...(lastAppUpdateStatus || {}), error: message, status_note: message }'),
+    "Desktop update checks and installation failures must be visible in the updater card"
+  );
+  assert(
+    desktopUiSource.includes("Automatically download, verify, and restart AKES Desktop") &&
+      desktopUiSource.includes("Updates only AKES Desktop, not the AKES Core server"),
+    "Desktop update UI must explicitly distinguish app updates from Core server updates"
+  );
+  assert(
+    releaseWorkflowSource.includes("target: aarch64-apple-darwin\n            arch: arm64") &&
+      releaseWorkflowSource.includes("target: x86_64-apple-darwin\n            arch: amd64"),
+    "macOS release must publish updater assets for both supported architectures"
+  );
+  console.log("✔ Test 38: Single-window desktop updates, visible progress/errors, and app/server separation passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 37 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 38 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");
