@@ -759,3 +759,30 @@ Hybrid Mode connects a native Desktop Client to a remote AKES Server (e.g., Linu
 
 (+) Remote AKES servers never hold persistent SSH/SMB/open-port credentials back to user laptops, and cannot perform unapproved local writes or command execution even under full server compromise.
 (-) Interactive local operations over Hybrid Mode require an active desktop bridge connection and user confirmation latency for sensitive steps; GUI prompt plumbing in Tauri complements headless CLI confirmation hooks.
+
+## ADR-031: Native GitHub Integration — OAuth Device Flow Accounts, Vault-Sealed Tokens, and Git Credential Injection (G9)
+
+**Date:** 2026-12-03
+**Status:** Accepted
+
+### Context
+
+AKES previously supported only a static GitHub PAT from config (`github.token` / `token_env`) shared by all users, with no account connection UI, no expiring-token handling, and no native repository browser, clone/copy/fork, or branch/worktree management surface. GitHub App user-access tokens expire and rotate via refresh tokens; credentials must never leak into frontend JavaScript, logs, Git remote URLs, or `.git/config`.
+
+### Decision
+
+1. **Per-user GitHub accounts with OAuth Device Flow as the primary flow:** New `github_accounts` table (migration `023`) binds one or more GitHub accounts to each AKES user (`UNIQUE(user_id, login)`), supporting `device` (default; works on desktop, headless, and browser deployments — no client secret, no callback URL), `oauth_web` (confidential web flow when admin configures `client_id` + `client_secret`), and `env_ref` (legacy `GITHUB_TOKEN`-style per-account fallback). AKES remains fully functional with zero connected accounts; local Git is unaffected.
+2. **Vault-sealed token storage:** Access and refresh tokens are AES-256-GCM sealed via the existing `security.Vault` (AAD binds `userID:accountID`), never returned by any API response, never logged (Redactor coverage), and never embedded in Git remote URLs or repository config. Git credential injection happens per process invocation via `GIT_CONFIG_COUNT/KEY/VALUE` (`http.https://github.com/.extraheader`) so tokens exist only in the child process environment for the duration of one clone/push.
+3. **Expiring-token lifecycle:** Token expiry timestamps are persisted; `AccessToken` transparently refreshes within a 2-minute safety window using the refresh token and persists rotated material atomically. On refresh failure the account is marked `reauth_required` and API calls fail closed with `401` until the user re-authorizes; disconnect deletes the row and all sealed material.
+4. **Repository operations reuse the existing subsystems:** `projects.Operations` (facade over `projects.Service` + `git.Client`) implements clone, independent copy (with/without history, with/without remote), GitHub API fork (origin=fork, upstream=source), fetch/pull (`--ff-only`, refuses dirty/diverged/conflict trees), push (never `--force`), branch create/switch/delete (never current or default branch, `-d` only), and worktree add/remove/list — all serialized by per-repository-path operation locks to prevent conflicting concurrent mutations. Overwrites of existing directories always require explicit confirmation (`allow_replace` / `ErrTargetExists`).
+5. **Agent launch reuses the task pipeline:** Launching an agent against a project creates a draft task in the existing state machine (draft → awaiting approval → approve/enqueue → Runner), which already enforces worktree isolation, single-writer locks, sandbox policy, Critic verification, and PUBLISH approvals. No parallel execution path is introduced.
+6. **Minimum GitHub permissions:** Device-flow scope `repo,read:org` (equivalent App permissions: Contents RW, Metadata R, Pull requests RW, Administration R for org repo listing). No webhooks, no private keys required. Git push and PR creation remain gated by the existing PUBLISH approval system.
+
+### Invariants
+
+Tokens never appear in HTTP responses, logs, remote URLs, argv, or on-disk Git metadata. Every repository mutation refuses dirty working trees unless explicitly forced. Existing projects are never overwritten without explicit confirmation. Unauthenticated operation (no GitHub accounts) is always supported.
+
+### Consequences
+
+(+) Desktop, headless, and browser deployments share one flow; multi-account and multi-user isolation are enforced server-side; revocation and expiry degrade gracefully to `reauth_required`.
+(-) Device Flow requires the user to enter a code at github.com/login/device (no silent SSO); organization repository visibility depends on granted `read:org` scope; fork availability is eventually consistent (polled up to 5×2 s).

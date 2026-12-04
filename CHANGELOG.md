@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] — Native GitHub Integration (feature branch)
+
+### Added
+- **GitHub App accounts (`internal/github/store.go`, `internal/github/oauth.go`, `internal/github/authclient.go`, `migrations/023_github_accounts.sql`)**: per-user, multi-account connections via OAuth Device Flow (no client secret required) or confidential web flow; access/refresh tokens vault-sealed (AES-256-GCM), transparent refresh before expiry, `reauth_required` fail-closed state, disconnect deletes sealed material.
+- **Repository browser & project operations (`internal/projects/ops.go`, `internal/app/github_handlers.go`)**: paginated/visibility-filtered repository listing with rate-limit reporting; clone, independent copy (with/without history, with/without remote, overwrite only on explicit confirmation), GitHub fork (origin + upstream), pull (`--ff-only`, conflict/dirty guards), push (never force), branch create/switch/delete (default/current protected), worktree add/remove/list; per-repository operation locks prevent concurrent mutations.
+- **Projects UI (`web/templates/projects.html`, `web/static/app.js`)**: GitHub / Local Projects / Workspaces views, in-page device-flow connect, repository browser, branch & worktree management, agent launch through the existing approval-gated task pipeline.
+- **Docs (`docs/github-app-registration.md`, `docs/decisions.md` ADR-031)**: GitHub App registration matrix (no private key, webhooks disabled), per-deployment flow guidance, security invariants.
+
+### Security
+- Git HTTPS credentials are injected per process via `GIT_CONFIG_COUNT/KEY/VALUE` (`http.https://github.com/.extraheader`) and never appear in remote URLs, `.git/config`, argv, logs, or HTTP responses (`internal/git/git.go`).
+
 ## [0.5.3] - 2026-12-03
 
 ### Fixed

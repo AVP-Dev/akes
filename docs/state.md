@@ -1,7 +1,12 @@
 # State Ledger — AKES
 
 ## Current Release: v0.5.3 — Cross-Platform Runtime Reliability
-- **Runtime reliability (`v0.5.3`, 2026-12-03):** Added bounded HTTP shutdown and SSE writes, asynchronous MCP discovery, low-cost SQLite liveness checks, periodic session/WAL cleanup, bounded Telegram retry backoff, and subprocess/stream cleanup. Scheduler jobs retain the synchronous `RunDue` completion contract while isolating panics and recording job status. Local Acceptance Gate is being rerun; hosted CI and release artifacts remain to be confirmed.
+- **Native GitHub Integration (feature branch `feature/native-github-integration`, 2026-12-04):**
+  - Per-user GitHub App accounts via OAuth Device Flow (primary; desktop/headless/browser) and optional confidential web flow; per-user multi-account, vault-sealed access/refresh tokens with automatic refresh and `reauth_required` fail-closed state (`migrations/023_github_accounts.sql`, `internal/github/store.go`, `internal/github/oauth.go`, `internal/github/authclient.go`, `internal/app/github_handlers.go`, ADR-031).
+  - Git credentials injected per-process via `GIT_CONFIG_*` extraheader — never in remote URLs, `.git/config`, argv, logs, or API responses (`internal/git/git.go` `CloneWithToken`/`PushWithToken`).
+  - Repository browser (pagination, visibility filter, search, rate-limit headers) and project operations facade: clone, independent copy (history/remote options, confirmed overwrite only), GitHub fork with upstream remote, fetch/pull `--ff-only`/push (never `--force`), branch create/switch/delete with default/current protection, worktree add/remove/list, per-repo operation locks (`internal/projects/ops.go`).
+  - Agent launch reuses the task pipeline (draft → explicit approval → worktree isolation → sandbox → Critic → PUBLISH); admin UI for Client ID / secret-env config; Projects section views GitHub / Local / Workspaces (`web/templates/projects.html`, `web/static/app.js`).
+  - Registration guide: `docs/github-app-registration.md` (no private key, webhooks disabled, minimum permissions Contents RW + Metadata R + PRs RW).
 
 ## Previous Release: v0.5.2 — Native Desktop Notifications & Browser Secure-Context Diagnostics
 - **macOS / Desktop Native Notifications Bridge (`v0.5.2`, 2026-12-03):**
