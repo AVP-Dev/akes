@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -76,6 +77,12 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
 				pid, _ := args["project_id"].(string)
 				cid, _ := args["conversation_id"].(string)
+				if currentConversation := domain.ConversationID(ctx); currentConversation != "" {
+					if cid != "" && cid != currentConversation {
+						return nil, errors.New("task conversation_id must match the authenticated current conversation")
+					}
+					cid = currentConversation
+				}
 				sha, _ := args["base_commit_sha"].(string)
 				ag, _ := args["assigned_agent"].(string)
 				return svc.CreateDraft(ctx, DraftInput{
@@ -135,7 +142,7 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 		},
 		{
 			Name:        "task.request_approval",
-			Description: "Submit a tracked task for user review after the user requests an implementation or explicitly asks to submit the task. Never call for a question, discussion, or in-chat plan; submitting does not grant approval or execute the task.",
+			Description: "Submit a tracked task. A direct current user implementation request may authorize one exact task only when it is owned by that user, bound to this conversation/project/base commit/spec hash, has explicit allowed_scope and acceptance criteria, and remains sandboxed. The server records the user-intent source, grants EXECUTE for that exact spec, and queues it; it never enables unisolated execution or publication. If any condition is missing, submit for ordinary user review. Never call for discussion, questions, or an in-chat plan.",
 			AccessLevel: domain.AccessPrepare,
 			Timeout:     5 * time.Second,
 			Parameters: map[string]any{
@@ -145,7 +152,20 @@ func RegisterTools(reg *tools.Registry, svc *Service, reviewReader ...ReviewRead
 				"additionalProperties": false,
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
-				return svc.RequestApproval(ctx, args["task_id"].(string))
+				taskID := args["task_id"].(string)
+				task, err := svc.Get(ctx, taskID)
+				if err != nil {
+					return nil, err
+				}
+				binding, bindErr := tools.BindDirectIntent(ctx, "task.execute", append([]string{task.ID, task.SpecHash, task.ProjectID, task.BaseCommitSHA}, task.AllowedScope...))
+				if bindErr == nil && canAutoApproveDirectTask(domain.UserIDFromContext(ctx), domain.ConversationID(ctx), domain.ExecutionScopeID(ctx), task, tools.TurnRequest(ctx)) {
+					queued, err := svc.ApproveAndEnqueue(ctx, task.ID, domain.UserIDFromContext(ctx), directTaskGrantNote(binding), false)
+					if err != nil {
+						return nil, err
+					}
+					return map[string]any{"status": "queued", "authorization_source": "direct_user_request", "task": queued, "approved_spec_hash": task.SpecHash, "sandbox_required": true, "publication_authorized": false}, nil
+				}
+				return svc.RequestApproval(ctx, taskID)
 			},
 		},
 		{

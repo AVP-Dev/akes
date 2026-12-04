@@ -48,11 +48,29 @@ type PermissionPolicy interface {
 
 type progressKey struct{}
 type turnRequestKey struct{}
+type directUserIntentKey struct{}
 
 // WithTurnRequest makes the latest user request available to policy-aware tools without
 // adding it to tool arguments or persisting it in action records.
 func WithTurnRequest(ctx context.Context, request string) context.Context {
 	return context.WithValue(ctx, turnRequestKey{}, request)
+}
+
+// WithDirectUserIntent marks whether the current request came from an attended user turn.
+// Background schedulers and delegated execution must explicitly set false; their prompts are
+// not new grants of authority even when they originated from an earlier user message.
+func WithDirectUserIntent(ctx context.Context, allowed bool) context.Context {
+	return context.WithValue(ctx, directUserIntentKey{}, allowed)
+}
+
+func DirectUserIntentAllowed(ctx context.Context) bool {
+	allowed, ok := ctx.Value(directUserIntentKey{}).(bool)
+	return ok && allowed
+}
+
+func DirectUserIntentSet(ctx context.Context) bool {
+	_, ok := ctx.Value(directUserIntentKey{}).(bool)
+	return ok
 }
 
 func TurnRequest(ctx context.Context) string {

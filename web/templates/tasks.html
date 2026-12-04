@@ -1,6 +1,6 @@
 {{define "tasks_body"}}
 {{$d := .Data}}
-<div class="page-wrap">
+<div class="page-wrap tasks-page">
   <div class="page-header">
     <div>
       <div class="toolbar-row gap-sm">
@@ -60,7 +60,7 @@
 
   <div class="list-stack">
     {{range $d.Tasks}}
-      <div class="card mb-0">
+      <div class="card mb-0" id="akes-task-{{.Task.ID}}" data-command-task="{{.Task.ID}}">
         {{$task := .Task}}
         <div class="row-between gap-sm">
           <div class="row-wrap gap-xs min-w-0">

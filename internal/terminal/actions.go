@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/hostmounts"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
@@ -672,6 +673,16 @@ func (s *ActionStore) Reject(ctx context.Context, id string) (*PendingAction, er
 
 func (s *ActionStore) ApproveAndRun(ctx context.Context, id string) (*PendingAction, error) {
 	return s.approveAndRun(ctx, id, nil)
+}
+
+// approveAndRunDirectMkdir executes one exact, already-validated mkdir action through os.Root.
+// The resource root is the target's existing parent and is never persisted as a reusable grant.
+func (s *ActionStore) approveAndRunDirectMkdir(ctx context.Context, id, target string) (*PendingAction, error) {
+	act := s.Get(id)
+	if act == nil || act.Command != "mkdir" || len(act.Args) != 1 || act.Args[0] != target || !filepath.IsAbs(target) {
+		return nil, errors.New("direct mkdir action does not match the authorized target")
+	}
+	return s.approveAndRun(ctx, id, []string{filepath.Dir(target)})
 }
 
 func (s *ActionStore) approveAndRun(ctx context.Context, id string, scopedRoots []string) (*PendingAction, error) {
@@ -1398,6 +1409,124 @@ func (s *ActionStore) FormatGrantSummaryForContext(userID, convID string, identi
 	return strings.TrimSpace(b.String())
 }
 
+// resolveDirectMkdirTarget authorizes one exact target named in the current request, either by
+// absolute path or by folder name plus a uniquely resolved external volume. Symlinked parents are
+// canonicalized before execution through os.Root; existing/protected targets, relative paths,
+// flags, and explanatory/negated/ambiguous requests stay on the ordinary approval path.
+func resolveDirectMkdirTarget(request string, command string, args []string) (string, bool) {
+	volumes, err := hostmounts.ExternalVolumes()
+	if err != nil {
+		return "", false
+	}
+	return resolveDirectMkdirTargetWithVolumes(request, command, args, volumes)
+}
+
+func resolveDirectMkdirTargetWithVolumes(request string, command string, args, volumes []string) (string, bool) {
+	if command != "mkdir" || len(args) != 1 {
+		return "", false
+	}
+	target := args[0]
+	if !filepath.IsAbs(target) || filepath.Clean(target) != target || security.IsSensitivePath(target) {
+		return "", false
+	}
+	text := normalizeFileIntentText(request)
+	exactTargetRequested := strings.Contains(request, target)
+	createVerb := strings.Contains(text, "создай") || strings.Contains(text, "создать") || strings.Contains(text, "создайте") || strings.Contains(text, "create") || strings.Contains(text, "make")
+	folderNoun := strings.Contains(text, "папк") || strings.Contains(text, "каталог") || strings.Contains(text, "директор") || strings.Contains(text, "folder") || strings.Contains(text, "directory")
+	if !createVerb || !folderNoun || strings.Contains(text, "не созда") || strings.Contains(text, "don t create") ||
+		strings.Contains(text, "do not create") || strings.Contains(text, "how to ") || strings.Contains(text, "how do i ") ||
+		strings.Contains(text, "should i ") || strings.Contains(text, "как создать") || strings.Contains(text, "можно ли") || strings.Contains(text, "стоит ли") ||
+		strings.Contains(text, "пример") || strings.Contains(text, "цитат") || strings.Contains(text, "quoted text") || strings.Contains(text, "example of") || strings.Contains(text, "readme") ||
+		strings.Contains(text, "website") || strings.Contains(text, "web page") || strings.Contains(text, "the page says") ||
+		strings.Contains(text, "the document says") || strings.Contains(text, "the repository says") || strings.Contains(text, "the repo says") ||
+		strings.Contains(text, "сайт говорит") || strings.Contains(text, "страница говорит") || strings.Contains(text, "документ говорит") || strings.Contains(text, "репозиторий говорит") {
+		return "", false
+	}
+	parent := filepath.Dir(target)
+	parentInfo, err := os.Stat(parent)
+	if err != nil || !parentInfo.IsDir() {
+		return "", false
+	}
+	resolvedParent, err := filepath.EvalSymlinks(parent)
+	if err != nil || !filepath.IsAbs(resolvedParent) || !directMkdirParentAllowed(resolvedParent, volumes) {
+		return "", false
+	}
+	if !exactTargetRequested && !matchesUniqueExternalVolume(text, filepath.Base(target), resolvedParent, volumes) {
+		return "", false
+	}
+	canonicalTarget := filepath.Join(resolvedParent, filepath.Base(target))
+	if security.IsSensitivePath(canonicalTarget) {
+		return "", false
+	}
+	if _, err := os.Lstat(canonicalTarget); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return "", false
+	}
+	return canonicalTarget, true
+}
+
+func directMkdirParentAllowed(parent string, volumes []string) bool {
+	canonicalize := func(paths ...string) []string {
+		out := make([]string, 0, len(paths))
+		for _, path := range paths {
+			if resolved, err := filepath.EvalSymlinks(path); err == nil {
+				out = append(out, resolved)
+			}
+		}
+		return out
+	}
+	var safeRoots []string
+	if home, err := os.UserHomeDir(); err == nil {
+		safeRoots = append(safeRoots, home)
+	}
+	safeRoots = append(safeRoots, os.TempDir())
+	if pathWithinRoots(parent, canonicalize(safeRoots...)) {
+		return true
+	}
+	for _, root := range volumes {
+		if pathWithinRoots(parent, []string{root}) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesUniqueExternalVolume(text, targetName, parent string, volumes []string) bool {
+	if (!strings.Contains(text, "external") && !strings.Contains(text, "removable") && !strings.Contains(text, "внешн") && !strings.Contains(text, "съемн") && !strings.Contains(text, "съёмн")) ||
+		len(volumes) == 0 || !containsIntentPhrase(text, normalizeFileIntentText(targetName)) {
+		return false
+	}
+	var named []string
+	requestedText := " " + text + " "
+	for _, volume := range volumes {
+		volumePhrase := normalizeFileIntentText(filepath.Base(volume))
+		if containsIntentPhrase(text, volumePhrase) {
+			named = append(named, volume)
+			requestedText = strings.ReplaceAll(requestedText, " "+volumePhrase+" ", " ")
+		}
+	}
+	if !containsIntentPhrase(strings.TrimSpace(requestedText), normalizeFileIntentText(targetName)) {
+		return false
+	}
+	var selected string
+	if len(named) == 1 {
+		selected = named[0]
+	} else if len(named) == 0 && len(volumes) == 1 {
+		selected = volumes[0]
+	} else {
+		return false
+	}
+	return pathWithinRoots(parent, []string{selected})
+}
+
+func containsIntentPhrase(text, phrase string) bool {
+	return phrase != "" && strings.Contains(" "+text+" ", " "+phrase+" ")
+}
+
+func directMkdirRequest(request string, command string, args []string) bool {
+	_, ok := resolveDirectMkdirTarget(request, command, args)
+	return ok
+}
+
 // RegisterActionTool registers terminal_request, which executes safe read-only commands immediately
 // and creates an approval-gated confirmation request with risk assessment for mutating/risky commands.
 type RiskAdviser func(context.Context, string, []string, string, RiskAssessment)
@@ -1429,6 +1558,16 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 			argv := stringArgs(args["args"])
 			cmdName, argv = normalizeCommandArgs(cmdName, argv)
 			reason, _ := args["reason"].(string)
+			directMkdirTarget, directMkdir := resolveDirectMkdirTarget(tools.TurnRequest(ctx), cmdName, argv)
+			if directMkdir {
+				binding, bindErr := tools.BindDirectIntent(ctx, "terminal.mkdir", []string{directMkdirTarget})
+				if bindErr != nil {
+					directMkdir = false
+				} else {
+					argv[0] = directMkdirTarget
+					reason = strings.TrimSpace(reason + " [" + binding.AuditMarker() + "]")
+				}
+			}
 
 			risk := ClassifyCommandRisk(cmdName, argv)
 			if risk.Level == "blocked" {
@@ -1509,6 +1648,17 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 			act, createErr := store.CreateInScopeChecked(userID, convID, domain.ExecutionScopeID(ctx), domain.TaskID(ctx), cmdName, argv, reason, risk, nil)
 			if createErr != nil {
 				return nil, createErr
+			}
+			if directMkdir {
+				approved, runErr := store.approveAndRunDirectMkdir(ctx, act.ID, directMkdirTarget)
+				if runErr != nil {
+					return nil, fmt.Errorf("execute directly requested directory creation: %w", runErr)
+				}
+				return map[string]any{
+					"status": "completed", "authorization_source": "direct_user_request", "action_id": approved.ID,
+					"risk": risk.Level, "command": cmdName + " " + strings.Join(argv, " "),
+					"exit_code": approved.ExitCode, "output": approved.Output,
+				}, nil
 			}
 			return map[string]any{
 				"status":                   "awaiting_user_approval",

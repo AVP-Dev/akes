@@ -760,6 +760,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		return r.RulesText, true
 	})
 	sched := scheduler.New(store, func(ctx context.Context, job scheduler.Job) error {
+		ctx = tools.WithDirectUserIntent(ctx, false)
 		if job.Kind == "task_draft" {
 			_, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
 				ProjectID:   job.ProjectID,
@@ -802,6 +803,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			return cfg.Execution.AllowedProjectRoots
 		}),
 		hosttools.RegisterDiagnostics(reg, store, cfg.Storage.DataDir, filepath.Join(cfg.Storage.LogsDir, "akes.log"), cfg.Server.ListenAddr),
+		hosttools.RegisterVolumes(reg),
 		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode),
 		execruntime.RegisterTools(reg, execSvc),
 		hybrid.RegisterTools(reg, bridgeMgr),
@@ -1190,7 +1192,7 @@ func dynamicToolRoutingCandidates(request string, tools []conversation.DecisionT
 func defaultPriorityTool(name string) bool {
 	switch name {
 	case "web.search", "web.fetch", "memory.search", "conversation.search",
-		"project.read_file", "project.list_files", "workspace_create", "code_execute", "host.diagnostics":
+		"project.read_file", "project.list_files", "workspace_create", "code_execute", "host.diagnostics", "host.volumes":
 		return true
 	default:
 		return false
@@ -1227,6 +1229,9 @@ func bilingualToolIntentBoosts(request string) map[string]int {
 	}
 	if hasAny("сервер", "диагностик", "лог", "память озу", "диск", "cpu", "нагрузк", "health", "diagnostics", "logs", "server") {
 		add(5, "host.diagnostics")
+	}
+	if hasAny("внешн", "съемн", "накопител", "флеш", "том", "external drive", "external storage", "removable", "volume", "usb drive") {
+		add(6, "host.volumes")
 	}
 	return boosts
 }

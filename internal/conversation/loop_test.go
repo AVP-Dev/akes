@@ -430,13 +430,23 @@ func TestAgentLoopAppliesToolResultDecisionToNextIteration(t *testing.T) {
 
 func TestSystemPromptKeepsDiscussionSeparateFromTaskApproval(t *testing.T) {
 	prompt := systemPromptForLang("en")
-	for _, phrase := range []string{"Short follow-ups", "Current instructions override retrieved memory", "Keep ordinary discussion", "Use the task workflow when the user directly requests an implementation", "Do not mention internal approval workflows"} {
+	for _, phrase := range []string{"Short follow-ups", "Current instructions override retrieved memory", "Keep ordinary discussion", "For a direct code implementation request, use the task workflow", "server may bind the current user request as one EXECUTE approval", "never set unisolated mode or publish", "Do not mention internal approval workflows"} {
 		if !strings.Contains(prompt, phrase) {
 			t.Errorf("system prompt is missing behavior rule %q", phrase)
 		}
 	}
 	if strings.Contains(prompt, "requires explicit user approval via task.create_draft") {
 		t.Fatal("system prompt still directs ordinary code discussion into task approval")
+	}
+}
+
+func TestSystemPromptUsesHostVolumesForExternalDriveRequests(t *testing.T) {
+	defs := []llm.ToolDefinition{{Type: "function", Function: llm.FunctionSchema{Name: "host.volumes"}}}
+	prompt := systemPromptForTurn("en", defs, false)
+	for _, phrase := range []string{"call host.volumes once", "if multiple match, ask which one", "revalidates the live mount", "server-side drives"} {
+		if !strings.Contains(prompt, phrase) {
+			t.Errorf("host-volume safety instruction missing %q", phrase)
+		}
 	}
 }
 

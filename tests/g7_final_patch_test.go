@@ -37,6 +37,8 @@ func TestFinalPatchConcurrentMaxTokensViaMockLLM(t *testing.T) {
 
 	var hits atomic.Int32
 	gate := make(chan struct{})
+	firstRequestStarted := make(chan struct{})
+	var releaseGate sync.Once
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
 			Stream bool              `json:"stream"`
@@ -45,8 +47,14 @@ func TestFinalPatchConcurrentMaxTokensViaMockLLM(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&payload); err == nil && len(payload.Tools) != 0 {
 			t.Errorf("tool_required=false still sent %d tool schemas", len(payload.Tools))
 		}
-		hits.Add(1)
-		<-gate
+		if hits.Add(1) == 1 {
+			close(firstRequestStarted)
+		}
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+			return
+		}
 		if payload.Stream {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: {\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":50,\"total_tokens\":100}}\n\ndata: [DONE]\n\n")
@@ -101,36 +109,38 @@ func TestFinalPatchConcurrentMaxTokensViaMockLLM(t *testing.T) {
 	c2, _ := application.Conversation.CreateConversation(aliceCtx, "", "C2", "en")
 
 	payloadPad := strings.Repeat("context ", 630)
-	var wg sync.WaitGroup
-	turnErrors := make(chan error, 2)
-	wg.Add(2)
+	firstResult := make(chan error, 1)
 	go func() {
-		defer wg.Done()
 		_, runErr := application.Conversation.RunTurn(aliceCtx, c1.ID, "hello one "+payloadPad, nil)
-		turnErrors <- runErr
+		firstResult <- runErr
 	}()
-	go func() {
-		defer wg.Done()
-		_, runErr := application.Conversation.RunTurn(aliceCtx, c2.ID, "hello two "+payloadPad, nil)
-		turnErrors <- runErr
-	}()
-
-	time.Sleep(150 * time.Millisecond)
-	close(gate)
-	wg.Wait()
-
-	budgetBlocks := 0
-	for range 2 {
-		if runErr := <-turnErrors; runErr != nil {
-			if strings.Contains(runErr.Error(), "budget exceeded") {
-				budgetBlocks++
-			} else {
-				t.Errorf("unexpected conversation turn error: %v", runErr)
-			}
-		}
+	select {
+	case <-firstRequestStarted: // The first request has already reserved its estimated tokens.
+	case <-time.After(10 * time.Second):
+		t.Fatal("first LLM request did not reach the blocking server")
 	}
-	if hits.Load() != 1 || budgetBlocks != 1 {
-		t.Fatalf("DEF-G7-007: expected one admitted LLM call and one budget rejection under MaxTokens=2000, got calls=%d rejected=%d", hits.Load(), budgetBlocks)
+
+	secondResult := make(chan error, 1)
+	go func() {
+		_, runErr := application.Conversation.RunTurn(aliceCtx, c2.ID, "hello two "+payloadPad, nil)
+		secondResult <- runErr
+	}()
+	var secondErr error
+	select {
+	case secondErr = <-secondResult:
+	case <-time.After(10 * time.Second):
+		t.Fatal("second turn did not complete its budget check")
+	}
+	if secondErr == nil || !strings.Contains(secondErr.Error(), "budget exceeded") {
+		t.Fatalf("expected second turn to be rejected while first reservation is active, got err=%v", secondErr)
+	}
+
+	releaseGate.Do(func() { close(gate) })
+	if firstErr := <-firstResult; firstErr != nil {
+		t.Errorf("first admitted conversation turn failed: %v", firstErr)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("DEF-G7-007: expected one admitted LLM call while concurrent budget reservation is active, got calls=%d", hits.Load())
 	}
 }
 

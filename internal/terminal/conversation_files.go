@@ -90,28 +90,28 @@ func deriveTemporaryFileOperations(request string) ([]string, bool) {
 	return []string{"file.create", "file.read", "file.delete"}, true
 }
 
-func hasExplicitBoundedFileAuthorization(request string) bool {
+// hasDirectBoundedFileIntent treats a complete, affirmative file workflow in the current
+// user turn as one-shot authorization for the exact generated temporary-directory scope.
+// The action adapter derives the operation set from that same request; no model output or
+// Decision Service recommendation can widen the grant.
+func hasDirectBoundedFileIntent(request string) bool {
 	text := normalizeFileIntentText(request)
 	_, completeFileTask := deriveTemporaryFileOperations(request)
 	if !completeFileTask || strings.Contains(text, "не разрешаю") || strings.Contains(text, "не даю разреш") ||
-		strings.Contains(text, "do not authorize") || strings.Contains(text, "don't authorize") ||
-		strings.Contains(text, "только после подтверж") || strings.Contains(text, "after confirmation") ||
-		strings.Contains(text, "кроме") || strings.Contains(text, "except") {
+		strings.Contains(text, "не создавай") || strings.Contains(text, "не удаляй") ||
+		strings.Contains(text, "do not authorize") || strings.Contains(text, "don t authorize") ||
+		strings.Contains(text, "do not create") || strings.Contains(text, "don t create") ||
+		strings.Contains(text, "do not delete") || strings.Contains(text, "don t delete") ||
+		strings.Contains(text, "только после подтверж") || strings.Contains(text, "сначала подтверди") ||
+		strings.Contains(text, "after confirmation") || strings.Contains(text, "only after approval") ||
+		strings.Contains(text, "только после одобр") || strings.Contains(text, "кроме") || strings.Contains(text, "except") ||
+		strings.Contains(text, "how to ") || strings.Contains(text, "how do i ") || strings.Contains(text, "should i ") ||
+		strings.Contains(text, "пример") || strings.Contains(text, "цитат") || strings.Contains(text, "объясни") ||
+		strings.Contains(text, "расскажи") || strings.Contains(text, "можно ли") || strings.Contains(text, "стоит ли") ||
+		strings.Contains(text, "quoted text") || strings.Contains(text, "example of") || strings.Contains(text, "explain how") {
 		return false
 	}
-	russian := strings.Contains(text, "разрешаю") || strings.Contains(text, "даю разрешение")
-	if russian {
-		return strings.Contains(text, "операц") &&
-			(strings.Contains(text, "внутри этого каталога") || strings.Contains(text, "внутри этой папки")) &&
-			(strings.Contains(text, "за его пределами") || strings.Contains(text, "за пределами этого каталога") || strings.Contains(text, "вне этого каталога")) &&
-			(strings.Contains(text, "до завершения задачи") || strings.Contains(text, "до конца задачи")) &&
-			(strings.Contains(text, "ничего не измен") || strings.Contains(text, "ничего не меняй"))
-	}
-	return (strings.Contains(text, "authorize") || strings.Contains(text, "allow")) &&
-		strings.Contains(text, "operation") && strings.Contains(text, "necessary") &&
-		(strings.Contains(text, "inside this directory") || strings.Contains(text, "within this directory") || strings.Contains(text, "inside this folder") || strings.Contains(text, "within this folder")) &&
-		(strings.Contains(text, "nothing outside") || strings.Contains(text, "do not change anything outside") || strings.Contains(text, "don't change anything outside")) &&
-		(strings.Contains(text, "until this task is complete") || strings.Contains(text, "until the task is complete") || strings.Contains(text, "until task completion"))
+	return true
 }
 
 func normalizeFileIntentText(value string) string {
@@ -142,7 +142,7 @@ func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guar
 		return errors.New("terminal action store is required")
 	}
 	if err := reg.Register(tools.Tool{
-		Name: "file.prepare", Description: "Prepare one grouped file scope for this task, listing only operations explicitly required by the user. Omit root unless the user named a directory; the server will choose a fresh temporary directory. If the user explicitly authorized these operations inside the new temporary directory for this task, the Go Policy Engine may activate that exact task scope automatically. Otherwise, the user reviews and approves the complete scope in one card. This tool performs no file CRUD.", AccessLevel: domain.AccessPrepare,
+		Name: "file.prepare", Description: "Prepare one grouped file scope for this task, listing only operations explicitly required by the user. Omit root unless the user named a directory; the server will choose a fresh temporary directory. A complete, affirmative request to create, verify, and remove temporary files authorizes only those derived operations inside the generated task directory; the Go Policy Engine activates that exact one-task scope without a duplicate approval. Ambiguous, negated, or explicitly approval-gated requests remain pending for the user. This tool performs no file CRUD.", AccessLevel: domain.AccessPrepare,
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{"operations": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"file.create", "file.write", "file.read", "file.delete", "file.list"}}}, "root": map[string]any{"type": "string", "description": "Optional exact directory explicitly named by the user"}, "reason": map[string]any{"type": "string"}}, "required": []string{"operations", "reason"}, "additionalProperties": false},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			if domain.UserIDFromContext(ctx) == "" {
@@ -195,7 +195,7 @@ func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guar
 			riskText := "Creates a new, empty temporary directory and limits approved file operations to that directory."
 			if seen["file.delete"] {
 				level = "high"
-				riskText = "Allows file deletion, limited to a new temporary directory named in the approval card."
+				riskText = "Allows file deletion, limited to a new temporary directory generated for this task."
 			}
 			stored := append([]string{root}, ops...)
 			guardInfo := FileScopeDecision{Status: "not_configured", Choice: "fallback_policy"}
@@ -210,7 +210,17 @@ func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guar
 			}
 			if guardRequiresHumanReview(guardInfo) {
 				level = "high"
-				riskText = "Decision Service recommends holding this plan for explicit human review. Operations remain limited to the exact temporary directory shown here."
+				riskText = "Decision Service raised an advisory risk concern. The Go Policy Engine still decides authorization from the user's direct request and the exact temporary-directory scope."
+			}
+			directAuthorization := rootWasGenerated && recognized && hasDirectBoundedFileIntent(userRequest)
+			var intentBinding tools.DirectIntentBinding
+			if directAuthorization {
+				resources := append([]string{root}, ops...)
+				intentBinding, tempErr = tools.BindDirectIntent(ctx, "conversation.file.workflow", resources)
+				directAuthorization = tempErr == nil && (intentBinding.ExecutionScopeID != "" || intentBinding.TaskID != "")
+				if directAuthorization {
+					reason = strings.TrimSpace(reason + " [" + intentBinding.AuditMarker() + "]")
+				}
 			}
 			act, createErr := store.CreateInScopeChecked(domain.UserIDFromContext(ctx), domain.ConversationID(ctx), domain.ExecutionScopeID(ctx), domain.TaskID(ctx), "file.scope", stored, reason, RiskAssessment{Level: level, Risks: riskText}, nil)
 			if createErr != nil {
@@ -221,12 +231,12 @@ func RegisterConversationFileTools(reg *tools.Registry, store *ActionStore, guar
 			act.SuggestedRoots = []string{root}
 			act.AllowAlwaysEligible = false
 			act.AlwaysReason = "Temporary file scopes are limited to the current task."
-			if rootWasGenerated && recognized && hasExplicitBoundedFileAuthorization(userRequest) && !guardRequiresHumanReview(guardInfo) {
+			if directAuthorization {
 				approved, grant, approveErr := store.ApproveWithScope(ctx, act.ID, GrantRequest{GrantMode: "task"})
 				if approveErr != nil {
-					return nil, fmt.Errorf("activate explicitly authorized temporary file scope: %w", approveErr)
+					return nil, fmt.Errorf("activate directly requested temporary file scope: %w", approveErr)
 				}
-				return map[string]any{"status": "authorized", "authorization_source": "explicit_user_permission", "action_id": approved.ID, "grant_mode": grant.GrantMode, "scope_summary": approved.ScopeSummary, "operations": grant.AllowedCommands, "resource_root": grant.ResourceRoots[0], "expires_at": grant.ExpiresAt, "decision_guard": guardInfo}, nil
+				return map[string]any{"status": "authorized", "authorization_source": "direct_user_request", "action_id": approved.ID, "grant_mode": grant.GrantMode, "scope_summary": approved.ScopeSummary, "operations": grant.AllowedCommands, "resource_root": grant.ResourceRoots[0], "expires_at": grant.ExpiresAt, "decision_guard": guardInfo}, nil
 			}
 			return map[string]any{"status": "awaiting_user_approval", "action_id": act.ID, "command": act.Command, "args": act.Args, "risk": act.Risk, "risks": act.Risks, "reason": act.Reason, "scope_summary": act.ScopeSummary, "suggested_commands": act.SuggestedCommands, "suggested_resource_roots": act.SuggestedRoots, "allow_always_eligible": false, "always_reason": act.AlwaysReason, "decision_guard": guardInfo}, nil
 		},

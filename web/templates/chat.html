@@ -150,19 +150,23 @@
       {{end}}
     </div>
 
-    {{if $d.ActiveConv.ID}}
     <div class="chat-topbar-right">
-      {{if $d.TotalTokens}}<span class="meta-chip mono tabular-nums chat-tok-chip" title="Использовано токенов в диалоге">{{$d.TotalTokens}} tok</span>{{end}}
-      <button type="button" id="akes-copy-conv-btn" class="pill-select export-pill hide-mobile" title="Скопировать весь диалог">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
-        <span>Копировать</span>
-      </button>
-      <a href="/api/conversations/{{$d.ActiveConv.ID}}/export?format=md" class="pill-select export-pill hide-mobile" download title="Выгрузить диалог в Markdown">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
-        <span>Экспорт</span>
-      </a>
+      {{if $d.ActiveConv.ID}}
+        {{if $d.TotalTokens}}<span class="meta-chip mono tabular-nums chat-tok-chip" title="Использовано токенов в диалоге">{{$d.TotalTokens}} tok</span>{{end}}
+        <button type="button" id="akes-copy-conv-btn" class="pill-select export-pill hide-mobile" title="Скопировать весь диалог">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
+          <span>Копировать</span>
+        </button>
+        <a href="/api/conversations/{{$d.ActiveConv.ID}}/export?format=md" class="pill-select export-pill hide-mobile" download title="Выгрузить диалог в Markdown">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
+          <span>Экспорт</span>
+        </a>
+      {{end}}
+      <span class="runtime-status-chip" data-runtime-status role="status" aria-live="polite" hidden title="{{if eq $.Lang "ru"}}Статус sandbox для локального выполнения кода{{else}}Sandbox status for local code execution{{end}}">
+        <span class="runtime-status-dot" aria-hidden="true"></span>
+        <span data-runtime-status-label>{{if eq $.Lang "ru"}}Проверка sandbox…{{else}}Checking sandbox…{{end}}</span>
+      </span>
     </div>
-    {{end}}
   </div>
 
   {{if $d.ActiveConv.ID}}

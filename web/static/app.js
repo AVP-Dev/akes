@@ -501,6 +501,233 @@
     });
   })();
 
+  (function initCommandPalette() {
+    var overlay = document.getElementById("akes-command-palette");
+    var input = document.getElementById("akes-command-query");
+    var results = document.getElementById("akes-command-results");
+    if (!overlay || !input || !results) return;
+
+    var commands = [];
+    var activeIndex = -1;
+    var returnFocus = null;
+    var ru = isRU();
+
+    function collectCommands() {
+      var items = [];
+      var newChat = document.querySelector(".new-chat-form");
+      if (newChat) items.push({
+        label: ru ? "Новый диалог" : "New conversation",
+        detail: ru ? "Начать с чистого контекста" : "Start with a clean context",
+        keywords: "chat create new conversation диалог чат создать",
+        run: function () { newChat.requestSubmit ? newChat.requestSubmit() : newChat.submit(); }
+      });
+      document.querySelectorAll(".sidebar a.nav-link[href]").forEach(function (link) {
+        var label = (link.textContent || "").trim();
+        if (!label) return;
+        items.push({
+          label: label,
+          detail: link.getAttribute("href") || "",
+          keywords: label + " " + (link.getAttribute("href") || ""),
+          run: function () { window.location.assign(link.href); }
+        });
+      });
+      document.querySelectorAll(".sidebar-history a.history-item[href]").forEach(function (link) {
+        var label = (link.textContent || "").trim();
+        if (!label) return;
+        items.push({
+          label: label,
+          detail: ru ? "Недавний диалог" : "Recent conversation",
+          keywords: label + " conversation chat диалог",
+          run: function () { window.location.assign(link.href); }
+        });
+      });
+      document.querySelectorAll("#akes-project-wrap [data-project-opt]").forEach(function (option) {
+        var label = (option.getAttribute("data-project-label") || "").trim();
+        if (!label) return;
+        items.push({
+          label: label,
+          detail: ru ? "Выбрать проект для диалога" : "Select project for this conversation",
+          keywords: label + " project проект",
+          run: function () { option.click(); }
+        });
+      });
+      document.querySelectorAll(".projects-page .list-stack .card strong").forEach(function (projectName) {
+        var label = (projectName.textContent || "").trim();
+        if (!label) return;
+        items.push({
+          label: label,
+          detail: ru ? "Найти проект в списке" : "Find project in registry",
+          keywords: label + " project проект",
+          run: function () { window.location.assign("/projects?q=" + encodeURIComponent(label)); }
+        });
+      });
+      document.querySelectorAll(".tasks-page [data-command-task]").forEach(function (taskCard) {
+        var title = taskCard.querySelector("strong");
+        var label = title ? title.textContent.trim() : "";
+        if (!label) return;
+        items.push({
+          label: label,
+          detail: ru ? "Задача" : "Task",
+          keywords: label + " " + taskCard.textContent + " task задача",
+          run: function () {
+            if (window.location.pathname === "/tasks") {
+              taskCard.scrollIntoView({ behavior: "smooth", block: "center" });
+              taskCard.classList.add("command-target-highlight");
+              setTimeout(function () { taskCard.classList.remove("command-target-highlight"); }, 1500);
+            } else {
+              window.location.assign("/tasks#akes-task-" + encodeURIComponent(taskCard.getAttribute("data-command-task")));
+            }
+          }
+        });
+      });
+      return items;
+    }
+
+    function choose(index) {
+      var options = results.querySelectorAll("[role=option]");
+      if (!options.length) { activeIndex = -1; input.removeAttribute("aria-activedescendant"); return; }
+      activeIndex = Math.max(0, Math.min(index, options.length - 1));
+      options.forEach(function (option, i) {
+        option.setAttribute("aria-selected", i === activeIndex ? "true" : "false");
+      });
+      input.setAttribute("aria-activedescendant", options[activeIndex].id);
+      options[activeIndex].scrollIntoView({ block: "nearest" });
+    }
+
+    function render() {
+      ru = isRU();
+      var query = (input.value || "").trim().toLocaleLowerCase();
+      var matches = collectCommands().filter(function (item) {
+        return !query || (item.label + " " + item.detail + " " + item.keywords).toLocaleLowerCase().includes(query);
+      }).slice(0, 14);
+      results.replaceChildren();
+      activeIndex = -1;
+      input.removeAttribute("aria-activedescendant");
+      if (!matches.length) {
+        var empty = document.createElement("p");
+        empty.className = "command-palette-empty";
+        empty.textContent = ru ? "Ничего не найдено" : "No matching destination";
+        results.appendChild(empty);
+        return;
+      }
+      matches.forEach(function (item, index) {
+        var option = document.createElement("button");
+        option.type = "button";
+        option.id = "akes-command-option-" + index;
+        option.className = "command-palette-option";
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        var copy = document.createElement("span");
+        copy.className = "command-palette-option-copy";
+        var title = document.createElement("strong");
+        title.textContent = item.label;
+        var detail = document.createElement("small");
+        detail.textContent = item.detail;
+        copy.appendChild(title);
+        copy.appendChild(detail);
+        var enter = document.createElement("kbd");
+        enter.textContent = "↵";
+        option.appendChild(copy);
+        option.appendChild(enter);
+        option.addEventListener("mouseenter", function () { choose(index); });
+        option.addEventListener("click", function () { close(); item.run(); });
+        results.appendChild(option);
+      });
+      choose(0);
+    }
+
+    function open() {
+      returnFocus = document.activeElement;
+      if (window.innerWidth <= 820) {
+        if (returnFocus && returnFocus.closest && returnFocus.closest(".sidebar")) {
+          returnFocus = document.querySelector(".mobile-header [data-command-open]") || returnFocus;
+        }
+        if (window.akesCloseSidebar) window.akesCloseSidebar();
+      }
+      overlay.hidden = false;
+      document.body.classList.add("command-palette-open");
+      input.value = "";
+      render();
+      input.focus();
+    }
+
+    function close() {
+      if (overlay.hidden) return;
+      overlay.hidden = true;
+      document.body.classList.remove("command-palette-open");
+      input.removeAttribute("aria-activedescendant");
+      if (returnFocus && typeof returnFocus.focus === "function") returnFocus.focus();
+    }
+
+    document.addEventListener("click", function (evt) {
+      if (evt.target.closest("[data-command-open]")) { evt.preventDefault(); open(); }
+    });
+    document.addEventListener("keydown", function (evt) {
+      if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "k") {
+        evt.preventDefault();
+        if (overlay.hidden) open(); else close();
+        return;
+      }
+      if (overlay.hidden) return;
+      if (evt.key === "Escape") { evt.preventDefault(); close(); }
+      else if (evt.target === input && evt.key === "ArrowDown") { evt.preventDefault(); choose(activeIndex + 1); }
+      else if (evt.target === input && evt.key === "ArrowUp") { evt.preventDefault(); choose(activeIndex - 1); }
+      else if (evt.target === input && evt.key === "Enter" && activeIndex >= 0) {
+        evt.preventDefault();
+        var option = results.querySelectorAll("[role=option]")[activeIndex];
+        if (option) option.click();
+      }
+      else if (evt.key === "Tab") {
+        var focusable = overlay.querySelectorAll("input, button:not([disabled])");
+        if (!focusable.length) return;
+        var first = focusable[0];
+        var last = focusable[focusable.length - 1];
+        if (evt.shiftKey && document.activeElement === first) { evt.preventDefault(); last.focus(); }
+        else if (!evt.shiftKey && document.activeElement === last) { evt.preventDefault(); first.focus(); }
+      }
+    });
+    input.addEventListener("input", render);
+    overlay.addEventListener("click", function (evt) { if (evt.target === overlay) close(); });
+  })();
+
+  (function defineRuntimeStatusLoader() {
+    var cachedStatus = null;
+    var cachedAt = 0;
+    var pendingStatus = null;
+    function applyStatus(chip, data) {
+      var label = chip.querySelector("[data-runtime-status-label]");
+      var verified = Boolean(data && data.sandbox_verified);
+      var backend = data && data.sandbox_backend ? String(data.sandbox_backend) : "unknown";
+      chip.classList.toggle("is-verified", verified);
+      chip.classList.toggle("is-unverified", !verified);
+      chip.title = isRU()
+        ? "Изоляция локального выполнения кода: " + (verified ? "проверена" : "не подтверждена") + " · " + backend
+        : "Local code execution isolation: " + (verified ? "verified" : "not verified") + " · " + backend;
+      if (label) label.textContent = isRU()
+        ? (verified ? "Sandbox · защищён" : "Sandbox · не проверен")
+        : (verified ? "Sandbox · verified" : "Sandbox · unverified");
+      chip.hidden = false;
+    }
+    window.akesRefreshRuntimeStatus = function () {
+      var chip = document.querySelector("[data-runtime-status]");
+      if (!chip) return;
+      if (cachedStatus && Date.now() - cachedAt < 60000) { applyStatus(chip, cachedStatus); return; }
+      if (!pendingStatus) {
+        pendingStatus = fetch("/api/capabilities", { credentials: "same-origin", cache: "no-store" })
+          .then(function (response) { if (!response.ok) throw new Error("capabilities unavailable"); return response.json(); })
+          .then(function (data) { cachedStatus = data; cachedAt = Date.now(); return data; })
+          .finally(function () { pendingStatus = null; });
+      }
+      pendingStatus.then(function (data) { applyStatus(chip, data); }).catch(function () {
+        chip.classList.add("is-unverified");
+        chip.title = isRU() ? "Не удалось получить статус sandbox" : "Sandbox status unavailable";
+        var label = chip.querySelector("[data-runtime-status-label]");
+        if (label) label.textContent = isRU() ? "Sandbox · статус недоступен" : "Sandbox · status unavailable";
+        chip.hidden = false;
+      });
+    };
+  })();
+
   (function initPWAInstall() {
     var installBtn = document.getElementById("akes-install-btn");
     if (!installBtn) return;
@@ -2522,6 +2749,8 @@
     card.className = "card approval-card";
     card.setAttribute("data-action-id", aid);
     if (act.command === "file.scope") card.setAttribute("data-file-scope", "true");
+    card.setAttribute("data-suggested-commands", JSON.stringify(act.suggested_commands || []));
+    card.setAttribute("data-suggested-resource-roots", JSON.stringify(act.suggested_resource_roots || []));
 
     var header = document.createElement("div");
     header.className = "approval-header";
@@ -2704,14 +2933,23 @@
     };
     if (isOk) {
       fetchOpts.headers["Content-Type"] = "application/json";
+      var fileScope = card && card.getAttribute("data-file-scope") === "true";
+      function cardArrayAttribute(name) {
+        try {
+          var value = JSON.parse(card && card.getAttribute(name) || "[]");
+          return Array.isArray(value) ? value : [];
+        } catch (_) {
+          return [];
+        }
+      }
       function csvValues(selector) {
         return card ? Array.from(card.querySelectorAll(selector)).map(function (el) { return el.value; }).join(",").split(",").map(function (v) { return v.trim(); }).filter(Boolean) : [];
       }
       var expiryField = card && card.querySelector(".approval-grant-expiry");
       fetchOpts.body = JSON.stringify({
         grant_mode: grantMode,
-        allowed_commands: fileScope ? (act.suggested_commands || []) : csvValues(".approval-grant-commands"),
-        resource_roots: fileScope ? (act.suggested_resource_roots || []) : csvValues(".approval-grant-roots"),
+        allowed_commands: fileScope ? cardArrayAttribute("data-suggested-commands") : csvValues(".approval-grant-commands"),
+        resource_roots: fileScope ? cardArrayAttribute("data-suggested-resource-roots") : csvValues(".approval-grant-roots"),
         exclusions: fileScope ? [] : csvValues(".approval-grant-exclusions"),
         expiry_minutes: expiryField ? Number(expiryField.value || 0) : 0
       });
@@ -6843,6 +7081,7 @@
     initTaskEvidence();
     initDesktopNotificationsUI();
     initVersionUpdates();
+    if (window.akesRefreshRuntimeStatus) window.akesRefreshRuntimeStatus();
     syncThemeUI();
   }
 

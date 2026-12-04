@@ -1,15 +1,20 @@
 # Changelog
 
-## [Unreleased] — Native GitHub Integration (feature branch)
+## [0.5.4] - 2026-12-04
 
 ### Added
-- **GitHub App accounts (`internal/github/store.go`, `internal/github/oauth.go`, `internal/github/authclient.go`, `migrations/023_github_accounts.sql`)**: per-user, multi-account connections via OAuth Device Flow (no client secret required) or confidential web flow; access/refresh tokens vault-sealed (AES-256-GCM), transparent refresh before expiry, `reauth_required` fail-closed state, disconnect deletes sealed material.
-- **Repository browser & project operations (`internal/projects/ops.go`, `internal/app/github_handlers.go`)**: paginated/visibility-filtered repository listing with rate-limit reporting; clone, independent copy (with/without history, with/without remote, overwrite only on explicit confirmation), GitHub fork (origin + upstream), pull (`--ff-only`, conflict/dirty guards), push (never force), branch create/switch/delete (default/current protected), worktree add/remove/list; per-repository operation locks prevent concurrent mutations.
-- **Projects UI (`web/templates/projects.html`, `web/static/app.js`)**: GitHub / Local Projects / Workspaces views, in-page device-flow connect, repository browser, branch & worktree management, agent launch through the existing approval-gated task pipeline.
-- **Docs (`docs/github-app-registration.md`, `docs/decisions.md` ADR-031)**: GitHub App registration matrix (no private key, webhooks disabled), per-deployment flow guidance, security invariants.
+- **Bounded Direct-Intent Authorizations (`internal/tools`, `internal/tasks`, `internal/terminal`, `internal/hostmounts`, `migrations/024_task_execution_scope.sql`):** Authenticated attended user requests can authorize only a narrowly scoped temporary-file workflow, exact-path directory creation, or a task bound to the current user, conversation, project revision, execution scope, and acceptance criteria. Background scheduler prompts cannot mint these grants. Added read-only external-volume discovery with fail-closed platform classification and request-hash audit records.
+- **Desktop and Chat UX (`web/`, `desktop/src-tauri`):** Added a keyboard/mobile command palette, sandbox verification status, clearer approval cards, and hover/focus expansion for the desktop sidebar. On macOS, closing the main window now hides it; the Dock icon restores it, while explicit Quit still stops the app.
+- **Native GitHub Integration:** Added per-user vault-sealed GitHub App accounts with OAuth Device Flow, refresh lifecycle, process-scoped Git credentials, a repository browser, and guarded clone/copy/fork/pull/push/branch/worktree operations. Agent launch remains in the approval-gated task pipeline. See [GitHub App registration](docs/github-app-registration.md) and ADR-031.
+
+### Changed
+- Bumped AKES Core and Tauri Desktop to `0.5.4`; GitHub and MCP client version identifiers now follow the shared build version.
+
+### Fixed
+- **Approval Card handler (`web/static/app.js`):** Removed references to unavailable `act` and `fileScope` variables.
 
 ### Security
-- Git HTTPS credentials are injected per process via `GIT_CONFIG_COUNT/KEY/VALUE` (`http.https://github.com/.extraheader`) and never appear in remote URLs, `.git/config`, argv, logs, or HTTP responses (`internal/git/git.go`).
+- Git HTTPS credentials are injected per process via `GIT_CONFIG_COUNT/KEY/VALUE` and never appear in remote URLs, `.git/config`, argv, logs, or HTTP responses (`internal/git/git.go`).
 
 ## [0.5.3] - 2026-12-03
 

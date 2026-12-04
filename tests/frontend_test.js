@@ -17,6 +17,8 @@ console.log("=== AKES Frontend Automated Test Suite ===");
 const appJsPath = path.join(__dirname, "../web/static/app.js");
 const appJsSource = fs.readFileSync(appJsPath, "utf-8");
 const appCssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+const serviceWorkerSource = fs.readFileSync(path.join(__dirname, "../web/static/sw.js"), "utf-8");
+const layoutSource = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
 
 function buildSandbox() {
   const sandbox = {
@@ -780,6 +782,71 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 35: Restructured settings architecture, admin gating, and sub-pages passed");
 })();
 
+(function testCollapsedSidebarHoverPeek() {
+  const desktopRail = appCssSource.slice(appCssSource.indexOf('@media (min-width: 821px)'), appCssSource.indexOf('.brand {'));
+  assert(
+    desktopRail.includes('flex: 0 0 60px') &&
+      desktopRail.includes(':hover') &&
+      desktopRail.includes(':focus-within') &&
+      desktopRail.includes('width: min(260px, calc(100vw - 80px))') &&
+      desktopRail.includes('box-shadow: 12px 0 36px') &&
+      appCssSource.includes('@media (min-width: 821px) and (hover: none)'),
+    "Collapsed desktop sidebar must peek over content on hover/focus without taking extra layout width"
+  );
+  assert(
+    appCssSource.includes('@media (max-width: 820px)') &&
+      appCssSource.includes('.sidebar.open { transform: translateX(0); }'),
+    "Desktop hover-peek must preserve the separate mobile drawer behavior"
+  );
+  assert(
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v22";'),
+    "Static PWA cache must be versioned to invalidate the previous sidebar stylesheet"
+  );
+  assert(
+    layoutSource.includes('<a href="/" class="brand-link">') &&
+      layoutSource.includes('<span class="brand-title sidebar-collapsible">{{.AppName}}</span>'),
+    "Collapsed rail must keep the logo visible and reveal only its brand label on hover"
+  );
+  console.log("✔ Test 36: Collapsed desktop sidebar hover-peek and mobile drawer separation passed");
+})();
+
+(function testCommandPaletteAndRuntimeStatus() {
+  const chatTemplateSource = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+  const projectsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/projects.html"), "utf-8");
+  const tasksHtml = fs.readFileSync(path.join(__dirname, "../web/templates/tasks.html"), "utf-8");
+  const paletteStart = appJsSource.indexOf("(function initCommandPalette()");
+  const paletteEnd = appJsSource.indexOf("(function defineRuntimeStatusLoader()", paletteStart);
+  const paletteCode = appJsSource.slice(paletteStart, paletteEnd);
+  assert(
+    layoutSource.includes('id="akes-command-palette"') &&
+      layoutSource.includes('data-command-open') &&
+      layoutSource.includes('class="icon-btn mobile-hdr-btn" data-command-open') &&
+      layoutSource.includes('id="akes-command-query"') &&
+      paletteCode.includes('evt.metaKey || evt.ctrlKey') &&
+      paletteCode.includes('evt.key.toLowerCase() === "k"') &&
+      paletteCode.includes('sidebar-history a.history-item[href]') &&
+      paletteCode.includes('#akes-project-wrap [data-project-opt]') &&
+      paletteCode.includes('.tasks-page [data-command-task]') &&
+      paletteCode.includes('title.textContent = item.label') &&
+      projectsHtml.includes('class="page-wrap projects-page"') &&
+      tasksHtml.includes('data-command-task="{{.Task.ID}}"'),
+    "Command palette must be reachable on mobile/desktop, support Cmd/Ctrl+K, and search recent chats safely"
+  );
+  assert(
+    chatTemplateSource.includes('data-runtime-status') &&
+      appJsSource.includes('fetch("/api/capabilities"') &&
+      appCssSource.includes('.runtime-status-chip.is-verified'),
+    "Chat context bar must display the verified/unverified local sandbox status"
+  );
+  assert(
+    appCssSource.includes('.approval-card') &&
+      appCssSource.includes('approval-card-enter') &&
+      appCssSource.includes('.approval-actions-row .btn-primary'),
+    "Approval cards must retain clear risk hierarchy and responsive action emphasis"
+  );
+  console.log("✔ Test 37: Command palette, runtime status, and approval-card hierarchy passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 35 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 37 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

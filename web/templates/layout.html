@@ -64,13 +64,13 @@
   <div id="akes-sidebar-backdrop" class="sidebar-backdrop" onclick="akesCloseSidebar()" aria-hidden="true"></div>
   <aside id="akes-sidebar" class="sidebar" data-sidebar-collapsed="false" aria-label="Main navigation">
     <div class="brand">
-      <a href="/" class="brand-link sidebar-collapsible">
+      <a href="/" class="brand-link">
         <svg class="brand-logo" viewBox="0 0 120 120" aria-hidden="true">
           <rect width="120" height="120" rx="26" class="logo-bg"/>
           <path d="M28 92 V56 L56 28 H66 V44 L42 68 V92 H28 Z" fill="currentColor"/>
           <path d="M72 44 H86 V92 H72 V76 H54 V62 H72 V44 Z" class="logo-accent"/>
         </svg>
-        <span class="brand-title">{{.AppName}}</span>
+        <span class="brand-title sidebar-collapsible">{{.AppName}}</span>
       </a>
       <button type="button" id="akes-sidebar-toggle" class="icon-btn sidebar-toggle-btn" aria-label="Toggle sidebar" aria-expanded="true">
         <svg class="ico" aria-hidden="true"><use href="#ico-sidebar"/></svg>
@@ -87,6 +87,11 @@
       </button>
     </form>
     <nav class="nav-links">
+      <button type="button" class="nav-link sidebar-rail-center command-open-btn" data-command-open title="{{if eq .Lang "ru"}}Быстрый переход · Ctrl/⌘K{{else}}Quick switch · Ctrl/⌘K{{end}}" aria-label="{{if eq .Lang "ru"}}Быстрый переход{{else}}Quick switch{{end}}">
+        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-search"/></svg>
+        <span class="sidebar-collapsible">{{if eq .Lang "ru"}}Быстрый переход{{else}}Quick switch{{end}}</span>
+        <kbd class="sidebar-collapsible command-shortcut">Ctrl/⌘K</kbd>
+      </button>
       <a class="nav-link sidebar-rail-center {{if eq .ActiveNav "chat"}}active{{end}}" href="/" title="{{call .T "nav.chat"}}">
         <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-chat"/></svg>
         <span class="sidebar-collapsible">{{call .T "nav.chat"}}</span>
@@ -192,6 +197,9 @@
             <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
           </a>
         {{end}}
+        <button type="button" class="icon-btn mobile-hdr-btn" data-command-open title="{{if eq .Lang "ru"}}Быстрый переход (Ctrl/⌘K){{else}}Quick switch (Ctrl/⌘K){{end}}" aria-label="{{if eq .Lang "ru"}}Быстрый переход{{else}}Quick switch{{end}}">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-search"/></svg>
+        </button>
         <a href="/" class="icon-btn mobile-hdr-btn" title="{{call .T "chat.new"}}" aria-label="{{call .T "chat.new"}}">
           <svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>
         </a>
@@ -212,6 +220,18 @@
   </div>
 </div>
 {{template "modals_shared" .}}
+<div id="akes-command-palette" class="command-palette-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="akes-command-title">
+  <section class="command-palette-panel">
+    <header class="command-palette-head">
+      <svg class="ico" aria-hidden="true"><use href="#ico-search"/></svg>
+      <label id="akes-command-title" class="sr-only" for="akes-command-query">{{if eq .Lang "ru"}}Быстрый переход{{else}}Quick switch{{end}}</label>
+      <input id="akes-command-query" class="command-palette-input" type="search" autocomplete="off" spellcheck="false" placeholder="{{if eq .Lang "ru"}}Найти чат, проект или раздел…{{else}}Search chats, projects, or pages…{{end}}" aria-controls="akes-command-results" aria-activedescendant="">
+      <kbd class="command-esc">ESC</kbd>
+    </header>
+    <div id="akes-command-results" class="command-palette-results" role="listbox" aria-label="{{if eq .Lang "ru"}}Результаты поиска{{else}}Search results{{end}}"></div>
+    <footer class="command-palette-footer"><span>{{if eq .Lang "ru"}}↑↓ выбрать{{else}}↑↓ navigate{{end}}</span><span>{{if eq .Lang "ru"}}↵ открыть{{else}}↵ open{{end}}</span><span>ESC {{if eq .Lang "ru"}}закрыть{{else}}close{{end}}</span></footer>
+  </section>
+</div>
 <div id="akes-toast-stack" class="akes-toast-stack" role="region" aria-label="Notifications" aria-live="polite"></div>
 <div id="akes-update-corner" class="akes-update-corner" hidden>
   <button type="button" id="akes-update-pill" class="akes-update-circle" aria-expanded="false" aria-haspopup="dialog" aria-controls="akes-update-popover" title="{{if eq .Lang "ru"}}Доступно обновление AKES{{else}}AKES update available{{end}}">

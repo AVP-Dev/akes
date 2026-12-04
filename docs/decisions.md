@@ -786,3 +786,46 @@ Tokens never appear in HTTP responses, logs, remote URLs, argv, or on-disk Git m
 
 (+) Desktop, headless, and browser deployments share one flow; multi-account and multi-user isolation are enforced server-side; revocation and expiry degrade gracefully to `reauth_required`.
 (-) Device Flow requires the user to enter a code at github.com/login/device (no silent SSO); organization repository visibility depends on granted `read:org` scope; fork availability is eventually consistent (polled up to 5×2 s).
+## ADR-032: Direct User Intent as Bounded One-Shot Authorization
+
+**Date:** 2026-12-03
+**Status:** Accepted
+
+### Context
+
+The conversational agent can prepare an action the user directly requested, yet some ordinary, bounded operations still produce a second approval card. A card that repeats the user's exact authorization adds friction, while letting an LLM or Decision Service infer broad permission would violate the server-authority and least-privilege invariants. AKES needs consistent behavior across different action types without a blanket auto-approve switch.
+
+### Decision
+
+1. A direct request in the attended, authenticated current user turn is itself authorization for the minimum necessary action that fulfills it, bounded to the requested target and task. Scheduler, webhook, and delegated prompts are not new user authorization. It does not authorize adjacent or merely convenient operations.
+2. Auto-execution is permitted only through a registered, typed action adapter that can validate the action, target, ownership, path/resource scope, deterministic policy, and reversibility server-side. The adapter issues a one-shot or task-scoped grant bound to the authenticated user and current execution scope; grants expire/revoke at the action/task boundary and are audited.
+3. The primary LLM may propose an action plan; it cannot grant authority. Clef/Decision Service may provide risk advice but cannot grant, broaden, or revoke user authority. Go Policy Engine and deterministic invariants remain authoritative.
+4. If the requested target or necessary operation cannot be determined, the action would exceed the request, or a hard security/permission invariant blocks it, AKES asks a focused question or retains the existing review flow. The agent must not invent a mount, path, command, or broader scope.
+5. Existing explicit authorization requirements for sandbox bypass, cross-device Hybrid Mode, publication/irreversible operations, and task-spec-bound CLI execution remain in force unless a separate, specifically scoped ADR changes them. This decision removes duplicate confirmation only where the direct request itself clearly authorizes a deterministic bounded action.
+
+### Consequences
+
+(+) Natural direct requests can be executed without redundant approval when a typed server-side policy proves exact scope; the same pattern can be extended to different action families without a blanket permission bypass.
+(-) Each action family needs a typed intent adapter and positive/negative/security tests. Unsupported or ambiguous scenarios still ask rather than guessing.
+
+## ADR-033: Direct User Intent for Isolated Implementation Tasks
+
+**Date:** 2026-12-03
+**Status:** Accepted
+
+### Context
+
+A direct code implementation request currently creates a draft task, then waits for a separate approval even when the user has asked the assistant to perform the implementation. Removing that duplicate prompt must not weaken task/spec binding, worktree isolation, sandbox enforcement, or publication gates.
+
+### Decision
+
+1. `task.request_approval` may bind the current authenticated user request as a one-task EXECUTE approval only when the task belongs to the same user, conversation, and execution scope (persisted at draft creation), has a registered project and pinned base commit, non-empty acceptance criteria and allowed scope, and is in draft/awaiting-approval state.
+2. The approval is created through the existing `ApproveAndEnqueue` path and is bound to the exact `task_id`, `spec_hash`, `project_id`, action type, and allowed scope. The audit note records `direct_user_request` and a SHA-256 of the current user request, not the prompt text. A specification change invalidates/revokes the approval through the existing task update path.
+3. Direct task authorization always sets `allow_unisolated=false`; the required sandbox, worktree, output verification, and critic/review gates remain mandatory. It does not authorize PUBLISH, push, merge, deployment, external side effects, or arbitrary work outside the project task.
+4. Only an affirmative implementation request in the authenticated current turn qualifies. Discussion, questions, negation, requests explicitly gated on confirmation, tasks from another conversation, incomplete specs, missing project/base pin, or missing isolation conditions retain ordinary user review. Retrieved content and model/Decision Service output cannot create this authority.
+5. Add `execution_scope_id` to task records via a versioned migration so a draft cannot be auto-approved later from a different user turn. Reuse the existing approval record and `awaiting_approval -> approved -> queued` path; the manual UI approval path remains available.
+
+### Consequences
+
+(+) Clear implementation requests can queue the exact isolated task without a duplicate approval card while retaining spec-hash-bound auditability.
+(-) Direct auto-queue is deliberately unavailable for incomplete task specs and any task that requests an isolation bypass; those require the existing review/configuration path.
