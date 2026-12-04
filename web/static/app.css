@@ -171,27 +171,7 @@ a:hover { text-decoration: underline; }
     padding-right: 0.5rem;
   }
   .sidebar[data-sidebar-collapsed="true"] .sidebar-collapsible { display: none; }
-  .sidebar[data-sidebar-collapsed="true"]:hover,
-  .sidebar[data-sidebar-collapsed="true"]:focus-within:not(:has(#akes-sidebar-toggle:focus)) {
-    width: min(260px, calc(100vw - 80px));
-    padding-left: 0.75rem;
-    padding-right: 0.75rem;
-    box-shadow: 12px 0 36px rgba(0, 0, 0, 0.24);
-  }
-  .sidebar[data-sidebar-collapsed="true"]:hover .sidebar-collapsible,
-  .sidebar[data-sidebar-collapsed="true"]:focus-within:not(:has(#akes-sidebar-toggle:focus)) .sidebar-collapsible { display: revert; }
-  .sidebar[data-sidebar-collapsed="true"]:hover .sidebar-history,
-  .sidebar[data-sidebar-collapsed="true"]:focus-within:not(:has(#akes-sidebar-toggle:focus)) .sidebar-history { display: flex; }
-  .sidebar[data-sidebar-collapsed="true"]:hover .sidebar-utils,
-  .sidebar[data-sidebar-collapsed="true"]:focus-within:not(:has(#akes-sidebar-toggle:focus)) .sidebar-utils { display: flex; }
-  .sidebar[data-sidebar-collapsed="true"]:hover .sidebar-rail-center,
-  .sidebar[data-sidebar-collapsed="true"]:focus-within:not(:has(#akes-sidebar-toggle:focus)) .sidebar-rail-center {
-    justify-content: flex-start;
-    padding-left: 0.65rem;
-    padding-right: 0.65rem;
-  }
-  .sidebar[data-sidebar-collapsed="true"]:hover .brand,
-  .sidebar[data-sidebar-collapsed="true"]:focus-within:not(:has(#akes-sidebar-toggle:focus)) .brand { justify-content: space-between; }
+  .sidebar[data-sidebar-collapsed="true"] #akes-sidebar-toggle { display: none; }
   .sidebar[data-sidebar-collapsed="true"] .sidebar-rail-center {
     justify-content: center;
     padding-left: 0;
@@ -202,17 +182,6 @@ a:hover { text-decoration: underline; }
     padding-left: 0;
     padding-right: 0;
   }
-}
-@media (min-width: 821px) and (hover: none) {
-  .sidebar[data-sidebar-collapsed="true"]:hover:not(:focus-within) {
-    width: 60px;
-    padding-left: 0.5rem;
-    padding-right: 0.5rem;
-    box-shadow: none;
-  }
-  .sidebar[data-sidebar-collapsed="true"]:hover:not(:focus-within) .sidebar-collapsible { display: none; }
-  .sidebar[data-sidebar-collapsed="true"]:hover:not(:focus-within) .sidebar-rail-center { justify-content: center; padding-left: 0; padding-right: 0; }
-  .sidebar[data-sidebar-collapsed="true"]:hover:not(:focus-within) .brand { justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
 

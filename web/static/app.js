@@ -483,6 +483,15 @@
         btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
         btn.setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
       }
+      var logo = sb.querySelector("[data-sidebar-logo]");
+      if (logo) {
+        var ru = isRU();
+        var label = collapsed
+          ? (ru ? "Развернуть меню" : "Expand menu")
+          : (ru ? "На главную" : "Go to home");
+        logo.setAttribute("aria-label", label);
+        logo.title = label;
+      }
     }
     var saved = false;
     try {
@@ -491,9 +500,17 @@
     applyCollapsed(saved);
 
     document.addEventListener("click", function (evt) {
+      var collapsed = sb.getAttribute("data-sidebar-collapsed") === "true";
+      var logo = evt.target.closest("[data-sidebar-logo]");
+      if (logo && collapsed && window.innerWidth > 820) {
+        evt.preventDefault();
+        applyCollapsed(false);
+        try { localStorage.setItem("akes_sidebar_collapsed", "false"); } catch (_) {}
+        return;
+      }
       var toggle = evt.target.closest("#akes-sidebar-toggle");
       if (!toggle) return;
-      var next = sb.getAttribute("data-sidebar-collapsed") !== "true";
+      var next = !collapsed;
       applyCollapsed(next);
       try {
         localStorage.setItem("akes_sidebar_collapsed", next ? "true" : "false");
@@ -507,7 +524,6 @@
     var results = document.getElementById("akes-command-results");
     if (!overlay || !input || !results) return;
 
-    var commands = [];
     var activeIndex = -1;
     var returnFocus = null;
     var ru = isRU();
@@ -531,6 +547,42 @@
           run: function () { window.location.assign(link.href); }
         });
       });
+      [
+        { href: "/agents", label: ru ? "Агенты" : "Agents", keywords: "agents executors агенты исполнители" },
+        { href: "/account", label: ru ? "Аккаунт" : "Account", keywords: "account profile пароль профиль" },
+        { href: "/onboarding", label: ru ? "Первоначальная настройка" : "Setup", keywords: "setup onboarding настройка" },
+        { href: "/about", label: ru ? "О приложении" : "About", keywords: "about version о приложении" }
+      ].forEach(function (page) {
+        items.push({
+          label: page.label,
+          detail: page.href,
+          keywords: page.keywords,
+          run: function () { window.location.assign(page.href); }
+        });
+      });
+      if (overlay.getAttribute("data-command-is-admin") === "true") {
+        items.push({
+          label: ru ? "Администрирование" : "Admin",
+          detail: "/admin",
+          keywords: "admin administration админ администрирование",
+          run: function () { window.location.assign("/admin"); }
+        });
+      }
+      var searchText = (input.value || "").trim();
+      if (searchText) {
+        items.push({
+          label: (ru ? "Искать проекты: " : "Search projects: ") + searchText,
+          detail: "/projects",
+          keywords: "projects project поиск проекты проект",
+          run: function () { window.location.assign("/projects?q=" + encodeURIComponent(searchText)); }
+        });
+        items.push({
+          label: (ru ? "Искать задачи: " : "Search tasks: ") + searchText,
+          detail: "/tasks",
+          keywords: "tasks task поиск задачи задача",
+          run: function () { window.location.assign("/tasks?q=" + encodeURIComponent(searchText)); }
+        });
+      }
       document.querySelectorAll(".sidebar-history a.history-item[href]").forEach(function (link) {
         var label = (link.textContent || "").trim();
         if (!label) return;

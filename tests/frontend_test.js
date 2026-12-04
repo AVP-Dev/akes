@@ -782,32 +782,32 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 35: Restructured settings architecture, admin gating, and sub-pages passed");
 })();
 
-(function testCollapsedSidebarHoverPeek() {
+(function testCollapsedSidebarUsesLogoToExpand() {
   const desktopRail = appCssSource.slice(appCssSource.indexOf('@media (min-width: 821px)'), appCssSource.indexOf('.brand {'));
   assert(
     desktopRail.includes('flex: 0 0 60px') &&
-      desktopRail.includes(':hover') &&
-      desktopRail.includes(':focus-within') &&
-      desktopRail.includes('width: min(260px, calc(100vw - 80px))') &&
-      desktopRail.includes('box-shadow: 12px 0 36px') &&
-      appCssSource.includes('@media (min-width: 821px) and (hover: none)'),
-    "Collapsed desktop sidebar must peek over content on hover/focus without taking extra layout width"
+      desktopRail.includes('.sidebar[data-sidebar-collapsed="true"] .sidebar-collapsible { display: none; }') &&
+      desktopRail.includes('.sidebar[data-sidebar-collapsed="true"] #akes-sidebar-toggle { display: none; }') &&
+      !desktopRail.includes(':hover') &&
+      !desktopRail.includes(':focus-within'),
+    "Collapsed desktop sidebar must remain a stable rail, hide the collapse button, and never fly out on hover/focus"
   );
   assert(
     appCssSource.includes('@media (max-width: 820px)') &&
       appCssSource.includes('.sidebar.open { transform: translateX(0); }'),
-    "Desktop hover-peek must preserve the separate mobile drawer behavior"
+    "Desktop collapse behavior must preserve the separate mobile drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v22";'),
-    "Static PWA cache must be versioned to invalidate the previous sidebar stylesheet"
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v23";'),
+    "Static PWA cache must be versioned for the corrected sidebar interaction"
   );
   assert(
-    layoutSource.includes('<a href="/" class="brand-link">') &&
-      layoutSource.includes('<span class="brand-title sidebar-collapsible">{{.AppName}}</span>'),
-    "Collapsed rail must keep the logo visible and reveal only its brand label on hover"
+    layoutSource.includes('<a href="/" class="brand-link" data-sidebar-logo>') &&
+      appJsSource.includes('logo && collapsed && window.innerWidth > 820') &&
+      appJsSource.includes('logo.setAttribute("aria-label", label)'),
+    "Clicking the visible logo must expand a collapsed desktop rail accessibly"
   );
-  console.log("✔ Test 36: Collapsed desktop sidebar hover-peek and mobile drawer separation passed");
+  console.log("✔ Test 36: Stable collapsed sidebar, hidden toggle, and logo-to-expand passed");
 })();
 
 (function testCommandPaletteAndRuntimeStatus() {
@@ -822,11 +822,15 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
       layoutSource.includes('data-command-open') &&
       layoutSource.includes('class="icon-btn mobile-hdr-btn" data-command-open') &&
       layoutSource.includes('id="akes-command-query"') &&
+      layoutSource.includes('data-command-is-admin="{{.IsAdmin}}"') &&
       paletteCode.includes('evt.metaKey || evt.ctrlKey') &&
       paletteCode.includes('evt.key.toLowerCase() === "k"') &&
       paletteCode.includes('sidebar-history a.history-item[href]') &&
       paletteCode.includes('#akes-project-wrap [data-project-opt]') &&
       paletteCode.includes('.tasks-page [data-command-task]') &&
+      paletteCode.includes('window.location.assign("/projects?q=" + encodeURIComponent(searchText))') &&
+      paletteCode.includes('window.location.assign("/tasks?q=" + encodeURIComponent(searchText))') &&
+      paletteCode.includes('data-command-is-admin') &&
       paletteCode.includes('title.textContent = item.label') &&
       projectsHtml.includes('class="page-wrap projects-page"') &&
       tasksHtml.includes('data-command-task="{{.Task.ID}}"'),

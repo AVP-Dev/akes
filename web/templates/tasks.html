@@ -11,6 +11,7 @@
         </span>
       </div>
       <p class="muted page-subtitle">Фоновые задачи по изменению кода в изолированных worktree-ветках.</p>
+      {{if $d.Query}}<p class="muted text-sm">Поиск: <strong>{{$d.Query}}</strong> · найдено {{len $d.Tasks}} из последних 50 задач</p>{{end}}
     </div>
     <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-task'); el.hidden=!el.hidden">
       <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>

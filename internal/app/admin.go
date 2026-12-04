@@ -15,7 +15,6 @@ import (
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/security"
-	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/users"
 	"github.com/AVP-Dev/akes/internal/web"
 )
@@ -49,10 +48,9 @@ func (a *Application) loadAdminPageData(ctx context.Context) adminPageData {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 
-	sqliteStatus := "ok"
-	if err := a.Store.IntegrityCheck(ctx); err != nil {
-		sqliteStatus = "error"
-	}
+	// Keep the admin page request bounded: full SQLite integrity checks are explicit
+	// maintenance work and run only when the administrator presses the check button.
+	sqliteStatus := "not_checked"
 
 	userList, _ := a.Users.List(ctx)
 	var activeTasks, queuedTasks, totalExecs, totalAudits int
@@ -62,7 +60,14 @@ func (a *Application) loadAdminPageData(ctx context.Context) adminPageData {
 	_ = a.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events`).Scan(&totalAudits)
 
 	cfgSnap := a.currentConfig()
-	storageBytes := storage.DirSize(cfgSnap.Storage.DataDir)
+	// Stat the database and WAL instead of recursively walking the entire data directory.
+	// DirSize can block page rendering when users/models/attachments have accumulated.
+	var storageBytes int64
+	for _, path := range []string{cfgSnap.Storage.DBPath, cfgSnap.Storage.DBPath + "-wal"} {
+		if info, err := os.Stat(path); err == nil {
+			storageBytes += info.Size()
+		}
+	}
 	conns, _ := a.Providers.ListConnections(ctx)
 	return adminPageData{
 		Version:               web.Version,
