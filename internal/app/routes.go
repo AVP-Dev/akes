@@ -264,6 +264,21 @@ func (a *Application) handleClientBridgeWS(w http.ResponseWriter, r *http.Reques
 	a.Hybrid.ServeBridgeWS(w, r)
 }
 
+func filterTasksForQuery(items []tasks.Task, query string) []tasks.Task {
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return items
+	}
+	filtered := make([]tasks.Task, 0, len(items))
+	for _, item := range items {
+		searchable := strings.ToLower(strings.Join([]string{item.Title, item.Description, item.Summary, item.ID}, " "))
+		if strings.Contains(searchable, query) {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
+}
+
 func (a *Application) loadPageData(ctx context.Context, section string, r *http.Request) any {
 	switch section {
 	case "sidebar_convs":
@@ -401,7 +416,9 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 
 	case "tasks":
 		st := domain.TaskStatus(r.URL.Query().Get("status"))
+		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		list, _ := a.Tasks.List(ctx, "", st, 50)
+		list = filterTasksForQuery(list, query)
 		projs, _ := a.Projects.List(ctx, "")
 		agentsList := a.Agents.DetectAll(ctx)
 		cfgSnap := a.currentConfig()
@@ -435,6 +452,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"SandboxDetected": string(sbKind),
 			"AllowUnisolated": cfgSnap.Execution.AllowUnisolated,
 			"FilterStatus":    string(st),
+			"Query":           query,
 		}
 
 	case "memory":

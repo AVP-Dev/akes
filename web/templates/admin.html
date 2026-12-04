@@ -19,7 +19,8 @@
         <h3 class="card-subtitle">{{call .T "admin.system_title"}}</h3>
         <p class="muted my-xs">{{call .T "admin.version"}}: <code class="mono">{{$d.Version}}</code> · {{call .T "admin.uptime"}}: <code class="mono tabular-nums">{{$d.Uptime}}</code></p>
         <p class="muted my-xs">{{call .T "admin.go_memory"}}: <code class="mono tabular-nums">{{$d.MemAllocMB}} MB</code> · {{call .T "admin.goroutines"}}: <code class="mono tabular-nums">{{$d.Goroutines}}</code> · {{call .T "admin.cpu"}}: <code class="mono tabular-nums">{{$d.NumCPU}}</code></p>
-        <p class="muted my-xs">{{call .T "admin.storage"}}: <code class="mono tabular-nums">{{$d.StorageMB}} MB</code> · {{call .T "admin.sqlite"}}: <code class="mono">{{$d.SQLiteStatus}}</code></p>
+        <p class="muted my-xs">{{call .T "admin.storage"}}: <code class="mono tabular-nums">{{$d.StorageMB}} MB</code> · {{call .T "admin.sqlite"}}: <code class="mono">{{if eq $d.SQLiteStatus "not_checked"}}{{if $ru}}не проверена{{else}}not checked{{end}}{{else}}{{$d.SQLiteStatus}}{{end}}</code></p>
+        <p class="muted text-xs">{{if $ru}}Полная проверка SQLite запускается только по кнопке ниже.{{else}}Full SQLite integrity check runs only when requested below.{{end}}</p>
       </div>
       <div>
         <h3 class="card-subtitle">{{call .T "admin.summary_title"}}</h3>

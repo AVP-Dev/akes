@@ -21,8 +21,26 @@ import (
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/security"
+	"github.com/AVP-Dev/akes/internal/tasks"
 	"github.com/AVP-Dev/akes/internal/terminal"
 )
+
+func TestFilterTasksForQuickSearch(t *testing.T) {
+	items := []tasks.Task{
+		{ID: "tsk-1", Title: "Improve Sidebar", Description: "Keyboard navigation"},
+		{ID: "tsk-2", Title: "Add Export", Summary: "CSV report"},
+	}
+	got := filterTasksForQuery(items, "  SIDEBAR ")
+	if len(got) != 1 || got[0].ID != "tsk-1" {
+		t.Fatalf("case-insensitive task search returned %+v", got)
+	}
+	if got := filterTasksForQuery(items, "not-found"); len(got) != 0 {
+		t.Fatalf("unmatched task search returned %+v", got)
+	}
+	if got := filterTasksForQuery(items, ""); len(got) != len(items) {
+		t.Fatalf("empty search should preserve the full list, got %+v", got)
+	}
+}
 
 func newTestApp(t *testing.T) *Application {
 	t.Helper()
@@ -712,6 +730,9 @@ func TestSettingsAdminGatingAndTranslatedNotices(t *testing.T) {
 	adminBody := adminPage.Body.String()
 	if !strings.Contains(adminBody, `id="system"`) || !strings.Contains(adminBody, `id="local-decision-models"`) {
 		t.Fatalf("admin GET /admin must include #system panel and #local-decision-models")
+	}
+	if !strings.Contains(adminBody, "Database (&#43; WAL)") || !strings.Contains(adminBody, "not checked") || !strings.Contains(adminBody, "Full SQLite integrity check runs only when requested below.") {
+		t.Fatalf("admin page should render fast database metadata without running a full integrity scan: %s", adminBody)
 	}
 
 	// Verify POST /settings/rules persists personal AGENTS.md instructions cleanly

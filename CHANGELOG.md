@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Admin page responsiveness:** Removed the full SQLite integrity scan and recursive data-directory size walk from the synchronous page request. The page now shows bounded database/WAL file metadata; full integrity checking remains available through the explicit maintenance button.
+- **Sidebar and quick switch:** Replaced hover/focus flyout expansion with a stable collapsed rail, hid the collapse control while collapsed, and made the logo expand the rail. Quick switch destinations now work across pages and can route project/task searches.
+
 ## [0.5.4] - 2026-12-04
 
 ### Added
