@@ -1,7 +1,7 @@
 # AKES Autonomy Roadmap
 
 **Status:** User-approved; phased implementation in progress, 2026-12-03
-**Scope:** Evolve AKES from a tool-using chat assistant into a useful, supervised personal-computer agent without replacing server-side authorization with model judgment. See [DESIGN invariants](design-akes-v0.1.0.md) and [ADR-031](decisions.md#adr-031-direct-user-intent-as-bounded-one-shot-authorization).
+**Scope:** Evolve AKES from a tool-using chat assistant into a useful, supervised personal-computer agent without replacing server-side authorization with model judgment. See [DESIGN invariants](design-akes-v0.1.0.md) and [ADR-032](decisions.md#adr-032-direct-user-intent-as-bounded-one-shot-authorization).
 
 ## Product principle
 

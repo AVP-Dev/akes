@@ -1,13 +1,16 @@
 {{define "projects_body"}}
 {{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
+{{$view := or $d.View "local"}}
 <div class="page-wrap projects-page">
   <div class="page-header">
     <div>
       <h1 class="page-title">{{call .T "nav.projects"}}</h1>
-      <p class="muted page-subtitle">Подключите GitHub-репозиторий или локальную папку для работы с кодом.</p>
+      <p class="muted page-subtitle">{{if $ru}}Репозитории, локальные проекты и рабочие копии для работы агентов.{{else}}Repositories, local projects, and working copies for agent work.{{end}}</p>
     </div>
     <div class="toolbar-row">
       <form method="get" action="/projects" class="toolbar-row form-inline">
+        <input type="hidden" name="view" value="{{$view}}">
         <input class="input search-input search-input-sm" name="q" value="{{$d.Query}}" placeholder="{{call .T "common.search"}}...">
       </form>
       <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-project'); el.hidden=!el.hidden">
@@ -17,95 +20,251 @@
     </div>
   </div>
 
-  <div id="akes-new-project" class="card mb-md" hidden>
-    <div class="grid-2">
-      <div>
-        <h3 class="card-subtitle">GitHub</h3>
-        <form method="post" action="/projects/github">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <div class="field"><label>Репозиторий (owner/repo)</label><input class="input" name="owner_repo" placeholder="octocat/hello-world" required></div>
-          <button type="submit" class="btn btn-primary btn-sm">{{call .T "projects.add"}}</button>
-        </form>
-      </div>
-      <div>
-        <h3 class="card-subtitle">Локальная папка / черновик</h3>
-        <form method="post" action="/projects">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <div class="field">
-            <label>Путь на сервере</label>
-            <div class="toolbar-row gap-xs nowrap">
-              <input id="akes-project-path" class="input" name="local_path" placeholder="/path/to/repo (или выберите папку)">
-              <button type="button" id="akes-browse-dir-btn" class="btn btn-sm shrink-0">
-                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-folder"/></svg>
-                <span>Выбрать папку</span>
-              </button>
-            </div>
-          </div>
-          <div class="field"><label>Название</label><input id="akes-project-name" class="input" name="name" placeholder="my-app" required></div>
-          <div class="field"><label>Описание</label><input class="input" name="description"></div>
-          <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
-        </form>
-      </div>
+  <nav class="toolbar-row gap-xs mb-md" aria-label="{{if $ru}}Разделы проектов{{else}}Project views{{end}}">
+    <a class="btn btn-sm {{if eq $view "github"}}btn-primary{{end}}" href="/projects?view=github">{{if $ru}}GitHub{{else}}GitHub{{end}}</a>
+    <a class="btn btn-sm {{if eq $view "local"}}btn-primary{{end}}" href="/projects?view=local">{{if $ru}}Локальные проекты{{else}}Local Projects{{end}}</a>
+    <a class="btn btn-sm {{if eq $view "workspaces"}}btn-primary{{end}}" href="/projects?view=workspaces">{{if $ru}}Рабочие копии{{else}}Workspaces{{end}}</a>
+  </nav>
+
+  {{if eq $view "github"}}
+    {{template "projects_github" .}}
+  {{else if eq $view "workspaces"}}
+    {{template "projects_workspaces" .}}
+  {{else}}
+    {{template "projects_local" .}}
+  {{end}}
+</div>
+{{end}}
+
+{{define "projects_github"}}
+{{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
+<div class="card mb-md">
+  <div class="row-between gap-sm row-wrap">
+    <div>
+      <h3 class="card-subtitle m-0">{{if $ru}}Подключённые аккаунты{{else}}Connected accounts{{end}}</h3>
+      <p class="muted text-xs mt-xs mb-0">{{if $ru}}Токены хранятся зашифрованными и никогда не покидают сервер.{{else}}Tokens are stored encrypted and never leave the server.{{end}}</p>
+    </div>
+    <div class="toolbar-row gap-xs">
+      {{if $d.GitHub.WebFlowAvailable}}
+        <a class="btn btn-sm" href="/api/github/web/start">{{if $ru}}Войти через GitHub{{else}}Sign in via GitHub{{end}}</a>
+      {{end}}
+      <button type="button" class="btn btn-primary btn-sm" onclick="akesGitHubDeviceFlow(this)">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-shield"/></svg>
+        <span>{{if $ru}}Подключить GitHub{{else}}Connect GitHub{{end}}</span>
+      </button>
     </div>
   </div>
-
-  <div class="list-stack">
-    {{range $d.Projects}}
-      {{$p := .Project}}
-      <div class="card mb-0">
-        <div class="row-between gap-sm">
-          <div class="min-w-0 row-wrap gap-xs">
-            <strong>{{$p.Name}}</strong>
-            <span class="status-pill status-{{$p.LastSyncStatus}}"><span class="status-dot" aria-hidden="true"></span>{{$p.LastSyncStatus}}</span>
-            <span class="meta-chip mono">{{$p.DefaultBranch}}</span>
-            {{if $p.PreferredAgent}}<span class="meta-chip mono">{{$p.PreferredAgent}}</span>{{end}}
-            {{if $p.GitHubFullName}}<span class="meta-chip mono">{{$p.GitHubFullName}}</span>{{end}}
-          </div>
-          <div class="toolbar-row gap-xs">
-            <form method="post" action="/conversations" class="form-inline">
-              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-              <input type="hidden" name="project_id" value="{{$p.ID}}">
-              <input type="hidden" name="title" value="{{$p.Name}}">
-              <button type="submit" class="btn btn-primary btn-sm">
-                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg>
-                <span>Открыть в чате</span>
-              </button>
-            </form>
-            <form method="post" action="/projects/{{$p.ID}}/sync" class="form-inline">
-              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-              <button type="submit" class="btn btn-sm">Sync</button>
-            </form>
-          </div>
+  <div id="akes-gh-device-flow" class="mt-sm" hidden>
+    <div class="local-card">
+      <p class="mb-xs">{{if $ru}}1. Откройте{{else}}1. Open{{end}} <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">github.com/login/device</a></p>
+      <p class="mb-xs">{{if $ru}}2. Введите код:{{else}}2. Enter code:{{end}} <code class="mono" id="akes-gh-user-code" style="font-size:1.3em"></code></p>
+      <p class="muted text-xs" id="akes-gh-flow-status">{{if $ru}}Ожидание авторизации…{{else}}Waiting for authorization…{{end}}</p>
+    </div>
+  </div>
+  <div class="list-stack mt-sm">
+    {{range $d.GitHub.Accounts}}
+      <div class="row-between gap-sm row-wrap border-bottom pb-sm">
+        <div class="min-w-0 row-wrap gap-xs">
+          <strong>{{.Login}}</strong>
+          <span class="meta-chip mono">{{.AuthMethod}}</span>
+          {{if .Scopes}}<span class="meta-chip mono text-xs">{{.Scopes}}</span>{{end}}
+          {{if eq .Status "active"}}
+            <span class="status-pill status-clean"><span class="status-dot" aria-hidden="true"></span>{{if $ru}}активен{{else}}active{{end}}</span>
+          {{else if eq .Status "reauth_required"}}
+            <span class="status-pill status-error"><span class="status-dot" aria-hidden="true"></span>{{if $ru}}требуется повторная авторизация{{else}}re-authorization required{{end}}</span>
+          {{else}}
+            <span class="status-pill status-info">{{.Status}}</span>
+          {{end}}
+          {{if .LastErrorMessage}}<span class="muted text-xs">{{.LastErrorMessage}}</span>{{end}}
         </div>
-        {{if or $p.LocalPath $p.LastSyncSHA}}
-          <div class="muted text-sm mt-xs mono">{{$p.LocalPath}} {{if $p.LastSyncSHA}}· <code>{{$p.LastSyncSHA}}</code>{{end}}</div>
-        {{end}}
-        <details class="mt-sm">
-          <summary class="muted text-xs cursor-pointer">Параметры исполнителя и проверок</summary>
-          <form method="post" action="/projects/{{$p.ID}}/config" class="mt-sm">
+        <div class="toolbar-row gap-xs">
+          {{if ne .Status "active"}}
+            <button type="button" class="btn btn-sm" onclick="akesGitHubReauth('{{.ID}}')">{{if $ru}}Обновить доступ{{else}}Re-authorize{{end}}</button>
+          {{end}}
+          <form method="post" action="/api/github/accounts/{{.ID}}/disconnect" data-gh-disconnect>
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <div class="field">
-              <label>Исполнитель по умолчанию</label>
-              <select class="select" name="preferred_agent">
-                <option value="" {{if eq $p.PreferredAgent ""}}selected{{end}}>Auto</option>
-                <option value="native" {{if eq $p.PreferredAgent "native"}}selected{{end}}>native</option>
-                {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $p.PreferredAgent}}selected{{end}}>{{.Name}}</option>{{end}}
-              </select>
-            </div>
-            <div class="field"><label>Checks JSON</label><textarea class="textarea" name="checks_json" rows="2">{{.ChecksJSON}}</textarea></div>
-            <button type="submit" class="btn btn-sm">{{call $.T "common.save"}}</button>
+            <button type="submit" class="btn btn-sm">{{if $ru}}Отключить{{else}}Disconnect{{end}}</button>
           </form>
-        </details>
+        </div>
       </div>
     {{else}}
-      <div class="empty-state">
-        <p class="muted mb-sm">Пока нет подключённых проектов.</p>
-        <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-project').hidden=false">
-          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
-          <span>{{call .T "projects.add"}}</span>
-        </button>
-      </div>
+      <p class="muted text-sm mb-0">{{if $ru}}GitHub не подключён. Локальные проекты продолжают работать без него.{{else}}GitHub is not connected. Local projects keep working without it.{{end}}</p>
     {{end}}
+  </div>
+</div>
+
+<div id="akes-gh-browser" class="card mb-md" {{if not $d.GitHub.Connected}}hidden{{end}}>
+  <div class="row-between gap-sm row-wrap mb-sm">
+    <h3 class="card-subtitle m-0">{{if $ru}}Репозитории{{else}}Repositories{{end}}</h3>
+    <div class="toolbar-row gap-xs">
+      <select id="akes-gh-visibility" class="select select-sm">
+        <option value="all">{{if $ru}}Все{{else}}All{{end}}</option>
+        <option value="public">Public</option>
+        <option value="private">Private</option>
+      </select>
+      <button type="button" class="btn btn-sm" onclick="akesGitHubLoadRepos(1)">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-refresh"/></svg>
+        <span>{{if $ru}}Обновить{{else}}Refresh{{end}}</span>
+      </button>
+    </div>
+  </div>
+  <div id="akes-gh-repo-list" class="list-stack" aria-live="polite"></div>
+  <div class="toolbar-row mt-sm">
+    <button type="button" class="btn btn-sm" id="akes-gh-more" hidden onclick="akesGitHubLoadRepos()">{{if $ru}}Ещё{{else}}Load more{{end}}</button>
+  </div>
+</div>
+{{end}}
+
+{{define "projects_local"}}
+{{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
+<div id="akes-new-project" class="card mb-md" hidden>
+  <div class="grid-2">
+    <div>
+      <h3 class="card-subtitle">{{if $ru}}Из GitHub (clone){{else}}From GitHub (clone){{end}}</h3>
+      <form data-gh-clone-form>
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field"><label>owner/repo</label><input class="input" name="owner_repo" placeholder="octocat/hello-world" required></div>
+        <div class="field"><label>{{if $ru}}Путь (необязательно){{else}}Path (optional){{end}}</label><input class="input" name="local_path" placeholder="/path/to/clone"></div>
+        <button type="submit" class="btn btn-primary btn-sm">{{if $ru}}Склонировать{{else}}Clone{{end}}</button>
+      </form>
+    </div>
+    <div>
+      <h3 class="card-subtitle">{{if $ru}}Локальная папка / черновик{{else}}Local folder / draft{{end}}</h3>
+      <form method="post" action="/projects">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field">
+          <label>{{if $ru}}Путь на сервере{{else}}Path on server{{end}}</label>
+          <div class="toolbar-row gap-xs nowrap">
+            <input id="akes-project-path" class="input" name="local_path" placeholder="/path/to/repo">
+            <button type="button" id="akes-browse-dir-btn" class="btn btn-sm shrink-0">
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-folder"/></svg>
+              <span>{{if $ru}}Выбрать{{else}}Browse{{end}}</span>
+            </button>
+          </div>
+        </div>
+        <div class="field"><label>{{if $ru}}Название{{else}}Name{{end}}</label><input id="akes-project-name" class="input" name="name" placeholder="my-app" required></div>
+        <div class="field"><label>{{if $ru}}Описание{{else}}Description{{end}}</label><input class="input" name="description"></div>
+        <button type="submit" class="btn btn-primary btn-sm">{{call .T "common.save"}}</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="list-stack">
+  {{range $d.Projects}}
+    {{$p := .Project}}
+    <div class="card mb-0" data-project-card data-project-id="{{$p.ID}}" data-project-path="{{$p.LocalPath}}">
+      <div class="row-between gap-sm">
+        <div class="min-w-0 row-wrap gap-xs">
+          <strong>{{$p.Name}}</strong>
+          <span class="status-pill status-{{$p.LastSyncStatus}}"><span class="status-dot" aria-hidden="true"></span>{{$p.LastSyncStatus}}</span>
+          <span class="meta-chip mono">{{$p.DefaultBranch}}</span>
+          {{if $p.PreferredAgent}}<span class="meta-chip mono">{{$p.PreferredAgent}}</span>{{end}}
+          {{if $p.GitHubFullName}}<span class="meta-chip mono">{{$p.GitHubFullName}}</span>{{end}}
+        </div>
+        <div class="toolbar-row gap-xs">
+          <form method="post" action="/conversations" class="form-inline">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="hidden" name="project_id" value="{{$p.ID}}">
+            <input type="hidden" name="title" value="{{$p.Name}}">
+            <button type="submit" class="btn btn-primary btn-sm">
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg>
+              <span>{{if $ru}}Открыть в чате{{else}}Open in chat{{end}}</span>
+            </button>
+          </form>
+          <button type="button" class="btn btn-sm" onclick="akesProjectSync('{{$p.ID}}')">
+            <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-refresh"/></svg>
+            <span>Sync</span>
+          </button>
+          <button type="button" class="btn btn-sm" onclick="akesProjectMenu('{{$p.ID}}', this)">{{if $ru}}Действия{{else}}Actions{{end}}</button>
+        </div>
+      </div>
+      {{if or $p.LocalPath $p.LastSyncSHA}}
+        <div class="muted text-sm mt-xs mono">{{$p.LocalPath}} {{if $p.LastSyncSHA}}· <code>{{$p.LastSyncSHA}}</code>{{end}}</div>
+      {{end}}
+      <div class="akes-proj-status muted text-xs mt-xs" data-proj-status></div>
+      <details class="mt-sm">
+        <summary class="muted text-xs cursor-pointer">{{if $ru}}Параметры исполнителя и проверок{{else}}Executor and checks settings{{end}}</summary>
+        <form method="post" action="/projects/{{$p.ID}}/config" class="mt-sm">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <div class="field">
+            <label>{{if $ru}}Исполнитель по умолчанию{{else}}Default executor{{end}}</label>
+            <select class="select" name="preferred_agent">
+              <option value="" {{if eq $p.PreferredAgent ""}}selected{{end}}>Auto</option>
+              <option value="native" {{if eq $p.PreferredAgent "native"}}selected{{end}}>native</option>
+              {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $p.PreferredAgent}}selected{{end}}>{{.Name}}</option>{{end}}
+            </select>
+          </div>
+          <div class="field"><label>Checks JSON</label><textarea class="textarea" name="checks_json" rows="2">{{.ChecksJSON}}</textarea></div>
+          <button type="submit" class="btn btn-sm">{{call $.T "common.save"}}</button>
+        </form>
+      </details>
+    </div>
+  {{else}}
+    <div class="empty-state">
+      <p class="muted mb-sm">{{if $ru}}Пока нет подключённых проектов.{{else}}No projects yet.{{end}}</p>
+      <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-project').hidden=false">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
+        <span>{{call .T "projects.add"}}</span>
+      </button>
+    </div>
+  {{end}}
+</div>
+{{end}}
+
+{{define "projects_workspaces"}}
+{{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
+<div class="empty-state mb-md">
+  <p class="muted mb-sm">{{if $ru}}Рабочие копии и worktree показываются для каждого проекта. Выберите проект:{{else}}Workspaces and worktrees are shown per project. Pick a project:{{end}}</p>
+  <div class="toolbar-row row-wrap gap-xs justify-center">
+    {{range $d.Projects}}
+      <button type="button" class="btn btn-sm" onclick="akesWorktreeLoad('{{.Project.ID}}', this)">{{.Project.Name}}</button>
+    {{else}}
+      <span class="muted text-sm">{{if $ru}}Нет локальных проектов.{{else}}No local projects.{{end}}</span>
+    {{end}}
+  </div>
+</div>
+<div id="akes-wt-panel" hidden>
+  <div class="card mb-md">
+    <div class="row-between gap-sm row-wrap mb-sm">
+      <h3 class="card-subtitle m-0" id="akes-wt-title">{{if $ru}}Worktree{{else}}Worktrees{{end}}</h3>
+      <form data-wt-add class="toolbar-row gap-xs form-inline">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input class="input input-sm" name="branch" placeholder="akes/feature-x" required>
+        <button type="submit" class="btn btn-primary btn-sm">{{if $ru}}Создать worktree{{else}}Add worktree{{end}}</button>
+      </form>
+    </div>
+    <div id="akes-wt-list" class="list-stack" aria-live="polite"></div>
+  </div>
+  <div class="card mb-md">
+    <div class="row-between gap-sm row-wrap mb-sm">
+      <h3 class="card-subtitle m-0">{{if $ru}}Ветки{{else}}Branches{{end}}</h3>
+      <form data-branch-create class="toolbar-row gap-xs form-inline">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input class="input input-sm" name="branch" placeholder="feature-x" required>
+        <button type="submit" class="btn btn-primary btn-sm">{{if $ru}}Создать{{else}}Create{{end}}</button>
+      </form>
+    </div>
+    <div id="akes-branch-list" class="list-stack" aria-live="polite"></div>
+  </div>
+  <div class="card">
+    <h3 class="card-subtitle mb-sm">{{if $ru}}Запуск агента{{else}}Launch agent{{end}}</h3>
+    <form data-agent-launch class="stack-sm">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field">
+        <label>{{if $ru}}Агент{{else}}Agent{{end}}</label>
+        <select class="select" name="agent">
+          <option value="native">native</option>
+          {{range $d.Agents}}<option value="{{.Name}}">{{.Name}}</option>{{end}}
+        </select>
+      </div>
+      <div class="field"><label>{{if $ru}}Задача{{else}}Title{{end}}</label><input class="input" name="title" required></div>
+      <div class="field"><label>{{if $ru}}Описание / спецификация{{else}}Description / spec{{end}}</label><textarea class="textarea" name="description" rows="3" required></textarea></div>
+      <button type="submit" class="btn btn-primary btn-sm">{{if $ru}}Запустить (после подтверждения){{else}}Launch (after approval){{end}}</button>
+    </form>
   </div>
 </div>
 {{end}}

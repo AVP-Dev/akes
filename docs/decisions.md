@@ -602,7 +602,7 @@ AKES needs an optional cloud Decision Service provider supporting Cloudflare Wor
 **Date:** 2026-12-01
 **Status:** Accepted
 
-**Scope update (amended 2026-12-03):** ADR-025 supersedes the mandatory user-review requirement for complete self-contained temporary-file tasks when the current user request directly and affirmatively asks for that exact bounded workflow. Separate authorization phrasing is not required. Decision Service recommendations are advisory and cannot veto the user's request; deterministic Go scope checks remain authoritative.
+**Scope update:** ADR-025 supersedes the mandatory user-review requirement for complete self-contained temporary-file tasks when the current request explicitly authorizes the exact bounded operation group.
 
 ### Context
 
@@ -636,8 +636,8 @@ A post-deployment trace confirmed a second failure mode: the model emitted one f
 ### Decision
 
 1. For a recognized, complete self-contained temporary file workflow, derive the necessary typed operations from the current user request. New files use `file.create`; verification uses `file.read`; requested deletion uses `file.delete`; `file.finish` is the authoritative empty-directory check, so `file.list` is omitted unless explicitly needed.
-2. The Go Policy Engine may create an execution-scope-bound task grant without an extra confirmation when the current user request directly and affirmatively asks for the complete create/verify/delete workflow. The request itself authorizes only the derived operations inside the new system-generated temporary root for this task. The grant contains only those derived operations plus `file.finish`, uses the generated root, inherits a finite task expiry, and is revoked at `file.finish` or execution-scope close.
-3. This automatic path is unavailable for user-supplied roots, incomplete or ambiguous workflows, negated requests, or requests explicitly conditioned on prior confirmation. Those cases keep the existing scope review card. Decision Service `allow`, `deny`, and `require_approval` outputs are advisory only: none creates or revokes a grant. Deterministic Go validation remains the enforcement point.
+2. The Go Policy Engine may create an execution-scope-bound task grant without an extra confirmation only when the current request explicitly authorizes the necessary operations inside the new system-generated temporary root for this task and forbids out-of-scope changes. The grant contains only derived operations plus `file.finish`, uses the generated root, inherits a finite task expiry, and is revoked at `file.finish` or execution-scope close.
+3. This automatic path is unavailable for user-supplied roots, incomplete or ambiguous workflows, missing explicit permission, exceptions, or a confident applied Decision Service `deny`/`require_approval`. Those cases keep the existing scope review card. An uncertain advisory result cannot revoke explicit user permission; neither `allow` nor any model output creates a grant.
 4. For this self-contained workflow, give the primary model only typed `file.*` schemas and current-turn context. Skip unrelated cross-conversation history, overview, summary, memory, skills, todos, and project context. Keep file tools available when `tool_required=false` is returned during the workflow. General conversations and other integrations retain the existing Tool Registry and context behavior.
 5. Continue using the existing ActionStore, grant evaluator, `os.Root` operations, and deterministic scope checks. No schema migration, new permission store, shell path, or persistent grant is introduced.
 6. Do not schedule background conversation summarization after this complete short workflow. It adds a seventh model request that reintroduces unrelated history after the user task has already completed; ordinary conversations keep existing summary behavior.
@@ -760,7 +760,33 @@ Hybrid Mode connects a native Desktop Client to a remote AKES Server (e.g., Linu
 (+) Remote AKES servers never hold persistent SSH/SMB/open-port credentials back to user laptops, and cannot perform unapproved local writes or command execution even under full server compromise.
 (-) Interactive local operations over Hybrid Mode require an active desktop bridge connection and user confirmation latency for sensitive steps; GUI prompt plumbing in Tauri complements headless CLI confirmation hooks.
 
-## ADR-031: Direct User Intent as Bounded One-Shot Authorization
+## ADR-031: Native GitHub Integration — OAuth Device Flow Accounts, Vault-Sealed Tokens, and Git Credential Injection (G9)
+
+**Date:** 2026-12-03
+**Status:** Accepted
+
+### Context
+
+AKES previously supported only a static GitHub PAT from config (`github.token` / `token_env`) shared by all users, with no account connection UI, no expiring-token handling, and no native repository browser, clone/copy/fork, or branch/worktree management surface. GitHub App user-access tokens expire and rotate via refresh tokens; credentials must never leak into frontend JavaScript, logs, Git remote URLs, or `.git/config`.
+
+### Decision
+
+1. **Per-user GitHub accounts with OAuth Device Flow as the primary flow:** New `github_accounts` table (migration `023`) binds one or more GitHub accounts to each AKES user (`UNIQUE(user_id, login)`), supporting `device` (default; works on desktop, headless, and browser deployments — no client secret, no callback URL), `oauth_web` (confidential web flow when admin configures `client_id` + `client_secret`), and `env_ref` (legacy `GITHUB_TOKEN`-style per-account fallback). AKES remains fully functional with zero connected accounts; local Git is unaffected.
+2. **Vault-sealed token storage:** Access and refresh tokens are AES-256-GCM sealed via the existing `security.Vault` (AAD binds `userID:accountID`), never returned by any API response, never logged (Redactor coverage), and never embedded in Git remote URLs or repository config. Git credential injection happens per process invocation via `GIT_CONFIG_COUNT/KEY/VALUE` (`http.https://github.com/.extraheader`) so tokens exist only in the child process environment for the duration of one clone/push.
+3. **Expiring-token lifecycle:** Token expiry timestamps are persisted; `AccessToken` transparently refreshes within a 2-minute safety window using the refresh token and persists rotated material atomically. On refresh failure the account is marked `reauth_required` and API calls fail closed with `401` until the user re-authorizes; disconnect deletes the row and all sealed material.
+4. **Repository operations reuse the existing subsystems:** `projects.Operations` (facade over `projects.Service` + `git.Client`) implements clone, independent copy (with/without history, with/without remote), GitHub API fork (origin=fork, upstream=source), fetch/pull (`--ff-only`, refuses dirty/diverged/conflict trees), push (never `--force`), branch create/switch/delete (never current or default branch, `-d` only), and worktree add/remove/list — all serialized by per-repository-path operation locks to prevent conflicting concurrent mutations. Overwrites of existing directories always require explicit confirmation (`allow_replace` / `ErrTargetExists`).
+5. **Agent launch reuses the task pipeline:** Launching an agent against a project creates a draft task in the existing state machine (draft → awaiting approval → approve/enqueue → Runner), which already enforces worktree isolation, single-writer locks, sandbox policy, Critic verification, and PUBLISH approvals. No parallel execution path is introduced.
+6. **Minimum GitHub permissions:** Device-flow scope `repo,read:org` (equivalent App permissions: Contents RW, Metadata R, Pull requests RW, Administration R for org repo listing). No webhooks, no private keys required. Git push and PR creation remain gated by the existing PUBLISH approval system.
+
+### Invariants
+
+Tokens never appear in HTTP responses, logs, remote URLs, argv, or on-disk Git metadata. Every repository mutation refuses dirty working trees unless explicitly forced. Existing projects are never overwritten without explicit confirmation. Unauthenticated operation (no GitHub accounts) is always supported.
+
+### Consequences
+
+(+) Desktop, headless, and browser deployments share one flow; multi-account and multi-user isolation are enforced server-side; revocation and expiry degrade gracefully to `reauth_required`.
+(-) Device Flow requires the user to enter a code at github.com/login/device (no silent SSO); organization repository visibility depends on granted `read:org` scope; fork availability is eventually consistent (polled up to 5×2 s).
+## ADR-032: Direct User Intent as Bounded One-Shot Authorization
 
 **Date:** 2026-12-03
 **Status:** Accepted
@@ -782,7 +808,7 @@ The conversational agent can prepare an action the user directly requested, yet 
 (+) Natural direct requests can be executed without redundant approval when a typed server-side policy proves exact scope; the same pattern can be extended to different action families without a blanket permission bypass.
 (-) Each action family needs a typed intent adapter and positive/negative/security tests. Unsupported or ambiguous scenarios still ask rather than guessing.
 
-## ADR-032: Direct User Intent for Isolated Implementation Tasks
+## ADR-033: Direct User Intent for Isolated Implementation Tasks
 
 **Date:** 2026-12-03
 **Status:** Accepted

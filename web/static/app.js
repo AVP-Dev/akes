@@ -7091,3 +7091,403 @@
     if (Date.now() - lastVersionCheckAt > 45 * 1000) fetchVersionCheck(false, null, true);
   });
 })();
+
+/* ===================== Projects: native GitHub integration ===================== */
+(function () {
+  "use strict";
+
+  function ghFetch(method, url, body) {
+    var opts = { method: method, credentials: "same-origin", headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() } };
+    if (body !== undefined && body !== null) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(url, opts).then(function (r) {
+      return r.text().then(function (t) {
+        var data = null;
+        try { data = t ? JSON.parse(t) : null; } catch (_) {}
+        if (!r.ok) {
+          var msg = (data && data.error) || t || (r.status + " " + r.statusText);
+          throw new Error(msg);
+        }
+        return data;
+      });
+    });
+  }
+
+  function ru() { return isRU(); }
+  function esc(s) {
+    var d = document.createElement("div");
+    d.textContent = s == null ? "" : String(s);
+    return d.innerHTML;
+  }
+
+  /* ---- Device flow connect ---- */
+  window.akesGitHubDeviceFlow = function (btn) {
+    var panel = document.getElementById("akes-gh-device-flow");
+    if (!panel) return;
+    panel.hidden = false;
+    if (btn) btn.disabled = true;
+    var statusEl = document.getElementById("akes-gh-flow-status");
+    ghFetch("POST", "/api/github/device/start").then(function (dc) {
+      var codeEl = document.getElementById("akes-gh-user-code");
+      if (codeEl) codeEl.textContent = dc.user_code;
+      if (statusEl) statusEl.textContent = ru() ? "Ожидание авторизации…" : "Waiting for authorization…";
+      pollDevice(dc.device_code, dc.interval || 5, dc.expires_in || 900, statusEl, btn);
+    }).catch(function (e) {
+      if (statusEl) statusEl.textContent = (ru() ? "Ошибка: " : "Error: ") + e.message;
+      if (btn) btn.disabled = false;
+      window.akesUI.toast(e.message, "error");
+    });
+  };
+
+  function pollDevice(deviceCode, intervalSec, expiresInSeconds, statusEl, btn) {
+    var deadline = Date.now() + expiresInSeconds * 1000;
+    var interval = intervalSec;
+    function tick() {
+      if (Date.now() > deadline) {
+        if (statusEl) statusEl.textContent = ru() ? "Код истёк. Повторите попытку." : "Code expired. Try again.";
+        if (btn) btn.disabled = false;
+        return;
+      }
+      ghFetch("POST", "/api/github/device/poll", { device_code: deviceCode }).then(function (res) {
+        if (res && res.status === "pending") {
+          setTimeout(tick, interval * 1000);
+          return;
+        }
+        if (statusEl) statusEl.textContent = ru() ? "Аккаунт подключён. Обновление страницы…" : "Account connected. Reloading…";
+        setTimeout(function () { window.location.reload(); }, 900);
+      }).catch(function (e) {
+        if (statusEl) statusEl.textContent = (ru() ? "Ошибка: " : "Error: ") + e.message;
+        if (btn) btn.disabled = false;
+      });
+    }
+    setTimeout(tick, interval * 1000);
+  }
+
+  window.akesGitHubReauth = function (id) {
+    ghFetch("POST", "/api/github/accounts/" + encodeURIComponent(id) + "/reauth").then(function () {
+      window.akesGitHubDeviceFlow(null);
+    }).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+  };
+
+  /* ---- Repository browser ---- */
+  var ghPage = 1;
+  window.akesGitHubLoadRepos = function (page) {
+    var list = document.getElementById("akes-gh-repo-list");
+    if (!list) return;
+    if (page) { ghPage = page; list.innerHTML = ""; }
+    var vis = (document.getElementById("akes-gh-visibility") || {}).value || "all";
+    var more = document.getElementById("akes-gh-more");
+    ghFetch("GET", "/api/github/repositories?page=" + ghPage + "&per_page=30&visibility=" + encodeURIComponent(vis)).then(function (res) {
+      var repos = (res && res.repositories) || [];
+      repos.forEach(function (repo) { list.appendChild(repoCard(repo)); });
+      if (more) more.hidden = repos.length < 30;
+      ghPage += 1;
+      if (!repos.length && ghPage === 2) {
+        list.innerHTML = '<p class="muted text-sm">' + (ru() ? "Репозитории не найдены." : "No repositories found.") + "</p>";
+      }
+    }).catch(function (e) {
+      list.innerHTML = '<p class="muted text-sm">' + esc(e.message) + "</p>";
+    });
+  };
+
+  function repoCard(repo) {
+    var card = document.createElement("div");
+    card.className = "row-between gap-sm row-wrap border-bottom pb-sm";
+    var left = document.createElement("div");
+    left.className = "min-w-0 row-wrap gap-xs";
+    left.innerHTML =
+      '<strong>' + esc(repo.full_name || repo.name) + "</strong>" +
+      (repo.private ? '<span class="meta-chip mono text-xs">private</span>' : '<span class="meta-chip mono text-xs">public</span>') +
+      (repo.default_branch ? '<span class="meta-chip mono text-xs">' + esc(repo.default_branch) + "</span>" : "") +
+      (repo.description ? '<span class="muted text-xs">' + esc(repo.description) + "</span>" : "");
+    var right = document.createElement("div");
+    right.className = "toolbar-row gap-xs";
+    var cloneBtn = document.createElement("button");
+    cloneBtn.type = "button";
+    cloneBtn.className = "btn btn-primary btn-sm";
+    cloneBtn.textContent = ru() ? "Склонировать" : "Clone";
+    cloneBtn.addEventListener("click", function () {
+      window.akesUI.prompt({
+        title: ru() ? "Склонировать " + (repo.full_name || repo.name) : "Clone " + (repo.full_name || repo.name),
+        message: ru() ? "Локальный путь (пусто = папка по умолчанию):" : "Local path (empty = default folder):",
+        value: "",
+        okText: ru() ? "Склонировать" : "Clone",
+      }).then(function (path) {
+        if (path === null) return;
+        cloneBtn.disabled = true;
+        ghFetch("POST", "/api/projects/clone", { owner_repo: repo.full_name, local_path: path }).then(function () {
+          window.akesUI.toast(ru() ? "Склонировано." : "Cloned.", "success");
+          setTimeout(function () { window.location.href = "/projects?view=local"; }, 700);
+        }).catch(function (e) {
+          cloneBtn.disabled = false;
+          window.akesUI.toast(e.message, "error");
+        });
+      });
+    });
+    right.appendChild(cloneBtn);
+    card.appendChild(left);
+    card.appendChild(right);
+    return card;
+  }
+
+  var visSel = document.getElementById("akes-gh-visibility");
+  if (visSel) visSel.addEventListener("change", function () { window.akesGitHubLoadRepos(1); });
+
+  /* ---- Local project actions ---- */
+  var cloneForm = document.querySelector("[data-gh-clone-form]");
+  if (cloneForm) {
+    cloneForm.addEventListener("submit", function (evt) {
+      evt.preventDefault();
+      var fd = new FormData(cloneForm);
+      cloneForm.querySelector("button").disabled = true;
+      ghFetch("POST", "/api/projects/clone", { owner_repo: fd.get("owner_repo"), local_path: fd.get("local_path") }).then(function () {
+        window.akesUI.toast(ru() ? "Склонировано." : "Cloned.", "success");
+        setTimeout(function () { window.location.href = "/projects?view=local"; }, 700);
+      }).catch(function (e) {
+        cloneForm.querySelector("button").disabled = false;
+        window.akesUI.toast(e.message, "error");
+      });
+    });
+  }
+
+  var ghDisconnect = document.querySelector("[data-gh-disconnect]");
+  if (ghDisconnect) {
+    ghDisconnect.addEventListener("submit", function (evt) {
+      evt.preventDefault();
+      window.akesUI.confirm({
+        title: ru() ? "Отключить GitHub?" : "Disconnect GitHub?",
+        message: ru() ? "Сохранённые токены будут удалены с сервера." : "Stored tokens will be deleted from the server.",
+        danger: true,
+      }).then(function (ok) {
+        if (ok) {
+          ghDisconnect.dataset.akesConfirmed = "1";
+          ghDisconnect.submit();
+        }
+      });
+    });
+  }
+
+  window.akesProjectSync = function (id) {
+    ghFetch("GET", "/api/projects/" + encodeURIComponent(id) + "/status").then(function (res) {
+      var st = res && res.status;
+      var msg = st
+        ? (ru() ? "Ветка " + st.branch + " · вперёд " + (st.ahead || 0) + " · позади " + (st.behind || 0) + (st.dirty ? " · есть изменения" : " · чисто") : "branch " + st.branch + " · ahead " + (st.ahead || 0) + " · behind " + (st.behind || 0) + (st.dirty ? " · dirty" : " · clean"))
+        : (res && res.error) || "";
+      window.akesUI.toast(msg || "OK", "success", 6000);
+    }).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+  };
+
+  window.akesProjectMenu = function (id, btn) {
+    var t = ru();
+    window.akesUI.prompt({
+      title: t ? "Действия с проектом" : "Project actions",
+      message: t ? "pull | push | fork | copy:<путь> | copy-nohist:<путь>" : "pull | push | fork | copy:<path> | copy-nohist:<path>",
+      value: "pull",
+      okText: t ? "Выполнить" : "Run",
+    }).then(function (cmd) {
+      if (!cmd) return;
+      cmd = cmd.trim();
+      var p = null;
+      if (cmd === "pull") return projectPull(id);
+      if (cmd === "push") return projectPush(id);
+      if (cmd === "fork") return projectFork(id);
+      if (cmd.indexOf("copy-nohist:") === 0) { p = cmd.slice(12); return projectCopy(id, p, false, true); }
+      if (cmd.indexOf("copy:") === 0) { p = cmd.slice(5); return projectCopy(id, p, true, false); }
+      window.akesUI.toast(t ? "Неизвестная команда" : "Unknown command", "error");
+    });
+  };
+
+  function projectPull(id) {
+    ghFetch("POST", "/api/projects/" + encodeURIComponent(id) + "/pull").then(function (res) {
+      window.akesUI.toast(ru() ? "Pull выполнен." : "Pulled.", "success");
+    }).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+  }
+  function projectPush(id) {
+    ghFetch("POST", "/api/projects/" + encodeURIComponent(id) + "/push").then(function () {
+      window.akesUI.toast(ru() ? "Push выполнен." : "Pushed.", "success");
+    }).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+  }
+  function projectFork(id) {
+    ghFetch("POST", "/api/projects/" + encodeURIComponent(id) + "/fork").then(function () {
+      window.akesUI.toast(ru() ? "Форк создан." : "Forked.", "success");
+    }).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+  }
+  function projectCopy(id, target, keepHistory, allowReplace) {
+    ghFetch("POST", "/api/projects/" + encodeURIComponent(id) + "/copy", {
+      target_path: target, keep_history: keepHistory, allow_replace: allowReplace,
+    }).then(function () {
+      window.akesUI.toast(ru() ? "Копия создана." : "Copy created.", "success");
+      setTimeout(function () { window.location.reload(); }, 700);
+    }).catch(function (e) {
+      if (/already exists/.test(e.message)) {
+        window.akesUI.confirm({
+          title: ru() ? "Путь существует" : "Target exists",
+          message: ru() ? "Заменить существующую папку? Это удалит её содержимое." : "Replace the existing folder? Its contents will be removed.",
+          danger: true,
+        }).then(function (ok) {
+          if (!ok) return;
+          ghFetch("POST", "/api/projects/" + encodeURIComponent(id) + "/copy", {
+            target_path: target, keep_history: keepHistory, allow_replace: true,
+          }).then(function () {
+            window.akesUI.toast(ru() ? "Копия создана." : "Copy created.", "success");
+            setTimeout(function () { window.location.reload(); }, 700);
+          }).catch(function (e2) { window.akesUI.toast(e2.message, "error"); });
+        });
+        return;
+      }
+      window.akesUI.toast(e.message, "error");
+    });
+  }
+
+  /* ---- Workspaces view: worktrees, branches, agent launch ---- */
+  var wtProjectID = null;
+  window.akesWorktreeLoad = function (id, btn) {
+    wtProjectID = id;
+    var panel = document.getElementById("akes-wt-panel");
+    if (panel) panel.hidden = false;
+    if (btn) {
+      var title = document.getElementById("akes-wt-title");
+      if (title) title.textContent = btn.textContent;
+    }
+    wtRefresh();
+    branchRefresh();
+  };
+
+  function wtRefresh() {
+    var list = document.getElementById("akes-wt-list");
+    if (!list || !wtProjectID) return;
+    ghFetch("GET", "/api/projects/" + encodeURIComponent(wtProjectID) + "/worktrees").then(function (res) {
+      list.innerHTML = "";
+      var wts = (res && res.worktrees) || [];
+      wts.forEach(function (wt) {
+        var row = document.createElement("div");
+        row.className = "row-between gap-sm row-wrap border-bottom pb-sm";
+        row.innerHTML = '<div class="min-w-0 row-wrap gap-xs"><strong class="mono text-sm">' + esc(wt.path) + "</strong>" +
+          (wt.branch ? '<span class="meta-chip mono text-xs">' + esc(wt.branch) + "</span>" : "") +
+          (wt.locked ? '<span class="meta-chip mono text-xs">locked</span>' : "") + "</div>";
+        var rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "btn btn-sm";
+        rm.textContent = ru() ? "Удалить" : "Remove";
+        rm.addEventListener("click", function () {
+          window.akesUI.confirm({
+            title: ru() ? "Удалить worktree?" : "Remove worktree?",
+            message: wt.path,
+            danger: true,
+          }).then(function (ok) {
+            if (!ok) return;
+            ghFetch("POST", "/api/projects/" + encodeURIComponent(wtProjectID) + "/worktrees", { action: "remove", path: wt.path }).then(wtRefresh).catch(function (e) {
+              if (/uncommitted/.test(e.message)) {
+                window.akesUI.confirm({
+                  title: ru() ? "Есть несохранённые изменения" : "Dirty worktree",
+                  message: ru() ? "Удалить принудительно вместе с изменениями?" : "Force-remove together with changes?",
+                  danger: true,
+                }).then(function (ok2) {
+                  if (!ok2) return;
+                  ghFetch("POST", "/api/projects/" + encodeURIComponent(wtProjectID) + "/worktrees", { action: "remove", path: wt.path, force: true }).then(wtRefresh).catch(function (e2) { window.akesUI.toast(e2.message, "error"); });
+                });
+                return;
+              }
+              window.akesUI.toast(e.message, "error");
+            });
+          });
+        });
+        row.appendChild(rm);
+        list.appendChild(row);
+      });
+      if (!wts.length) list.innerHTML = '<p class="muted text-sm mb-0">' + (ru() ? "Дополнительных worktree нет." : "No additional worktrees.") + "</p>";
+    }).catch(function (e) { list.innerHTML = '<p class="muted text-sm">' + esc(e.message) + "</p>"; });
+  }
+
+  function branchRefresh() {
+    var list = document.getElementById("akes-branch-list");
+    if (!list || !wtProjectID) return;
+    ghFetch("GET", "/api/projects/" + encodeURIComponent(wtProjectID) + "/branches").then(function (res) {
+      list.innerHTML = "";
+      var def = (res && res.default) || "";
+      ((res && res.branches) || []).forEach(function (b) {
+        if (b.remote) return;
+        var row = document.createElement("div");
+        row.className = "row-between gap-sm row-wrap border-bottom pb-sm";
+        row.innerHTML = '<div class="min-w-0 row-wrap gap-xs"><strong class="mono text-sm">' + esc(b.name) + "</strong>" +
+          (b.current ? '<span class="meta-chip mono text-xs">current</span>' : "") +
+          (b.name === def ? '<span class="meta-chip mono text-xs">default</span>' : "") + "</div>";
+        var actions = document.createElement("div");
+        actions.className = "toolbar-row gap-xs";
+        if (!b.current) {
+          var sw = document.createElement("button");
+          sw.type = "button";
+          sw.className = "btn btn-sm";
+          sw.textContent = ru() ? "Переключиться" : "Switch";
+          sw.addEventListener("click", function () {
+            ghFetch("POST", "/api/projects/" + encodeURIComponent(wtProjectID) + "/branches", { action: "switch", name: b.name }).then(branchRefresh).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+          });
+          actions.appendChild(sw);
+          if (b.name !== def) {
+            var del = document.createElement("button");
+            del.type = "button";
+            del.className = "btn btn-sm";
+            del.textContent = ru() ? "Удалить" : "Delete";
+            del.addEventListener("click", function () {
+              window.akesUI.confirm({ title: ru() ? "Удалить ветку?" : "Delete branch?", message: b.name, danger: true }).then(function (ok) {
+                if (!ok) return;
+                ghFetch("POST", "/api/projects/" + encodeURIComponent(wtProjectID) + "/branches", { action: "delete", name: b.name }).then(branchRefresh).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+              });
+            });
+            actions.appendChild(del);
+          }
+        }
+        row.appendChild(actions);
+        list.appendChild(row);
+      });
+      if (!list.children.length) list.innerHTML = '<p class="muted text-sm mb-0">—</p>';
+    }).catch(function (e) { list.innerHTML = '<p class="muted text-sm">' + esc(e.message) + "</p>"; });
+  }
+
+  var wtAdd = document.querySelector("[data-wt-add]");
+  if (wtAdd) {
+    wtAdd.addEventListener("submit", function (evt) {
+      evt.preventDefault();
+      if (!wtProjectID) return;
+      var fd = new FormData(wtAdd);
+      ghFetch("POST", "/api/projects/" + encodeURIComponent(wtProjectID) + "/worktrees", { action: "add", branch: fd.get("branch") }).then(function () {
+        wtAdd.reset();
+        wtRefresh();
+      }).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+    });
+  }
+
+  var branchCreate = document.querySelector("[data-branch-create]");
+  if (branchCreate) {
+    branchCreate.addEventListener("submit", function (evt) {
+      evt.preventDefault();
+      if (!wtProjectID) return;
+      var fd = new FormData(branchCreate);
+      ghFetch("POST", "/api/projects/" + encodeURIComponent(wtProjectID) + "/branches", { action: "create", name: fd.get("branch") }).then(function () {
+        branchCreate.reset();
+        branchRefresh();
+      }).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+    });
+  }
+
+  var launchForm = document.querySelector("[data-agent-launch]");
+  if (launchForm) {
+    launchForm.addEventListener("submit", function (evt) {
+      evt.preventDefault();
+      if (!wtProjectID) return;
+      var fd = new FormData(launchForm);
+      ghFetch("POST", "/api/projects/" + encodeURIComponent(wtProjectID) + "/launch", {
+        agent: fd.get("agent"), title: fd.get("title"), description: fd.get("description"),
+      }).then(function () {
+        window.akesUI.toast(ru() ? "Задача создана — подтвердите запуск в разделе «Задачи»." : "Task created — approve the run in the Tasks section.", "success", 8000);
+        launchForm.reset();
+      }).catch(function (e) { window.akesUI.toast(e.message, "error"); });
+    });
+  }
+
+  // Auto-load repositories when the GitHub view is open and an account is connected.
+  var ghBrowser = document.getElementById("akes-gh-browser");
+  if (ghBrowser && !ghBrowser.hidden) window.akesGitHubLoadRepos(1);
+})();

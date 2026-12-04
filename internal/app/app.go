@@ -74,6 +74,7 @@ type Application struct {
 	Git                *git.Client
 	GitHub             *github.Client
 	Projects           *projects.Service
+	ProjectOps         *projects.Operations
 	Approvals          *approvals.Service
 	Tasks              *tasks.Service
 	Reviews            *review.Store
@@ -93,6 +94,8 @@ type Application struct {
 
 	mcpWG           sync.WaitGroup
 	decisionModelMu sync.Mutex
+	ghStoreOnce     sync.Once
+	ghAccounts      *github.Store
 	authStop        chan struct{}
 	authDone        chan struct{}
 	bgCtx           context.Context
@@ -420,10 +423,21 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	memStore := memory.NewStore(store, llmMgr)
 	memStore.SetDecisionService(decisionService)
 	gitCli := git.NewClient()
+	// Token authentication is restricted to github.com plus the explicitly configured GHES
+	// API/OAuth host; tokens are never sent to arbitrary origin hosts.
+	ghTrustedHosts := make([]string, 0, 2)
+	if h := github.APIHostFromBaseURL(cfg.GitHub.APIBaseURL); h != "" && h != "api.github.com" {
+		ghTrustedHosts = append(ghTrustedHosts, h)
+	}
+	if h := github.APIHostFromBaseURL(cfg.GitHub.OAuthBaseURL); h != "" && h != "github.com" {
+		ghTrustedHosts = append(ghTrustedHosts, h)
+	}
+	gitCli.SetTrustedTokenHosts(ghTrustedHosts)
 	ghCli := github.NewClient(cfg.GitHub, redactor)
 	projSvc := projects.NewService(store, gitCli, ghCli, cfg.Storage.RepositoriesDir)
 	projSvc.SetRestrictLocalPath(true)
 	projSvc.SetAllowedRoots(cfg.Execution.AllowedProjectRoots)
+	projOps := projects.NewOperations(projSvc, gitCli, nil)
 	aprSvc := approvals.NewService(store)
 	taskSvc := tasks.NewService(store, aprSvc)
 	revStore := review.NewStore(store)
@@ -982,6 +996,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		Git:                gitCli,
 		GitHub:             ghCli,
 		Projects:           projSvc,
+		ProjectOps:         projOps,
 		Approvals:          aprSvc,
 		Tasks:              taskSvc,
 		Reviews:            revStore,
@@ -1000,6 +1015,11 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		bgCancel:           bgCancel,
 	}
 	appRef = app
+	tokenFn := func(ctx context.Context) string {
+		return app.githubTokenForUser(ctx)
+	}
+	projSvc.SetTokenProvider(tokenFn)
+	projOps.SetTokenProvider(tokenFn)
 	if decisionModel != nil {
 		warmupDecisionProvider(decisionModel)
 	}

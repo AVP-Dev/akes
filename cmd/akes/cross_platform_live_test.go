@@ -722,12 +722,12 @@ func TestLiveUpgradeRollbackAndMigrationSafety(t *testing.T) {
 	snapDB := filepath.Join(t.TempDir(), "pre-upgrade.db")
 	runTestCLIOnce(t, []string{"backup", "--config", cfgPath, snapDB}, "AKES_DATA_DIR="+dataDir)
 
-	// Simulate an upgrade from v21: remove later migration records and their schema objects before adding post-upgrade data.
+	// Simulate an upgrade from migration 23 by removing migration 24 and its table before adding post-upgrade data.
 	store2, err := storage.Open(cfg.Storage.DBPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store2.DB().Exec(`DELETE FROM schema_migrations WHERE version IN (22, 24); DROP TABLE client_bridges; DROP TABLE task_execution_scopes;`); err != nil {
+	if _, err := store2.DB().Exec(`DELETE FROM schema_migrations WHERE version = 24; DROP TABLE task_execution_scopes;`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store2.DB().ExecContext(ctx,
@@ -739,12 +739,26 @@ func TestLiveUpgradeRollbackAndMigrationSafety(t *testing.T) {
 	}
 	_ = store2.Close()
 
-	// Upgrade via `akes health` triggers one pre-migrate-v21-*.db snapshot, reapplies migrations 22 and 24, and keeps users.
+	// Upgrade via `akes health` triggers one pre-migrate-v23-*.db snapshot, reapplies migration 24, and keeps users.
 	healthOut := runTestCLIOnce(t, []string{"health", "--config", cfgPath}, "AKES_DATA_DIR="+dataDir)
 	if !strings.Contains(healthOut, "ok ") {
 		t.Fatalf("unexpected health output after upgrade: %s", healthOut)
 	}
-	preSnaps, _ := filepath.Glob(filepath.Join(cfg.Storage.BackupsDir, "pre-migrate-v21-*.db"))
+	// After re-upgrade, the max applied version is back to the full migration set.
+	store3, err := storage.Open(cfg.Storage.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var postMax int
+	if err := store3.DB().QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&postMax); err != nil {
+		t.Fatal(err)
+	}
+	_ = store3.Close()
+	const expectedLatestVersion = 24
+	if postMax < expectedLatestVersion {
+		t.Fatalf("expected migration %d re-applied, max applied is %d", expectedLatestVersion, postMax)
+	}
+	preSnaps, _ := filepath.Glob(filepath.Join(cfg.Storage.BackupsDir, "pre-migrate-v*-[0-9]*.db"))
 	if len(preSnaps) != 1 {
 		t.Fatalf("expected 1 automatic pre-migration snapshot, got %v", preSnaps)
 	}

@@ -114,6 +114,29 @@
           {{end}}
 
           <div class="pb-sm border-bottom">
+            <h4 class="m-0 mb-xs">{{if $ru}}Приложение GitHub (нативная интеграция){{else}}GitHub App (native integration){{end}}</h4>
+            <p class="muted text-xs mb-sm">{{if $ru}}Инструкции по регистрации: docs/github-app-registration.md. Секрет не нужен для Device Flow.{{else}}Registration guide: docs/github-app-registration.md. No secret needed for Device Flow.{{end}}</p>
+            <div class="grid-2">
+              <div class="field">
+                <label>Client ID</label>
+                <input class="input" name="github_client_id" value="{{$d.Config.GitHub.ClientID}}" placeholder="Iv1.xxxx / Ov23li…">
+              </div>
+              <div class="field">
+                <label>{{if $ru}}ENV с client secret (только веб-флоу){{else}}Client secret ENV (web flow only){{end}}</label>
+                <input class="input" name="github_client_secret_env" value="{{$d.Config.GitHub.ClientSecretEnv}}" placeholder="AKES_GITHUB_CLIENT_SECRET">
+              </div>
+              <div class="field">
+                <label>{{if $ru}}Client ID для Device Flow (необязательно){{else}}Device-flow Client ID (optional){{end}}</label>
+                <input class="input" name="github_device_client_id" value="{{$d.Config.GitHub.DeviceClientID}}" placeholder="">
+              </div>
+              <div class="field">
+                <label>{{if $ru}}OAuth base URL (GHES){{else}}OAuth base URL (GHES){{end}}</label>
+                <input class="input" name="github_oauth_base_url" value="{{$d.Config.GitHub.OAuthBaseURL}}" placeholder="https://github.com">
+              </div>
+            </div>
+          </div>
+
+          <div class="pb-sm border-bottom">
             <h4 class="m-0 mb-xs">GitHub ENV</h4>
             <div class="field field-narrow">
               <label>{{if $ru}}Имя ENV-переменной GitHub-токена (найден: {{$d.HasGitHubToken}}){{else}}GitHub token ENV variable (found: {{$d.HasGitHubToken}}){{end}}</label>
