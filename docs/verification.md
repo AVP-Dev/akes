@@ -204,7 +204,7 @@ If the project cannot run a verification layer, the agent records it as `blocked
 
 The starter kit workflow `.github/workflows/verification.yml` runs the local profile on pushes to `main`, pull requests to `main`, and manual runs. The workflow uses `contents: read`, `pull_request` without trusted-base secrets, checkout without persistent credentials, and verifies Markdown links and a clean working tree. The installer does not transfer the workflow to target projects. Integrate confirmed commands through the project's CI.
 
-Release sequence: green Gate → Conventional Commit → push → confirmed CI check → annotated tag in the form `vYYYY.N.P` → push tag. An empty or red Gate blocks the tag; a GitHub Release is created from the already verified tag.
+Release sequence: green Gate → Conventional Commit → push → confirmed CI check → annotated SemVer tag in the form `vMAJOR.MINOR.PATCH` (for example, `v0.5.4`) → push tag. An empty or red Gate blocks the tag; a GitHub Release is created from the already verified tag.
 
 ## 13. Final Checklist
 

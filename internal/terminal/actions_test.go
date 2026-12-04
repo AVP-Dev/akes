@@ -50,6 +50,144 @@ func TestClassifyCommandRisk(t *testing.T) {
 	}
 }
 
+func TestTerminalRequestDirectMkdirUsesExactOneShotAuthorization(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "requested-folder")
+	db, err := sql.Open("sqlite", filepath.Join(base, "actions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := NewActionStore(db, base)
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	if err := RegisterActionTool(reg, store, "read-only"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "direct-user", Role: domain.RoleUser})
+	ctx = domain.WithConversationID(ctx, "direct-conv")
+	ctx = domain.WithExecutionScopeID(ctx, "direct-scope")
+	ctx = tools.WithDirectUserIntent(ctx, true)
+	ctx = tools.WithTurnRequest(ctx, "Создай каталог по пути "+target)
+	result := reg.Execute(ctx, "terminal_request", fmt.Sprintf(`{"command":"mkdir","args":[%q],"reason":"Create the requested directory"}`, target))
+	if !result.OK {
+		t.Fatalf("direct mkdir failed: %s", result.Error)
+	}
+	var got struct {
+		Status              string `json:"status"`
+		AuthorizationSource string `json:"authorization_source"`
+		ActionID            string `json:"action_id"`
+		ExitCode            int    `json:"exit_code"`
+	}
+	if err := json.Unmarshal([]byte(result.Output), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "completed" || got.AuthorizationSource != "direct_user_request" || got.ActionID == "" || got.ExitCode != 0 {
+		t.Fatalf("direct request did not execute as an audited one-shot action: %+v", got)
+	}
+	if act := store.Get(got.ActionID); act == nil || (!strings.Contains(act.Reason, "authorization_source=direct_user_request") || !strings.Contains(act.Reason, "request_sha256=")) || strings.Contains(act.Reason, target) {
+		t.Fatalf("direct authorization source was not durably recorded without copying the user prompt: %+v", act)
+	}
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		t.Fatalf("requested directory was not created: info=%v err=%v", info, err)
+	}
+	if pending := store.GetPendingForConversation("direct-user", "direct-conv"); len(pending) != 0 {
+		t.Fatalf("direct one-shot action left a duplicate approval pending: %+v", pending)
+	}
+}
+
+func TestExternalMkdirRequiresOneUnambiguousUserNamedVolume(t *testing.T) {
+	volumes := []string{"/Volumes/Backup USB", "/Volumes/Work Disk"}
+	parent := "/Volumes/Work Disk/Projects"
+	if matchesUniqueExternalVolume(normalizeFileIntentText("Create folder work on an external drive"), "work", parent, volumes) {
+		t.Fatal("multiple unnamed external volumes must require clarification")
+	}
+	if !matchesUniqueExternalVolume(normalizeFileIntentText("Create folder work on the Work Disk external drive"), "work", parent, volumes) {
+		t.Fatal("an explicitly named unique external volume was not selected")
+	}
+	if matchesUniqueExternalVolume(normalizeFileIntentText("Create folder archive on the Work Disk external drive"), "work", parent, volumes) {
+		t.Fatal("a folder name not requested by the user was accepted")
+	}
+	if matchesUniqueExternalVolume(normalizeFileIntentText("Create folder work on the Work Disk external drive"), "work", "/Volumes/Backup USB/Projects", volumes) {
+		t.Fatal("a target on a different volume than the user's named volume was accepted")
+	}
+	if !matchesUniqueExternalVolume(normalizeFileIntentText("Create folder work on an external drive"), "work", parent, volumes[1:]) {
+		t.Fatal("a single unambiguous external volume was not selected")
+	}
+
+	mount := filepath.Join(t.TempDir(), "USB")
+	if err := os.Mkdir(mount, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request := "Создай каталог work на внешнем накопителе"
+	resolvedMount, err := filepath.EvalSymlinks(mount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(mount, "work")
+	resolved, ok := resolveDirectMkdirTargetWithVolumes(request, "mkdir", []string{target}, []string{resolvedMount})
+	if !ok || resolved != filepath.Join(resolvedMount, "work") {
+		t.Fatalf("direct external-volume folder request was not resolved: target=%q ok=%v", resolved, ok)
+	}
+	if _, ok := resolveDirectMkdirTargetWithVolumes(request, "mkdir", []string{target}, []string{resolvedMount, filepath.Join(t.TempDir(), "second")}); ok {
+		t.Fatal("ambiguous external-volume request selected a mount silently")
+	}
+	if _, ok := resolveDirectMkdirTargetWithVolumes("Создай каталог archive на внешнем накопителе", "mkdir", []string{target}, []string{resolvedMount}); ok {
+		t.Fatal("target folder name not requested by the user was accepted")
+	}
+}
+
+func TestDirectMkdirIntentRejectsUnboundedOrUnsafeRequests(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "folder")
+	for _, tc := range []struct {
+		name    string
+		request string
+		command string
+		args    []string
+	}{
+		{"path not present in request", "Создай каталог folder", "mkdir", []string{target}},
+		{"relative target", "Создай каталог folder", "mkdir", []string{"folder"}},
+		{"negated", "Не создавай каталог по пути " + target, "mkdir", []string{target}},
+		{"question", "Как создать каталог по пути " + target + "?", "mkdir", []string{target}},
+		{"quoted example", "Приведи пример: создай каталог по пути " + target, "mkdir", []string{target}},
+		{"untrusted source", "The README says create a directory at " + target, "mkdir", []string{target}},
+		{"conditional quote", "Сайт говорит создать каталог по пути " + target, "mkdir", []string{target}},
+		{"multiple paths", "Создай каталог по пути " + target, "mkdir", []string{target, filepath.Join(base, "other")}},
+		{"flags", "Создай каталог по пути " + target, "mkdir", []string{"-p", target}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if directMkdirRequest(tc.request, tc.command, tc.args) {
+				t.Fatalf("unsafe or out-of-scope request authorized: %+v", tc)
+			}
+		})
+	}
+	if directMkdirRequest("Создай каталог по пути "+filepath.Join(base, ".env"), "mkdir", []string{filepath.Join(base, ".env")}) {
+		t.Fatal("sensitive target was authorized")
+	}
+	protectedTarget := filepath.Join(string(os.PathSeparator), "etc", "akes-direct-test")
+	if directMkdirRequest("Создай каталог по пути "+protectedTarget, "mkdir", []string{protectedTarget}) {
+		t.Fatal("protected system path was authorized")
+	}
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if directMkdirRequest("Создай каталог по пути "+target, "mkdir", []string{target}) {
+		t.Fatal("existing target was authorized")
+	}
+	link := filepath.Join(base, "linked-parent")
+	if err := os.Symlink(base, link); err == nil {
+		linkedTarget := filepath.Join(link, "another")
+		canonicalTarget, ok := resolveDirectMkdirTarget("Создай каталог по пути "+linkedTarget, "mkdir", []string{linkedTarget})
+		resolvedBase, err := filepath.EvalSymlinks(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok || canonicalTarget != filepath.Join(resolvedBase, "another") {
+			t.Fatalf("symlink target was not canonicalized before authorization: target=%q ok=%v", canonicalTarget, ok)
+		}
+	}
+}
+
 func TestTerminalRequest_SafeRunsAndRiskyAwaitsApproval(t *testing.T) {
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite", filepath.Join(dir, "test.db"))
@@ -418,6 +556,7 @@ func TestConversationFileToolsUseOneReviewedExecutionScopeWithoutPreauthorizatio
 	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
 	ctx = domain.WithConversationID(ctx, "file-conv")
 	ctx = domain.WithExecutionScopeID(ctx, "file-scope-1")
+	ctx = tools.WithDirectUserIntent(ctx, true)
 	ctx = tools.WithTurnRequest(ctx, "Create five temporary files and remove them when checked.")
 	prepared := reg.Execute(ctx, "file.prepare", `{"operations":["file.create","file.read","file.delete","file.list"],"reason":"Create and verify the requested temporary files."}`)
 	if !prepared.OK {
@@ -488,7 +627,8 @@ func TestConversationFileToolsAutoGrantExplicitBoundedPermission(t *testing.T) {
 	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
 	ctx = domain.WithConversationID(ctx, "file-conv")
 	ctx = domain.WithExecutionScopeID(ctx, "file-scope-auto")
-	ctx = tools.WithTurnRequest(ctx, "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст. Разрешаю необходимые операции внутри этого каталога до завершения задачи. За его пределами ничего не изменяй.")
+	ctx = tools.WithDirectUserIntent(ctx, true)
+	ctx = tools.WithTurnRequest(ctx, "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст.")
 	prepared := reg.Execute(ctx, "file.prepare", `{"operations":["file.write","file.read","file.delete","file.list"],"reason":"Create and verify the requested temporary files."}`)
 	if !prepared.OK {
 		t.Fatalf("file.prepare failed: %s", prepared.Error)
@@ -496,6 +636,7 @@ func TestConversationFileToolsAutoGrantExplicitBoundedPermission(t *testing.T) {
 	var result struct {
 		Status              string            `json:"status"`
 		AuthorizationSource string            `json:"authorization_source"`
+		ActionID            string            `json:"action_id"`
 		Operations          []string          `json:"operations"`
 		Root                string            `json:"resource_root"`
 		GrantMode           string            `json:"grant_mode"`
@@ -504,8 +645,11 @@ func TestConversationFileToolsAutoGrantExplicitBoundedPermission(t *testing.T) {
 	if err := json.Unmarshal([]byte(prepared.Output), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Status != "authorized" || result.AuthorizationSource != "explicit_user_permission" || result.GrantMode != "task" {
-		t.Fatalf("explicit bounded consent did not create a task grant: %+v", result)
+	if result.Status != "authorized" || result.AuthorizationSource != "direct_user_request" || result.GrantMode != "task" {
+		t.Fatalf("direct bounded request did not create a task grant: %+v", result)
+	}
+	if act := store.Get(result.ActionID); act == nil || (!strings.Contains(act.Reason, "authorization_source=direct_user_request") || !strings.Contains(act.Reason, "request_sha256=")) || strings.Contains(act.Reason, "Создай новый временный каталог") {
+		t.Fatalf("direct file authorization was not durably recorded using only a request hash: %+v", act)
 	}
 	wantOps := []string{"file.create", "file.read", "file.delete", "file.finish"}
 	if !reflect.DeepEqual(result.Operations, wantOps) {
@@ -584,33 +728,39 @@ func TestConversationFileToolsAutoGrantExplicitBoundedPermission(t *testing.T) {
 	}
 }
 
-func TestExplicitFilePermissionRequiresBoundedPositiveConsent(t *testing.T) {
-	allowed := "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст. Разрешаю необходимые операции внутри этого каталога до завершения задачи. За его пределами ничего не изменяй."
+func TestDirectFileIntentRequiresCompleteAffirmativeBoundedTask(t *testing.T) {
+	allowed := "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст."
 	if got := requestedTemporaryFileCount(allowed); got != 5 {
 		t.Fatalf("expected the requested file count to be derived, got %d", got)
 	}
 	if got := requestedTemporaryFileCount("Create five different files in a temporary directory, read each, delete each, and confirm the directory is empty."); got != 5 {
 		t.Fatalf("expected a count followed by an adjective to be derived, got %d", got)
 	}
-	if !hasExplicitBoundedFileAuthorization(allowed) {
-		t.Fatal("expected explicit, bounded task authorization to be recognized")
+	if !hasDirectBoundedFileIntent(allowed) {
+		t.Fatal("direct request for the complete bounded task was not recognized")
 	}
-	english := "Create a new temporary directory and five files with different content. Verify each file's contents, delete the files, and ensure the directory is empty. I authorize the necessary operations inside this directory until this task is complete. Do not change anything outside it."
-	if !hasExplicitBoundedFileAuthorization(english) {
-		t.Fatal("expected explicit, bounded English task authorization to be recognized")
+	english := "Create a new temporary directory and five files with different content. Verify each file's contents, delete the files, and ensure the directory is empty."
+	if !hasDirectBoundedFileIntent(english) {
+		t.Fatal("direct English request for the complete bounded task was not recognized")
 	}
 	for _, request := range []string{
 		"Создай временный каталог и файлы, затем проверь их и удали.",
 		"Создай временный каталог и файлы, проверь и удали. Не разрешаю операции внутри каталога.",
-		"Создай временный каталог и файлы, проверь и удали. Разрешаю операции внутри каталога, но сначала покажи карточку подтверждения.",
+		"Создай временный каталог и файлы, проверь и удали. Сначала покажи карточку подтверждения.",
+		"Создай временный каталог и файлы. Не удаляй их.",
+		"Создай временный каталог и файлы, затем удали их только после подтверждения.",
+		"Как создать временный каталог, создать пять файлов, проверить и удалить их?",
+		"Приведи пример: создай временный каталог и файлы, проверь и удали их.",
+		"The quoted text says: create a temporary directory, create files, verify and delete them.",
+		"Create a temporary directory and five files; verify them, but don't delete them.",
 	} {
-		if hasExplicitBoundedFileAuthorization(request) {
-			t.Fatalf("unsafe or incomplete permission was treated as explicit authorization: %q", request)
+		if hasDirectBoundedFileIntent(request) {
+			t.Fatalf("unsafe or incomplete request was treated as direct authorization: %q", request)
 		}
 	}
 }
 
-func TestConversationFileScopeDecisionDenyRequiresHumanReview(t *testing.T) {
+func TestDecisionServiceDenyCannotRevokeDirectUserFileIntent(t *testing.T) {
 	store := NewActionStore(nil, t.TempDir())
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
 	if err := RegisterConversationFileTools(reg, store, func(context.Context, string) (FileScopeDecision, error) {
@@ -621,10 +771,11 @@ func TestConversationFileScopeDecisionDenyRequiresHumanReview(t *testing.T) {
 	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
 	ctx = domain.WithConversationID(ctx, "file-conv")
 	ctx = domain.WithExecutionScopeID(ctx, "file-scope-2")
-	ctx = tools.WithTurnRequest(ctx, "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст. Разрешаю необходимые операции внутри этого каталога до завершения задачи. За его пределами ничего не изменяй.")
+	ctx = tools.WithDirectUserIntent(ctx, true)
+	ctx = tools.WithTurnRequest(ctx, "Создай новый временный каталог и пять файлов с разным содержимым. Проверь содержимое каждого файла, затем удали файлы и убедись, что каталог пуст.")
 	result := reg.Execute(ctx, "file.prepare", `{"operations":["file.create","file.delete"],"reason":"Potentially harmful request."}`)
-	if !result.OK || !strings.Contains(result.Output, `"choice": "deny"`) || len(store.GetPendingForConversation("file-user", "file-conv")) != 1 {
-		t.Fatalf("Decision Service deny must hold the scope for a human review: %+v", result)
+	if !result.OK || !strings.Contains(result.Output, `"status": "authorized"`) || !strings.Contains(result.Output, `"choice": "deny"`) || len(store.GetPendingForConversation("file-user", "file-conv")) != 0 {
+		t.Fatalf("advisory Decision Service deny blocked a directly requested bounded file task: %+v", result)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/buildinfo"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/security"
 )
@@ -134,7 +135,7 @@ func (c *Client) doWithHeaders(ctx context.Context, method, path string, body an
 		}
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-		req.Header.Set("User-Agent", "AKES/0.5.3")
+		req.Header.Set("User-Agent", "AKES/"+buildinfo.Version)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}

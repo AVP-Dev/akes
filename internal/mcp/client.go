@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/buildinfo"
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tools"
@@ -258,7 +259,7 @@ func (c *Client) ensureStdioLocked(ctx context.Context) error {
 	if _, err := c.roundTripStdioLocked(initCtx, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "akes", "version": "0.5.3"},
+		"clientInfo":      map[string]any{"name": "akes", "version": buildinfo.Version},
 	}); err != nil {
 		_ = c.closeStdioLocked()
 		return fmt.Errorf("mcp %s initialize: %w", c.cfg.Name, err)

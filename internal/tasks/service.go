@@ -56,6 +56,7 @@ type Task struct {
 	UserID             string            `json:"user_id,omitempty"`
 	ProjectID          string            `json:"project_id,omitempty"`
 	ConversationID     string            `json:"conversation_id,omitempty"`
+	ExecutionScopeID   string            `json:"execution_scope_id,omitempty"`
 	Title              string            `json:"title"`
 	Description        string            `json:"description"`
 	Requirements       []string          `json:"requirements,omitempty"`
@@ -285,6 +286,7 @@ func (s *Service) CreateDraft(ctx context.Context, in DraftInput) (Task, error) 
 		ID:                 domain.NewID("tsk"),
 		ProjectID:          strings.TrimSpace(in.ProjectID),
 		ConversationID:     strings.TrimSpace(in.ConversationID),
+		ExecutionScopeID:   domain.ExecutionScopeID(ctx),
 		Title:              in.Title,
 		Description:        in.Description,
 		Requirements:       in.Requirements,
@@ -317,15 +319,28 @@ func (s *Service) CreateDraft(ctx context.Context, in DraftInput) (Task, error) 
 	}
 
 	userID := domain.UserIDFromContext(ctx)
-	_, err := s.store.DB().ExecContext(ctx, `
+	t.UserID = userID
+	tx, err := s.store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return Task{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO tasks(id, user_id, project_id, conversation_id, title, description, requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json, spec_hash, base_commit_sha, status, priority, assigned_agent, allow_unisolated, max_corrections, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, userID, projParam, convParam, t.Title, t.Description,
 		mustJSON(t.Requirements), mustJSON(t.Constraints), mustJSON(t.ForbiddenActions),
 		mustJSON(t.AcceptanceCriteria), mustJSON(t.AllowedScope), mustJSON(t.LinkedDecisions),
 		t.SpecHash, t.BaseCommitSHA, string(t.Status), t.Priority, t.AssignedAgent, allowUniso, t.MaxCorrections, t.CreatedAt, t.UpdatedAt,
-	)
-	if err != nil {
+	); err != nil {
+		return Task{}, err
+	}
+	if t.ExecutionScopeID != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO task_execution_scopes(task_id,user_id,execution_scope_id,created_at) VALUES(?,?,?,?)`, t.ID, userID, t.ExecutionScopeID, now); err != nil {
+			return Task{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return Task{}, err
 	}
 	s.RecordEvent(ctx, t.ID, "", "created", "Task draft created")
@@ -633,13 +648,13 @@ func (s *Service) Get(ctx context.Context, id string) (Task, error) {
 	userID := domain.UserIDFromContext(ctx)
 	var uniso, tokUnknown int
 	err := s.store.DB().QueryRowContext(ctx, `
-		SELECT id, user_id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
+		SELECT id, user_id, COALESCE(project_id,''), COALESCE(conversation_id,''), COALESCE((SELECT execution_scope_id FROM task_execution_scopes WHERE task_id = tasks.id AND user_id = tasks.user_id),''), title, description,
 		       requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json,
 		       spec_hash, base_commit_sha, approved_revision_id, latest_revision_id, status, priority, assigned_agent, allow_unisolated,
 		       max_corrections, correction_count, llm_calls_used, tokens_used, tokens_unknown, elapsed_seconds,
 		       approval_reference, worktree_path, branch_name, pr_url, summary, created_at, updated_at
 		FROM tasks WHERE id = ? AND user_id = ?`, id, userID,
-	).Scan(&t.ID, &t.UserID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
+	).Scan(&t.ID, &t.UserID, &t.ProjectID, &t.ConversationID, &t.ExecutionScopeID, &t.Title, &t.Description,
 		&reqJ, &conJ, &forbJ, &criJ, &scpJ, &decJ,
 		&t.SpecHash, &t.BaseCommitSHA, &t.ApprovedRevisionID, &t.LatestRevisionID, &t.Status, &t.Priority,
 		&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.LLMCallsUsed, &t.TokensUsed, &tokUnknown, &t.ElapsedSeconds,
@@ -677,7 +692,7 @@ func (s *Service) List(ctx context.Context, projectID string, status domain.Task
 		where = append(where, "status = ?")
 		args = append(args, string(status))
 	}
-	q := `SELECT id, user_id, COALESCE(project_id,''), COALESCE(conversation_id,''), title, description,
+	q := `SELECT id, user_id, COALESCE(project_id,''), COALESCE(conversation_id,''), COALESCE((SELECT execution_scope_id FROM task_execution_scopes WHERE task_id = tasks.id AND user_id = tasks.user_id),''), title, description,
 		requirements_json, constraints_json, forbidden_actions_json, acceptance_criteria_json, allowed_scope_json, linked_decisions_json,
 		spec_hash, base_commit_sha, approved_revision_id, latest_revision_id, status, priority, assigned_agent, allow_unisolated,
 		max_corrections, correction_count, llm_calls_used, tokens_used, tokens_unknown, elapsed_seconds,
@@ -698,7 +713,7 @@ func (s *Service) List(ctx context.Context, projectID string, status domain.Task
 		var t Task
 		var reqJ, conJ, forbJ, criJ, scpJ, decJ string
 		var uniso, tokUnknown int
-		if err := rows.Scan(&t.ID, &t.UserID, &t.ProjectID, &t.ConversationID, &t.Title, &t.Description,
+		if err := rows.Scan(&t.ID, &t.UserID, &t.ProjectID, &t.ConversationID, &t.ExecutionScopeID, &t.Title, &t.Description,
 			&reqJ, &conJ, &forbJ, &criJ, &scpJ, &decJ,
 			&t.SpecHash, &t.BaseCommitSHA, &t.ApprovedRevisionID, &t.LatestRevisionID, &t.Status, &t.Priority,
 			&t.AssignedAgent, &uniso, &t.MaxCorrections, &t.CorrectionCount, &t.LLMCallsUsed, &t.TokensUsed, &tokUnknown, &t.ElapsedSeconds,

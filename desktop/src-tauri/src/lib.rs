@@ -73,6 +73,10 @@ fn toggle_main_window(app: &AppHandle) {
     }
 }
 
+fn should_hide_on_close(os: &str, window_label: &str) -> bool {
+    os == "macos" && window_label == "main"
+}
+
 fn origin_capability_pattern(origin_url: &str) -> Result<(String, String), String> {
     let clean = validate_server_url(origin_url)?;
     let parsed = Url::parse(&clean).map_err(|e| format!("Invalid origin URL: {e}"))?;
@@ -568,18 +572,42 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building AKES Desktop");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        RunEvent::WindowEvent {
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            label,
+            ..
+        } if should_hide_on_close(std::env::consts::OS, &label) => {
+            api.prevent_close();
+            if let Some(win) = app_handle.get_webview_window(&label) {
+                let _ = win.hide();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => focus_main_window(app_handle),
+        RunEvent::Exit => {
             let st = app_handle.state::<AppState>();
             st.bridge.stop();
             st.sidecar.shutdown();
         }
+        _ => {}
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::origin_capability_pattern;
+    use super::{origin_capability_pattern, should_hide_on_close};
+
+    #[test]
+    fn only_macos_main_window_close_is_intercepted_for_hide_to_dock() {
+        assert!(should_hide_on_close("macos", "main"));
+        assert!(!should_hide_on_close("macos", "settings"));
+        assert!(!should_hide_on_close("windows", "main"));
+        assert!(!should_hide_on_close("linux", "main"));
+    }
 
     #[test]
     fn builds_exact_origin_capability_patterns_for_loopback_and_remote_hosts() {

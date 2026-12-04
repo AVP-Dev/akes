@@ -722,12 +722,12 @@ func TestLiveUpgradeRollbackAndMigrationSafety(t *testing.T) {
 	snapDB := filepath.Join(t.TempDir(), "pre-upgrade.db")
 	runTestCLIOnce(t, []string{"backup", "--config", cfgPath, snapDB}, "AKES_DATA_DIR="+dataDir)
 
-	// Simulate upgrade path: downgrade migration record 22 and drop client_bridges, add post-upgrade user row.
+	// Simulate an upgrade from v21: remove later migration records and their schema objects before adding post-upgrade data.
 	store2, err := storage.Open(cfg.Storage.DBPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store2.DB().Exec(`DELETE FROM schema_migrations WHERE version = 22; DROP TABLE client_bridges;`); err != nil {
+	if _, err := store2.DB().Exec(`DELETE FROM schema_migrations WHERE version IN (22, 24); DROP TABLE client_bridges; DROP TABLE task_execution_scopes;`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store2.DB().ExecContext(ctx,
@@ -739,7 +739,7 @@ func TestLiveUpgradeRollbackAndMigrationSafety(t *testing.T) {
 	}
 	_ = store2.Close()
 
-	// Upgrade via `akes health` triggers pre-migrate-v21-*.db automatic snapshot + migration 22 + keeps users!
+	// Upgrade via `akes health` triggers one pre-migrate-v21-*.db snapshot, reapplies migrations 22 and 24, and keeps users.
 	healthOut := runTestCLIOnce(t, []string{"health", "--config", cfgPath}, "AKES_DATA_DIR="+dataDir)
 	if !strings.Contains(healthOut, "ok ") {
 		t.Fatalf("unexpected health output after upgrade: %s", healthOut)
