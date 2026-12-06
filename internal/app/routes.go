@@ -677,6 +677,16 @@ func (a *Application) handleRetryMessage(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "user message to retry not found", http.StatusNotFound)
 		return
 	}
+	if a.Conversation.IsRunning(convID) {
+		if r.Header.Get("Accept") == "application/json" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "conversation is already running; stop the current response before retrying", "code": "conversation_running"})
+			return
+		}
+		http.Error(w, "conversation is already running", http.StatusConflict)
+		return
+	}
 	if err := a.Conversation.DeleteMessagesFrom(r.Context(), convID, targetUser.ID, true); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -715,6 +725,16 @@ func (a *Application) handleEditMessage(w http.ResponseWriter, r *http.Request) 
 	}
 	if !found {
 		http.Error(w, "user message not found", http.StatusNotFound)
+		return
+	}
+	if a.Conversation.IsRunning(convID) {
+		if r.Header.Get("Accept") == "application/json" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "conversation is already running; stop the current response before editing", "code": "conversation_running"})
+			return
+		}
+		http.Error(w, "conversation is already running", http.StatusConflict)
 		return
 	}
 	if err := a.Conversation.DeleteMessagesFrom(r.Context(), convID, msgID, true); err != nil {
@@ -771,6 +791,12 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 		turnCtx = conversation.WithPromptDiagnostics(turnCtx)
 	}
 	if async {
+		if a.Conversation.IsRunning(convID) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "conversation is already running; use steer or stop the current response first", "code": "conversation_running"})
+			return
+		}
 		a.Conversation.StartTurnAsync(turnCtx, convID, text, attIDs)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)

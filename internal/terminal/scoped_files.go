@@ -95,6 +95,12 @@ func executeScopedFileCommand(ctx context.Context, cmd string, args []string, ro
 				err = nil
 			}
 			if err != nil {
+				if msg, ok := humanizeScopedFSExecError(cmd, raw, err); ok {
+					if len(output) > 0 {
+						return strings.Join(output, "\n") + "\n" + msg, 1, errors.New(msg)
+					}
+					return msg, 1, errors.New(msg)
+				}
 				return strings.Join(output, "\n"), 1, err
 			}
 		}

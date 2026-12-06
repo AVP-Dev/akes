@@ -3536,6 +3536,7 @@
         }
         streamSource.close();
         cleanupUI();
+        syncCrossDevice();
       } else if (ev.type === "idle") {
         if (reloadOnIdle) {
           finished = true;
@@ -3587,6 +3588,7 @@
         );
         streamSource.close();
         cleanupUI();
+        syncCrossDevice();
       }
     };
     streamSource.onerror = function () {
@@ -4740,17 +4742,19 @@
     var attIds = attHidden.value;
     if (!text && !attIds) return;
 
-    if (stopBtn && !stopBtn.hidden && text && !attIds) {
+    var runActive = !!((streamSource && streamSource.readyState !== 2) || activePostAbort || (stopBtn && !stopBtn.hidden));
+    if (runActive && text && !attIds) {
       var steerBody = new URLSearchParams();
       steerBody.set("content", text);
       steerBody.set("csrf_token", csrfToken());
       msgInput.value = "";
+      msgInput.style.height = "auto";
       fetch("/api/conversations/" + convId + "/steer", {
         method: "POST",
         headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
         body: steerBody.toString(),
         credentials: "same-origin",
-      }).then(function (r) { return r.json(); }).then(function (d) {
+      }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (d) {
         if (d && d.steered) {
           var sDiv = document.createElement("div");
           sDiv.className = "msg msg-user";
@@ -4761,8 +4765,18 @@
           msgList.appendChild(sDiv);
           scrollChatToBottom();
           uiToast(isRU() ? "Корректировка передана агенту" : "Steering sent to agent", "info");
+        } else {
+          uiToast(isRU() ? "Не удалось передать корректировку. Дождитесь ответа или остановите его." : "Could not send steering. Wait for the response or stop it.", "warning");
+          if (msgInput && !msgInput.value) msgInput.value = text;
         }
-      }).catch(function () {});
+      }).catch(function () {
+        uiToast(isRU() ? "Не удалось передать корректировку." : "Could not send steering.", "error");
+        if (msgInput && !msgInput.value) msgInput.value = text;
+      });
+      return;
+    }
+    if (runActive) {
+      uiToast(isRU() ? "Дождитесь ответа или остановите его перед отправкой нового сообщения с вложениями." : "Wait for the current response or stop it before sending a new message with attachments.", "warning");
       return;
     }
 
@@ -4835,6 +4849,13 @@
       signal: activePostAbort.signal,
     }).then(function (r) {
       activePostAbort = null;
+      if (r.status === 409) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          var e = new Error((d && d.error) || "conversation_running");
+          e.code = "conversation_running";
+          throw e;
+        });
+      }
       if (!r.ok) return r.text().then(function (t) { throw new Error(t || ("HTTP " + r.status)); });
       if (pendingTyping && pendingTyping.parentNode) pendingTyping.parentNode.removeChild(pendingTyping);
       attachStream(aDiv, aBody, false, uDiv, reqStartedAt);
@@ -4842,7 +4863,12 @@
       activePostAbort = null;
       if (pendingTyping && pendingTyping.parentNode) pendingTyping.parentNode.removeChild(pendingTyping);
       if (streamSource) streamSource.close();
-      if (err && err.name === "AbortError") {
+      if (err && err.code === "conversation_running") {
+        if (aDiv && aDiv.parentNode) aDiv.parentNode.removeChild(aDiv);
+        if (uDiv && uDiv.parentNode) uDiv.parentNode.removeChild(uDiv);
+        if (msgInput && !msgInput.value) msgInput.value = text;
+        uiToast(isRU() ? "Предыдущий ответ ещё выполняется. Нажмите «Стоп» или отправьте короткую корректировку." : "The previous response is still running. Press Stop or send a short steering note.", "warning");
+      } else if (err && err.name === "AbortError") {
         delete aDiv.dataset.liveTurn;
         aBody.textContent = "Остановлено пользователем.";
       } else {
@@ -4865,8 +4891,10 @@
   var syncBusy = false;
   function syncCrossDevice() {
     if (syncBusy || document.visibilityState === "hidden" || navigator.onLine === false) return;
-    if ((streamSource && streamSource.readyState !== 2) || activePostAbort) return;
+    var liveStream = !!((streamSource && streamSource.readyState !== 2) || activePostAbort);
     syncBusy = true;
+    // Always fetch conversation metadata so the sidebar updates during active streams/posting.
+    // Skip message reconciliation while a live SSE stream or in-flight POST owns the current conversation.
     var url = "/api/sync" + (convId ? ("?conv=" + encodeURIComponent(convId)) : "");
     fetch(url, { headers: { "Accept": "application/json" }, credentials: "same-origin", cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -4949,7 +4977,7 @@
             chatConn._syncExternalSelection(data.active_connection_id || "", data.active_model_id || "");
           }
         }
-        if (msgList && convId && Array.isArray(data.messages)) {
+        if (!liveStream && msgList && convId && Array.isArray(data.messages)) {
           var nearBottom = isMsgListNearBottom(120);
           var appended = false;
           data.messages.forEach(function (m) {

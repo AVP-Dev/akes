@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -682,9 +683,46 @@ func (s *ActionStore) approveAndRunDirectMkdir(ctx context.Context, id, target s
 	if act == nil || act.Command != "mkdir" || len(act.Args) != 1 || act.Args[0] != target || !filepath.IsAbs(target) {
 		return nil, errors.New("direct mkdir action does not match the authorized target")
 	}
+	if err := preflightWritableParent(target); err != nil {
+		return nil, err
+	}
 	return s.approveAndRun(ctx, id, []string{filepath.Dir(target)})
 }
 
+func preflightWritableParent(target string) error {
+	parent := filepath.Dir(filepath.Clean(target))
+	info, err := os.Stat(parent)
+	if err != nil {
+		return fmt.Errorf("target parent is not accessible: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("target parent is not a directory: %s", parent)
+	}
+	f, err := os.CreateTemp(parent, ".akes-mkdir-preflight-*")
+	if err != nil {
+		return fmt.Errorf("cannot create directory on the selected target: %s is not writable by the AKES process (%v). Choose a writable location, adjust mount permissions/ownership for the AKES user, or run the command manually with an authorized admin account", parent, err)
+	}
+	name := f.Name()
+	if closeErr := f.Close(); closeErr != nil {
+		_ = os.Remove(name)
+		return fmt.Errorf("cannot write to selected target: %w", closeErr)
+	}
+	if err := os.Remove(name); err != nil {
+		return fmt.Errorf("cannot clean up preflight check in selected target: %w", err)
+	}
+	return nil
+}
+
+func humanizeScopedFSExecError(cmd, absPath string, err error) (string, bool) {
+	if err == nil || !scopedFileCommands[cmd] {
+		return "", false
+	}
+	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EROFS) {
+		target := filepath.Dir(filepath.Clean(absPath))
+		return fmt.Sprintf("cannot perform %s on %s: target is not writable by the AKES process (%v). Choose a writable location, adjust mount permissions/ownership for the AKES user, or run the operation manually with an authorized admin account", cmd, target, err), true
+	}
+	return "", false
+}
 func (s *ActionStore) approveAndRun(ctx context.Context, id string, scopedRoots []string) (*PendingAction, error) {
 	userID := domain.UserIDFromContext(ctx)
 	now := time.Now().UTC()
@@ -757,6 +795,19 @@ func (s *ActionStore) approveAndRun(ctx context.Context, id string, scopedRoots 
 		} else {
 			finalStatus = "failed"
 		}
+	}
+	if exitCode != 0 && strings.Contains(strings.ToLower(outText), "permission denied") {
+		targetHint := ""
+		for i := len(argv) - 1; i >= 0; i-- {
+			if strings.HasPrefix(argv[i], "/") {
+				targetHint = argv[i]
+				break
+			}
+		}
+		if targetHint == "" {
+			targetHint = "target path"
+		}
+		outText += "\n\nAKES note: the target appears not writable by the AKES process. Choose a writable location, adjust mount permissions/ownership for the AKES user, or run the command manually with an authorized admin account. Target: " + targetHint
 	}
 	if finalStatus == "failed" && runErr != nil {
 		if strings.TrimSpace(outText) == "" {
@@ -1560,6 +1611,9 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 			reason, _ := args["reason"].(string)
 			directMkdirTarget, directMkdir := resolveDirectMkdirTarget(tools.TurnRequest(ctx), cmdName, argv)
 			if directMkdir {
+				if err := preflightWritableParent(directMkdirTarget); err != nil {
+					return nil, err
+				}
 				binding, bindErr := tools.BindDirectIntent(ctx, "terminal.mkdir", []string{directMkdirTarget})
 				if bindErr != nil {
 					directMkdir = false
