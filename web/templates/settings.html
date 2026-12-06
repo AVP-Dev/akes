@@ -24,7 +24,7 @@
   <div class="panel-section-label">{{if eq .Lang "ru"}}Аккаунт и система{{else}}Account &amp; system{{end}}</div>
   <a href="/account" class="panel-nav-item {{if eq .ActiveNav "account"}}active{{end}}">
     <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-user"/></svg>
-    <span>{{call .T "nav.account"}} <span class="panel-nav-meta">{{.Username}}</span></span>
+    <span>{{call .T "nav.account"}}</span><span class="panel-nav-meta">{{.Username}}</span>
   </a>
   {{if .IsAdmin}}<a href="/admin" class="panel-nav-item {{if eq .ActiveNav "admin"}}active{{end}}"><svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg><span>{{call .T "nav.admin"}}</span></a>{{end}}
   <a href="/about" class="panel-nav-item {{if eq .ActiveNav "about"}}active{{end}}">

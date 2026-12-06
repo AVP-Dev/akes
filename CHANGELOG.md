@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.9] - 2026-12-07
+
+### Fixed
+- **Mobile navigation was unreachable:** the icon rail is hidden on narrow screens, but the drawer only contained chat sessions. Added the primary Chat / Projects / Tasks / Agents / Memory / Settings navigation to the mobile drawer and close it after selection.
+- **Broken Settings/Admin/Projects forms:** the new sidebar row class reused the existing `.panel-item` form-card class, forcing panel forms into a horizontal flex row and squeezing inputs/buttons. Renamed sidebar rows to `.panel-row` so Settings, Admin, Projects, Tasks and Memory forms render normally.
+- **Collapsed panel covered the header:** hover reveal now starts below the 48px header, so the menu/project/model controls stay visible and clickable while the overlay is open.
+- **Inspector control:** removed the redundant "Inspector/Audit/Schema/Config" header text and the right-panel kicker; the inspector is now an icon-only control at the end of the header on desktop and mobile.
+- **Command palette missing navigation:** icon-only rail links have no text content, so the palette skipped them. It now falls back to `aria-label`/`title`, includes Settings, avoids hidden mobile duplicates, and can navigate to every section.
+- **Tablet layout:** the right inspector auto-collapses on first visit below 1180px and opens as an overlay, preventing the center scene from being crushed.
+- **Task cards and queue stats:** compact approval/running/completed rows no longer clip; task actions stay horizontal instead of stacking into the content.
+- **Details/disclosure markers:** removed stray bullets and double chevrons from Settings/Admin summaries.
+- **Onboarding/mobile polish:** step labels align with their numbers; the chat setup banner uses a short mobile sentence; the header respects safe-area insets.
+- **Settings section title:** switching tabs now updates the single-row header title.
+
+### Verification
+- `node tests/frontend_test.js` — 41/41.
+- `./scripts/verify-project.sh` — full Acceptance Gate.
+- Playwright smoke checks at 1440px, 1024px and 390px: rail/drawer navigation, hover panel, inspector diff, settings tabs, task/project/memory forms, command palette, theme persistence.
+
 ## [0.5.8] - 2026-12-07
 
 ### Changed

@@ -151,4 +151,9 @@ font bundle, the `@font-face` block, and the `desktop/ui/` mirror.
    uses `data-inspector-collapsed`. Both persist in `localStorage`
    (`akes_sidebar_collapsed`, `akes_inspector_collapsed`) and never move the
    header. A collapsed context panel reveals on hover/focus as an absolute
-   overlay (`is-hover-open`); the right inspector stays button-driven.
+   overlay (`is-hover-open`) below the header; the right inspector stays
+   button-driven by an icon-only control at the end of the header.
+9. **Mobile navigation:** the drawer includes `.panel-mobile-nav` with Chat,
+   Projects, Tasks, Agents, Memory and Settings so no section depends on the
+   desktop-only rail. Sidebar list rows use `.panel-row`; `.panel-item` remains
+   reserved for content form cards.

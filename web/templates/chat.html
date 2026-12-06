@@ -3,7 +3,8 @@
 <div class="chat-main">
   {{if $d.ShowOnboarding}}
     <div class="setup-pill">
-      <span>{{call .T "onboarding.desc"}}</span>
+      <span class="hide-mobile">{{call .T "onboarding.desc"}}</span>
+      <span class="show-mobile">{{call .T "onboarding.desc_short"}}</span>
       <div class="toolbar-row gap-xs">
         <a href="/onboarding?step=2" class="btn btn-primary btn-sm">{{call .T "onboarding.launch"}}</a>
         <form method="post" action="/onboarding/skip" class="form-inline">

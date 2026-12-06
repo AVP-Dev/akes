@@ -822,7 +822,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Mobile must expose the context panel as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v28";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v29";'),
     "Static PWA cache must be versioned for the spatial shell redesign"
   );
   assert(
@@ -961,6 +961,52 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 40: Collapsed panel hover reveal and inspector toggle passed");
 })();
 
+(function testMobileNavLayoutIsolationAndHeaderActions() {
+  const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+  assert(
+    layoutSource.includes('class="panel-mobile-nav"') &&
+      layoutSource.includes('href="/projects"') &&
+      layoutSource.includes('href="/tasks"') &&
+      layoutSource.includes('href="/agents"') &&
+      layoutSource.includes('href="/memory"') &&
+      layoutSource.includes('href="/settings"'),
+    "Mobile drawer must expose primary navigation to every section"
+  );
+  assert(
+    layoutSource.includes('class="panel-row"') &&
+      !layoutSource.includes('class="panel-item"') &&
+      appCssSource.includes(".panel-row {") &&
+      !/\.panel-item\s*\{[^}]*display:\s*flex/.test(appCssSource),
+    "Sidebar rows must not reuse the .panel-item form-card class"
+  );
+  const inspectorIdx = layoutSource.indexOf('id="akes-inspector-toggle"');
+  const exportIdx = layoutSource.indexOf('id="akes-copy-conv-btn"');
+  assert(
+    inspectorIdx > exportIdx &&
+      !layoutSource.includes("hdr-btn-label") &&
+      !layoutSource.includes("inspector-kicker"),
+    "Inspector toggle must be an icon-only control placed at the end of the header"
+  );
+  assert(
+    appJsSource.includes('link.getAttribute("aria-label")') &&
+      appJsSource.includes("!link.getClientRects().length") &&
+      appJsSource.includes('{ href: "/settings", label:') &&
+      appJsSource.includes(".workspace-header .hdr-title"),
+    "Command palette and settings tabs must work with icon-only navigation and update the section title"
+  );
+  assert(
+    chatHtml.includes('onboarding.desc_short') &&
+      appJsSource.includes('function initSettingsTabs()'),
+    "Mobile setup hint must stay compact and settings tabs must update the scene header"
+  );
+  assert(
+    appJsSource.includes("[data-settings-tab], [data-sidebar-close]") &&
+      appJsSource.includes("window.akesSyncShellRegions"),
+    "Mobile drawer must close after selecting a settings category and PJAX must keep shell regions in sync"
+  );
+  console.log("✔ Test 41: Mobile navigation, class isolation, and header actions passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 40 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 41 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

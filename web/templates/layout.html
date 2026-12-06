@@ -217,10 +217,10 @@
   <div class="panel-section-label">{{if eq .Lang "ru"}}Репозитории{{else}}Repositories{{end}}</div>
   <div class="panel-list">
     {{range $d.Projects}}
-      <a class="panel-item" href="/projects?q={{.Project.Name}}" title="{{.Project.LocalPath}}">
-        <span class="panel-item-body">
-          <span class="panel-item-title">{{.Project.Name}}</span>
-          <span class="panel-item-meta mono">{{.Project.DefaultBranch}}{{if .Project.LastSyncSHA}} · {{printf "%.7s" .Project.LastSyncSHA}}{{end}}</span>
+      <a class="panel-row" href="/projects?q={{.Project.Name}}" title="{{.Project.LocalPath}}">
+        <span class="panel-row-body">
+          <span class="panel-row-title">{{.Project.Name}}</span>
+          <span class="panel-row-meta mono">{{.Project.DefaultBranch}}{{if .Project.LastSyncSHA}} · {{printf "%.7s" .Project.LastSyncSHA}}{{end}}</span>
         </span>
         <span class="status-dot status-{{.Project.LastSyncStatus}}" aria-hidden="true"></span>
       </a>
@@ -241,17 +241,17 @@
     {{if eq (printf "%s" .Task.Status) "completed"}}{{$completed = add $completed 1}}{{end}}
   {{end}}
   <div class="panel-stats">
-    <span class="panel-stat"><strong class="tabular-nums">{{$needs}}</strong><span>{{if eq .Lang "ru"}}Ждут{{else}}Needs approval{{end}}</span></span>
-    <span class="panel-stat"><strong class="tabular-nums">{{$running}}</strong><span>{{if eq .Lang "ru"}}В работе{{else}}Running{{end}}</span></span>
-    <span class="panel-stat"><strong class="tabular-nums">{{$completed}}</strong><span>{{if eq .Lang "ru"}}Готово{{else}}Completed{{end}}</span></span>
+    <span class="panel-stat"><span>{{if eq .Lang "ru"}}Ждут подтверждения{{else}}Needs approval{{end}}</span><strong class="tabular-nums">{{$needs}}</strong></span>
+    <span class="panel-stat"><span>{{if eq .Lang "ru"}}В работе{{else}}Running{{end}}</span><strong class="tabular-nums">{{$running}}</strong></span>
+    <span class="panel-stat"><span>{{if eq .Lang "ru"}}Готово{{else}}Completed{{end}}</span><strong class="tabular-nums">{{$completed}}</strong></span>
   </div>
   <div class="panel-section-label">{{if eq .Lang "ru"}}Очередь выполнения{{else}}Execution queue{{end}}</div>
   <div class="panel-list">
     {{range $d.Tasks}}
-      <a class="panel-item" href="/tasks#akes-task-{{.Task.ID}}">
-        <span class="panel-item-body">
-          <span class="panel-item-title">{{.Task.Title}}</span>
-          <span class="panel-item-meta mono">{{.Task.Status}}{{if .Task.ElapsedSeconds}} · {{.Task.ElapsedSeconds}}s{{end}}</span>
+      <a class="panel-row" href="/tasks#akes-task-{{.Task.ID}}">
+        <span class="panel-row-body">
+          <span class="panel-row-title">{{.Task.Title}}</span>
+          <span class="panel-row-meta mono">{{.Task.Status}}{{if .Task.ElapsedSeconds}} · {{.Task.ElapsedSeconds}}s{{end}}</span>
         </span>
         <span class="status-pill status-{{.Task.Status}}"><span class="status-dot" aria-hidden="true"></span></span>
       </a>
@@ -264,10 +264,10 @@
   <div class="panel-section-label">{{if eq .Lang "ru"}}Агенты и MCP{{else}}Agents &amp; MCP{{end}}</div>
   <div class="panel-list">
     {{range $d.Agents}}
-      <a class="panel-item" href="/agents#agent-{{.Name}}">
-        <span class="panel-item-body">
-          <span class="panel-item-title">{{.DisplayName}}</span>
-          <span class="panel-item-meta mono">{{.Name}}{{if .Version}} · {{.Version}}{{end}}</span>
+      <a class="panel-row" href="/agents#agent-{{.Name}}">
+        <span class="panel-row-body">
+          <span class="panel-row-title">{{.DisplayName}}</span>
+          <span class="panel-row-meta mono">{{.Name}}{{if .Version}} · {{.Version}}{{end}}</span>
         </span>
         <span class="status-pill {{if .Available}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span></span>
       </a>
@@ -299,10 +299,10 @@
   <div class="panel-section-label">{{if eq .Lang "ru"}}Записи{{else}}Entries{{end}}</div>
   <div class="panel-list">
     {{range $d.Entries}}
-      <a class="panel-item" href="/memory">
-        <span class="panel-item-body">
-          <span class="panel-item-title">{{.Title}}</span>
-          <span class="panel-item-meta">{{call $.T (printf "memory.scope.%s" .Scope)}}</span>
+      <a class="panel-row" href="/memory">
+        <span class="panel-row-body">
+          <span class="panel-row-title">{{.Title}}</span>
+          <span class="panel-row-meta">{{call $.T (printf "memory.scope.%s" .Scope)}}</span>
         </span>
       </a>
     {{else}}
@@ -313,12 +313,12 @@
   {{$d := .Data}}
   <div class="panel-nav">
     <div class="panel-section-label">{{if eq .Lang "ru"}}Шаги настройки{{else}}Setup steps{{end}}</div>
-    <a class="panel-nav-item {{if eq $d.Step 1}}active{{end}}" href="/onboarding?step=1"><span class="panel-nav-meta">01</span><span>{{if eq .Lang "ru"}}Аккаунт{{else}}Account{{end}}</span></a>
-    <a class="panel-nav-item {{if eq $d.Step 2}}active{{end}}" href="/onboarding?step=2"><span class="panel-nav-meta">02</span><span>{{if eq .Lang "ru"}}Подключение{{else}}Connection{{end}}</span></a>
-    <a class="panel-nav-item {{if eq $d.Step 3}}active{{end}}" href="/onboarding?step=3"><span class="panel-nav-meta">03</span><span>{{if eq .Lang "ru"}}Модель{{else}}Model{{end}}</span></a>
-    <a class="panel-nav-item {{if eq $d.Step 4}}active{{end}}" href="/onboarding?step=4"><span class="panel-nav-meta">04</span><span>{{if eq .Lang "ru"}}Исполнитель{{else}}Executor{{end}}</span></a>
-    <a class="panel-nav-item {{if eq $d.Step 5}}active{{end}}" href="/onboarding?step=5"><span class="panel-nav-meta">05</span><span>{{if eq .Lang "ru"}}Профили ролей{{else}}Role profiles{{end}}</span></a>
-    <a class="panel-nav-item {{if eq $d.Step 6}}active{{end}}" href="/onboarding?step=6"><span class="panel-nav-meta">06</span><span>{{if eq .Lang "ru"}}Готово{{else}}Done{{end}}</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 1}}active{{end}}" href="/onboarding?step=1"><span>{{if eq .Lang "ru"}}Аккаунт{{else}}Account{{end}}</span><span class="panel-nav-meta">01</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 2}}active{{end}}" href="/onboarding?step=2"><span>{{if eq .Lang "ru"}}Подключение{{else}}Connection{{end}}</span><span class="panel-nav-meta">02</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 3}}active{{end}}" href="/onboarding?step=3"><span>{{if eq .Lang "ru"}}Модель{{else}}Model{{end}}</span><span class="panel-nav-meta">03</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 4}}active{{end}}" href="/onboarding?step=4"><span>{{if eq .Lang "ru"}}Исполнитель{{else}}Executor{{end}}</span><span class="panel-nav-meta">04</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 5}}active{{end}}" href="/onboarding?step=5"><span>{{if eq .Lang "ru"}}Профили ролей{{else}}Role profiles{{end}}</span><span class="panel-nav-meta">05</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 6}}active{{end}}" href="/onboarding?step=6"><span>{{if eq .Lang "ru"}}Готово{{else}}Done{{end}}</span><span class="panel-nav-meta">06</span></a>
   </div>
 {{else}}
   {{template "settings_subnav" .}}
@@ -348,10 +348,6 @@
       <span class="runtime-status-dot" aria-hidden="true"></span>
       <span data-runtime-status-label>{{if eq .Lang "ru"}}Проверка sandbox…{{else}}Checking sandbox…{{end}}</span>
     </span>
-    <button type="button" id="akes-inspector-toggle" class="hdr-btn hdr-inspector-btn" aria-label="{{if eq .Lang "ru"}}Переключить инспектор{{else}}Toggle inspector{{end}}" aria-expanded="true">
-      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-inspector"/></svg>
-      <span class="hdr-btn-label">{{if eq .ActiveNav "tasks"}}{{if eq .Lang "ru"}}Аудит{{else}}Audit{{end}}{{else if eq .ActiveNav "agents"}}{{if eq .Lang "ru"}}Схема{{else}}Schema{{end}}{{else if eq .ActiveNav "settings"}}{{if eq .Lang "ru"}}Конфиг{{else}}Config{{end}}{{else}}{{if eq .Lang "ru"}}Инспектор{{else}}Inspector{{end}}{{end}}</span>
-    </button>
     <button type="button" class="hdr-btn hdr-theme-mobile theme-toggle-btn" data-theme-quick aria-label="{{call .T "theme.toggle"}}" title="{{call .T "theme.toggle"}}">
       <svg class="ico ico-sm theme-ico theme-ico-dark" aria-hidden="true"><use href="#ico-moon"/></svg>
       <svg class="ico ico-sm theme-ico theme-ico-light" aria-hidden="true"><use href="#ico-sun"/></svg>
@@ -365,6 +361,9 @@
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
       </a>
     {{end}}{{end}}
+    <button type="button" id="akes-inspector-toggle" class="hdr-btn hdr-inspector-btn" aria-label="{{if eq .Lang "ru"}}Переключить инспектор{{else}}Toggle inspector{{end}}" title="{{if eq .Lang "ru"}}Показать / скрыть инспектор{{else}}Show / hide inspector{{end}}" aria-expanded="true">
+      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-inspector"/></svg>
+    </button>
   </div>
 </header>
 {{end}}
@@ -373,7 +372,6 @@
 <aside id="akes-inspector" class="inspector" data-inspector-collapsed="false" aria-label="{{if eq .Lang "ru"}}Инспектор{{else}}Inspector{{end}}">
   <div class="inspector-head">
     <div class="inspector-head-main">
-      <span class="inspector-kicker">{{if eq .Lang "ru"}}Инспектор{{else}}Inspector{{end}}</span>
       <span class="inspector-title" data-inspector-title>
         {{if eq .ActiveNav "chat"}}{{if eq .Lang "ru"}}Сессия{{else}}Session{{end}}
         {{else if eq .ActiveNav "projects"}}{{if eq .Lang "ru"}}Репозиторий{{else}}Repository{{end}}
@@ -695,6 +693,26 @@
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-close"/></svg>
       </button>
     </div>
+    <nav class="panel-mobile-nav" aria-label="{{if eq .Lang "ru"}}Основная навигация{{else}}Primary navigation{{end}}">
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg><span>{{call .T "nav.chat"}}</span>
+      </a>
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-folder"/></svg><span>{{call .T "nav.projects"}}</span>
+      </a>
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-tasks"/></svg><span>{{call .T "nav.tasks"}}</span>
+      </a>
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "agents"}}active{{end}}" href="/agents">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-terminal"/></svg><span>{{call .T "nav.agents"}}</span>
+      </a>
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-memory"/></svg><span>{{call .T "nav.memory"}}</span>
+      </a>
+      <a class="panel-nav-item nav-link {{if or (eq .ActiveNav "settings") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "about") (eq .ActiveNav "onboarding")}}active{{end}}" href="/settings">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-settings"/></svg><span>{{call .T "nav.settings"}}</span>
+      </a>
+    </nav>
     <div class="panel-body" data-panel-body>
       {{template "context_panel_body" .}}
     </div>

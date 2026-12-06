@@ -472,7 +472,7 @@
       if (window.innerWidth > 820) setSidebarOpen(false);
     });
     sb.addEventListener("click", function (evt) {
-      if (window.innerWidth <= 820 && evt.target.closest("a.nav-link, a.history-item, [data-sidebar-close]")) {
+      if (window.innerWidth <= 820 && evt.target.closest("a.nav-link, a.history-item, [data-settings-tab], [data-sidebar-close]")) {
         setSidebarOpen(false);
       }
     });
@@ -602,9 +602,11 @@
       if (btn && isMobile()) btn.setAttribute("aria-expanded", open ? "true" : "false");
     }
 
+    var savedRaw = null;
     var saved = false;
-    try { saved = localStorage.getItem("akes_inspector_collapsed") === "true"; } catch (_) {}
-    applyCollapsed(isMobile() ? true : saved, false);
+    try { savedRaw = localStorage.getItem("akes_inspector_collapsed"); saved = savedRaw === "true"; } catch (_) {}
+    var autoCollapse = !isMobile() && window.innerWidth <= 1180 && savedRaw === null;
+    applyCollapsed(isMobile() ? true : (autoCollapse || saved), false);
     if (isMobile()) setOpen(false);
 
     if (mobileMedia) {
@@ -776,8 +778,9 @@
         keywords: "chat create new conversation диалог чат создать",
         run: function () { newChat.requestSubmit ? newChat.requestSubmit() : newChat.submit(); }
       });
-      document.querySelectorAll(".icon-rail a.nav-link[href], .sidebar a.nav-link[href]").forEach(function (link) {
-        var label = (link.textContent || "").trim();
+      document.querySelectorAll(".icon-rail a.nav-link[href], .panel-mobile-nav a.nav-link[href]").forEach(function (link) {
+        if (!link.getClientRects().length) return;
+        var label = (link.textContent || "").trim() || link.getAttribute("aria-label") || link.getAttribute("title") || "";
         if (!label) return;
         items.push({
           label: label,
@@ -787,7 +790,7 @@
         });
       });
       [
-        { href: "/agents", label: ru ? "Агенты" : "Agents", keywords: "agents executors агенты исполнители" },
+        { href: "/settings", label: ru ? "Настройки" : "Settings", keywords: "settings preferences настройки" },
         { href: "/account", label: ru ? "Аккаунт" : "Account", keywords: "account profile пароль профиль" },
         { href: "/onboarding", label: ru ? "Первоначальная настройка" : "Setup", keywords: "setup onboarding настройка" },
         { href: "/about", label: ru ? "О приложении" : "About", keywords: "about version о приложении" }
@@ -822,7 +825,7 @@
           run: function () { window.location.assign("/tasks?q=" + encodeURIComponent(searchText)); }
         });
       }
-      document.querySelectorAll(".sidebar-history a.history-item[href], .panel-list a.panel-item[href]").forEach(function (link) {
+      document.querySelectorAll(".sidebar-history a.history-item[href], .panel-list a.panel-row[href]").forEach(function (link) {
         var label = (link.textContent || "").trim();
         if (!label) return;
         items.push({
@@ -2162,13 +2165,20 @@
         if (match) found = true;
       });
       if (!found) return;
+      var activeLabel = "";
       tabs.forEach(function (t) {
         var active = t.getAttribute("data-settings-tab") === name;
         t.classList.toggle("active", active);
         t.setAttribute("aria-selected", active ? "true" : "false");
-        if (active) t.setAttribute("aria-current", "page");
-        else t.removeAttribute("aria-current");
+        if (active) {
+          t.setAttribute("aria-current", "page");
+          activeLabel = (t.textContent || "").replace(/\s+/g, " ").trim();
+        } else {
+          t.removeAttribute("aria-current");
+        }
       });
+      var hdrTitle = document.querySelector(".workspace-header .hdr-title");
+      if (hdrTitle && activeLabel) hdrTitle.textContent = activeLabel;
     }
     function applyFromHash() {
       var initial = (window.location.hash || "").replace(/^#/, "");

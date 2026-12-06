@@ -4,12 +4,6 @@
 <div class="page-wrap tasks-page">
   <div class="page-header">
     <div>
-      <div class="toolbar-row gap-sm">
-        <span class="status-pill {{if $d.SandboxDetected}}status-success{{else}}status-warning{{end}}">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span class="mono">Sandbox: {{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}off{{end}}</span>
-        </span>
-      </div>
       <p class="muted page-subtitle m-0">{{if $ru}}Фоновые задачи по изменению кода в изолированных worktree-ветках.{{else}}Background tasks that modify code in isolated worktrees.{{end}}</p>
       {{if $d.Query}}<p class="muted text-sm">{{if $ru}}Поиск{{else}}Search{{end}}: <strong>{{$d.Query}}</strong> · {{if $ru}}найдено{{else}}found{{end}} {{len $d.Tasks}} / 50</p>{{end}}
     </div>
@@ -61,10 +55,10 @@
 
   <div class="list-stack">
     {{range $d.Tasks}}
-      <div class="card mb-0" id="akes-task-{{.Task.ID}}" data-command-task="{{.Task.ID}}">
+      <div class="card mb-0 task-card" id="akes-task-{{.Task.ID}}" data-command-task="{{.Task.ID}}">
         {{$task := .Task}}
-        <div class="row-between gap-sm">
-          <div class="row-wrap gap-xs min-w-0">
+        <div class="row-between gap-sm task-card-head">
+          <div class="row-wrap gap-xs min-w-0 task-card-meta">
             <span class="status-pill status-{{.Task.Status}}"><span class="status-dot" aria-hidden="true"></span>{{.Task.Status}}</span>
             <strong>{{.Task.Title}}</strong>
             {{if .Task.AssignedAgent}}<span class="meta-chip mono">{{.Task.AssignedAgent}}</span>{{end}}
