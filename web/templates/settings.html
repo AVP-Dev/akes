@@ -1,20 +1,40 @@
 {{define "settings_subnav"}}
-<div class="page-wrap">
-<div class="subnav" role="navigation" aria-label="{{call .T "settings.tabs_aria"}}">
-  <a href="/settings#models" data-settings-tab="models" class="{{if eq .ActiveNav "settings"}}active{{end}}">{{call .T "settings.tab.models"}}</a>
-  <a href="/settings#assistant" data-settings-tab="assistant">{{call .T "settings.tab.assistant"}}</a>
-  <a href="/settings#interface" data-settings-tab="interface">{{call .T "settings.tab.interface"}}</a>
-  <a href="/settings#updates" data-settings-tab="updates">{{call .T "settings.tab.updates"}}</a>
-  <a href="/agents" class="{{if eq .ActiveNav "agents"}}active{{end}}">{{call .T "nav.agents"}}</a>
-  <a href="/account" class="{{if eq .ActiveNav "account"}}active{{end}}">{{call .T "nav.account"}} ({{.Username}})</a>
-  {{if .IsAdmin}}<a href="/admin" class="{{if eq .ActiveNav "admin"}}active{{end}}">{{call .T "nav.admin"}}</a>{{end}}
-  <a href="/about" class="{{if eq .ActiveNav "about"}}active{{end}}">{{call .T "nav.about"}}</a>
-</div>
+<div class="panel-nav" role="navigation" aria-label="{{call .T "settings.tabs_aria"}}">
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Рабочее пространство{{else}}Workspace{{end}}</div>
+  <a href="/settings#models" data-settings-tab="models" class="panel-nav-item {{if eq .ActiveNav "settings"}}active{{end}}">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-terminal"/></svg>
+    <span>{{call .T "settings.tab.models"}}</span>
+  </a>
+  <a href="/settings#assistant" data-settings-tab="assistant" class="panel-nav-item">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-shield"/></svg>
+    <span>{{call .T "settings.tab.assistant"}}</span>
+  </a>
+  <a href="/settings#interface" data-settings-tab="interface" class="panel-nav-item">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-settings"/></svg>
+    <span>{{call .T "settings.tab.interface"}}</span>
+  </a>
+  <a href="/settings#updates" data-settings-tab="updates" class="panel-nav-item">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
+    <span>{{call .T "settings.tab.updates"}}</span>
+  </a>
+  <a href="/agents" class="panel-nav-item {{if eq .ActiveNav "agents"}}active{{end}}">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-hub"/></svg>
+    <span>{{call .T "nav.agents"}}</span>
+  </a>
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Аккаунт и система{{else}}Account &amp; system{{end}}</div>
+  <a href="/account" class="panel-nav-item {{if eq .ActiveNav "account"}}active{{end}}">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-user"/></svg>
+    <span>{{call .T "nav.account"}} <span class="panel-nav-meta">{{.Username}}</span></span>
+  </a>
+  {{if .IsAdmin}}<a href="/admin" class="panel-nav-item {{if eq .ActiveNav "admin"}}active{{end}}"><svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg><span>{{call .T "nav.admin"}}</span></a>{{end}}
+  <a href="/about" class="panel-nav-item {{if eq .ActiveNav "about"}}active{{end}}">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg>
+    <span>{{call .T "nav.about"}}</span>
+  </a>
 </div>
 {{end}}
 
 {{define "settings_body"}}
-{{template "settings_subnav" .}}
 {{$d := .Data}}
 {{$p := $d.Pipeline}}
 {{$ru := eq .Lang "ru"}}

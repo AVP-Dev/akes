@@ -386,6 +386,8 @@
     sb.classList.toggle("open", open);
     if (bd) bd.classList.toggle("open", open);
     document.body.classList.toggle("sidebar-open", open);
+    var toggle = document.getElementById("akes-sidebar-toggle");
+    if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
   }
 
   window.akesOpenSidebar = function () {
@@ -466,8 +468,11 @@
   (function initMobileSidebarAutoClose() {
     var sb = document.getElementById("akes-sidebar");
     if (!sb) return;
+    window.addEventListener("resize", function () {
+      if (window.innerWidth > 820) setSidebarOpen(false);
+    });
     sb.addEventListener("click", function (evt) {
-      if (window.innerWidth <= 820 && evt.target.closest("a.nav-link, a.history-item")) {
+      if (window.innerWidth <= 820 && evt.target.closest("a.nav-link, a.history-item, [data-sidebar-close]")) {
         setSidebarOpen(false);
       }
     });
@@ -478,10 +483,13 @@
     if (!sb) return;
     function applyCollapsed(collapsed) {
       sb.setAttribute("data-sidebar-collapsed", collapsed ? "true" : "false");
+      if (!collapsed) sb.classList.remove("is-hover-open");
+      var shell = document.querySelector(".app-shell");
+      if (shell) shell.setAttribute("data-sidebar-collapsed", collapsed ? "true" : "false");
       var btn = document.getElementById("akes-sidebar-toggle");
       if (btn) {
         btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
-        btn.setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
+        btn.setAttribute("aria-label", collapsed ? (isRU() ? "Развернуть панель" : "Expand panel") : (isRU() ? "Свернуть панель" : "Collapse panel"));
       }
       var logo = sb.querySelector("[data-sidebar-logo]");
       if (logo) {
@@ -510,6 +518,10 @@
       }
       var toggle = evt.target.closest("#akes-sidebar-toggle");
       if (!toggle) return;
+      if (window.innerWidth <= 820) {
+        window.akesToggleSidebar();
+        return;
+      }
       var next = !collapsed;
       applyCollapsed(next);
       try {
@@ -517,6 +529,233 @@
       } catch (_) {}
     });
   })();
+
+  // Collapsed context panel reveals itself on hover/focus as an overlay. The
+  // layout width stays zero, so the header never shifts; the right inspector
+  // remains button-driven because it is content-heavy and should not pop up.
+  (function initSidebarHoverReveal() {
+    var sb = document.getElementById("akes-sidebar");
+    var zone = document.getElementById("akes-panel-hover-zone");
+    if (!sb || !zone) return;
+    var closeTimer = 0;
+    function collapsed() { return sb.getAttribute("data-sidebar-collapsed") === "true"; }
+    function open() {
+      if (window.innerWidth <= 820 || !collapsed()) return;
+      clearTimeout(closeTimer);
+      sb.classList.add("is-hover-open");
+    }
+    function close() {
+      clearTimeout(closeTimer);
+      sb.classList.remove("is-hover-open");
+    }
+    function scheduleClose() {
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(close, 180);
+    }
+    zone.addEventListener("mouseenter", open);
+    zone.addEventListener("mouseleave", scheduleClose);
+    sb.addEventListener("mouseenter", function () { clearTimeout(closeTimer); });
+    sb.addEventListener("mouseleave", scheduleClose);
+    sb.addEventListener("focusin", open);
+    sb.addEventListener("focusout", function () {
+      setTimeout(function () {
+        if (!sb.contains(document.activeElement)) scheduleClose();
+      }, 0);
+    });
+    document.addEventListener("click", function (evt) {
+      if (evt.target.closest("#akes-sidebar-toggle")) { close(); return; }
+      if (evt.target.closest("#akes-sidebar a[href]")) close();
+    });
+    window.addEventListener("resize", function () {
+      if (window.innerWidth > 820) close();
+    });
+  })();
+
+  // Right inspector: collapsible desktop pane, mobile bottom sheet, and live diff loader.
+  (function initInspectorPanel() {
+    var insp = document.getElementById("akes-inspector");
+    if (!insp) return;
+    var shell = document.querySelector(".app-shell");
+    var backdrop = document.getElementById("akes-inspector-backdrop");
+    var mobileMedia = window.matchMedia ? window.matchMedia("(max-width: 820px)") : null;
+
+    function isMobile() { return window.innerWidth <= 820; }
+
+    function isCollapsed() { return insp.getAttribute("data-inspector-collapsed") === "true"; }
+
+    function applyCollapsed(collapsed, persist) {
+      insp.setAttribute("data-inspector-collapsed", collapsed ? "true" : "false");
+      if (shell) shell.setAttribute("data-inspector-collapsed", collapsed ? "true" : "false");
+      var btn = document.getElementById("akes-inspector-toggle");
+      if (btn) btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      if (persist) {
+        try { localStorage.setItem("akes_inspector_collapsed", collapsed ? "true" : "false"); } catch (_) {}
+      }
+      if (!collapsed) setOpen(false);
+    }
+
+    function setOpen(open) {
+      insp.classList.toggle("is-open", open);
+      if (backdrop) backdrop.classList.toggle("open", open);
+      document.body.classList.toggle("inspector-open", open);
+      var btn = document.getElementById("akes-inspector-toggle");
+      if (btn && isMobile()) btn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+
+    var saved = false;
+    try { saved = localStorage.getItem("akes_inspector_collapsed") === "true"; } catch (_) {}
+    applyCollapsed(isMobile() ? true : saved, false);
+    if (isMobile()) setOpen(false);
+
+    if (mobileMedia) {
+      var onMedia = function () {
+        if (isMobile()) {
+          insp.setAttribute("data-inspector-collapsed", "true");
+          setOpen(false);
+        } else {
+          setOpen(false);
+          applyCollapsed(false, false);
+        }
+      };
+      if (mobileMedia.addEventListener) mobileMedia.addEventListener("change", onMedia);
+      else if (mobileMedia.addListener) mobileMedia.addListener(onMedia);
+    }
+
+    function loadDiff(url, label) {
+      var view = document.querySelector("[data-inspector-diff-view]");
+      var fileEl = document.querySelector("[data-inspector-diff-file]");
+      if (!view || !url) return;
+      if (fileEl) fileEl.textContent = label || url;
+      view.textContent = "";
+      var loading = document.createElement("p");
+      loading.className = "inspector-empty";
+      loading.textContent = isRU() ? "Загрузка диффа…" : "Loading diff…";
+      view.appendChild(loading);
+      fetch(url, { credentials: "same-origin", cache: "no-store", headers: { "X-Requested-With": "akes-inspector" } })
+        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+        .then(function (text) {
+          view.textContent = "";
+          var pre = document.createElement("pre");
+          pre.className = "diff-view";
+          var lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+          for (var i = 0; i < lines.length; i++) {
+            var raw = lines[i];
+            var row = document.createElement("div");
+            var cls = "diff-line";
+            if (raw.indexOf("+++") === 0 || raw.indexOf("---") === 0 || raw.indexOf("diff --git") === 0 || raw.indexOf("index ") === 0) {
+              cls += " is-meta";
+            } else if (raw.charAt(0) === "+") {
+              cls += " is-add";
+            } else if (raw.charAt(0) === "-") {
+              cls += " is-del";
+            }
+            row.className = cls;
+            var no = document.createElement("span");
+            no.className = "diff-line-no";
+            no.textContent = String(i + 1);
+            var code = document.createElement("span");
+            code.className = "diff-line-code";
+            code.textContent = raw || " ";
+            row.appendChild(no);
+            row.appendChild(code);
+            pre.appendChild(row);
+          }
+          view.appendChild(pre);
+        })
+        .catch(function (err) {
+          view.textContent = "";
+          var p = document.createElement("p");
+          p.className = "inspector-empty";
+          p.textContent = (isRU() ? "Не удалось загрузить дифф: " : "Could not load diff: ") + (err ? err.message : "failed");
+          view.appendChild(p);
+        });
+    }
+    window.akesLoadInspectorDiff = loadDiff;
+    window.akesCloseInspector = function () {
+      if (isMobile()) setOpen(false);
+      else applyCollapsed(true, true);
+    };
+
+    document.addEventListener("click", function (evt) {
+      if (evt.target.closest("#akes-inspector-toggle")) {
+        evt.preventDefault();
+        if (isMobile()) {
+          setOpen(!insp.classList.contains("is-open"));
+        } else {
+          applyCollapsed(!isCollapsed(), true);
+        }
+        return;
+      }
+      if (evt.target.closest("[data-inspector-close]")) {
+        if (isMobile()) setOpen(false);
+        else applyCollapsed(true, true);
+        return;
+      }
+      var diffBtn = evt.target.closest("[data-inspector-diff]");
+      if (diffBtn) {
+        evt.preventDefault();
+        loadDiff(diffBtn.getAttribute("data-inspector-diff"), diffBtn.getAttribute("data-inspector-label") || "");
+        if (isMobile()) setOpen(true);
+        else applyCollapsed(false, true);
+        return;
+      }
+    });
+
+    document.addEventListener("keydown", function (evt) {
+      if (evt.key === "Escape" && isMobile() && insp.classList.contains("is-open")) setOpen(false);
+    });
+  })();
+
+  // Keep the panel, inspector and active-nav state in sync during PJAX navigation.
+  window.akesSyncShellRegions = function (doc, targetUrl) {
+    var curSidebar = document.getElementById("akes-sidebar");
+    var nextSidebar = doc ? doc.getElementById("akes-sidebar") : null;
+    if (curSidebar) curSidebar.classList.remove("is-hover-open");
+    if (curSidebar && nextSidebar) {
+      var curBody = curSidebar.querySelector("[data-panel-body]");
+      var nextBody = nextSidebar.querySelector("[data-panel-body]");
+      if (curBody && nextBody) {
+        var curHist = curBody.querySelector(".sidebar-history");
+        var curScroll = curHist ? curHist.scrollTop : 0;
+        var curBodyScroll = curBody.scrollTop;
+        curBody.innerHTML = nextBody.innerHTML;
+        var nextHist = curBody.querySelector(".sidebar-history");
+        if (nextHist) nextHist.scrollTop = curScroll;
+        curBody.scrollTop = curBodyScroll;
+      }
+      var curTitle = curSidebar.querySelector(".panel-title");
+      var nextTitle = nextSidebar.querySelector(".panel-title");
+      if (curTitle && nextTitle) curTitle.innerHTML = nextTitle.innerHTML;
+      var collapsed = curSidebar.getAttribute("data-sidebar-collapsed") || "false";
+      var shellEl = document.querySelector(".app-shell");
+      if (shellEl) shellEl.setAttribute("data-sidebar-collapsed", collapsed);
+    }
+
+    var curInsp = document.getElementById("akes-inspector");
+    var nextInsp = doc ? doc.getElementById("akes-inspector") : null;
+    if (curInsp && nextInsp) {
+      var wasOpen = curInsp.classList.contains("is-open");
+      var collapsedInsp = curInsp.getAttribute("data-inspector-collapsed") || "false";
+      curInsp.innerHTML = nextInsp.innerHTML;
+      curInsp.setAttribute("data-inspector-collapsed", collapsedInsp);
+      if (wasOpen) curInsp.classList.add("is-open");
+    }
+
+    var curShell = document.querySelector(".app-shell");
+    var nextShell = doc ? doc.querySelector(".app-shell") : null;
+    if (curShell && nextShell) {
+      var nav = nextShell.getAttribute("data-active-nav");
+      if (nav) curShell.setAttribute("data-active-nav", nav);
+    }
+    var sideToggle = document.getElementById("akes-sidebar-toggle");
+    if (sideToggle && curSidebar) {
+      sideToggle.setAttribute("aria-expanded", curSidebar.getAttribute("data-sidebar-collapsed") === "true" ? "false" : "true");
+    }
+    var inspToggle = document.getElementById("akes-inspector-toggle");
+    if (inspToggle && curInsp) {
+      inspToggle.setAttribute("aria-expanded", curInsp.getAttribute("data-inspector-collapsed") === "true" ? "false" : "true");
+    }
+  };
 
   (function initCommandPalette() {
     var overlay = document.getElementById("akes-command-palette");
@@ -537,7 +776,7 @@
         keywords: "chat create new conversation диалог чат создать",
         run: function () { newChat.requestSubmit ? newChat.requestSubmit() : newChat.submit(); }
       });
-      document.querySelectorAll(".sidebar a.nav-link[href]").forEach(function (link) {
+      document.querySelectorAll(".icon-rail a.nav-link[href], .sidebar a.nav-link[href]").forEach(function (link) {
         var label = (link.textContent || "").trim();
         if (!label) return;
         items.push({
@@ -583,7 +822,7 @@
           run: function () { window.location.assign("/tasks?q=" + encodeURIComponent(searchText)); }
         });
       }
-      document.querySelectorAll(".sidebar-history a.history-item[href]").forEach(function (link) {
+      document.querySelectorAll(".sidebar-history a.history-item[href], .panel-list a.panel-item[href]").forEach(function (link) {
         var label = (link.textContent || "").trim();
         if (!label) return;
         items.push({
@@ -692,7 +931,7 @@
       returnFocus = document.activeElement;
       if (window.innerWidth <= 820) {
         if (returnFocus && returnFocus.closest && returnFocus.closest(".sidebar")) {
-          returnFocus = document.querySelector(".mobile-header [data-command-open]") || returnFocus;
+          returnFocus = document.querySelector(".workspace-header [data-command-open], .mobile-header [data-command-open]") || returnFocus;
         }
         if (window.akesCloseSidebar) window.akesCloseSidebar();
       }
@@ -2197,7 +2436,7 @@
               var navBtn = document.createElement("button");
               navBtn.type = "button";
               navBtn.className = "dir-row-btn";
-              navBtn.innerHTML = '<span>' + (ent.is_git ? '📦' : '📁') + '</span><span class="dir-row-name"></span>' + (ent.is_git ? '<span class="badge badge-ok">git</span>' : '');
+              navBtn.innerHTML = '<span class="dir-row-icon" aria-hidden="true"></span><span class="dir-row-name"></span>' + (ent.is_git ? '<span class="badge badge-ok">git</span>' : '');
               navBtn.querySelector(".dir-row-name").textContent = ent.name;
               navBtn.addEventListener("click", function () { loadDir(ent.path); });
               var chooseBtn = document.createElement("button");
@@ -2810,7 +3049,7 @@
     badge.className = "badge";
     badge.style.fontWeight = "600";
     badge.style.color = "var(--warning)";
-    badge.textContent = ru ? "⚠️ Требуется подтверждение" : "⚠️ Approval Required";
+    badge.textContent = ru ? "Требуется подтверждение" : "Approval Required";
     var risk = document.createElement("span");
     risk.className = "muted";
     risk.style.fontSize = "0.8rem";
@@ -3751,8 +3990,14 @@
         credentials: "same-origin",
       }).then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
-        btn.classList.toggle("active", nextOn);
-        btn.setAttribute("aria-pressed", nextOn ? "true" : "false");
+        document.querySelectorAll('[data-tool-toggle="' + group + '"]').forEach(function (b) {
+          b.classList.toggle("active", nextOn);
+          b.setAttribute("aria-pressed", nextOn ? "true" : "false");
+        });
+        document.querySelectorAll('[data-tool-quick="' + group + '"]').forEach(function (chip) {
+          chip.classList.toggle("active", nextOn);
+          chip.setAttribute("aria-pressed", nextOn ? "true" : "false");
+        });
         updateToolsBadge();
         showToast((group === "web" ? "Веб-поиск " : "Доступ к хосту ") + (nextOn ? "включён" : "выключен"));
       }).catch(function (err) {
@@ -3760,6 +4005,18 @@
       });
     });
   });
+
+  if (!document.body.dataset.toolQuickBound) {
+    document.body.dataset.toolQuickBound = "1";
+    document.addEventListener("click", function (evt) {
+      var quick = evt.target.closest("[data-tool-quick]");
+      if (!quick || quick.disabled) return;
+      evt.preventDefault();
+      var group = quick.getAttribute("data-tool-quick");
+      var target = document.querySelector('#akes-tools-menu [data-tool-toggle="' + group + '"]');
+      if (target) target.click();
+    });
+  }
 
   var copyConvBtn = document.getElementById("akes-copy-conv-btn");
   if (copyConvBtn && msgList) {
@@ -3998,7 +4255,7 @@
 
   function positionTopbarPopover(trig, pop) {
     if (!trig || !pop) return;
-    var topbar = trig.closest(".chat-topbar") || document.querySelector(".chat-topbar");
+    var topbar = trig.closest(".chat-topbar, .workspace-header") || document.querySelector(".chat-topbar, .workspace-header");
     if (topbar) topbar.classList.add("popover-open");
     if (window.innerWidth <= 820) {
       if (!pop._origParent) {
@@ -4129,7 +4386,7 @@
   });
 
   function shortModelLabel(id) {
-    if (!id) return "Модель";
+    if (!id) return isRU() ? "Модель" : "Model";
     var parts = id.split("/");
     return parts.length > 1 ? parts[parts.length - 1] : id;
   }
@@ -4357,7 +4614,7 @@
     var connOpt = connSel.options && connSel.selectedIndex >= 0 ? connSel.options[connSel.selectedIndex] : null;
     var connName = connOpt ? (connOpt.textContent || "").trim() : "";
     if (nameEl) nameEl.textContent = shortModelLabel(curModel);
-    btn.title = curModel ? (connName ? connName + " · " + curModel : curModel) : "Выбрать модель";
+    btn.title = curModel ? (connName ? connName + " · " + curModel : curModel) : (isRU() ? "Выбрать модель" : "Select model");
 
     var wrap = btn.closest(".popover-wrap");
     var popScope = btn._popoverEl || (wrap ? wrap.querySelector(".model-popover") : null);
@@ -6244,9 +6501,11 @@
       if (form) {
         var inp = form.querySelector('input[name="theme"]');
         if (inp) inp.value = nextMode;
-        var btn = form.querySelector("[data-theme-toggle]");
-        if (btn) btn.title = (isRU() ? "Тема: " : "Theme: ") + themeLabel(mode);
       }
+      document.querySelectorAll("[data-theme-toggle], [data-theme-quick]").forEach(function (btn) {
+        btn.title = (isRU() ? "Тема: " : "Theme: ") + themeLabel(mode);
+        btn.setAttribute("aria-label", (isRU() ? "Тема: " : "Theme: ") + themeLabel(mode));
+      });
       document.querySelectorAll("[data-theme-select]").forEach(function (b) {
         var isCur = b.getAttribute("data-theme-select") === mode;
         b.classList.toggle("active", isCur);
@@ -6263,7 +6522,7 @@
       root.setAttribute("data-theme", resolved);
       try { localStorage.setItem("akes_theme_mode", mode); } catch (_) {}
       var mc = document.querySelector('meta[name="theme-color"]');
-      if (mc) mc.setAttribute("content", resolved === "dark" ? "#101114" : "#f8fafc");
+      if (mc) mc.setAttribute("content", resolved === "dark" ? "#111416" : "#F9F9FC");
       var ma = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
       if (ma) ma.setAttribute("content", resolved === "dark" ? "black" : "default");
       syncThemeUI();
@@ -6300,6 +6559,15 @@
     }
 
     document.addEventListener("click", function (evt) {
+      var quickBtn = evt.target.closest("[data-theme-quick]");
+      if (quickBtn) {
+        evt.preventDefault();
+        var curMode = normalizeThemeMode(root.getAttribute("data-theme-mode") || root.getAttribute("data-theme"));
+        var quickNext = curMode === "dark" ? "light" : (curMode === "light" ? "auto" : "dark");
+        applyTheme(quickNext, true);
+        uiToast((isRU() ? "Тема: " : "Theme: ") + themeLabel(quickNext), "info");
+        return;
+      }
       var selBtn = evt.target.closest("[data-theme-select]");
       if (selBtn) {
         evt.preventDefault();
@@ -6327,14 +6595,28 @@
       var path = u.pathname;
       var convParam = u.searchParams.get("conv") || "";
 
-      document.querySelectorAll(".sidebar .nav-link").forEach(function (lnk) {
+      document.querySelectorAll(".icon-rail .nav-link, .sidebar .nav-link").forEach(function (lnk) {
         var href = lnk.getAttribute("href") || "";
         var active = false;
         if (href === "/") active = (path === "/");
-        else if (href === "/settings") active = (path === "/settings" || path === "/agents" || path === "/account" || path === "/admin" || path === "/onboarding");
+        else if (href === "/settings") active = (path === "/settings" || path === "/account" || path === "/admin" || path === "/onboarding" || path === "/about");
         else active = (path === href || path.indexOf(href + "/") === 0);
         lnk.classList.toggle("active", active);
+        if (active) lnk.setAttribute("aria-current", "page"); else lnk.removeAttribute("aria-current");
       });
+      var shell = document.querySelector(".app-shell");
+      if (shell) {
+        if (path === "/") shell.setAttribute("data-active-nav", "chat");
+        else if (path.indexOf("/projects") === 0) shell.setAttribute("data-active-nav", "projects");
+        else if (path.indexOf("/tasks") === 0) shell.setAttribute("data-active-nav", "tasks");
+        else if (path.indexOf("/agents") === 0) shell.setAttribute("data-active-nav", "agents");
+        else if (path.indexOf("/memory") === 0) shell.setAttribute("data-active-nav", "memory");
+        else if (path.indexOf("/account") === 0) shell.setAttribute("data-active-nav", "account");
+        else if (path.indexOf("/admin") === 0) shell.setAttribute("data-active-nav", "admin");
+        else if (path.indexOf("/about") === 0) shell.setAttribute("data-active-nav", "about");
+        else if (path.indexOf("/onboarding") === 0) shell.setAttribute("data-active-nav", "onboarding");
+        else shell.setAttribute("data-active-nav", "settings");
+      }
 
       document.querySelectorAll(".sidebar-history .history-row").forEach(function (row) {
         var rid = row.getAttribute("data-conv-row") || "";
@@ -6423,12 +6705,7 @@
           var nextCsrf = doc.querySelector('meta[name="csrf-token"]');
           if (curCsrf && nextCsrf) curCsrf.setAttribute("content", nextCsrf.getAttribute("content") || "");
 
-          var curMobTitle = document.querySelector(".mobile-header-title");
-          var nextMobTitle = doc.querySelector(".mobile-header-title");
-          if (curMobTitle && nextMobTitle) curMobTitle.textContent = nextMobTitle.textContent;
-          var curMobActs = document.querySelector(".mobile-header-actions");
-          var nextMobActs = doc.querySelector(".mobile-header-actions");
-          if (curMobActs && nextMobActs) curMobActs.innerHTML = nextMobActs.innerHTML;
+          if (window.akesSyncShellRegions) window.akesSyncShellRegions(doc, finalWithHash);
 
           if (!opts.skipHistory) {
             if (opts.replaceState) {
@@ -6453,22 +6730,11 @@
             updateSidebarActiveState(finalWithHash);
           }
 
-          if (opts.fullSidebarRefresh) {
-            var curSidebar = document.getElementById("akes-sidebar");
-            var nextSidebar = doc.getElementById("akes-sidebar");
-            if (curSidebar && nextSidebar) {
-              var sHist = curSidebar.querySelector(".sidebar-history");
-              var sScroll = sHist ? sHist.scrollTop : 0;
-              curSidebar.innerHTML = nextSidebar.innerHTML;
-              var nHist = curSidebar.querySelector(".sidebar-history");
-              if (nHist) nHist.scrollTop = sScroll;
-            }
-            if (doc.documentElement.lang) root.lang = doc.documentElement.lang;
-          }
-
+          if (doc.documentElement.lang) root.lang = doc.documentElement.lang;
           initPageModules();
-          if (window.innerWidth <= 820 && window.akesCloseSidebar) {
-            window.akesCloseSidebar();
+          if (window.innerWidth <= 820) {
+            if (window.akesCloseSidebar) window.akesCloseSidebar();
+            if (window.akesCloseInspector) window.akesCloseInspector();
           }
         })
         .catch(function (err) {
@@ -6548,6 +6814,7 @@
         }
 
         mainContent.innerHTML = nextMain.innerHTML;
+        if (window.akesSyncShellRegions) window.akesSyncShellRegions(doc, finalObj.href);
         openDetailsKeys.forEach(function (key) {
           var match = mainContent.querySelector('details[data-details-key="' + CSS.escape(key) + '"]') || document.getElementById(key);
           if (match && match.tagName === "DETAILS") match.open = true;
@@ -6612,7 +6879,7 @@
           body: lBody.toString(),
         }).then(function (r) {
           if (!r.ok) throw new Error();
-          navigateTo(window.location.href, { replaceState: true, fullSidebarRefresh: true });
+          window.location.reload();
         }).catch(function () { window.location.reload(); });
         return;
       }

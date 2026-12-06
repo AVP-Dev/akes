@@ -1,85 +1,154 @@
-# Design Token and Visual Theme Contract (Theme Tokens Specification)
+# Design Token and Visual Theme Contract
 
-> Canonical CSS custom property contract for AKES (`web/static/app.css`), synchronized with `akes_ui_engineering_manifest.md` and `akes_design_system.md`.
-> AKES runs on Go `html/template` + vanilla CSS without a Tailwind build step. All components bind colors, radii, and typography to these semantic tokens.
+> Canonical specification for `web/static/tokens.css`, synchronized with the
+> Stitch design package and the AKES UI engineering manifest.
+> AKES runs on Go `html/template` + vanilla CSS without a Tailwind build step.
+> The web UI, PWA and Tauri launcher share this one token layer.
 
 ---
 
-## 1. Semantic Token Contract (`web/static/app.css`)
+## 1. Single source of truth
+
+`web/static/tokens.css` is the only file allowed to contain raw palette values
+and `@font-face` declarations. It is linked before `app.css` in
+`web/templates/layout.html` and `web/templates/auth.html`, and mirrored to
+`desktop/ui/tokens.css` by `scripts/sync-design-assets.sh` for the Tauri launcher.
+
+`app.css` contains component rules only and consumes semantic variables.
+The Tauri launcher maps its legacy local aliases (`--bg`, `--surface`, `--accent`,
+…) onto the canonical tokens instead of declaring its own palette.
 
 ```css
-:root, [data-theme="light"] {
+:root,
+[data-theme="light"] {
   color-scheme: light;
-  --background: #F9F9FC;
-  --surface-low: #F3F3F7;
-  --card: #EDEEF1;
-  --surface-high: #E8E8EB;
-  --input-bg: #FFFFFF;
+  --background: #f9f9fc;
+  --surface-low: #f3f3f7;
+  --card: #edeef1;
+  --surface-high: #e8e8eb;
+  --input-bg: #ffffff;
 
-  --foreground: #1A1C1E;
-  --muted-foreground: #41474E;
-  --outline: #72787F;
-  --border: #C1C7CF;
+  --foreground: #1a1c1e;
+  --muted-foreground: #41474e;
+  --outline: #72787f;
+  --border: #c1c7cf;
 
-  --primary: #0F4669;
-  --primary-foreground: #FFFFFF;
+  --primary: #0f4669;
+  --primary-foreground: #ffffff;
   --secondary: #506070;
-  --secondary-foreground: #FFFFFF;
+  --secondary-foreground: #ffffff;
 
-  --success: #15803D;
-  --warning: #B45309;
-  --destructive: #BA1A1A;
-  --destructive-foreground: #FFFFFF;
-
-  /* Derived soft tints — never hardcode rgba(59, 130, 246, ...) */
-  --primary-soft: color-mix(in srgb, var(--primary) 12%, transparent);
-  --success-soft: color-mix(in srgb, var(--success) 12%, transparent);
-  --warning-soft: color-mix(in srgb, var(--warning) 12%, transparent);
-  --destructive-soft: color-mix(in srgb, var(--destructive) 12%, transparent);
-
-  --radius-sm: 6px;
-  --radius: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-full: 9999px;
-
-  --font-display: "Wix Madefor Display", system-ui, -apple-system, sans-serif;
-  --font-sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --success: #15803d;
+  --warning: #b45309;
+  --destructive: #ba1a1a;
+  --destructive-foreground: #ffffff;
 }
 
-.dark, [data-theme="dark"] {
+[data-theme="dark"] {
   color-scheme: dark;
   --background: #111416;
-  --surface-low: #1A1C1E;
-  --card: #1E2022;
-  --surface-high: #282A2D;
-  --input-bg: #0C0E11;
+  --surface-low: #1a1c1e;
+  --card: #1e2022;
+  --surface-high: #282a2d;
+  --input-bg: #0c0e11;
 
-  --foreground: #E2E2E5;
-  --muted-foreground: #C1C7CF;
-  --outline: #8B9198;
-  --border: #41474E;
+  --foreground: #e2e2e5;
+  --muted-foreground: #c1c7cf;
+  --outline: #8b9198;
+  --border: #41474e;
 
-  --primary: #9ECBF5;
+  --primary: #9ecbf5;
   --primary-foreground: #003351;
-  --secondary: #B7C8DA;
+  --secondary: #b7c8da;
   --secondary-foreground: #223240;
 
-  --success: #22C55E;
-  --warning: #F0BE75;
-  --destructive: #FFB4AB;
+  --success: #22c55e;
+  --warning: #f0be75;
+  --destructive: #ffb4ab;
   --destructive-foreground: #690005;
 }
 ```
 
----
+### Spatial shell aliases
 
-## 2. UI Implementation Invariants
+The Stitch spatial exports use a second naming layer. It is mapped to the same
+palette in `tokens.css`:
 
-1. **Zero hardcoded colors** in component rules — always use semantic variables and `--*-soft` (`color-mix()`).
-2. **No inline `style="..."`** in HTML templates — use reusable utility classes (`.stack-sm`, `.stack-md`, `.row-between`, `.text-sm`, `.mono`, `.tabular-nums`).
-3. **No nested `.card` inside `.card`** — use `.panel-item` / `.panel-subitem` for grouped sub-containers.
-4. **Status vs. Metadata:** Status pills (`.status-pill`) carry semantic color + dot; metadata chips (`.meta-chip`) use neutral `--surface-low` background and `--font-mono` with `tabular-nums`.
-5. **No OS emojis as UI icons:** All icons come from the `<symbol>` sprite in `web/templates/icons.html`.
-6. **Accessible controls:** Every `<button>` has an explicit `type`, every icon-only button has `aria-label`, and every checkbox uses `.checkbox-row`.
+| Alias | Purpose |
+|---|---|
+| `--bg-canvas` | Center workspace surface |
+| `--bg-rail` | 52px far-left icon rail |
+| `--bg-panel` | 224px context panel and 352px inspector |
+| `--bg-elevated` | Composer, popovers, cards |
+| `--bg-hover`, `--bg-active`, `--bg-chip` | Interaction and metadata surfaces |
+| `--border-subtle`, `--border-strong` | Hairlines and control outlines |
+| `--text-primary`, `--text-secondary`, `--text-muted`, `--text-dim` | Text hierarchy |
+| `--cta-bg`, `--cta-text`, `--cta-shadow` | High-contrast primary action |
+| `--accent-blue*`, `--accent-emerald*`, `--accent-amber*` | Interactive + semantic accents |
+| `--grid-dot`, `--grid-glow` | Faint workspace texture |
+| `--composer-shadow` | Floating composer elevation |
+
+### Layout tokens
+
+```css
+--rail-w: 52px;
+--panel-w: 224px;
+--inspector-w: 352px;
+--header-h: 48px;
+--reading-w: 768px;
+```
+
+Desktop uses the four-zone shell: rail → collapsible context panel → single-row
+header + center scene → collapsible inspector. Below `820px` the rail is hidden,
+the context panel becomes an off-canvas drawer, and the inspector becomes a
+bottom sheet.
+
+### Shape, spacing and motion
+
+- Radii: `6px`, `8px`, `12px`, `16px`, `24px`, `9999px`.
+- Spacing: strict `4px` grid (`--gutter-xs` … `--gutter-xl`, `--section`).
+- Motion: `--motion-state: 100ms`, `--motion-sidebar: 200ms`,
+  `--motion-popover: 140ms`, `--ease-spatial: cubic-bezier(0.2, 0, 0, 1)`.
+- `prefers-reduced-motion` zeroes the motion tokens.
+
+## 2. Typography and offline fonts
+
+- **Plus Jakarta Sans** — headings, page/session titles and navigation.
+- **Instrument Sans** — body copy, forms and assistant prose.
+- **JetBrains Mono** — code, paths, diffs, SHAs, metrics and mono chips.
+- **Onest** — bundled local Cyrillic companion so Russian UI text never falls
+  back to system fonts. It sits after Instrument Sans / Plus Jakarta Sans in the
+  font stack.
+
+All `.woff2` files live under `web/static/fonts/` (mirrored to
+`desktop/ui/fonts/`) and are declared with `@font-face` + `font-display: swap`
+inside the generated block in `tokens.css`. No Google Fonts or other CDN request
+is made at runtime. The PWA service worker caches `tokens.css`, `app.css`,
+`app.js` and caches font requests on first use; the Tauri launcher loads the same
+relative font files.
+
+`mkdir -p web/static/fonts && ./scripts/sync-design-assets.sh` regenerates the
+font bundle, the `@font-face` block, and the `desktop/ui/` mirror.
+
+## 3. UI Implementation Invariants
+
+1. **Zero hardcoded colors** in component rules — only `tokens.css` may contain
+   raw palette values. Components use semantic variables and `--*-soft`.
+2. **No inline `style="..."`** in HTML templates — use reusable utility classes
+   (`.stack-sm`, `.stack-md`, `.row-between`, `.text-sm`, `.mono`,
+   `.tabular-nums`).
+3. **No nested `.card` inside `.card`** — use `.panel-item` / `.panel-subitem`.
+4. **Status vs. metadata:** status pills carry semantic color + dot; metadata
+   chips use neutral `--bg-chip` and `--font-mono` with `tabular-nums`.
+5. **No OS emojis as UI icons:** all icons come from the `<symbol>` sprite in
+   `web/templates/icons.html`.
+6. **Accessible controls:** every `<button>` has an explicit `type`, every
+   icon-only button has `aria-label`, and every checkbox uses `.checkbox-row`.
+7. **Single-row header:** project and model selectors live in
+   `workspace_header`, never inside the composer. On mobile they render as a
+   joined project · model control.
+8. **Panel state:** `#akes-sidebar` uses `data-sidebar-collapsed`; the inspector
+   uses `data-inspector-collapsed`. Both persist in `localStorage`
+   (`akes_sidebar_collapsed`, `akes_inspector_collapsed`) and never move the
+   header. A collapsed context panel reveals on hover/focus as an absolute
+   overlay (`is-hover-open`); the right inspector stays button-driven.

@@ -17,9 +17,12 @@ console.log("=== AKES Frontend Automated Test Suite ===");
 const appJsPath = path.join(__dirname, "../web/static/app.js");
 const appJsSource = fs.readFileSync(appJsPath, "utf-8");
 const appCssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+const tokensCssSource = fs.readFileSync(path.join(__dirname, "../web/static/tokens.css"), "utf-8");
 const serviceWorkerSource = fs.readFileSync(path.join(__dirname, "../web/static/sw.js"), "utf-8");
 const layoutSource = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
 const desktopUiSource = fs.readFileSync(path.join(__dirname, "../desktop/ui/index.html"), "utf-8");
+const desktopTokensSource = fs.readFileSync(path.join(__dirname, "../desktop/ui/tokens.css"), "utf-8");
+const tokensSource = fs.readFileSync(path.join(__dirname, "../web/static/tokens.css"), "utf-8");
 const desktopRustSource = fs.readFileSync(path.join(__dirname, "../desktop/src-tauri/src/lib.rs"), "utf-8");
 const releaseWorkflowSource = fs.readFileSync(path.join(__dirname, "../.github/workflows/release.yml"), "utf-8");
 
@@ -326,14 +329,12 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 16: Ordered list continuity passed");
 })();
 
-// TEST 17: Chat composer stays pinned while the chat page scrolls
+// TEST 17: Chat scene keeps the composer docked while the message stream scrolls
 (function testChatPagePinnedControls() {
-  const composerRule = appCssSource.match(/\.composer\s*\{[^}]*\}/);
-  assert(composerRule && /position:\s*sticky/.test(composerRule[0]) && /bottom:\s*0/.test(composerRule[0]), "Chat composer must stay pinned to the bottom of the chat page");
-  assert(appCssSource.includes("--chat-header-offset") && appCssSource.includes("padding-top: calc(max(0.75rem, env(safe-area-inset-top)) + 0.25rem)"), "Chat header top edge must align with the sidebar logo");
-  const topbarRule = appCssSource.match(/\.chat-topbar\s*\{[^}]*\}/);
-  assert(topbarRule && /background-color:\s*var\(--background\)/.test(topbarRule[0]) && /isolation:\s*isolate/.test(topbarRule[0]), "Sticky chat header must use an opaque isolated surface");
-  assert(appCssSource.includes(".chat-topbar::before") && appCssSource.includes("background-color: var(--background);"), "Opaque surface must cover the sticky header's alignment gap");
+  assert(appCssSource.includes(".chat-main {\n  display: flex;") && appCssSource.includes("flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  overflow: hidden;"), "Chat scene must be a bounded flex column so the composer cannot drift");
+  assert(appCssSource.includes(".composer {\n  flex: 0 0 auto;") && appCssSource.includes(".chat-messages {\n  flex: 1;") && appCssSource.includes("overflow-y: auto;"), "Composer must be docked below a scrolling message stream");
+  assert(appCssSource.includes(".workspace-header {") && appCssSource.includes("height: var(--header-h);"), "Chat must use the single-row workspace header instead of a second topbar");
+  assert(layoutSource.includes('{{template "workspace_header" .}}') && !layoutSource.includes('class="chat-topbar"'), "Header markup must live once in layout.html");
   console.log("✔ Test 17: Chat page pinned controls passed");
 })();
 
@@ -430,8 +431,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
   const layoutHtml = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
 
-  assert(cssSource.includes("color-scheme: light;") && cssSource.includes("color-scheme: dark;"), "CSS must declare light and dark color-scheme");
-  assert(cssSource.includes("--code-card-bg"), "Code cards must adapt cleanly to both light and dark themes");
+  assert(tokensCssSource.includes("color-scheme: light;") && tokensCssSource.includes("color-scheme: dark;"), "Shared token layer must declare light and dark color-scheme");
+  assert(tokensCssSource.includes("--code-card-bg"), "Code cards must adapt cleanly to both light and dark themes");
+  assert(layoutSource.includes('/static/tokens.css?v={{.Version}}') && layoutSource.indexOf("tokens.css") < layoutSource.indexOf("app.css"), "Layout must load the shared token layer before app.css");
+  assert(tokensCssSource.includes("@font-face") && tokensCssSource.includes("font-display: swap"), "Offline fonts must be declared in the shared token layer");
   assert(layoutHtml.includes('data-theme-mode="{{.Theme}}"'), "Layout must include data-theme-mode for auto/dark/light resolution");
   assert(appJsSource.includes("function initThemeAndNavigationShell()") || appJsSource.includes("initThemeAndNavigationShell"), "app.js must provide persistent theme & PJAX navigation shell");
   assert(appJsSource.includes("window.akesNavigate = navigateTo"), "app.js must expose akesNavigate for flicker-free route changes");
@@ -481,10 +484,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   const welcomeRule = cssSource.match(/\.chat-welcome\s*\{[^}]*\}/);
   assert(welcomeRule && /justify-content:\s*center/.test(welcomeRule[0]) && /padding:[^;]*6vh/.test(welcomeRule[0]), ".chat-welcome must be vertically centered with padding-bottom: 6vh");
 
-  const topbarIdx = chatHtml.indexOf('<div class="chat-topbar">');
+  assert(!chatHtml.includes('class="chat-topbar"'), "Chat must not duplicate project/model selectors inside the message scene");
   const messagesIdx = chatHtml.indexOf('<div id="akes-messages"');
   const welcomeIdx = chatHtml.indexOf('<div class="chat-welcome">');
-  assert(topbarIdx > 0 && messagesIdx > topbarIdx && welcomeIdx > messagesIdx, "Unified .chat-topbar must render above both active chat and welcome screen");
+  assert(messagesIdx > 0 && welcomeIdx > messagesIdx, "Active chat and welcome screen must share the same composer scene");
   const composerWelcome = chatHtml.slice(chatHtml.indexOf('class="composer composer-welcome"'));
   assert(!composerWelcome.includes('id="akes-welcome-project"') && !composerWelcome.includes('id="akes-welcome-model-btn"') && composerWelcome.includes('id="akes-voice-btn"'), "Welcome composer must match active composer (+ left, mic and send right)");
   assert(appJsSource.includes('initProjectPicker()') && appJsSource.includes('positionTopbarPopover('), "app.js must wire project folder popover and mobile fixed positioning");
@@ -615,7 +618,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Layout must carry app version attribute and cache-busted static assets"
   );
   assert(
-    layoutHtml.includes('<div class="brand-credit sidebar-collapsible">') &&
+    layoutHtml.includes('<div class="brand-credit">') &&
       layoutHtml.includes('AKES v{{.Version}}</a>') &&
       layoutHtml.includes('data-app-version-label'),
     "Sidebar footer credit must display linked AKES version"
@@ -686,7 +689,8 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   const adminHtml = fs.readFileSync(path.join(__dirname, "../web/templates/admin.html"), "utf-8");
 
   // Sidebar nav includes /memory while settings_subnav excludes /memory
-  const sidebarNav = layoutHtml.slice(layoutHtml.indexOf('<nav class="nav-links">'), layoutHtml.indexOf("</nav>"));
+  const sidebarNavStart = layoutHtml.indexOf('<nav class="rail-nav nav-links"');
+  const sidebarNav = sidebarNavStart >= 0 ? layoutHtml.slice(sidebarNavStart, layoutHtml.indexOf("</nav>", sidebarNavStart)) : "";
   assert(sidebarNav.includes('href="/memory"'), "Sidebar nav must include /memory link");
   const subnavStart = settingsHtml.indexOf('{{define "settings_subnav"}}');
   const subnavEnd = settingsHtml.indexOf("\n{{end}}", subnavStart);
@@ -785,40 +789,51 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 35: Restructured settings architecture, admin gating, and sub-pages passed");
 })();
 
-(function testCollapsedSidebarUsesLogoToExpand() {
-  const desktopRail = appCssSource.slice(appCssSource.indexOf('@media (min-width: 821px)'), appCssSource.indexOf('.brand {'));
+(function testSpatialRailAndCollapsiblePanels() {
   assert(
-    desktopRail.includes('flex: 0 0 60px') &&
-      desktopRail.includes('.sidebar[data-sidebar-collapsed="true"] .sidebar-collapsible { display: none; }') &&
-      desktopRail.includes('.sidebar[data-sidebar-collapsed="true"] #akes-sidebar-toggle { display: none; }') &&
-      desktopRail.includes(':hover') &&
-      desktopRail.includes(':focus-within') &&
-      desktopRail.includes('flex-basis: min(260px, calc(100vw - 80px))') &&
-      desktopRail.includes(':hover #akes-sidebar-toggle'),
-    "Collapsed desktop sidebar must stay a compact rail until hover/focus, then smoothly expand with its toggle visible"
+    tokensCssSource.includes('--rail-w: 52px;') &&
+      tokensCssSource.includes('--panel-w: 224px;') &&
+      tokensCssSource.includes('--inspector-w: 352px;'),
+    "The spatial shell must expose 52px rail, 224px context panel, and 352px inspector tokens"
+  );
+  assert(
+    appCssSource.includes('.icon-rail {') &&
+      appCssSource.includes('width: var(--rail-w);') &&
+      appCssSource.includes('flex: 0 0 var(--rail-w);'),
+    "The icon rail must be a fixed 52px first column"
+  );
+  const collapsedRule = appCssSource.slice(appCssSource.indexOf('.sidebar[data-sidebar-collapsed="true"],'));
+  assert(
+    collapsedRule.includes('width: 0;') &&
+      collapsedRule.includes('flex: 0 0 0;') &&
+      collapsedRule.includes('opacity: 0;') &&
+      !collapsedRule.slice(0, 500).includes('min(260px'),
+    "Collapsing the context panel must remove it from the layout instead of shrinking into a second rail"
+  );
+  assert(
+    appCssSource.includes('.inspector[data-inspector-collapsed="true"]') &&
+      appCssSource.includes('flex: 0 0 0;'),
+    "The right inspector must collapse to zero width on desktop"
   );
   assert(
     appCssSource.includes('@media (max-width: 820px)') &&
-      appCssSource.includes('.sidebar.open { transform: translateX(0); }'),
-    "Desktop collapse behavior must preserve the separate mobile drawer"
+      appCssSource.includes('.sidebar.open,') &&
+      appCssSource.includes('transform: translateX(0);'),
+    "Mobile must expose the context panel as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v26";'),
-    "Static PWA cache must be versioned for the corrected sidebar interaction"
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v28";'),
+    "Static PWA cache must be versioned for the spatial shell redesign"
   );
   assert(
-    layoutSource.includes('<a href="/" class="brand-link" data-sidebar-logo>') &&
-      appJsSource.includes('logo && collapsed && window.innerWidth > 820') &&
-      appJsSource.includes('logo.setAttribute("aria-label", label)'),
-    "Clicking the visible logo must expand a collapsed desktop rail accessibly"
+    layoutSource.includes('class="rail-logo"') &&
+      layoutSource.includes('id="akes-sidebar-toggle"') &&
+      layoutSource.includes('id="akes-inspector-toggle"') &&
+      appJsSource.includes('window.akesToggleSidebar()') &&
+      appJsSource.includes('window.akesCloseInspector'),
+    "Rail, panel and inspector toggles must be wired across desktop and mobile"
   );
-  assert(
-    layoutSource.includes('class="ico sidebar-toggle-arrow"') &&
-      layoutSource.includes('href="#ico-chevron-right"') &&
-      appCssSource.includes('.sidebar-toggle-btn[aria-expanded="true"] .sidebar-toggle-arrow'),
-    "The rail hover control must show a directional chevron that flips when the sidebar is pinned open"
-  );
-  console.log("✔ Test 36: Hover-expandable sidebar rail and directional toggle passed");
+  console.log("✔ Test 36: Spatial rail, collapsible panel, and inspector passed");
 })();
 
 (function testCommandPaletteAndRuntimeStatus() {
@@ -831,7 +846,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(
     layoutSource.includes('id="akes-command-palette"') &&
       layoutSource.includes('data-command-open') &&
-      layoutSource.includes('class="icon-btn mobile-hdr-btn" data-command-open') &&
+      layoutSource.includes('class="panel-search-btn" data-command-open') &&
       layoutSource.includes('id="akes-command-query"') &&
       layoutSource.includes('data-command-is-admin="{{.IsAdmin}}"') &&
       paletteCode.includes('evt.metaKey || evt.ctrlKey') &&
@@ -848,10 +863,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Command palette must be reachable on mobile/desktop, support Cmd/Ctrl+K, and search recent chats safely"
   );
   assert(
-    chatTemplateSource.includes('data-runtime-status') &&
+    layoutSource.includes('data-runtime-status') &&
       appJsSource.includes('fetch("/api/capabilities"') &&
       appCssSource.includes('.runtime-status-chip.is-verified'),
-    "Chat context bar must display the verified/unverified local sandbox status"
+    "Workspace header must display the verified/unverified local sandbox status"
   );
   assert(
     appCssSource.includes('.approval-card') &&
@@ -890,6 +905,62 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 38: Single-window desktop updates, visible progress/errors, and app/server separation passed");
 })();
 
+(function testOfflineFontBundleAndDesktopTokenParity() {
+  assert(
+    !layoutSource.includes("fonts.googleapis") &&
+      !layoutSource.includes("cdn.tailwindcss.com") &&
+      !desktopUiSource.includes("fonts.googleapis"),
+    "Web and Tauri shells must never request an external font/CDN at runtime"
+  );
+  assert(
+    tokensSource.includes("@font-face") &&
+      tokensSource.includes("url('fonts/instrument-sans-") &&
+      tokensSource.includes("url('fonts/plus-jakarta-sans-") &&
+      tokensSource.includes("url('fonts/jetbrains-mono-") &&
+      tokensSource.includes("url('fonts/onest-"),
+    "The token layer must declare local Instrument Sans, Plus Jakarta Sans, JetBrains Mono, and Onest faces"
+  );
+  assert(
+    desktopTokensSource === tokensSource,
+    "desktop/ui/tokens.css must be an exact mirror of web/static/tokens.css"
+  );
+  assert(
+    desktopUiSource.includes('<link rel="stylesheet" href="tokens.css">') &&
+      desktopUiSource.includes("var(--font-sans)"),
+    "The Tauri launcher must load the shared token layer and font stacks"
+  );
+  assert(
+    serviceWorkerSource.includes("/static/tokens.css") &&
+      serviceWorkerSource.includes("/static/fonts/instrument-sans-latin.woff2") &&
+      serviceWorkerSource.includes("/static/fonts/onest-cyrillic.woff2"),
+    "The PWA must precache the token layer and offline font subsets"
+  );
+  console.log("✔ Test 39: Offline font bundle and desktop token parity passed");
+})();
+
+(function testCollapsedPanelHoverRevealAndInspectorToggle() {
+  assert(
+    layoutSource.includes('id="akes-panel-hover-zone"') &&
+      appJsSource.includes("function initSidebarHoverReveal()") &&
+      appJsSource.includes('sb.classList.add("is-hover-open")') &&
+      appJsSource.includes('sb.classList.remove("is-hover-open")'),
+    "Collapsed context panel must reveal as an overlay on hover/focus"
+  );
+  assert(
+    appCssSource.includes(".sidebar[data-sidebar-collapsed=\"true\"].is-hover-open") &&
+      appCssSource.includes("position: absolute;\n    left: var(--rail-w);") &&
+      appCssSource.includes("width: var(--panel-w);"),
+    "Hover reveal must be an absolute overlay so the header never shifts"
+  );
+  assert(
+    layoutSource.includes('id="akes-inspector-toggle"') &&
+      appJsSource.includes("window.akesCloseInspector") &&
+      !appJsSource.includes("insp.classList.add(\"is-hover-open\")"),
+    "The content-heavy right inspector must stay button-driven, not hover-driven"
+  );
+  console.log("✔ Test 40: Collapsed panel hover reveal and inspector toggle passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 38 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 40 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

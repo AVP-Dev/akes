@@ -1,21 +1,21 @@
 {{define "tasks_body"}}
 {{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
 <div class="page-wrap tasks-page">
   <div class="page-header">
     <div>
       <div class="toolbar-row gap-sm">
-        <h1 class="page-title">{{call .T "nav.tasks"}}</h1>
         <span class="status-pill {{if $d.SandboxDetected}}status-success{{else}}status-warning{{end}}">
           <span class="status-dot" aria-hidden="true"></span>
           <span class="mono">Sandbox: {{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}off{{end}}</span>
         </span>
       </div>
-      <p class="muted page-subtitle">Фоновые задачи по изменению кода в изолированных worktree-ветках.</p>
-      {{if $d.Query}}<p class="muted text-sm">Поиск: <strong>{{$d.Query}}</strong> · найдено {{len $d.Tasks}} из последних 50 задач</p>{{end}}
+      <p class="muted page-subtitle m-0">{{if $ru}}Фоновые задачи по изменению кода в изолированных worktree-ветках.{{else}}Background tasks that modify code in isolated worktrees.{{end}}</p>
+      {{if $d.Query}}<p class="muted text-sm">{{if $ru}}Поиск{{else}}Search{{end}}: <strong>{{$d.Query}}</strong> · {{if $ru}}найдено{{else}}found{{end}} {{len $d.Tasks}} / 50</p>{{end}}
     </div>
     <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-task'); el.hidden=!el.hidden">
       <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
-      <span>Новая задача</span>
+      <span>{{if $ru}}Новая задача{{else}}New task{{end}}</span>
     </button>
   </div>
 
@@ -23,30 +23,30 @@
     <form method="post" action="/tasks">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
-        <div class="field"><label>Название</label><input class="input" name="title" placeholder="Например: Добавить экспорт в CSV" required></div>
+        <div class="field"><label>{{if $ru}}Название{{else}}Title{{end}}</label><input class="input" name="title" placeholder="{{if $ru}}Например: Добавить экспорт в CSV{{else}}e.g. Add CSV export{{end}}" required></div>
         <div class="field">
-          <label>Проект</label>
+          <label>{{if $ru}}Проект{{else}}Project{{end}}</label>
           <select class="select" name="project_id">
-            <option value="">Без проекта</option>
+            <option value="">{{if $ru}}Без проекта{{else}}No project{{end}}</option>
             {{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
           </select>
         </div>
       </div>
-      <div class="field"><label>Что нужно сделать</label><textarea class="textarea" name="description" rows="3" placeholder="Опишите задачу, контекст и ожидаемый результат..." required></textarea></div>
+      <div class="field"><label>{{if $ru}}Что нужно сделать{{else}}What should be done{{end}}</label><textarea class="textarea" name="description" rows="3" placeholder="{{if $ru}}Опишите задачу, контекст и ожидаемый результат...{{else}}Describe the task, context, and expected result...{{end}}" required></textarea></div>
       <details class="mb-sm">
-        <summary class="muted text-sm cursor-pointer">Дополнительные параметры (исполнитель, scope, спецификация)</summary>
+        <summary class="muted text-sm cursor-pointer">{{if $ru}}Дополнительные параметры (исполнитель, scope, спецификация){{else}}Advanced options (executor, scope, specification){{end}}</summary>
         <div class="grid-2 mt-sm">
           <div class="field">
-            <label>Исполнитель</label>
+            <label>{{if $ru}}Исполнитель{{else}}Executor{{end}}</label>
             <select class="select" name="assigned_agent">
               <option value="">Auto</option>
               <option value="native">Native LLM</option>
               {{range $d.Agents}}<option value="{{.Name}}">{{.DisplayName}} {{if .Available}}(ok){{else}}(missing){{end}}</option>{{end}}
             </select>
           </div>
-          <div class="field"><label>Макс. итераций исправления</label><input class="input" type="number" name="max_corrections" min="0" max="10" value="3"></div>
+          <div class="field"><label>{{if $ru}}Макс. итераций исправления{{else}}Max correction iterations{{end}}</label><input class="input" type="number" name="max_corrections" min="0" max="10" value="3"></div>
         </div>
-        <div class="field"><label>Allowed Scope (префиксы путей, по одному на строку)</label><textarea class="textarea" name="allowed_scope" rows="2" placeholder="internal/auth"></textarea></div>
+        <div class="field"><label>{{if $ru}}Allowed Scope (префиксы путей, по одному на строку){{else}}Allowed scope (path prefixes, one per line){{end}}</label><textarea class="textarea" name="allowed_scope" rows="2" placeholder="internal/auth"></textarea></div>
         <div class="grid-2">
           <div class="field"><label>Requirements</label><textarea class="textarea" name="requirements" rows="2"></textarea></div>
           <div class="field"><label>Acceptance Criteria</label><textarea class="textarea" name="acceptance_criteria" rows="2"></textarea></div>
@@ -55,7 +55,7 @@
         </div>
         <div class="field"><label>Linked Decisions</label><textarea class="textarea" name="linked_decisions" rows="2"></textarea></div>
       </details>
-      <button type="submit" class="btn btn-primary btn-sm">Создать задачу</button>
+      <button type="submit" class="btn btn-primary btn-sm">{{if $ru}}Создать задачу{{else}}Create task{{end}}</button>
     </form>
   </div>
 
@@ -139,7 +139,7 @@
           </details>
         {{end}}
         <div class="muted text-xs mono tabular-nums mb-xs">
-          Итерации: {{.Task.CorrectionCount}}/{{.Task.MaxCorrections}} · LLM: {{.Task.LLMCallsUsed}} · Токены: {{.Task.TokensUsed}}{{if .Task.TokensUnknown}} (+CLI){{end}} · {{.Task.ElapsedSeconds}}s
+          {{if $ru}}Итерации{{else}}Iterations{{end}}: {{.Task.CorrectionCount}}/{{.Task.MaxCorrections}} · LLM: {{.Task.LLMCallsUsed}} · {{if $ru}}Токены{{else}}Tokens{{end}}: {{.Task.TokensUsed}}{{if .Task.TokensUnknown}} (+CLI){{end}} · {{.Task.ElapsedSeconds}}s
         </div>
         {{if .LatestReview}}
           <div class="muted text-xs mb-xs">
@@ -150,7 +150,7 @@
         {{if .Task.PRURL}}<p><a href="{{.Task.PRURL}}" target="_blank" rel="noopener">PR: {{.Task.PRURL}}</a></p>{{end}}
         {{if .Executions}}
           <div class="toolbar-row">
-            <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/diff" target="_blank">Diff</a>
+            <button type="button" class="btn btn-sm" data-inspector-diff="/tasks/{{.Task.ID}}/diff" data-inspector-label="{{.Task.Title}}">Diff</button>
             <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/log" target="_blank">Log</a>
             <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/review" target="_blank">Review</a>
           </div>
@@ -158,10 +158,10 @@
       </div>
     {{else}}
       <div class="empty-state">
-        <p class="muted mb-sm">Задач пока нет. Создайте задачу вручную или попросите агента в чате.</p>
+        <p class="muted mb-sm">{{if $ru}}Задач пока нет. Создайте задачу вручную или попросите агента в чате.{{else}}No tasks yet. Create one manually or ask the agent in chat.{{end}}</p>
         <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-task').hidden=false">
           <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
-          <span>Новая задача</span>
+          <span>{{if $ru}}Новая задача{{else}}New task{{end}}</span>
         </button>
       </div>
     {{end}}

@@ -15,7 +15,8 @@
   <link rel="alternate icon" href="/static/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png">
   <title>{{.PageTitle}} — {{.AppName}}</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/tokens.css?v={{.Version}}">
+  <link rel="stylesheet" href="/static/app.css?v={{.Version}}">
   <script>if("serviceWorker"in navigator){navigator.serviceWorker.register("/sw.js").catch(function(){});}</script>
 </head>
 <body>

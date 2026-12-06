@@ -454,7 +454,7 @@ func TestChatWelcomeUnifiedTopbarEmptyDraftExclusionAndFolderButton(t *testing.T
 	}
 	welcomeHTML := rrWelcome.Body.String()
 	for _, needle := range []string{
-		`class="chat-topbar"`,
+		`class="workspace-header"`,
 		`id="akes-project-btn"`,
 		`class="project-trigger-btn"`,
 		`#ico-folder`,
@@ -881,5 +881,50 @@ func TestUpdateProviderRotatesAPIKeyInSameRequest(t *testing.T) {
 	gotKey, err := app.Providers.ResolveAPIKey(ctx, gotConn)
 	if err != nil || gotKey != "sk-rotated-key-2" {
 		t.Fatalf("expected rotated API key sk-rotated-key-2, got %q (err=%v)", gotKey, err)
+	}
+}
+
+func TestSpatialShellRendersEverySection(t *testing.T) {
+	app := newTestApp(t)
+	adminUser, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "en", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	sess, err := app.Web.Sessions().Create(context.Background(), adminUser.ID, "test", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	h := app.Web.Handler()
+	doGet := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: "akes_session", Value: sess.Token})
+		req.AddCookie(&http.Cookie{Name: "akes_lang", Value: "en"})
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+
+	for _, path := range []string{"/", "/projects", "/tasks", "/memory", "/agents", "/settings", "/account", "/about", "/admin", "/onboarding?step=1"} {
+		rr := doGet(path)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d: %s", path, rr.Code, rr.Body.String())
+		}
+		body := rr.Body.String()
+		for _, needle := range []string{`class="app-shell"`, `class="icon-rail"`, `id="akes-sidebar"`, `class="workspace-header"`, `id="akes-inspector"`} {
+			if !strings.Contains(body, needle) {
+				t.Fatalf("GET %s missing spatial shell marker %q", path, needle)
+			}
+		}
+		if strings.Contains(body, "/static/tokens.css") == false {
+			t.Fatalf("GET %s must load the shared token layer", path)
+		}
+	}
+
+	// Every non-chat section must expose a context panel and an inspector body.
+	for _, path := range []string{"/projects", "/tasks", "/memory", "/agents", "/settings", "/account", "/about", "/admin"} {
+		body := doGet(path).Body.String()
+		if !strings.Contains(body, `data-panel-body`) || !strings.Contains(body, `data-inspector-body`) {
+			t.Fatalf("GET %s missing context panel or inspector body", path)
+		}
 	}
 }

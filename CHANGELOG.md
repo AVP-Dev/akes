@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.8] - 2026-12-07
+
+### Changed
+- **Spatial UI/UX redesign (Stitch package):** introduced the shared `web/static/tokens.css` token layer with instant dark/light themes, a 52px icon rail, a 224px collapsible context panel, a single-row workspace header, a 352px collapsible inspector, a floating composer, and mobile drawer/bottom-sheet adaptations. Moving project/model selectors into the header, adding live diff loading in the inspector, and keeping the existing Go/SSE/PJAX contracts intact.
+- **Offline typography:** bundled Plus Jakarta Sans, Instrument Sans, JetBrains Mono and a local Cyrillic companion (Onest) as `.woff2` assets with `@font-face` declarations; the Tauri launcher now mirrors the same tokens and fonts.
+- **Collapsed panels:** the 224px context panel now reveals itself as a floating overlay on hover or keyboard focus without shifting the header; the 352px right inspector remains explicitly button-driven because it is content-heavy and should not pop up unexpectedly. Mobile keeps the tap-driven drawer and bottom sheet.
+- **Page coverage:** restyled Projects, Tasks, Agents & MCP, Settings, Memory, Account, Admin, About, Onboarding and Auth pages; removed duplicate page titles, localized the remaining task-page strings, and added section-level context panels and inspectors.
+- **Regression coverage:** added `TestSpatialShellRendersEverySection` and updated frontend tests for the rail/panel/header/inspector contract, offline fonts, theme persistence and mobile overflow.
+
 ## [0.5.7] - 2026-12-06
 
 ### Fixed

@@ -1,5 +1,6 @@
-const CACHE_NAME = "akes-static-v26";
+const CACHE_NAME = "akes-static-v28";
 const STATIC_ASSETS = [
+  "/static/tokens.css",
   "/static/app.css",
   "/static/app.js",
   "/static/icon.svg",
@@ -8,6 +9,17 @@ const STATIC_ASSETS = [
   "/static/icon-192.png",
   "/static/icon-512.png",
   "/static/icon-1024.png",
+  "/static/fonts/instrument-sans-latin.woff2",
+  "/static/fonts/instrument-sans-latin-ext.woff2",
+  "/static/fonts/plus-jakarta-sans-latin.woff2",
+  "/static/fonts/plus-jakarta-sans-latin-ext.woff2",
+  "/static/fonts/jetbrains-mono-latin.woff2",
+  "/static/fonts/jetbrains-mono-latin-ext.woff2",
+  "/static/fonts/jetbrains-mono-cyrillic.woff2",
+  "/static/fonts/onest-latin.woff2",
+  "/static/fonts/onest-latin-ext.woff2",
+  "/static/fonts/onest-cyrillic.woff2",
+  "/static/fonts/onest-cyrillic-ext.woff2",
   "/manifest.webmanifest"
 ];
 
@@ -69,7 +81,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname === "/static/app.js" || url.pathname === "/static/app.css") {
+  if (url.pathname === "/static/app.js" || url.pathname === "/static/app.css" || url.pathname === "/static/tokens.css") {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         fetch(req).then((resp) => {

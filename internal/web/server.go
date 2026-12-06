@@ -88,6 +88,7 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 			}
 			return m
 		},
+		"add": func(a, b int) int { return a + b },
 		"convGroup": func(pinned bool, updatedAt string) string {
 			if pinned {
 				return "pinned"
@@ -853,7 +854,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOnboarding(w http.ResponseWriter, r *http.Request) {
-	s.renderTemplate(w, "layout.html", s.newPageData(r, "onboarding", "Setup Wizard"))
+	s.renderTemplate(w, "layout.html", s.newPageData(r, "onboarding", "onboarding.title"))
 }
 
 func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
@@ -861,7 +862,7 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) {
-	s.renderTemplate(w, "layout.html", s.newPageData(r, "about", "О проекте"))
+	s.renderTemplate(w, "layout.html", s.newPageData(r, "about", "nav.about"))
 }
 
 func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {

@@ -5,8 +5,7 @@
 <div class="page-wrap projects-page">
   <div class="page-header">
     <div>
-      <h1 class="page-title">{{call .T "nav.projects"}}</h1>
-      <p class="muted page-subtitle">{{if $ru}}Репозитории, локальные проекты и рабочие копии для работы агентов.{{else}}Repositories, local projects, and working copies for agent work.{{end}}</p>
+      <p class="muted page-subtitle m-0">{{if $ru}}Репозитории, локальные проекты и рабочие копии для работы агентов.{{else}}Repositories, local projects, and working copies for agent work.{{end}}</p>
     </div>
     <div class="toolbar-row">
       <form method="get" action="/projects" class="toolbar-row form-inline">
@@ -58,7 +57,7 @@
   <div id="akes-gh-device-flow" class="mt-sm" hidden>
     <div class="local-card">
       <p class="mb-xs">{{if $ru}}1. Откройте{{else}}1. Open{{end}} <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">github.com/login/device</a></p>
-      <p class="mb-xs">{{if $ru}}2. Введите код:{{else}}2. Enter code:{{end}} <code class="mono" id="akes-gh-user-code" style="font-size:1.3em"></code></p>
+      <p class="mb-xs">{{if $ru}}2. Введите код:{{else}}2. Enter code:{{end}} <code class="mono gh-user-code" id="akes-gh-user-code"></code></p>
       <p class="muted text-xs" id="akes-gh-flow-status">{{if $ru}}Ожидание авторизации…{{else}}Waiting for authorization…{{end}}</p>
     </div>
   </div>

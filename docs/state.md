@@ -1,6 +1,15 @@
 # State Ledger — AKES
 
-## Current Release: v0.5.7 — Web Self-Update UX Fix
+## Current Release: v0.5.8 — Spatial UI/UX Redesign (Stitch package)
+
+- **Shared token layer and offline fonts:** Added canonical [web/static/tokens.css](web/static/tokens.css) (palette, spatial shell aliases, radii, spacing, motion, `@font-face`) loaded before `app.css` in [layout.html](web/templates/layout.html) and [auth.html](web/templates/auth.html). Bundled Plus Jakarta Sans, Instrument Sans, JetBrains Mono and Onest (Cyrillic companion) under `web/static/fonts/`, mirrored to `desktop/ui/` for the Tauri launcher. `scripts/sync-design-assets.sh` regenerates the bundle. The PWA cache is `akes-static-v28`.
+- **Four-zone shell:** Reworked navigation into a 52px icon rail + 224px collapsible context panel + single-row `workspace_header` (panel toggle, project, session/section title, model, inspector toggle, export) + 352px collapsible inspector. Composer project/model duplication was removed; selectors now live only in the header. The inspector loads live task diffs via `/tasks/{id}/diff` and shows repository/policy/executor/config previews per section.
+- **Collapsed panel hover:** On desktop the 224px context panel stays in focus mode at zero layout width and slides in as an absolute overlay when hovered/focused; the header keeps its position. The right inspector stays button-driven by design. Mobile retains the tap-driven drawer/bottom sheet.
+- **Mobile PWA:** Rail hidden; context panel opens as a 290px off-canvas drawer; inspector opens as a bottom sheet; header shows menu, joined project·model control, inspector and theme. Composer retains plus/Web/Host/mic/send controls. No horizontal overflow at 390px.
+- **Page coverage:** Projects, Tasks, Agents & MCP, Settings, Memory, Account, Admin, About, Onboarding and Auth now use the same surfaces and primitives. Settings categories moved into the context panel; duplicate page-level H1 titles were removed.
+- **Verification:** `go test ./internal/app ./internal/web`, `node tests/frontend_test.js` (40/40), Playwright desktop/mobile smoke renders at 1440px and 390px, theme persistence across reload, zero external font requests, and local font loading. Full `./scripts/verify-project.sh` remains the acceptance gate.
+
+## Previous Release: v0.5.7 — Web Self-Update UX Fix
 
 - **Web self-update UX fix (`v0.5.7`, 2026-12-06):** Fixed the Settings/corner update action calling an undefined `akesConfirm(...)` (no-op click), added an initial forced version-check refresh when cached status is empty/stale/error, retried transient check failures once, hardened update JSON error handling, and refreshed update status after failed update attempts. Static PWA cache bumped for the JS fix. Verification: `./scripts/verify-project.sh` passed (8 required checks, 0 warnings).
 

@@ -1,5 +1,4 @@
 {{define "admin_body"}}
-{{template "settings_subnav" .}}
 {{$d := .Data}}
 {{$ru := eq .Lang "ru"}}
 <div class="page-wrap">
@@ -8,7 +7,6 @@
 
   <div class="page-header">
     <div>
-      <h1 class="page-title">{{call .T "admin.title"}}</h1>
       <p class="muted page-subtitle">{{call .T "admin.subtitle"}}</p>
     </div>
   </div>

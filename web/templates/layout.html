@@ -37,6 +37,577 @@
 </div>
 {{end}}
 
+{{define "chat_header_project"}}
+{{$d := .Data}}
+{{$activeProjID := $d.ActiveConv.ProjectID}}
+{{$activeProjName := ""}}
+{{if $activeProjID}}
+  {{range $d.Projects}}
+    {{if eq .ID $activeProjID}}{{$activeProjName = .Name}}{{end}}
+  {{end}}
+{{end}}
+<div class="popover-wrap project-picker" id="akes-project-wrap">
+  {{if $d.ActiveConv.ID}}
+    <form id="akes-project-form" method="post" action="/conversations/{{$d.ActiveConv.ID}}/project" class="form-inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <select id="akes-project-select" name="project_id" hidden aria-hidden="true">
+        <option value="">{{call .T "chat.no_project"}}</option>
+        {{range $d.Projects}}
+          <option value="{{.ID}}" {{if eq .ID $activeProjID}}selected{{end}}>{{.Name}}</option>
+        {{end}}
+      </select>
+    </form>
+  {{else}}
+    <select id="akes-welcome-project" name="project_id" hidden aria-hidden="true">
+      <option value="">{{call .T "chat.no_project"}}</option>
+      {{range $d.Projects}}
+        <option value="{{.ID}}">{{.Name}}</option>
+      {{end}}
+    </select>
+  {{end}}
+  <button type="button" id="akes-project-btn" class="project-trigger-btn{{if $activeProjName}} has-project{{end}}" aria-expanded="false" aria-haspopup="listbox" data-empty-label="{{call .T "chat.select_project"}}" title="{{if $activeProjName}}{{$activeProjName}}{{else}}{{call .T "chat.select_project"}}{{end}}" aria-label="{{if $activeProjName}}{{$activeProjName}}{{else}}{{call .T "chat.select_project"}}{{end}}">
+    <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-folder"/></svg>
+    {{if $activeProjName}}<span class="project-trigger-name">{{$activeProjName}}</span>{{end}}
+  </button>
+  <div class="composer-popover project-popover project-popover-top" hidden role="listbox" aria-label="{{call .T "chat.project"}}">
+    <div class="model-list">
+      <button type="button" class="model-opt{{if not $activeProjID}} active{{end}}" data-project-opt="" data-project-label="" role="option" aria-selected="{{if not $activeProjID}}true{{else}}false{{end}}">
+        <span class="model-opt-label">{{call .T "chat.no_project"}}</span>
+        {{if not $activeProjID}}<span>✓</span>{{end}}
+      </button>
+      {{range $d.Projects}}
+        <button type="button" class="model-opt{{if eq .ID $activeProjID}} active{{end}}" data-project-opt="{{.ID}}" data-project-label="{{.Name}}" role="option" aria-selected="{{if eq .ID $activeProjID}}true{{else}}false{{end}}">
+          <span class="model-opt-label">{{.Name}}</span>
+          {{if eq .ID $activeProjID}}<span>✓</span>{{end}}
+        </button>
+      {{end}}
+    </div>
+  </div>
+</div>
+<span class="hdr-divider" aria-hidden="true">/</span>
+{{end}}
+
+{{define "chat_header_model"}}
+{{$d := .Data}}
+{{if $d.ActiveConv.ID}}
+  <div class="popover-wrap model-picker topbar-model-picker" id="akes-model-switch-wrap">
+    <select id="akes-chat-conn" name="connection_id" hidden aria-hidden="true" data-active-model="{{$d.ActiveModelID}}" data-conv-id="{{$d.ActiveConv.ID}}">
+      {{if not $d.Connections}}<option value="">{{call .T "chat.no_connections"}}</option>{{end}}
+      {{range $d.Connections}}
+        {{if .Enabled}}
+        <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
+        {{end}}
+      {{end}}
+    </select>
+    <select id="akes-chat-model" name="model_id" hidden aria-hidden="true">
+      {{if $d.ActiveModels}}
+        {{range $d.ActiveModels}}<option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>{{end}}
+      {{else if $d.ActiveModelID}}
+        <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
+      {{else}}
+        <option value="">{{call .T "chat.select_model"}}</option>
+      {{end}}
+    </select>
+    <button type="button" id="akes-chat-model-btn" class="gemini-model-btn hdr-pill" data-gemini-picker="akes-chat-conn|akes-chat-model" aria-expanded="false" title="{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{end}}">
+      <span class="hdr-model-dot" aria-hidden="true"></span>
+      <span class="gemini-model-name">{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{else}}{{call .T "chat.model"}}{{end}}</span>
+      <span id="akes-model-status" class="muted text-xs" hidden></span>
+      <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-chevron-down"/></svg>
+    </button>
+    <div class="composer-popover model-popover model-popover-top" hidden>
+      <div class="model-popover-head">
+        <select class="pill-select model-popover-conn" aria-label="Provider"></select>
+        <input type="search" class="input model-search" placeholder="{{call .T "chat.model_search"}}">
+      </div>
+      <div class="model-list" role="listbox"></div>
+    </div>
+  </div>
+{{else if $d.Connections}}
+  <div class="popover-wrap model-picker topbar-model-picker" id="akes-model-switch-wrap">
+    <select id="akes-welcome-conn" name="connection_id" hidden aria-hidden="true" data-active-model="{{$d.ActiveModelID}}">
+      {{range $d.Connections}}
+        {{if .Enabled}}
+        <option value="{{.ID}}" data-default-model="{{.ModelID}}" {{if eq .ID $d.ActiveModelConnID}}selected{{end}}>{{.Name}}</option>
+        {{end}}
+      {{end}}
+    </select>
+    <select id="akes-welcome-model" name="model_id" hidden aria-hidden="true">
+      {{if $d.ActiveModels}}
+        {{range $d.ActiveModels}}<option value="{{.}}" {{if eq . $d.ActiveModelID}}selected{{end}}>{{.}}</option>{{end}}
+      {{else if $d.ActiveModelID}}
+        <option value="{{$d.ActiveModelID}}" selected>{{$d.ActiveModelID}}</option>
+      {{else}}
+        <option value="">{{call .T "chat.loading_models"}}</option>
+      {{end}}
+    </select>
+    <button type="button" id="akes-welcome-model-btn" class="gemini-model-btn hdr-pill" data-gemini-picker="akes-welcome-conn|akes-welcome-model" aria-expanded="false" title="{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{end}}">
+      <span class="hdr-model-dot" aria-hidden="true"></span>
+      <span class="gemini-model-name">{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{else}}{{call .T "chat.model"}}{{end}}</span>
+      <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-chevron-down"/></svg>
+    </button>
+    <div class="composer-popover model-popover model-popover-top" hidden>
+      <div class="model-popover-head">
+        <select class="pill-select model-popover-conn" aria-label="Provider"></select>
+        <input type="search" class="input model-search" placeholder="{{call .T "chat.model_search"}}">
+      </div>
+      <div class="model-list" role="listbox"></div>
+    </div>
+  </div>
+{{end}}
+{{end}}
+
+{{define "context_panel_body"}}
+{{if eq .ActiveNav "chat"}}
+  <div class="panel-actions">
+    <form method="post" action="/conversations" class="new-chat-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button type="submit" class="btn btn-sm new-chat-btn" title="{{call .T "chat.new"}}">
+        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-plus"/></svg>
+        <span>{{call .T "chat.new"}}</span>
+      </button>
+    </form>
+    <button type="button" class="panel-search-btn" data-command-open title="{{if eq .Lang "ru"}}Быстрый переход · Ctrl/⌘K{{else}}Quick switch · Ctrl/⌘K{{end}}">
+      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-search"/></svg>
+      <span>{{if eq .Lang "ru"}}Поиск{{else}}Search{{end}}</span>
+      <kbd>⌘K</kbd>
+    </button>
+  </div>
+  {{$activeConvID := .Data.ActiveConv.ID}}
+  {{$hasPinned := false}}{{$hasToday := false}}{{$hasWeek := false}}{{$hasOlder := false}}
+  {{range .SidebarConvs}}
+    {{$g := convGroup .Pinned .UpdatedAt}}
+    {{if eq $g "pinned"}}{{$hasPinned = true}}{{end}}
+    {{if eq $g "today"}}{{$hasToday = true}}{{end}}
+    {{if eq $g "week"}}{{$hasWeek = true}}{{end}}
+    {{if eq $g "older"}}{{$hasOlder = true}}{{end}}
+  {{end}}
+  <div class="sidebar-history" aria-label="Conversations">
+    {{if $hasPinned}}
+      <div class="history-group">
+        <div class="history-group-label">{{if eq .Lang "ru"}}Закреплённые{{else}}Pinned{{end}}</div>
+        {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "pinned"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
+      </div>
+    {{end}}
+    {{if $hasToday}}
+      <div class="history-group">
+        <div class="history-group-label">{{if eq .Lang "ru"}}Сегодня{{else}}Today{{end}}</div>
+        {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "today"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
+      </div>
+    {{end}}
+    {{if $hasWeek}}
+      <div class="history-group">
+        <div class="history-group-label">{{if eq .Lang "ru"}}Прошлые 7 дней{{else}}Previous 7 days{{end}}</div>
+        {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "week"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
+      </div>
+    {{end}}
+    {{if $hasOlder}}
+      <div class="history-group">
+        <div class="history-group-label">{{if eq .Lang "ru"}}Ранее{{else}}Earlier{{end}}</div>
+        {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "older"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
+      </div>
+    {{end}}
+  </div>
+{{else if eq .ActiveNav "projects"}}
+  {{$d := .Data}}
+  <form method="get" action="/projects" class="panel-search-form">
+    <input type="hidden" name="view" value="{{$d.View}}">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-search"/></svg>
+    <input class="panel-search-input" type="search" name="q" value="{{$d.Query}}" placeholder="{{call .T "chat.filter_repos"}}" aria-label="{{call .T "common.search"}}">
+  </form>
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Репозитории{{else}}Repositories{{end}}</div>
+  <div class="panel-list">
+    {{range $d.Projects}}
+      <a class="panel-item" href="/projects?q={{.Project.Name}}" title="{{.Project.LocalPath}}">
+        <span class="panel-item-body">
+          <span class="panel-item-title">{{.Project.Name}}</span>
+          <span class="panel-item-meta mono">{{.Project.DefaultBranch}}{{if .Project.LastSyncSHA}} · {{printf "%.7s" .Project.LastSyncSHA}}{{end}}</span>
+        </span>
+        <span class="status-dot status-{{.Project.LastSyncStatus}}" aria-hidden="true"></span>
+      </a>
+    {{else}}
+      <p class="panel-empty">{{if eq .Lang "ru"}}Проектов пока нет.{{else}}No repositories yet.{{end}}</p>
+    {{end}}
+  </div>
+  <a class="panel-add" href="/projects">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
+    <span>{{call .T "projects.add"}}</span>
+  </a>
+{{else if eq .ActiveNav "tasks"}}
+  {{$d := .Data}}
+  {{$needs := 0}}{{$running := 0}}{{$completed := 0}}
+  {{range $d.Tasks}}
+    {{if eq (printf "%s" .Task.Status) "awaiting_approval"}}{{$needs = add $needs 1}}{{end}}
+    {{if eq (printf "%s" .Task.Status) "running"}}{{$running = add $running 1}}{{end}}
+    {{if eq (printf "%s" .Task.Status) "completed"}}{{$completed = add $completed 1}}{{end}}
+  {{end}}
+  <div class="panel-stats">
+    <span class="panel-stat"><strong class="tabular-nums">{{$needs}}</strong><span>{{if eq .Lang "ru"}}Ждут{{else}}Needs approval{{end}}</span></span>
+    <span class="panel-stat"><strong class="tabular-nums">{{$running}}</strong><span>{{if eq .Lang "ru"}}В работе{{else}}Running{{end}}</span></span>
+    <span class="panel-stat"><strong class="tabular-nums">{{$completed}}</strong><span>{{if eq .Lang "ru"}}Готово{{else}}Completed{{end}}</span></span>
+  </div>
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Очередь выполнения{{else}}Execution queue{{end}}</div>
+  <div class="panel-list">
+    {{range $d.Tasks}}
+      <a class="panel-item" href="/tasks#akes-task-{{.Task.ID}}">
+        <span class="panel-item-body">
+          <span class="panel-item-title">{{.Task.Title}}</span>
+          <span class="panel-item-meta mono">{{.Task.Status}}{{if .Task.ElapsedSeconds}} · {{.Task.ElapsedSeconds}}s{{end}}</span>
+        </span>
+        <span class="status-pill status-{{.Task.Status}}"><span class="status-dot" aria-hidden="true"></span></span>
+      </a>
+    {{else}}
+      <p class="panel-empty">{{if eq .Lang "ru"}}Задач пока нет.{{else}}No tasks yet.{{end}}</p>
+    {{end}}
+  </div>
+{{else if eq .ActiveNav "agents"}}
+  {{$d := .Data}}
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Агенты и MCP{{else}}Agents &amp; MCP{{end}}</div>
+  <div class="panel-list">
+    {{range $d.Agents}}
+      <a class="panel-item" href="/agents#agent-{{.Name}}">
+        <span class="panel-item-body">
+          <span class="panel-item-title">{{.DisplayName}}</span>
+          <span class="panel-item-meta mono">{{.Name}}{{if .Version}} · {{.Version}}{{end}}</span>
+        </span>
+        <span class="status-pill {{if .Available}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span></span>
+      </a>
+    {{else}}
+      <p class="panel-empty">{{if eq .Lang "ru"}}CLI-агенты не обнаружены.{{else}}No CLI agents detected.{{end}}</p>
+    {{end}}
+  </div>
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Серверы MCP{{else}}MCP servers{{end}}</div>
+  <p class="panel-empty">{{if eq .Lang "ru"}}Подключения MCP настраиваются в config.yaml и доступны агенту как инструменты.{{else}}MCP connections are configured in config.yaml and exposed to the agent as tools.{{end}}</p>
+  <a class="panel-add" href="/settings#models">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-settings"/></svg>
+    <span>{{if eq .Lang "ru"}}Настройки провайдеров{{else}}Provider settings{{end}}</span>
+  </a>
+{{else if eq .ActiveNav "memory"}}
+  {{$d := .Data}}
+  <form method="get" action="/memory" class="panel-search-form">
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-search"/></svg>
+    <input class="panel-search-input" type="search" name="q" value="{{$d.Query}}" placeholder="{{call .T "memory.search_placeholder"}}" aria-label="{{call .T "common.search"}}">
+  </form>
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Типы памяти{{else}}Memory scopes{{end}}</div>
+  <div class="panel-nav">
+    <a class="panel-nav-item {{if eq $d.Scope ""}}active{{end}}" href="/memory">{{if eq .Lang "ru"}}Все типы{{else}}All scopes{{end}}</a>
+    <a class="panel-nav-item {{if eq $d.Scope "user"}}active{{end}}" href="/memory?scope=user">{{call .T "memory.scope.user"}}</a>
+    <a class="panel-nav-item {{if eq $d.Scope "project"}}active{{end}}" href="/memory?scope=project">{{call .T "memory.scope.project"}}</a>
+    <a class="panel-nav-item {{if eq $d.Scope "decision"}}active{{end}}" href="/memory?scope=decision">{{call .T "memory.scope.decision"}}</a>
+    <a class="panel-nav-item {{if eq $d.Scope "experience"}}active{{end}}" href="/memory?scope=experience">{{call .T "memory.scope.experience"}}</a>
+    <a class="panel-nav-item {{if eq $d.Scope "idea"}}active{{end}}" href="/memory?scope=idea">{{call .T "memory.scope.idea"}}</a>
+  </div>
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Записи{{else}}Entries{{end}}</div>
+  <div class="panel-list">
+    {{range $d.Entries}}
+      <a class="panel-item" href="/memory">
+        <span class="panel-item-body">
+          <span class="panel-item-title">{{.Title}}</span>
+          <span class="panel-item-meta">{{call $.T (printf "memory.scope.%s" .Scope)}}</span>
+        </span>
+      </a>
+    {{else}}
+      <p class="panel-empty">{{if eq .Lang "ru"}}Записей пока нет.{{else}}No memory entries yet.{{end}}</p>
+    {{end}}
+  </div>
+{{else if eq .ActiveNav "onboarding"}}
+  {{$d := .Data}}
+  <div class="panel-nav">
+    <div class="panel-section-label">{{if eq .Lang "ru"}}Шаги настройки{{else}}Setup steps{{end}}</div>
+    <a class="panel-nav-item {{if eq $d.Step 1}}active{{end}}" href="/onboarding?step=1"><span class="panel-nav-meta">01</span><span>{{if eq .Lang "ru"}}Аккаунт{{else}}Account{{end}}</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 2}}active{{end}}" href="/onboarding?step=2"><span class="panel-nav-meta">02</span><span>{{if eq .Lang "ru"}}Подключение{{else}}Connection{{end}}</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 3}}active{{end}}" href="/onboarding?step=3"><span class="panel-nav-meta">03</span><span>{{if eq .Lang "ru"}}Модель{{else}}Model{{end}}</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 4}}active{{end}}" href="/onboarding?step=4"><span class="panel-nav-meta">04</span><span>{{if eq .Lang "ru"}}Исполнитель{{else}}Executor{{end}}</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 5}}active{{end}}" href="/onboarding?step=5"><span class="panel-nav-meta">05</span><span>{{if eq .Lang "ru"}}Профили ролей{{else}}Role profiles{{end}}</span></a>
+    <a class="panel-nav-item {{if eq $d.Step 6}}active{{end}}" href="/onboarding?step=6"><span class="panel-nav-meta">06</span><span>{{if eq .Lang "ru"}}Готово{{else}}Done{{end}}</span></a>
+  </div>
+{{else}}
+  {{template "settings_subnav" .}}
+{{end}}
+{{end}}
+
+{{define "workspace_header"}}
+<header class="workspace-header">
+  <div class="hdr-cluster hdr-cluster-left">
+    <button type="button" id="akes-sidebar-toggle" class="hdr-btn sidebar-toggle-btn" aria-label="Toggle sidebar" aria-expanded="true">
+      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-sidebar"/></svg>
+    </button>
+    {{if eq .ActiveNav "chat"}}{{template "chat_header_project" .}}{{end}}
+    <div class="hdr-title-wrap">
+      {{if eq .ActiveNav "chat"}}
+        <span class="hdr-title" data-hdr-title>{{if .Data.ActiveConv.ID}}{{.Data.ActiveConv.Title}}{{else}}{{if eq .Lang "ru"}}Новый чат{{else}}New chat{{end}}{{end}}</span>
+      {{else}}
+        <span class="hdr-eyebrow">{{.AppName}}</span>
+        <span class="hdr-title" data-hdr-title>{{.PageTitle}}</span>
+      {{end}}
+    </div>
+  </div>
+  <div class="hdr-cluster hdr-cluster-right">
+    {{if eq .ActiveNav "chat"}}{{template "chat_header_model" .}}{{end}}
+    {{if eq .ActiveNav "chat"}}{{if .Data.TotalTokens}}<span class="hdr-meta mono tabular-nums" title="{{if eq .Lang "ru"}}Использовано токенов в диалоге{{else}}Tokens used in this conversation{{end}}">{{.Data.TotalTokens}} tok</span>{{end}}{{end}}
+    <span class="runtime-status-chip" data-runtime-status role="status" aria-live="polite" hidden title="{{if eq .Lang "ru"}}Статус sandbox для локального выполнения кода{{else}}Sandbox status for local code execution{{end}}">
+      <span class="runtime-status-dot" aria-hidden="true"></span>
+      <span data-runtime-status-label>{{if eq .Lang "ru"}}Проверка sandbox…{{else}}Checking sandbox…{{end}}</span>
+    </span>
+    <button type="button" id="akes-inspector-toggle" class="hdr-btn hdr-inspector-btn" aria-label="{{if eq .Lang "ru"}}Переключить инспектор{{else}}Toggle inspector{{end}}" aria-expanded="true">
+      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-inspector"/></svg>
+      <span class="hdr-btn-label">{{if eq .ActiveNav "tasks"}}{{if eq .Lang "ru"}}Аудит{{else}}Audit{{end}}{{else if eq .ActiveNav "agents"}}{{if eq .Lang "ru"}}Схема{{else}}Schema{{end}}{{else if eq .ActiveNav "settings"}}{{if eq .Lang "ru"}}Конфиг{{else}}Config{{end}}{{else}}{{if eq .Lang "ru"}}Инспектор{{else}}Inspector{{end}}{{end}}</span>
+    </button>
+    <button type="button" class="hdr-btn hdr-theme-mobile theme-toggle-btn" data-theme-quick aria-label="{{call .T "theme.toggle"}}" title="{{call .T "theme.toggle"}}">
+      <svg class="ico ico-sm theme-ico theme-ico-dark" aria-hidden="true"><use href="#ico-moon"/></svg>
+      <svg class="ico ico-sm theme-ico theme-ico-light" aria-hidden="true"><use href="#ico-sun"/></svg>
+      <svg class="ico ico-sm theme-ico theme-ico-auto" aria-hidden="true"><use href="#ico-monitor"/></svg>
+    </button>
+    {{if eq .ActiveNav "chat"}}{{if .Data.ActiveConv.ID}}
+      <button type="button" id="akes-copy-conv-btn" class="hdr-btn hdr-desktop-only" title="{{if eq .Lang "ru"}}Скопировать весь диалог{{else}}Copy conversation{{end}}" aria-label="{{if eq .Lang "ru"}}Скопировать весь диалог{{else}}Copy conversation{{end}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
+      </button>
+      <a href="/api/conversations/{{.Data.ActiveConv.ID}}/export?format=md" class="hdr-btn hdr-desktop-only" download title="{{if eq .Lang "ru"}}Выгрузить диалог в Markdown{{else}}Export Markdown{{end}}" aria-label="{{if eq .Lang "ru"}}Экспорт{{else}}Export{{end}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
+      </a>
+    {{end}}{{end}}
+  </div>
+</header>
+{{end}}
+
+{{define "workspace_inspector"}}
+<aside id="akes-inspector" class="inspector" data-inspector-collapsed="false" aria-label="{{if eq .Lang "ru"}}Инспектор{{else}}Inspector{{end}}">
+  <div class="inspector-head">
+    <div class="inspector-head-main">
+      <span class="inspector-kicker">{{if eq .Lang "ru"}}Инспектор{{else}}Inspector{{end}}</span>
+      <span class="inspector-title" data-inspector-title>
+        {{if eq .ActiveNav "chat"}}{{if eq .Lang "ru"}}Сессия{{else}}Session{{end}}
+        {{else if eq .ActiveNav "projects"}}{{if eq .Lang "ru"}}Репозиторий{{else}}Repository{{end}}
+        {{else if eq .ActiveNav "tasks"}}{{if eq .Lang "ru"}}Аудит политик{{else}}Policy audit{{end}}
+        {{else if eq .ActiveNav "agents"}}{{if eq .Lang "ru"}}Схема агентов{{else}}Agent schema{{end}}
+        {{else if eq .ActiveNav "memory"}}{{if eq .Lang "ru"}}Память{{else}}Memory{{end}}
+        {{else if eq .ActiveNav "admin"}}{{if eq .Lang "ru"}}Система{{else}}System{{end}}
+        {{else if eq .ActiveNav "account"}}{{if eq .Lang "ru"}}Профиль{{else}}Profile{{end}}
+        {{else if eq .ActiveNav "about"}}{{if eq .Lang "ru"}}Сборка{{else}}Build{{end}}
+        {{else}}{{if eq .Lang "ru"}}Конфигурация{{else}}Configuration{{end}}{{end}}
+      </span>
+    </div>
+    <button type="button" class="inspector-close" data-inspector-close aria-label="{{if eq .Lang "ru"}}Закрыть инспектор{{else}}Close inspector{{end}}">
+      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-close"/></svg>
+    </button>
+  </div>
+  <div class="inspector-body" data-inspector-body>
+    {{if eq .ActiveNav "chat"}}
+      {{$d := .Data}}
+      {{$projName := ""}}{{$projPath := ""}}{{$projBranch := ""}}{{$projSHA := ""}}{{$projID := $d.ActiveConv.ProjectID}}
+      {{if $projID}}{{range $d.Projects}}{{if eq .ID $projID}}{{$projName = .Name}}{{$projPath = .LocalPath}}{{$projBranch = .DefaultBranch}}{{$projSHA = .LastSyncSHA}}{{end}}{{end}}{{end}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Контекст сессии{{else}}Session context{{end}}</h3>
+        <dl class="inspector-kv">
+          <div><dt>{{if eq .Lang "ru"}}Проект{{else}}Project{{end}}</dt><dd>{{if $projName}}{{$projName}}{{else}}<span class="muted">{{call .T "chat.no_project"}}</span>{{end}}</dd></div>
+          {{if $projBranch}}<div><dt>{{if eq .Lang "ru"}}Ветка{{else}}Branch{{end}}</dt><dd class="mono">{{$projBranch}}</dd></div>{{end}}
+          {{if $projSHA}}<div><dt>Revision</dt><dd class="mono">{{printf "%.12s" $projSHA}}</dd></div>{{end}}
+          {{if $projPath}}<div><dt>{{if eq .Lang "ru"}}Путь{{else}}Path{{end}}</dt><dd class="mono truncate" title="{{$projPath}}">{{$projPath}}</dd></div>{{end}}
+          <div><dt>{{if eq .Lang "ru"}}Модель{{else}}Model{{end}}</dt><dd class="mono">{{if $d.ActiveModelID}}{{$d.ActiveModelID}}{{else}}—{{end}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Токены{{else}}Tokens{{end}}</dt><dd class="mono tabular-nums">{{if $d.TotalTokens}}{{$d.TotalTokens}}{{else}}0{{end}}</dd></div>
+        </dl>
+      </section>
+      {{if and $d.ActiveConv.ID $d.ActiveConv.ProjectID}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Исполнитель{{else}}Executor{{end}}</h3>
+        <form method="post" action="/conversations/{{$d.ActiveConv.ID}}/executor" class="inspector-field">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <select name="executor_name" class="select select-sm" onchange="this.form.submit()" aria-label="Executor">
+            <option value="auto" {{if eq $d.ActiveExecutor "auto"}}selected{{end}}>auto</option>
+            <option value="native" {{if eq $d.ActiveExecutor "native"}}selected{{end}}>native</option>
+            {{range $d.Agents}}<option value="{{.Name}}" {{if eq .Name $d.ActiveExecutor}}selected{{end}}>{{.Name}}{{if not .Available}} (off){{end}}</option>{{end}}
+          </select>
+        </form>
+      </section>
+      {{end}}
+      {{if $d.RelatedTasks}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Связанные задачи{{else}}Related tasks{{end}}</h3>
+        <div class="inspector-list">
+          {{range $d.RelatedTasks}}
+            <button type="button" class="inspector-list-item" data-inspector-diff="/tasks/{{.ID}}/diff" data-inspector-label="{{.Title}}">
+              <span class="truncate">{{.Title}}</span>
+              <span class="status-pill status-{{.Status}}"><span class="status-dot" aria-hidden="true"></span>{{.Status}}</span>
+            </button>
+          {{end}}
+        </div>
+      </section>
+      {{end}}
+      <section class="inspector-section inspector-diff-section">
+        <div class="inspector-section-head">
+          <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Дифф{{else}}Diff{{end}}</h3>
+          <span class="inspector-diff-file mono" data-inspector-diff-file></span>
+        </div>
+        <div class="inspector-diff-view" data-inspector-diff-view>
+          <p class="inspector-empty">{{if eq .Lang "ru"}}Выберите задачу, чтобы посмотреть живой дифф.{{else}}Select a task to inspect its live diff.{{end}}</p>
+        </div>
+      </section>
+    {{else if eq .ActiveNav "projects"}}
+      {{$d := .Data}}
+      {{range $i, $p := $d.Projects}}{{if eq $i 0}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{$p.Project.Name}}</h3>
+        <p class="inspector-copy">{{$p.Project.Description}}</p>
+        <dl class="inspector-kv">
+          <div><dt>{{if eq $.Lang "ru"}}Ветка{{else}}Branch{{end}}</dt><dd class="mono">{{$p.Project.DefaultBranch}}</dd></div>
+          {{if $p.Project.LastSyncSHA}}<div><dt>Revision</dt><dd class="mono">{{printf "%.12s" $p.Project.LastSyncSHA}}</dd></div>{{end}}
+          <div><dt>{{if eq $.Lang "ru"}}Статус{{else}}Status{{end}}</dt><dd><span class="status-pill status-{{$p.Project.LastSyncStatus}}"><span class="status-dot" aria-hidden="true"></span>{{$p.Project.LastSyncStatus}}</span></dd></div>
+          <div><dt>{{if eq $.Lang "ru"}}Исполнитель{{else}}Executor{{end}}</dt><dd class="mono">{{if $p.Project.PreferredAgent}}{{$p.Project.PreferredAgent}}{{else}}auto{{end}}</dd></div>
+        </dl>
+        {{if $p.Project.LocalPath}}<p class="inspector-path mono">{{$p.Project.LocalPath}}</p>{{end}}
+        <a class="btn btn-sm btn-block" href="/projects?q={{$p.Project.Name}}">{{if eq $.Lang "ru"}}Открыть в реестре{{else}}Open registry{{end}}</a>
+      </section>
+      {{end}}{{end}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Политика{{else}}Policy{{end}}</h3>
+        <dl class="inspector-kv">
+          <div><dt>{{if eq .Lang "ru"}}GitHub{{else}}GitHub{{end}}</dt><dd>{{if $d.GitHub.Connected}}{{if eq .Lang "ru"}}Подключён{{else}}Connected{{end}}{{else}}{{if eq .Lang "ru"}}Не подключён{{else}}Not connected{{end}}{{end}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Аккаунтов{{else}}Accounts{{end}}</dt><dd class="mono tabular-nums">{{len $d.GitHub.Accounts}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Фильтр{{else}}Filter{{end}}</dt><dd>{{if $d.Query}}{{$d.Query}}{{else}}—{{end}}</dd></div>
+        </dl>
+      </section>
+    {{else if eq .ActiveNav "tasks"}}
+      {{$d := .Data}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Песочница{{else}}Sandbox{{end}}</h3>
+        <dl class="inspector-kv">
+          <div><dt>{{if eq .Lang "ru"}}Детектор{{else}}Detected{{end}}</dt><dd class="mono">{{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}off{{end}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Unisolated{{else}}Unisolated{{end}}</dt><dd>{{if $d.AllowUnisolated}}{{if eq .Lang "ru"}}Разрешён{{else}}Allowed{{end}}{{else}}{{if eq .Lang "ru"}}Заблокирован{{else}}Blocked{{end}}{{end}}</dd></div>
+        </dl>
+      </section>
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Аудит очереди{{else}}Queue audit{{end}}</h3>
+        <div class="inspector-list">
+          {{range $d.Tasks}}
+            <div class="inspector-audit-row">
+              <span class="truncate">{{.Task.Title}}</span>
+              <span class="status-pill status-{{.Task.Status}}"><span class="status-dot" aria-hidden="true"></span>{{.Task.Status}}</span>
+              <button type="button" class="inspector-diff-btn mono" data-inspector-diff="/tasks/{{.Task.ID}}/diff" data-inspector-label="{{.Task.Title}}">{{if eq $.Lang "ru"}}Дифф{{else}}Diff{{end}}</button>
+            </div>
+          {{else}}
+            <p class="inspector-empty">{{if eq .Lang "ru"}}Очередь пуста.{{else}}The queue is empty.{{end}}</p>
+          {{end}}
+        </div>
+      </section>
+      <section class="inspector-section inspector-diff-section">
+        <div class="inspector-section-head">
+          <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Дифф{{else}}Live diff{{end}}</h3>
+          <span class="inspector-diff-file mono" data-inspector-diff-file></span>
+        </div>
+        <div class="inspector-diff-view" data-inspector-diff-view>
+          <p class="inspector-empty">{{if eq .Lang "ru"}}Выберите задачу, чтобы посмотреть дифф.{{else}}Choose a task to inspect its diff.{{end}}</p>
+        </div>
+      </section>
+    {{else if eq .ActiveNav "agents"}}
+      {{$d := .Data}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Возможности исполнителей{{else}}Executor capabilities{{end}}</h3>
+        <div class="inspector-list">
+          {{range $d.Agents}}
+            <div class="inspector-audit-row">
+              <span class="truncate mono">{{.Name}}</span>
+              <span class="status-pill {{if .Available}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span>{{if .Available}}{{if eq $.Lang "ru"}}готов{{else}}ready{{end}}{{else}}{{if eq $.Lang "ru"}}нет{{else}}missing{{end}}{{end}}</span>
+            </div>
+            <div class="inspector-sub">{{if .CommandPath}}<span class="mono truncate">{{.CommandPath}}</span>{{end}}{{if .Capabilities.Notes}}<span>{{.Capabilities.Notes}}</span>{{end}}</div>
+          {{end}}
+        </div>
+      </section>
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Среда{{else}}Environment{{end}}</h3>
+        <dl class="inspector-kv">
+          <div><dt>Sandbox</dt><dd class="mono">{{if $d.SandboxDetected}}{{$d.SandboxDetected}}{{else}}off{{end}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Корни{{else}}Roots{{end}}</dt><dd class="mono truncate" title="{{$d.AllowedProjectRoots}}">{{if $d.AllowedProjectRoots}}{{$d.AllowedProjectRoots}}{{else}}—{{end}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Модель{{else}}Model{{end}}</dt><dd class="mono">{{if $d.NativeModel}}{{$d.NativeModel}}{{else}}—{{end}}</dd></div>
+        </dl>
+      </section>
+    {{else if eq .ActiveNav "memory"}}
+      {{$d := .Data}}
+      {{$total := 0}}{{$user := 0}}{{$project := 0}}
+      {{range $d.Entries}}{{$total = add $total 1}}{{if eq .Scope "user"}}{{$user = add $user 1}}{{end}}{{if eq .Scope "project"}}{{$project = add $project 1}}{{end}}{{end}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Обзор памяти{{else}}Memory overview{{end}}</h3>
+        <dl class="inspector-kv">
+          <div><dt>{{if eq .Lang "ru"}}Записей{{else}}Entries{{end}}</dt><dd class="mono tabular-nums">{{$total}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Личные{{else}}Personal{{end}}</dt><dd class="mono tabular-nums">{{$user}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Проектные{{else}}Project{{end}}</dt><dd class="mono tabular-nums">{{$project}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Поиск{{else}}Search{{end}}</dt><dd>{{if $d.Query}}{{$d.Query}}{{else}}—{{end}}</dd></div>
+        </dl>
+      </section>
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Как это работает{{else}}How recall works{{end}}</h3>
+        <p class="inspector-copy">{{if eq .Lang "ru"}}Личные правила попадают в каждый чат. Проектные факты, решения и опыт находятся по смысловому запросу и не занимают контекст постоянно.{{else}}Personal rules are injected into every chat. Project facts, decisions, and experience are retrieved by meaning and do not occupy the context permanently.{{end}}</p>
+      </section>
+    {{else if eq .ActiveNav "settings"}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Превью конфигурации{{else}}Config preview{{end}}</h3>
+        <p class="inspector-copy">{{if eq .Lang "ru"}}Активная тема и токены применяются мгновенно к веб-интерфейсу, PWA и Tauri-оболочке.{{else}}The active theme and tokens apply instantly to the web UI, PWA, and Tauri shell.{{end}}</p>
+        <pre class="inspector-code"><code>:root {
+  --bg-canvas: canvas;
+  --bg-panel: panel;
+  --bg-elevated: elevated;
+  --text-primary: text;
+  --cta-bg: primary;
+}
+[data-theme="dark"] {
+  --bg-canvas: #111416;
+  --bg-rail: #0C0E11;
+  --bg-panel: #1A1C1E;
+  --bg-elevated: #1E2022;
+  --cta-bg: #9ECBF5;
+}
+[data-theme="light"] {
+  --bg-canvas: #F9F9FC;
+  --bg-rail: #F3F3F7;
+  --bg-panel: #FFFFFF;
+  --bg-elevated: #FFFFFF;
+  --cta-bg: #0F4669;
+}</code></pre>
+        <p class="inspector-caption mono">tokens.css · {{.Version}}</p>
+      </section>
+    {{else if eq .ActiveNav "admin"}}
+      {{$d := .Data}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Система{{else}}System{{end}}</h3>
+        <dl class="inspector-kv">
+          <div><dt>{{if eq .Lang "ru"}}Версия{{else}}Version{{end}}</dt><dd class="mono">{{$d.Version}}</dd></div>
+          <div><dt>Uptime</dt><dd class="mono">{{$d.Uptime}}</dd></div>
+          <div><dt>Goroutines</dt><dd class="mono tabular-nums">{{$d.Goroutines}}</dd></div>
+          <div><dt>SQLite</dt><dd class="mono">{{$d.SQLiteStatus}}</dd></div>
+          <div><dt>Storage</dt><dd class="mono">{{$d.StorageMB}} MB</dd></div>
+        </dl>
+      </section>
+    {{else if eq .ActiveNav "account"}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Профиль{{else}}Profile{{end}}</h3>
+        <dl class="inspector-kv">
+          <div><dt>{{if eq .Lang "ru"}}Пользователь{{else}}User{{end}}</dt><dd>{{.Username}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}ID{{else}}ID{{end}}</dt><dd class="mono truncate">{{.UserID}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Роль{{else}}Role{{end}}</dt><dd>{{if .IsAdmin}}admin{{else}}user{{end}}</dd></div>
+        </dl>
+      </section>
+    {{else if eq .ActiveNav "about"}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Сборка{{else}}Build{{end}}</h3>
+        <dl class="inspector-kv">
+          <div><dt>AKES</dt><dd class="mono">v{{.Version}}</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Оболочки{{else}}Shells{{end}}</dt><dd>Web PWA · Tauri</dd></div>
+          <div><dt>{{if eq .Lang "ru"}}Шрифты{{else}}Fonts{{end}}</dt><dd>Instrument Sans · Plus Jakarta Sans · JetBrains Mono</dd></div>
+        </dl>
+      </section>
+    {{else if eq .ActiveNav "onboarding"}}
+      <section class="inspector-section">
+        <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Мастер настройки{{else}}Setup wizard{{end}}</h3>
+        <p class="inspector-copy">{{call .T "onboarding.desc"}}</p>
+        <p class="inspector-caption mono">step {{.Data.Step}} / 6</p>
+      </section>
+    {{else}}
+      <section class="inspector-section">
+        <p class="inspector-empty">{{if eq .Lang "ru"}}Выберите элемент, чтобы увидеть детали.{{else}}Select an item to inspect details.{{end}}</p>
+      </section>
+    {{end}}
+  </div>
+</aside>
+{{end}}
+
 {{define "layout.html"}}
 <!DOCTYPE html>
 <html lang="{{.Lang}}" data-app-version="{{.Version}}" data-theme="{{if eq .Theme "light"}}light{{else}}dark{{end}}" data-theme-mode="{{.Theme}}">
@@ -55,121 +626,89 @@
   <link rel="alternate icon" href="/static/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png">
   <title>{{.PageTitle}} — {{.AppName}}</title>
+  <link rel="stylesheet" href="/static/tokens.css?v={{.Version}}">
   <link rel="stylesheet" href="/static/app.css?v={{.Version}}">
   <script src="/static/app.js?v={{.Version}}" defer></script>
 </head>
 <body>
 {{template "icon_sprite"}}
-<div class="app-shell">
-  <div id="akes-sidebar-backdrop" class="sidebar-backdrop" onclick="akesCloseSidebar()" aria-hidden="true"></div>
-  <aside id="akes-sidebar" class="sidebar" data-sidebar-collapsed="false" aria-label="Main navigation">
-    <div class="brand">
-      <a href="/" class="brand-link" data-sidebar-logo>
-        <svg class="brand-logo" viewBox="0 0 120 120" aria-hidden="true">
-          <rect width="120" height="120" rx="26" class="logo-bg"/>
-          <path d="M28 92 V56 L56 28 H66 V44 L42 68 V92 H28 Z" fill="currentColor"/>
-          <path d="M72 44 H86 V92 H72 V76 H54 V62 H72 V44 Z" class="logo-accent"/>
-        </svg>
-        <span class="brand-title sidebar-collapsible">{{.AppName}}</span>
+<div class="app-shell" data-active-nav="{{.ActiveNav}}">
+  <aside class="icon-rail" aria-label="{{if eq .Lang "ru"}}Основная навигация{{else}}Primary navigation{{end}}">
+    <a href="/" class="rail-logo" title="{{.AppName}} v{{.Version}}" aria-label="{{.AppName}}">
+      <svg viewBox="0 0 120 120" fill="none" aria-hidden="true">
+        <path d="M28 92 V56 L56 28 H66 V44 L42 68 V92 H28 Z" fill="currentColor"/>
+        <path d="M72 44 H86 V92 H72 V76 H54 V62 H72 V44 Z" class="logo-accent"/>
+      </svg>
+    </a>
+    <div class="rail-divider" aria-hidden="true"></div>
+    <nav class="rail-nav nav-links" aria-label="{{if eq .Lang "ru"}}Разделы{{else}}Sections{{end}}">
+      <a class="rail-btn nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/" title="{{call .T "nav.chat"}}" aria-label="{{call .T "nav.chat"}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg>
       </a>
-      <button type="button" id="akes-sidebar-toggle" class="icon-btn sidebar-toggle-btn" aria-label="Toggle sidebar" aria-expanded="true">
-        <svg class="ico sidebar-toggle-arrow" aria-hidden="true"><use href="#ico-chevron-right"/></svg>
-      </button>
-      <button type="button" class="icon-btn sidebar-close-btn" onclick="akesCloseSidebar()" aria-label="Close menu">
-        <svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg>
-      </button>
-    </div>
-    <form method="post" action="/conversations" class="new-chat-form">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <button type="submit" class="btn btn-sm new-chat-btn sidebar-rail-center" title="{{call .T "chat.new"}}">
-        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-plus"/></svg>
-        <span class="sidebar-collapsible">{{call .T "chat.new"}}</span>
-      </button>
-    </form>
-    <nav class="nav-links">
-      <button type="button" class="nav-link sidebar-rail-center command-open-btn" data-command-open title="{{if eq .Lang "ru"}}Быстрый переход · Ctrl/⌘K{{else}}Quick switch · Ctrl/⌘K{{end}}" aria-label="{{if eq .Lang "ru"}}Быстрый переход{{else}}Quick switch{{end}}">
-        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-search"/></svg>
-        <span class="sidebar-collapsible">{{if eq .Lang "ru"}}Быстрый переход{{else}}Quick switch{{end}}</span>
-        <kbd class="sidebar-collapsible command-shortcut">Ctrl/⌘K</kbd>
-      </button>
-      <a class="nav-link sidebar-rail-center {{if eq .ActiveNav "chat"}}active{{end}}" href="/" title="{{call .T "nav.chat"}}">
-        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-chat"/></svg>
-        <span class="sidebar-collapsible">{{call .T "nav.chat"}}</span>
+      <a class="rail-btn nav-link {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects" title="{{call .T "nav.projects"}}" aria-label="{{call .T "nav.projects"}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-folder"/></svg>
       </a>
-      <a class="nav-link sidebar-rail-center {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects" title="{{call .T "nav.projects"}}">
-        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-folder"/></svg>
-        <span class="sidebar-collapsible">{{call .T "nav.projects"}}</span>
+      <a class="rail-btn nav-link {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks" title="{{call .T "nav.tasks"}}" aria-label="{{call .T "nav.tasks"}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-tasks"/></svg>
       </a>
-      <a class="nav-link sidebar-rail-center {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks" title="{{call .T "nav.tasks"}}">
-        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-tasks"/></svg>
-        <span class="sidebar-collapsible">{{call .T "nav.tasks"}}</span>
+      <a class="rail-btn nav-link {{if eq .ActiveNav "agents"}}active{{end}}" href="/agents" title="{{call .T "nav.agents"}}" aria-label="{{call .T "nav.agents"}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-terminal"/></svg>
       </a>
-      <a class="nav-link sidebar-rail-center {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory" title="{{call .T "nav.memory"}}">
-        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-memory"/></svg>
-        <span class="sidebar-collapsible">{{call .T "nav.memory"}}</span>
+      <a class="rail-btn nav-link {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory" title="{{call .T "nav.memory"}}" aria-label="{{call .T "nav.memory"}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-memory"/></svg>
       </a>
     </nav>
-    {{$activeConvID := ""}}
-    {{if eq .ActiveNav "chat"}}{{$activeConvID = .Data.ActiveConv.ID}}{{end}}
-    {{$hasPinned := false}}{{$hasToday := false}}{{$hasWeek := false}}{{$hasOlder := false}}
-    {{range .SidebarConvs}}
-      {{$g := convGroup .Pinned .UpdatedAt}}
-      {{if eq $g "pinned"}}{{$hasPinned = true}}{{end}}
-      {{if eq $g "today"}}{{$hasToday = true}}{{end}}
-      {{if eq $g "week"}}{{$hasWeek = true}}{{end}}
-      {{if eq $g "older"}}{{$hasOlder = true}}{{end}}
-    {{end}}
-    <div class="sidebar-history sidebar-collapsible" aria-label="Conversations">
-      {{if $hasPinned}}
-        <div class="history-group">
-          <div class="history-group-label">{{if eq .Lang "ru"}}Закреплённые{{else}}Pinned{{end}}</div>
-          {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "pinned"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
-        </div>
-      {{end}}
-      {{if $hasToday}}
-        <div class="history-group">
-          <div class="history-group-label">{{if eq .Lang "ru"}}Сегодня{{else}}Today{{end}}</div>
-          {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "today"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
-        </div>
-      {{end}}
-      {{if $hasWeek}}
-        <div class="history-group">
-          <div class="history-group-label">{{if eq .Lang "ru"}}Прошлые 7 дней{{else}}Previous 7 days{{end}}</div>
-          {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "week"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
-        </div>
-      {{end}}
-      {{if $hasOlder}}
-        <div class="history-group">
-          <div class="history-group-label">{{if eq .Lang "ru"}}Ранее{{else}}Earlier{{end}}</div>
-          {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "older"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
-        </div>
-      {{end}}
+    <div class="rail-footer">
+      <form method="post" action="/ui/theme" data-theme-form class="rail-form">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="next" value="{{.CurrentPath}}">
+        <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else if eq .Theme "light"}}auto{{else}}dark{{end}}">
+        <button type="submit" class="rail-btn theme-toggle-btn" data-theme-toggle title="{{call .T "theme.toggle"}}: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else if eq .Theme "light"}}{{call .T "theme.light"}}{{else}}{{call .T "theme.auto"}}{{end}}" aria-label="{{call .T "theme.toggle"}}">
+          <svg class="ico ico-sm theme-ico theme-ico-dark" aria-hidden="true"><use href="#ico-moon"/></svg>
+          <svg class="ico ico-sm theme-ico theme-ico-light" aria-hidden="true"><use href="#ico-sun"/></svg>
+          <svg class="ico ico-sm theme-ico theme-ico-auto" aria-hidden="true"><use href="#ico-monitor"/></svg>
+        </button>
+      </form>
+      <a class="rail-btn {{if or (eq .ActiveNav "settings") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "about") (eq .ActiveNav "onboarding")}}active{{end}}" href="/settings" title="{{call .T "nav.settings"}}" aria-label="{{call .T "nav.settings"}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-settings"/></svg>
+      </a>
+      <a class="rail-profile" href="/account" title="{{if eq .Lang "ru"}}Профиль{{else}}Profile{{end}}: {{.Username}}" aria-label="{{if eq .Lang "ru"}}Профиль{{else}}Profile{{end}}">
+        <span aria-hidden="true">{{printf "%.1s" .Username}}</span>
+      </a>
+    </div>
+  </aside>
+
+  <div id="akes-sidebar-backdrop" class="sidebar-backdrop" onclick="akesCloseSidebar()" aria-hidden="true"></div>
+  <div id="akes-panel-hover-zone" class="panel-hover-zone" aria-hidden="true"></div>
+  <aside id="akes-sidebar" class="sidebar context-panel" data-sidebar-collapsed="false" aria-label="{{if eq .Lang "ru"}}Контекстная панель{{else}}Context panel{{end}}">
+    <div class="panel-head">
+      <span class="panel-title">
+        {{if eq .ActiveNav "chat"}}{{if eq .Lang "ru"}}Сессии{{else}}Sessions{{end}}
+        {{else if eq .ActiveNav "projects"}}{{if eq .Lang "ru"}}Репозитории{{else}}Repositories{{end}}
+        {{else if eq .ActiveNav "tasks"}}{{if eq .Lang "ru"}}Очередь{{else}}Queue{{end}}
+        {{else if eq .ActiveNav "agents"}}{{if eq .Lang "ru"}}Агенты и MCP{{else}}Agents &amp; MCP{{end}}
+        {{else if eq .ActiveNav "memory"}}{{if eq .Lang "ru"}}Память{{else}}Memory{{end}}
+        {{else if eq .ActiveNav "onboarding"}}{{if eq .Lang "ru"}}Настройка{{else}}Setup{{end}}
+        {{else}}{{call .T "nav.settings"}}{{end}}
+      </span>
+      <button type="button" class="panel-close" data-sidebar-close aria-label="{{if eq .Lang "ru"}}Закрыть панель{{else}}Close panel{{end}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-close"/></svg>
+      </button>
+    </div>
+    <div class="panel-body" data-panel-body>
+      {{template "context_panel_body" .}}
     </div>
     <div class="sidebar-footer">
-      <button type="button" id="akes-install-btn" class="btn btn-sm new-chat-btn sidebar-rail-center" hidden data-ios-hint="{{call .T "pwa.ios_hint"}}">
+      <button type="button" id="akes-install-btn" class="btn btn-sm new-chat-btn" hidden data-ios-hint="{{call .T "pwa.ios_hint"}}">
         <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-download"/></svg>
-        <span class="sidebar-collapsible">{{call .T "pwa.install"}}</span>
+        <span>{{call .T "pwa.install"}}</span>
       </button>
-      <a class="nav-link sidebar-rail-center {{if or (eq .ActiveNav "settings") (eq .ActiveNav "agents") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "onboarding") (eq .ActiveNav "about")}}active{{end}}" href="/settings" title="{{call .T "nav.settings"}}">
-        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-settings"/></svg>
-        <span class="sidebar-collapsible">{{call .T "nav.settings"}}</span>
-      </a>
-      <div class="sidebar-utils sidebar-collapsible">
-        <form method="post" action="/ui/theme" data-theme-form class="form-inline">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="next" value="{{.CurrentPath}}">
-          <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else if eq .Theme "light"}}auto{{else}}dark{{end}}">
-          <button type="submit" class="icon-btn theme-toggle-btn" data-theme-toggle title="{{call .T "theme.toggle"}}: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else if eq .Theme "light"}}{{call .T "theme.light"}}{{else}}{{call .T "theme.auto"}}{{end}}" aria-label="{{call .T "theme.toggle"}}">
-            <svg class="ico ico-sm theme-ico theme-ico-dark" aria-hidden="true"><use href="#ico-moon"/></svg>
-            <svg class="ico ico-sm theme-ico theme-ico-light" aria-hidden="true"><use href="#ico-sun"/></svg>
-            <svg class="ico ico-sm theme-ico theme-ico-auto" aria-hidden="true"><use href="#ico-monitor"/></svg>
-          </button>
-        </form>
+      <div class="sidebar-utils">
         <form method="post" action="/ui/lang" data-lang-form class="form-inline">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="next" value="{{.CurrentPath}}">
           <input type="hidden" name="lang" value="{{if eq .Lang "ru"}}en{{else}}ru{{end}}">
-          <button type="submit" class="icon-btn lang-toggle-btn">{{if eq .Lang "ru"}}EN{{else}}RU{{end}}</button>
+          <button type="submit" class="icon-btn lang-toggle-btn" aria-label="{{if eq .Lang "ru"}}Switch to English{{else}}Переключить на русский{{end}}">{{if eq .Lang "ru"}}EN{{else}}RU{{end}}</button>
         </form>
         <form method="post" action="/logout" class="form-inline ml-auto" data-akes-confirm="{{if eq .Lang "ru"}}Выйти из текущей сессии AKES?{{else}}Sign out of your current AKES session?{{end}}" data-akes-confirm-title="{{if eq .Lang "ru"}}Выход из системы{{else}}Sign out{{end}}">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -178,45 +717,28 @@
           </button>
         </form>
       </div>
-      <div class="brand-credit sidebar-collapsible"><a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer">AVPdev</a> · <a href="https://github.com/AVP-Dev/akes" target="_blank" rel="noopener noreferrer" class="tabular-nums" data-app-version-label>AKES v{{.Version}}</a></div>
+      <div class="brand-credit"><a href="https://avpdev.com/" target="_blank" rel="noopener noreferrer">AVPdev</a> · <a href="https://github.com/AVP-Dev/akes" target="_blank" rel="noopener noreferrer" class="tabular-nums" data-app-version-label>AKES v{{.Version}}</a></div>
     </div>
   </aside>
 
   <div class="main-area">
-    <header class="mobile-header">
-      <button type="button" class="icon-btn mobile-menu-btn" onclick="akesToggleSidebar()" aria-label="Menu">
-        <svg class="ico" aria-hidden="true"><use href="#ico-menu"/></svg>
-      </button>
-      <strong class="mobile-header-title">{{.PageTitle}}</strong>
-      <div class="mobile-header-actions">
-        {{if and (eq .ActiveNav "chat") .Data.ActiveConv.ID}}
-          <button type="button" class="icon-btn mobile-hdr-btn" data-mobile-copy-conv title="{{if eq .Lang "ru"}}Скопировать весь диалог{{else}}Copy conversation{{end}}" aria-label="{{if eq .Lang "ru"}}Скопировать весь диалог{{else}}Copy conversation{{end}}">
-            <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
-          </button>
-          <a href="/api/conversations/{{.Data.ActiveConv.ID}}/export?format=md" class="icon-btn mobile-hdr-btn" download title="{{if eq .Lang "ru"}}Выгрузить диалог в Markdown{{else}}Export Markdown{{end}}" aria-label="{{if eq .Lang "ru"}}Экспорт{{else}}Export{{end}}">
-            <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-download"/></svg>
-          </a>
-        {{end}}
-        <button type="button" class="icon-btn mobile-hdr-btn" data-command-open title="{{if eq .Lang "ru"}}Быстрый переход (Ctrl/⌘K){{else}}Quick switch (Ctrl/⌘K){{end}}" aria-label="{{if eq .Lang "ru"}}Быстрый переход{{else}}Quick switch{{end}}">
-          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-search"/></svg>
-        </button>
-        <a href="/" class="icon-btn mobile-hdr-btn" title="{{call .T "chat.new"}}" aria-label="{{call .T "chat.new"}}">
-          <svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>
-        </a>
-      </div>
-    </header>
     <main class="content">
-      {{if eq .ActiveNav "chat"}}{{template "chat_body" .}}{{end}}
-      {{if eq .ActiveNav "projects"}}{{template "projects_body" .}}{{end}}
-      {{if eq .ActiveNav "tasks"}}{{template "tasks_body" .}}{{end}}
-      {{if eq .ActiveNav "memory"}}{{template "memory_body" .}}{{end}}
-      {{if eq .ActiveNav "agents"}}{{template "agents_body" .}}{{end}}
-      {{if eq .ActiveNav "settings"}}{{template "settings_body" .}}{{end}}
-      {{if eq .ActiveNav "onboarding"}}{{template "onboarding_body" .}}{{end}}
-      {{if eq .ActiveNav "account"}}{{template "account_body" .}}{{end}}
-      {{if eq .ActiveNav "about"}}{{template "about_body" .}}{{end}}
-      {{if eq .ActiveNav "admin"}}{{template "admin_body" .}}{{end}}
+      {{template "workspace_header" .}}
+      <div class="page-scene">
+        {{if eq .ActiveNav "chat"}}{{template "chat_body" .}}{{end}}
+        {{if eq .ActiveNav "projects"}}{{template "projects_body" .}}{{end}}
+        {{if eq .ActiveNav "tasks"}}{{template "tasks_body" .}}{{end}}
+        {{if eq .ActiveNav "memory"}}{{template "memory_body" .}}{{end}}
+        {{if eq .ActiveNav "agents"}}{{template "agents_body" .}}{{end}}
+        {{if eq .ActiveNav "settings"}}{{template "settings_body" .}}{{end}}
+        {{if eq .ActiveNav "onboarding"}}{{template "onboarding_body" .}}{{end}}
+        {{if eq .ActiveNav "account"}}{{template "account_body" .}}{{end}}
+        {{if eq .ActiveNav "about"}}{{template "about_body" .}}{{end}}
+        {{if eq .ActiveNav "admin"}}{{template "admin_body" .}}{{end}}
+      </div>
     </main>
+    <div id="akes-inspector-backdrop" class="inspector-backdrop" data-inspector-close aria-hidden="true"></div>
+    {{template "workspace_inspector" .}}
   </div>
 </div>
 {{template "modals_shared" .}}

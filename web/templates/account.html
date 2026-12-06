@@ -1,13 +1,11 @@
 {{define "account_body"}}
-{{template "settings_subnav" .}}
 <div class="page-wrap">
   {{if .Error}}<div class="alert alert-error">{{.Error}}</div>{{end}}
   {{if .Notice}}<div class="alert alert-success">{{.Notice}}</div>{{end}}
 
   <div class="page-header">
     <div>
-      <h1 class="page-title">{{call .T "account.title"}}</h1>
-      <p class="muted page-subtitle">
+      <p class="muted page-subtitle m-0">
         {{call .T "account.user_label"}}: <strong>{{.Username}}</strong> (<code class="mono">{{.UserID}}</code>)
         {{if .IsAdmin}} · <span class="status-pill status-success"><span class="status-dot" aria-hidden="true"></span>{{call .T "account.role_admin"}}</span>{{else}} · <span class="meta-chip">{{call .T "account.role_user"}}</span>{{end}}
       </p>
