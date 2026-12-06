@@ -829,3 +829,11 @@ A direct code implementation request currently creates a draft task, then waits 
 
 (+) Clear implementation requests can queue the exact isolated task without a duplicate approval card while retaining spec-hash-bound auditability.
 (-) Direct auto-queue is deliberately unavailable for incomplete task specs and any task that requests an isolation bypass; those require the existing review/configuration path.
+
+## ADR-022: Managed Autonomy Policy (Go-Enforced, LLM-Advisory) (2026-12-06)
+
+- **Status:** Accepted (implemented)
+- **Context:** File/terminal/project operations were blocked by coarse checks (read-only allowlists and "outside allowed_project_roots") with non-actionable denials. Users needed autonomous `mkdir`/file write/`git clone` inside trusted work areas without disabling sandbox/isolation.
+- **Decision:** Add `internal/policy` as a pure Go evaluator for modes (`safe/autonomous/unrestricted`), impact classes (`inspect/additive/modify/destructive`), trusted/denied roots, hard denies, and one-shot path grants. Wire it into hosttools, terminal tools/actions, and project path validation. Keep `internal/decision` advisory-only.
+- **Safety invariants:** hard-deny critical system/secret paths; sandbox fail-closed; `InspectExecCommand` remains mandatory; no LLM decision authorizes execution; user isolation and task approval binding remain server-side.
+- **Consequences:** Routine additive/modify actions inside trusted roots run without extra prompts in autonomous mode; destructive or outside-root actions return concrete denial/required-action guidance and require explicit approval or a scoped one-shot grant.

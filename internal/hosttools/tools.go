@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
@@ -20,8 +21,25 @@ import (
 // RootsProvider returns the currently configured allowed host project roots.
 type RootsProvider func() []string
 
+type PolicyResolver func() *policy.Service
+
+func effectiveRoots(repoDir string, rootsFn RootsProvider, pol *policy.Service) []string {
+	var roots []string
+	if rootsFn != nil {
+		roots = expandRoots(rootsFn())
+	}
+	if pol != nil {
+		roots = append(roots, pol.Evaluator().TrustedRoots()...)
+	}
+	return expandRoots(roots)
+}
+
 // RegisterTools registers host.info and host.browse as read-only tools in reg.
-func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider) error {
+func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider, policyFn ...PolicyResolver) error {
+	var getPolicy PolicyResolver
+	if len(policyFn) > 0 {
+		getPolicy = policyFn[0]
+	}
 	if reg == nil {
 		return errors.New("tool registry is required")
 	}
@@ -71,7 +89,11 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider) e
 		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			rawPath, _ := args["path"].(string)
-			absTarget, roots, err := resolveAllowedPath(ctx, rawPath, repoDir, rootsFn)
+			var pol *policy.Service
+			if getPolicy != nil {
+				pol = getPolicy()
+			}
+			absTarget, roots, err := resolveAllowedPath(ctx, rawPath, repoDir, rootsFn, pol, policy.ImpactInspect, "host.browse")
 			if err != nil {
 				return nil, err
 			}
@@ -141,7 +163,11 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider) e
 		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			rawPath, _ := args["path"].(string)
-			absTarget, _, err := resolveAllowedPath(ctx, rawPath, repoDir, rootsFn)
+			var pol *policy.Service
+			if getPolicy != nil {
+				pol = getPolicy()
+			}
+			absTarget, _, err := resolveAllowedPath(ctx, rawPath, repoDir, rootsFn, pol, policy.ImpactInspect, "host.disk_usage")
 			if err != nil {
 				return nil, err
 			}
@@ -212,7 +238,12 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider) e
 				op, _ := m["operation"].(string)
 				dest, _ := m["destination"].(string)
 				reason, _ := m["reason"].(string)
-				absP, _, err := resolveAllowedPath(ctx, p, repoDir, rootsFn)
+				var pol *policy.Service
+				if getPolicy != nil {
+					pol = getPolicy()
+				}
+				// cleanup_plan is a prepare/analysis action but touches target path metadata; treat as inspect.
+				absP, _, err := resolveAllowedPath(ctx, p, repoDir, rootsFn, pol, policy.ImpactInspect, "host.cleanup_plan")
 				if err != nil || absP == "" {
 					return nil, fmt.Errorf("invalid or disallowed path %q: %v", p, err)
 				}
@@ -252,33 +283,86 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider) e
 	})
 }
 
-func resolveAllowedPath(ctx context.Context, rawPath, repoDir string, rootsFn RootsProvider) (string, []string, error) {
+func resolveAllowedPath(ctx context.Context, rawPath, repoDir string, rootsFn RootsProvider, pol *policy.Service, impact policy.Impact, op string) (string, []string, error) {
 	rawPath = strings.TrimSpace(rawPath)
 	var roots []string
 	if rootsFn != nil {
 		roots = expandRoots(rootsFn())
 	}
-	userID := domain.UserIDFromContext(ctx)
-	if repoDir != "" && userID != "" {
-		if abs, err := filepath.Abs(filepath.Join(repoDir, userID)); err == nil {
-			roots = append(roots, abs)
-		}
+	if pol != nil {
+		roots = append(roots, pol.Evaluator().TrustedRoots()...)
 	}
+	userRepoRoot := ""
+	if uid := domain.UserIDFromContext(ctx); uid != "" && strings.TrimSpace(repoDir) != "" {
+		userRepoRoot = filepath.Join(repoDir, uid)
+		roots = append(roots, userRepoRoot)
+	}
+	roots = expandRoots(roots)
 	if rawPath == "" {
 		return "", roots, nil
 	}
-	target := expandTilde(rawPath)
-	absTarget, err := filepath.Abs(target)
+	// Expand ~ for display/compat; canonicalization also handles it.
+	if strings.HasPrefix(rawPath, "~") {
+		if home, err := os.UserHomeDir(); err == nil {
+			rawPath = filepath.Join(home, strings.TrimPrefix(rawPath, "~"))
+		}
+	}
+	if pol != nil {
+		req := policy.Request{
+			Impact:         impact,
+			Operation:      op,
+			Path:           rawPath,
+			PathKind:       policy.PathAny,
+			WorkspaceRoots: roots,
+			UserID:         domain.UserIDFromContext(ctx),
+			ConversationID: domain.ConversationID(ctx),
+			ExecutionScope: domain.ExecutionScopeID(ctx),
+			TaskID:         domain.TaskID(ctx),
+		}
+		dec := pol.EvaluatePath(ctx, req)
+		if !dec.Allowed {
+			return "", roots, policy.DeniedError(dec)
+		}
+		return dec.CanonicalPath, roots, nil
+	}
+	// Legacy fallback (no policy service configured).
+	absTarget, err := filepath.Abs(rawPath)
 	if err != nil {
-		return "", roots, security.ErrPathTraversal
+		return "", roots, err
 	}
 	if realTarget, err := filepath.EvalSymlinks(absTarget); err == nil {
 		absTarget = realTarget
+	} else {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", roots, err
+		}
+		if realParent, pErr := filepath.EvalSymlinks(filepath.Dir(absTarget)); pErr == nil {
+			absTarget = filepath.Join(realParent, filepath.Base(absTarget))
+		}
 	}
 	if !isInsideAnyRoot(absTarget, roots) {
-		return "", roots, errors.New("path is outside allowed_project_roots; add the parent directory in Settings -> allowed_project_roots")
+		return "", roots, fmt.Errorf("ACCESS_DENIED: path is outside allowed_project_roots. mode=legacy impact=%s path=%q rule=roots.legacy.allowed_project_roots. What to do: add the parent directory in Settings -> allowed_project_roots or configure policy.trusted_roots.", impact, absTarget)
 	}
 	return absTarget, roots, nil
+}
+
+func expandRoots(roots []string) []string {
+	out := make([]string, 0, len(roots))
+	for _, r := range roots {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(expandTilde(r)); err == nil {
+			if real, rErr := filepath.EvalSymlinks(abs); rErr == nil {
+				abs = real
+			}
+			if abs != string(filepath.Separator) {
+				out = append(out, abs)
+			}
+		}
+	}
+	return out
 }
 
 type usageEntry struct {
@@ -419,29 +503,10 @@ func expandTilde(p string) string {
 			if p == "~" {
 				return home
 			}
-			return filepath.Join(home, p[2:])
+			return filepath.Join(home, strings.TrimPrefix(p, "~/"))
 		}
 	}
 	return p
-}
-
-func expandRoots(roots []string) []string {
-	out := make([]string, 0, len(roots))
-	for _, r := range roots {
-		r = strings.TrimSpace(r)
-		if r == "" {
-			continue
-		}
-		if abs, err := filepath.Abs(expandTilde(r)); err == nil {
-			if real, rErr := filepath.EvalSymlinks(abs); rErr == nil {
-				abs = real
-			}
-			if abs != string(filepath.Separator) {
-				out = append(out, abs)
-			}
-		}
-	}
-	return out
 }
 
 func isInsideAnyRoot(target string, roots []string) bool {

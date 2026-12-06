@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
@@ -36,7 +37,14 @@ var processes = struct {
 }{m: map[string]*process{}}
 
 // RegisterTools adds host diagnostics. Read-only commands are exact argv allowlist entries.
-func RegisterTools(reg *tools.Registry, workDir, mode string) error {
+type PolicyResolver func() *policy.Service
+
+// RegisterTools adds host diagnostics. Read-only commands are exact argv allowlist entries.
+func RegisterTools(reg *tools.Registry, workDir, mode string, policyFn ...PolicyResolver) error {
+	var getPolicy PolicyResolver
+	if len(policyFn) > 0 {
+		getPolicy = policyFn[0]
+	}
 	if mode == "" {
 		mode = "read-only"
 	}
@@ -66,8 +74,69 @@ func RegisterTools(reg *tools.Registry, workDir, mode string) error {
 			if err := security.InspectExecCommand(cmdName, argv); err != nil {
 				return nil, err
 			}
-			if mode == "read-only" && !allowed(cmdName, argv) {
-				return nil, fmt.Errorf("command %q with args %v is not permitted in read-only mode; ask the user for explicit permission or use host.disk_usage / read-only diagnostics", cmdName, argv)
+			var pol *policy.Service
+			if getPolicy != nil {
+				pol = getPolicy()
+			}
+			impact, _ := policy.ClassifyShellCommand(cmdName, argv)
+			// Policy-driven path checks (best-effort extraction). For commands with explicit path args,
+			// evaluate each path against trusted/denied roots and one-shot grants.
+			if pol != nil {
+				paths := policy.ExtractShellPaths(cmdName, argv, workDir)
+				resolvedPaths := make([]string, 0, len(paths))
+				for _, p := range paths {
+					rp := p
+					if !filepath.IsAbs(rp) && !strings.HasPrefix(rp, "~") {
+						rp = filepath.Join(workDir, rp)
+					}
+					resolvedPaths = append(resolvedPaths, rp)
+					dec := pol.EvaluatePath(ctx, policy.Request{
+						Impact:         impact,
+						Operation:      filepath.Base(cmdName),
+						Path:           rp,
+						PathKind:       policy.PathMayCreate,
+						WorkspaceRoots: []string{workDir},
+						UserID:         domain.UserIDFromContext(ctx),
+						ConversationID: domain.ConversationID(ctx),
+						ExecutionScope: domain.ExecutionScopeID(ctx),
+						TaskID:         domain.TaskID(ctx),
+					})
+					if !dec.Allowed {
+						return nil, policy.DeniedError(dec)
+					}
+				}
+				if len(resolvedPaths) == 0 {
+					// No explicit path args: evaluate against workdir as operation context.
+					dec := pol.EvaluatePath(ctx, policy.Request{
+						Impact:         impact,
+						Operation:      filepath.Base(cmdName),
+						Path:           workDir,
+						PathKind:       policy.PathAny,
+						WorkspaceRoots: []string{workDir},
+						UserID:         domain.UserIDFromContext(ctx),
+						ConversationID: domain.ConversationID(ctx),
+						ExecutionScope: domain.ExecutionScopeID(ctx),
+						TaskID:         domain.TaskID(ctx),
+					})
+					if !dec.Allowed {
+						return nil, policy.DeniedError(dec)
+					}
+					resolvedPaths = append(resolvedPaths, workDir)
+				}
+				// In autonomous/unrestricted mode, allow safe inspect/additive/modify commands that passed path policy
+				// without legacy read-only allowlist blocking, except hard-blocked by InspectExecCommand.
+				if mode == "read-only" && !allowed(cmdName, argv) {
+					if impact == policy.ImpactInspect {
+						// allow read-only inspection commands beyond the old allowlist unless InspectExecCommand blocked them.
+					} else if pol.Evaluator().Mode() == policy.ModeSafe {
+						return nil, fmt.Errorf("ACCESS_DENIED: %q is not permitted in safe/read-only mode. mode=%s impact=%s rule=mode.safe.command. What to do: switch to autonomous mode for additive/modify operations inside trusted roots, or request explicit approval/grant.", cmdName, pol.Evaluator().Mode(), impact)
+					} else if impact == policy.ImpactDestructive {
+						return nil, fmt.Errorf("ACCESS_DENIED: destructive command %q requires explicit approval. mode=%s impact=%s rule=impact.destructive.command. What to do: request terminal_request approval or a one-shot grant for the exact target paths after listing candidates.", cmdName, pol.Evaluator().Mode(), impact)
+					}
+					// additive/modify: allowed by mode; path policy already enforced above.
+				}
+			} else if mode == "read-only" && !allowed(cmdName, argv) {
+				return nil, fmt.Errorf("ACCESS_DENIED: command %q with args %v is not permitted in read-only mode. mode=legacy impact=%s rule=terminal.read_only_allowlist. What to do: use a read-only diagnostic command, or request explicit approval via terminal_request after explaining the risk.", cmdName, argv, impact)
 			}
 			bin, err := exec.LookPath(cmdName)
 			if err != nil {

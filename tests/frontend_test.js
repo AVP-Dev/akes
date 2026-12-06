@@ -803,7 +803,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Desktop collapse behavior must preserve the separate mobile drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v24";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v25";'),
     "Static PWA cache must be versioned for the corrected sidebar interaction"
   );
   assert(

@@ -86,6 +86,17 @@ sandbox:
   required: true
   backend: "auto"
 
+# Managed autonomy / access policy (server-side, Go-enforced).
+# mode: safe | autonomous | unrestricted
+# trusted_roots: extra host paths where additive/modify operations may run in autonomous mode.
+# denied_roots: explicit deny list.
+# allow_unrestricted: false disables unrestricted mode even if configured.
+policy:
+  mode: "autonomous"
+  trusted_roots: []
+  denied_roots: []
+  allow_unrestricted: true
+
 ui:
   app_name: "AKES"
   default_language: "ru"

@@ -32,6 +32,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/modelmanager"
 	"github.com/AVP-Dev/akes/internal/observability"
+	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/providers"
@@ -89,6 +90,7 @@ type Application struct {
 	Scheduler          *scheduler.Scheduler
 	Telegram           *gateway.TelegramGateway
 	TerminalActions    *terminal.ActionStore
+	Policy             *policy.Service
 	MCPClients         []*mcp.Client
 	Web                *web.Server
 
@@ -782,6 +784,12 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	termDir := filepath.Join(cfg.Storage.WorkspacesDir, "terminal")
 	termActions := terminal.NewActionStore(store.DB(), termDir)
 	convSvc.SetTerminalActionStore(termActions)
+
+	policyStore := policy.NewStore(store.DB())
+	policyExtraRoots := append([]string{}, cfg.Execution.AllowedProjectRoots...)
+	policyExtraRoots = append(policyExtraRoots, filepath.Join(cfg.Storage.RepositoriesDir)) // user repo root parents are checked per-user
+	policySvc := policy.NewService(policy.Config{Mode: policy.Mode(cfg.Policy.EffectiveMode()), TrustedRoots: append(append([]string{}, cfg.Policy.TrustedRoots...), cfg.Execution.AllowedProjectRoots...), DeniedRoots: cfg.Policy.DeniedRoots, AllowUnrestricted: cfg.Policy.AllowUnrestricted}, policyStore)
+	_ = policyExtraRoots
 	for _, err := range []error{
 		memory.RegisterTools(reg, memStore),
 		skills.RegisterTools(reg, skillStore),
@@ -796,15 +804,32 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		agents.RegisterStatusTool(reg, agentMgr, store, cfg.Storage.DataDir),
 		webtools.RegisterTools(reg),
 		capabilities.Register(reg),
+		policy.RegisterTools(reg, func() *policy.Service {
+			if appRef != nil {
+				return appRef.Policy
+			}
+			return policySvc
+		}),
 		hosttools.RegisterTools(reg, cfg.Storage.RepositoriesDir, func() []string {
 			if appRef != nil {
-				return appRef.currentConfig().Execution.AllowedProjectRoots
+				c := appRef.currentConfig()
+				return append(append([]string{}, c.Execution.AllowedProjectRoots...), c.Policy.TrustedRoots...)
 			}
-			return cfg.Execution.AllowedProjectRoots
+			return append(append([]string{}, cfg.Execution.AllowedProjectRoots...), cfg.Policy.TrustedRoots...)
+		}, func() *policy.Service {
+			if appRef != nil {
+				return appRef.Policy
+			}
+			return policySvc
 		}),
 		hosttools.RegisterDiagnostics(reg, store, cfg.Storage.DataDir, filepath.Join(cfg.Storage.LogsDir, "akes.log"), cfg.Server.ListenAddr),
 		hosttools.RegisterVolumes(reg),
-		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode),
+		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode, func() *policy.Service {
+			if appRef != nil {
+				return appRef.Policy
+			}
+			return policySvc
+		}),
 		execruntime.RegisterTools(reg, execSvc),
 		hybrid.RegisterTools(reg, bridgeMgr),
 		terminal.RegisterConversationFileTools(reg, termActions, func(ctx context.Context, state string) (terminal.FileScopeDecision, error) {
@@ -1123,6 +1148,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	app.Scheduler = sched
 	app.Telegram = tgGW
 	app.TerminalActions = termActions
+	app.Policy = policySvc
+	termActions.SetPolicyResolver(func() *policy.Service { return app.Policy })
+	projSvc.SetPolicyResolver(func() *policy.Service { return app.Policy })
 	app.MCPClients = mcpClients
 	_, _ = usageStore.PruneOldEvents(context.Background(), 90)
 	app.mountWebRoutes()

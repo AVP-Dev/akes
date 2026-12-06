@@ -16,6 +16,7 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/hostmounts"
+	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
@@ -72,12 +73,13 @@ type PermissionGrant struct {
 
 // ActionStore manages pending approval-gated host actions in SQLite.
 type ActionStore struct {
-	db      *sql.DB
-	workDir string
-	mu      sync.Mutex
-	items   map[string]*PendingAction   // in-memory fallback when db is nil
-	grants  map[string]*PermissionGrant // in-memory fallback when db is nil
-	runner  func(ctx context.Context, workDir, cmd string, args []string) (string, int, error)
+	db       *sql.DB
+	workDir  string
+	mu       sync.Mutex
+	items    map[string]*PendingAction   // in-memory fallback when db is nil
+	grants   map[string]*PermissionGrant // in-memory fallback when db is nil
+	runner   func(ctx context.Context, workDir, cmd string, args []string) (string, int, error)
+	policyFn func() *policy.Service
 }
 
 // SetCommandRunner overrides command execution for isolated testing.
@@ -85,6 +87,22 @@ func (s *ActionStore) SetCommandRunner(fn func(ctx context.Context, workDir, cmd
 	s.mu.Lock()
 	s.runner = fn
 	s.mu.Unlock()
+}
+
+func (s *ActionStore) SetPolicyResolver(fn func() *policy.Service) {
+	s.mu.Lock()
+	s.policyFn = fn
+	s.mu.Unlock()
+}
+
+func (s *ActionStore) policyService() *policy.Service {
+	s.mu.Lock()
+	fn := s.policyFn
+	s.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
 }
 
 // NewActionStore creates an ActionStore backed by SQLite and rooted at workDir.
@@ -1586,6 +1604,7 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 	if mode == "" {
 		mode = "read-only"
 	}
+	advisorFns := append([]RiskAdviser{}, advisers...)
 	return reg.Register(tools.Tool{
 		Name:        "terminal_request",
 		Description: "Risk-aware host command tool. Safe read-only diagnostics execute immediately; mutating or risky commands return a pending approval request and are not executed yet. Use typed file.* tools for ordinary file CRUD. When args is present, command must be a bare executable name and args contains argv exactly once. Alternatively pass the full command line only in command and omit args. Never duplicate arguments in both fields.",
@@ -1625,15 +1644,87 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 
 			risk := ClassifyCommandRisk(cmdName, argv)
 			if risk.Level == "blocked" {
-				if len(advisers) > 0 && advisers[0] != nil {
-					advisers[0](ctx, cmdName, argv, reason, risk)
+				if len(advisorFns) > 0 && advisorFns[0] != nil {
+					advisorFns[0](ctx, cmdName, argv, reason, risk)
 				}
 				return nil, fmt.Errorf("blocked by security policy: %s", risk.Risks)
 			}
-			if len(advisers) > 0 && advisers[0] != nil {
-				advisers[0](ctx, cmdName, argv, reason, risk)
+			if len(advisorFns) > 0 && advisorFns[0] != nil {
+				advisorFns[0](ctx, cmdName, argv, reason, risk)
 			}
-			if risk.Level == "safe" || mode == "full-access" {
+
+			pol := store.policyService()
+			impact, _ := policy.ClassifyShellCommand(cmdName, argv)
+			policyDecisions := []policy.Decision{}
+			policyAllowed := pol == nil // legacy behavior if no policy service
+			policyDenied := policy.Decision{}
+			if pol != nil {
+				paths := policy.ExtractShellPaths(cmdName, argv, store.workDir)
+				// Resolve relative paths against workDir for policy evaluation.
+				resolvedPaths := make([]string, 0, len(paths))
+				for _, p := range paths {
+					rp := p
+					if !filepath.IsAbs(rp) && !strings.HasPrefix(rp, "~") {
+						rp = filepath.Join(store.workDir, rp)
+					}
+					resolvedPaths = append(resolvedPaths, rp)
+				}
+				if len(resolvedPaths) == 0 {
+					// No explicit path args: evaluate against workdir as operation context.
+					dec := pol.EvaluatePath(ctx, policy.Request{
+						Impact: impact, Operation: filepath.Base(cmdName), Path: store.workDir, PathKind: policy.PathAny,
+						WorkspaceRoots: []string{store.workDir}, UserID: domain.UserIDFromContext(ctx),
+						ConversationID: domain.ConversationID(ctx), ExecutionScope: domain.ExecutionScopeID(ctx), TaskID: domain.TaskID(ctx),
+					})
+					policyDecisions = append(policyDecisions, dec)
+					if !dec.Allowed {
+						policyDenied = dec
+					}
+				} else {
+					for _, p := range resolvedPaths {
+						dec := pol.EvaluatePath(ctx, policy.Request{
+							Impact: impact, Operation: filepath.Base(cmdName), Path: p, PathKind: policy.PathMayCreate,
+							WorkspaceRoots: []string{store.workDir}, UserID: domain.UserIDFromContext(ctx),
+							ConversationID: domain.ConversationID(ctx), ExecutionScope: domain.ExecutionScopeID(ctx), TaskID: domain.TaskID(ctx),
+						})
+						policyDecisions = append(policyDecisions, dec)
+						if !dec.Allowed {
+							policyDenied = dec
+							break
+						}
+					}
+				}
+				policyAllowed = policyDenied.Code == ""
+				// Hard deny should never be bypassed, even in full-access mode.
+				if !policyAllowed && policyDenied.Code == policy.CodeDeniedHard {
+					return nil, policy.DeniedError(policyDenied)
+				}
+				// Also deny invalid path.
+				if !policyAllowed && policyDenied.Code == policy.CodeDeniedInvalidPath {
+					return nil, policy.DeniedError(policyDenied)
+				}
+			}
+
+			autoExecute := risk.Level == "safe" || mode == "full-access"
+			if pol != nil {
+				// Managed autonomy: allow ADDITIVE/MODIFY inside trusted roots in autonomous/unrestricted without extra stop.
+				// INSPECT is always allowed by policy (and usually safe anyway).
+				// DESTRUCTIVE or outside trusted roots require approval / one-shot grant.
+				if policyAllowed && (impact == policy.ImpactInspect || impact == policy.ImpactAdditive || impact == policy.ImpactModify) {
+					if pol.Evaluator().Mode() == policy.ModeSafe && impact != policy.ImpactInspect {
+						autoExecute = false
+					} else {
+						autoExecute = true
+					}
+				}
+				if !policyAllowed {
+					autoExecute = false
+				}
+				if impact == policy.ImpactDestructive {
+					autoExecute = false
+				}
+			}
+			if autoExecute {
 				pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 				defer cancel()
 				cmdLabel := cmdName
@@ -1654,13 +1745,19 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				if len(text) > maxOutput {
 					text = text[:maxOutput] + "\n...[truncated]"
 				}
-				return map[string]any{
-					"status":    "completed",
-					"risk":      risk.Level,
-					"command":   cmdLabel + " " + strings.Join(argv, " "),
-					"exit_code": code,
-					"output":    text,
-				}, nil
+				res := map[string]any{
+					"status":      "completed",
+					"risk":        risk.Level,
+					"impact":      string(impact),
+					"policy_mode": "",
+					"command":     cmdLabel + " " + strings.Join(argv, " "),
+					"exit_code":   code,
+					"output":      text,
+				}
+				if pol != nil {
+					res["policy_mode"] = string(pol.Evaluator().Mode())
+				}
+				return res, nil
 			}
 
 			userID := domain.UserIDFromContext(ctx)
@@ -1691,6 +1788,7 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				return map[string]any{
 					"status":            "completed",
 					"risk":              risk.Level,
+					"impact":            string(impact),
 					"approved_by_grant": matchedGrant.ID,
 					"grant_mode":        matchedGrant.GrantMode,
 					"command":           cmdName + " " + strings.Join(argv, " "),
@@ -1699,9 +1797,44 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				}, nil
 			}
 
+			// If policy denied, include concrete reason in the pending action / response.
+			policyMsg := ""
+			policyCode := ""
+			if pol != nil && !policyAllowed {
+				policyMsg = policy.FormatDenial(policyDenied)
+				policyCode = string(policyDenied.Code)
+				reason = strings.TrimSpace(reason + "\n" + policyMsg)
+			}
+
 			act, createErr := store.CreateInScopeChecked(userID, convID, domain.ExecutionScopeID(ctx), domain.TaskID(ctx), cmdName, argv, reason, risk, nil)
 			if createErr != nil {
 				return nil, createErr
+			}
+
+			if pol != nil && !policyAllowed {
+				// Return a structured denial/approval-needed response (no silent "no access").
+				return map[string]any{
+					"status":                   "awaiting_user_approval",
+					"action_id":                act.ID,
+					"command":                  act.Command + " " + strings.Join(act.Args, " "),
+					"risk":                     act.Risk,
+					"impact":                   string(impact),
+					"policy_mode":              string(pol.Evaluator().Mode()),
+					"policy_code":              policyCode,
+					"policy_reason":            policyDenied.Reason,
+					"policy_path":              policyDenied.CanonicalPath,
+					"policy_rule":              policyDenied.Rule,
+					"required_action":          policyDenied.RequiredAction,
+					"risks":                    act.Risks,
+					"reason":                   act.Reason,
+					"scope_summary":            act.ScopeSummary,
+					"exclusions":               act.Exclusions,
+					"suggested_commands":       act.SuggestedCommands,
+					"suggested_resource_roots": act.SuggestedRoots,
+					"allow_always_eligible":    act.AllowAlwaysEligible,
+					"always_reason":            act.AlwaysReason,
+					"message":                  policyMsg + " Do NOT retry the same command without approval/grant. Explain the reason and wait for user confirmation or create a one-shot grant for the exact path.",
+				}, nil
 			}
 			if directMkdir {
 				approved, runErr := store.approveAndRunDirectMkdir(ctx, act.ID, directMkdirTarget)

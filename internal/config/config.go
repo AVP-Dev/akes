@@ -22,6 +22,7 @@ type Config struct {
 	GitHub    GitHubConfig          `yaml:"github"`
 	Execution ExecutionConfig       `yaml:"execution"`
 	Sandbox   SandboxConfig         `yaml:"sandbox"`
+	Policy    PolicyConfig          `yaml:"policy"`
 	UI        UIConfig              `yaml:"ui"`
 	MCP       MCPConfig             `yaml:"mcp"`
 	Telegram  TelegramGatewayConfig `yaml:"telegram"`
@@ -89,6 +90,32 @@ type TelegramGatewayConfig struct {
 	BotTokenEnv      string           `yaml:"bot_token_env,omitempty"`
 	BaseURL          string           `yaml:"base_url,omitempty"`
 	AllowedChatUsers map[int64]string `yaml:"allowed_chat_users,omitempty"`
+}
+
+// PolicyConfig configures managed autonomy boundaries and execution mode.
+type PolicyConfig struct {
+	Mode              string   `yaml:"mode,omitempty"` // safe, autonomous, unrestricted
+	TrustedRoots      []string `yaml:"trusted_roots,omitempty"`
+	DeniedRoots       []string `yaml:"denied_roots,omitempty"`
+	AllowUnrestricted *bool    `yaml:"allow_unrestricted,omitempty"`
+}
+
+func (c PolicyConfig) EffectiveMode() string {
+	switch strings.ToLower(strings.TrimSpace(c.Mode)) {
+	case "safe":
+		return "safe"
+	case "unrestricted":
+		return "unrestricted"
+	default:
+		return "autonomous"
+	}
+}
+
+func (c PolicyConfig) UnrestrictedEnabled() bool {
+	if c.AllowUnrestricted == nil {
+		return true
+	}
+	return *c.AllowUnrestricted
 }
 
 type ServerConfig struct {
@@ -333,6 +360,9 @@ func Default() *Config {
 		Sandbox: SandboxConfig{
 			Required: &boolTrue,
 			Backend:  "auto",
+		},
+		Policy: PolicyConfig{
+			Mode: "autonomous",
 		},
 		UI: UIConfig{
 			AppName:         "AKES",
@@ -624,6 +654,36 @@ func (c *Config) applyEnvOverrides() {
 		if b, err := strconv.ParseBool(v); err == nil {
 			c.Sandbox.Required = &b
 		}
+		if v := strings.TrimSpace(os.Getenv("AKES_POLICY_MODE")); v != "" {
+			c.Policy.Mode = v
+		}
+		if v := strings.TrimSpace(os.Getenv("AKES_POLICY_TRUSTED_ROOTS")); v != "" {
+			parts := strings.Split(v, ",")
+			out := make([]string, 0, len(parts))
+			for _, p := range parts {
+				p = strings.TrimSpace(p)
+				if p != "" {
+					out = append(out, p)
+				}
+			}
+			c.Policy.TrustedRoots = out
+		}
+		if v := strings.TrimSpace(os.Getenv("AKES_POLICY_DENIED_ROOTS")); v != "" {
+			parts := strings.Split(v, ",")
+			out := make([]string, 0, len(parts))
+			for _, p := range parts {
+				p = strings.TrimSpace(p)
+				if p != "" {
+					out = append(out, p)
+				}
+			}
+			c.Policy.DeniedRoots = out
+		}
+		if v := strings.TrimSpace(os.Getenv("AKES_POLICY_ALLOW_UNRESTRICTED")); v != "" {
+			if b, err := strconv.ParseBool(v); err == nil {
+				c.Policy.AllowUnrestricted = &b
+			}
+		}
 	}
 }
 
@@ -756,6 +816,16 @@ func (c *Config) Validate() error {
 	case "auto", "bwrap", "sandbox-exec", "docker", "none":
 	default:
 		return fmt.Errorf("invalid sandbox.backend: %s", c.Sandbox.Backend)
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Policy.Mode)) {
+	case "", "safe", "autonomous", "unrestricted":
+		if strings.TrimSpace(c.Policy.Mode) == "" {
+			c.Policy.Mode = "autonomous"
+		} else {
+			c.Policy.Mode = strings.ToLower(strings.TrimSpace(c.Policy.Mode))
+		}
+	default:
+		return fmt.Errorf("invalid policy.mode: %s", c.Policy.Mode)
 	}
 	switch c.UI.DefaultLanguage {
 	case "ru", "en":

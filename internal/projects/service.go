@@ -17,6 +17,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/git"
 	"github.com/AVP-Dev/akes/internal/github"
+	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 )
@@ -71,6 +72,7 @@ type Service struct {
 	repoDir            string
 	restrictLocalPaths bool
 	allowedRoots       []string
+	policyFn           func() *policy.Service
 	storageQuotaFn     func(ctx context.Context, userID string) error
 	// tokenFn resolves the current user's GitHub token for private-remote fetch/clone
 	// (empty for anonymous access on public repositories). Optional.
@@ -124,7 +126,7 @@ func (s *Service) SetAllowedRoots(roots []string) {
 
 // ValidateUserLocalPath verifies that rawPath resides inside the authenticated user's repository directory.
 func (s *Service) ValidateUserLocalPath(ctx context.Context, rawPath string) (string, error) {
-	return s.validateUserLocalPath(domain.UserIDFromContext(ctx), rawPath)
+	return s.validateUserLocalPath(ctx, domain.UserIDFromContext(ctx), rawPath)
 }
 
 // SetStorageQuotaCheck registers a callback enforcing per-user storage limits before creating/cloning repositories.
@@ -132,7 +134,16 @@ func (s *Service) SetStorageQuotaCheck(fn func(ctx context.Context, userID strin
 	s.storageQuotaFn = fn
 }
 
-func (s *Service) validateUserLocalPath(userID, rawPath string) (string, error) {
+func (s *Service) SetPolicyResolver(fn func() *policy.Service) { s.policyFn = fn }
+
+func (s *Service) policyService() *policy.Service {
+	if s == nil || s.policyFn == nil {
+		return nil
+	}
+	return s.policyFn()
+}
+
+func (s *Service) validateUserLocalPath(ctx context.Context, userID, rawPath string) (string, error) {
 	rawPath = strings.TrimSpace(rawPath)
 	if !s.restrictLocalPaths || rawPath == "" {
 		return rawPath, nil
@@ -145,9 +156,73 @@ func (s *Service) validateUserLocalPath(userID, rawPath string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
-		absRoot = realRoot
+	absRoot = filepath.Clean(absRoot)
+	if canon, cErr := policy.CanonicalizePath(absRoot, policy.PathMayCreate); cErr == nil {
+		absRoot = canon
+	} else if realRoot, rErr := filepath.EvalSymlinks(absRoot); rErr == nil {
+		absRoot = filepath.Clean(realRoot)
 	}
+	pol := s.policyService()
+	if pol != nil {
+		// Build candidate path.
+		candidate := rawPath
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(absRoot, candidate)
+		}
+		roots := []string{absRoot}
+		for _, ar := range s.allowedRoots {
+			ar = strings.TrimSpace(ar)
+			if ar == "" {
+				continue
+			}
+			if canon, cErr := policy.CanonicalizePath(ar, policy.PathMayCreate); cErr == nil {
+				roots = append(roots, canon)
+			} else if abs, aErr := filepath.Abs(ar); aErr == nil {
+				if real, rErr := filepath.EvalSymlinks(abs); rErr == nil {
+					abs = real
+				}
+				roots = append(roots, filepath.Clean(abs))
+			} else {
+				roots = append(roots, ar)
+			}
+		}
+		dec := pol.EvaluatePath(ctx, policy.Request{
+			Impact:         policy.ImpactAdditive,
+			Operation:      "projects.validate_local_path",
+			Path:           candidate,
+			PathKind:       policy.PathMayCreate,
+			WorkspaceRoots: roots,
+			UserID:         userID,
+		})
+		if !dec.Allowed {
+			return "", policy.DeniedError(dec)
+		}
+		// Still require it to be inside user repo root or explicit allowed roots for project registration.
+		if isWithinPath(absRoot, dec.CanonicalPath) {
+			rel, relErr := filepath.Rel(absRoot, dec.CanonicalPath)
+			if relErr != nil {
+				return "", relErr
+			}
+			return security.SafeJoin(absRoot, rel)
+		}
+		for _, ar := range roots[1:] {
+			if isWithinPath(ar, dec.CanonicalPath) {
+				rel, relErr := filepath.Rel(ar, dec.CanonicalPath)
+				if relErr != nil {
+					return "", relErr
+				}
+				return security.SafeJoin(ar, rel)
+			}
+		}
+		// Policy may allow by trusted root; accept canonical path if it is within any trusted root.
+		for _, tr := range pol.Evaluator().TrustedRoots() {
+			if isWithinPath(tr, dec.CanonicalPath) {
+				return dec.CanonicalPath, nil
+			}
+		}
+		return "", fmt.Errorf("ACCESS_DENIED: project local_path must be inside user repository root, allowed_project_roots, or trusted_roots. mode=%s impact=%s path=%q rule=projects.path_boundary. What to do: choose a path under %s or add the parent to trusted_roots/allowed_project_roots.", pol.Evaluator().Mode(), policy.ImpactAdditive, dec.CanonicalPath, absRoot)
+	}
+
 	if filepath.IsAbs(rawPath) {
 		absTarget, err := filepath.Abs(rawPath)
 		if err != nil {
@@ -167,9 +242,17 @@ func (s *Service) validateUserLocalPath(userID, rawPath string) (string, error) 
 				return security.SafeJoin(ar, relA)
 			}
 		}
-		return "", fmt.Errorf("%w: project local_path must reside inside user repository directory or allowed_project_roots", security.ErrPathTraversal)
+		return "", fmt.Errorf("ACCESS_DENIED: project local_path is outside allowed_project_roots/user repository root. mode=legacy impact=additive path=%q rule=projects.path_boundary. What to do: use a path under %s or add the parent directory in Settings -> allowed_project_roots.", absTarget, absRoot)
 	}
 	return security.SafeJoin(absRoot, rawPath)
+}
+
+func isWithinPath(root, target string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 // SetTokenProvider installs the per-user GitHub token resolver used for private-remote
@@ -208,7 +291,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, erro
 	}
 
 	userID := domain.UserIDFromContext(ctx)
-	localPath, err := s.validateUserLocalPath(userID, in.LocalPath)
+	localPath, err := s.validateUserLocalPath(ctx, userID, in.LocalPath)
 	if err != nil {
 		return Project{}, err
 	}
@@ -445,7 +528,7 @@ func (s *Service) SyncStatus(ctx context.Context, projectID string) (Project, gi
 	if p.LocalPath == "" {
 		return p, git.RepoStatus{}, errors.New("project has no local_path configured")
 	}
-	if _, vErr := s.validateUserLocalPath(domain.UserIDFromContext(ctx), p.LocalPath); vErr != nil {
+	if _, vErr := s.validateUserLocalPath(ctx, domain.UserIDFromContext(ctx), p.LocalPath); vErr != nil {
 		return p, git.RepoStatus{}, vErr
 	}
 

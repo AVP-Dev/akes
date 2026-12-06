@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.6] - 2026-12-06
+
+### Added
+- **Managed autonomy policy (`internal/policy`, `migrations/025_policy_grants.sql`):** Go-enforced access modes (`safe`, `autonomous`, `unrestricted`), operation impact classes (`inspect`, `additive`, `modify`, `destructive`), trusted/denied root boundaries, symlink-safe path canonicalization (including nearest-existing-ancestor resolution for not-yet-created targets), and one-shot path grants stored in SQLite.
+- **Policy-aware tool feedback:** Host/terminal/project path denials now return concrete `ACCESS_DENIED` reasons with mode, impact, canonical path, rule, and required next action (`approve`/grant/root config).
+
+### Changed
+- **Host and terminal execution policy wiring:** `host.browse`/`host.disk_usage` use policy-aware INSPECT checks; `terminal_exec` and `terminal_request` allow policy-safe inspect/additive/modify operations inside trusted roots in autonomous mode while keeping destructive or outside-root actions approval/grant-gated.
+- **Project path validation:** `projects` local-path validation uses policy-aware canonicalization and trusted-root boundaries while preserving user repository isolation.
+- **Config:** Added `policy` config/env (`policy.mode`, `policy.trusted_roots`, `policy.denied_roots`, `policy.allow_unrestricted`); legacy `execution.allowed_project_roots` remains supported as trusted-root fallback.
+
+### Security
+- Preserved sandbox fail-closed behavior, `InspectExecCommand` hard blocks, server-side Go permission enforcement, and user isolation. Hard-denied system/AKES secret paths remain blocked in all modes.
+
 ## [0.5.5] - 2026-12-04
 
 ### Fixed
