@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Current Release: v0.5.6 — Managed Autonomy Policy
+## Current Release: v0.5.7 — Web Self-Update UX Fix
+
+- **Web self-update UX fix (`v0.5.7`, 2026-12-06):** Fixed the Settings/corner update action calling an undefined `akesConfirm(...)` (no-op click), added an initial forced version-check refresh when cached status is empty/stale/error, retried transient check failures once, hardened update JSON error handling, and refreshed update status after failed update attempts. Static PWA cache bumped for the JS fix. Verification: `./scripts/verify-project.sh` passed (8 required checks, 0 warnings).
+
+## Previous Release: v0.5.6 — Managed Autonomy Policy
 
 - **Managed autonomy policy (`v0.5.6`, 2026-12-06):** Added Go-enforced access policy (`internal/policy`, `migrations/025_policy_grants.sql`) with modes (`safe/autonomous/unrestricted`), impact classes (`inspect/additive/modify/destructive`), trusted/denied roots, hard-denied system/secret paths, symlink-safe canonicalization (nearest-existing-ancestor for missing targets), and one-shot path grants. Wired into hosttools, terminal exec/request, and project local-path validation. Denials now return concrete `ACCESS_DENIED` reasons with required next action. Sandbox fail-closed, `InspectExecCommand`, user isolation, and Go-side authorization remain authoritative. Verification: `go test ./internal/policy/... ./internal/hosttools/... ./internal/terminal/... ./internal/projects/... ./internal/config/... -count=1`, `go test ./... -count=1`, and `CGO_ENABLED=0 go build ./cmd/akes` passed.
 

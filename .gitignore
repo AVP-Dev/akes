@@ -48,3 +48,4 @@ target/
 *.log
 tmp/
 scratch/
+.tmpgo/

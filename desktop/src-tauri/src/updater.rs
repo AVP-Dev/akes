@@ -54,6 +54,37 @@ struct ResolvedRelease {
 
 static NOTIFIED_VERSION: Mutex<Option<String>> = Mutex::new(None);
 static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static FAILED_VERSION: Mutex<Option<String>> = Mutex::new(None);
+static ATTEMPTED_VERSION: Mutex<Option<String>> = Mutex::new(None);
+
+fn update_attempt_marker_path() -> PathBuf {
+    std::env::temp_dir().join("akes-desktop-update-attempt.json")
+}
+
+fn mark_update_attempt(version: &str) {
+    let payload = serde_json::json!({"version": version, "ts_unix": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)});
+    let _ = fs::write(update_attempt_marker_path(), payload.to_string());
+    *ATTEMPTED_VERSION.lock().unwrap() = Some(version.to_string());
+}
+
+fn attempted_update_recently(version: &str, max_age_secs: u64) -> bool {
+    if ATTEMPTED_VERSION.lock().unwrap().as_deref() == Some(version) {
+        return true;
+    }
+    let path = update_attempt_marker_path();
+    let Ok(raw) = fs::read_to_string(path) else { return false; };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return false; };
+    let Some(ver) = v.get("version").and_then(|x| x.as_str()) else { return false; };
+    if ver != version { return false; }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let ts = v.get("ts_unix").and_then(|x| x.as_u64()).unwrap_or(0);
+    now.saturating_sub(ts) <= max_age_secs
+}
+
+fn clear_update_attempt_marker() {
+    let _ = fs::remove_file(update_attempt_marker_path());
+    *ATTEMPTED_VERSION.lock().unwrap() = None;
+}
 
 pub fn desktop_asset_name() -> Option<&'static str> {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -240,7 +271,29 @@ pub fn spawn_background_updater(app: AppHandle) {
             let resolved = resolve_desktop_release(&app);
             let _ = app.emit("akes-desktop-update-status", &resolved.status);
             if resolved.status.update_available && resolved.status.can_self_update {
-                if resolved.status.auto_update {
+                let latest = resolved.status.latest_version.clone();
+                let failed_same = FAILED_VERSION
+                    .lock()
+                    .unwrap()
+                    .as_deref()
+                    == Some(latest.as_str());
+                let attempted_same = attempted_update_recently(&latest, 6 * 60 * 60);
+                if attempted_same {
+                    // Same target version was already installed/launched recently but
+                    // the app version is still unchanged after restart: stop retry loop.
+                    let msg = format!(
+                        "Desktop update v{} was already applied but the app is still v{}. Automatic retries are paused; reinstall the desktop bundle manually.",
+                        latest, resolved.status.current_version
+                    );
+                    eprintln!("akes-desktop updater: {msg}");
+                    let mut failed = resolved.status.clone();
+                    failed.error = Some(msg.clone());
+                    failed.status_note = msg.clone();
+                    *FAILED_VERSION.lock().unwrap() = Some(latest.clone());
+                    let _ = app.emit("akes-desktop-update-status", &failed);
+                } else if failed_same {
+                    // Previous attempt for this exact version failed; avoid restart loop.
+                } else if resolved.status.auto_update {
                     let mut installing = resolved.status.clone();
                     installing.installing = true;
                     installing.status_note = format!(
@@ -248,8 +301,10 @@ pub fn spawn_background_updater(app: AppHandle) {
                         installing.latest_version
                     );
                     let _ = app.emit("akes-desktop-update-status", &installing);
+                    mark_update_attempt(&latest);
                     if let Err(err) = apply_resolved_update(&app, &resolved, true) {
                         eprintln!("akes-desktop updater: {err}");
+                        *FAILED_VERSION.lock().unwrap() = Some(latest.clone());
                         let mut failed = resolved.status.clone();
                         failed.error = Some(err.clone());
                         failed.status_note = format!("Desktop app update failed: {err}");
@@ -283,6 +338,9 @@ pub fn spawn_background_updater(app: AppHandle) {
                             .show();
                     }
                 }
+            } else if !resolved.status.update_available {
+                *FAILED_VERSION.lock().unwrap() = None;
+                clear_update_attempt_marker();
             }
             thread::sleep(Duration::from_secs(15 * 60));
         }
@@ -292,6 +350,7 @@ pub fn spawn_background_updater(app: AppHandle) {
 pub fn check_and_apply_update(app: &AppHandle, notify_on_apply: bool) -> Result<bool, String> {
     let resolved = resolve_desktop_release(app);
     if !resolved.status.update_available {
+        clear_update_attempt_marker();
         return Ok(false);
     }
     if let Some(err) = resolved.status.error.clone() {
@@ -300,7 +359,18 @@ pub fn check_and_apply_update(app: &AppHandle, notify_on_apply: bool) -> Result<
     if !resolved.status.can_self_update {
         return Err(resolved.status.status_note.clone());
     }
-    apply_resolved_update(app, &resolved, notify_on_apply)
+    let latest = resolved.status.latest_version.clone();
+    // Manual action: allow explicit retry, but clear stale marker first.
+    clear_update_attempt_marker();
+    *FAILED_VERSION.lock().unwrap() = None;
+    mark_update_attempt(&latest);
+    match apply_resolved_update(app, &resolved, notify_on_apply) {
+        Ok(v) => Ok(v),
+        Err(err) => {
+            *FAILED_VERSION.lock().unwrap() = Some(latest);
+            Err(err)
+        }
+    }
 }
 
 struct UpdateGuard;

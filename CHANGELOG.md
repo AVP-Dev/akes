@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.7] - 2026-12-06
+
+### Fixed
+- **Web self-update button no-op:** Fixed the "Download & update" / corner "Update to v..." action doing nothing because the click handler called an undefined `akesConfirm(...)` function. The handler now uses the existing `window.akesUI.confirm(...)` modal and shows progress/restart feedback.
+- **Update badge not appearing on startup:** Forced one server-side version refresh on initial load when cached status is empty, stale, or reports no available update, and retry transient check failures once. This makes the corner update badge appear without opening Settings.
+- **Update status/error handling:** Hardened version-check/update fetch JSON parsing and refresh status after a failed update attempt so errors are visible instead of silent failures.
+
 ## [0.5.6] - 2026-12-06
 
 ### Added

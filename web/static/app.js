@@ -6707,7 +6707,8 @@
       if (cleanServerVer) {
         var pageVer = readDocAppVersion(document);
         syncRenderedAppVersion(cleanServerVer);
-        if (pageVer && pageVer !== cleanServerVer && !activeUpdatePolling) {
+        var managedByDesktop = data && data.install_kind === "desktop_bundle";
+        if (pageVer && pageVer !== cleanServerVer && !activeUpdatePolling && !managedByDesktop) {
           var chatInp = document.getElementById("chat-input");
           var hasDraft = Boolean(chatInp && chatInp.value && chatInp.value.trim());
           var streaming = Boolean(document.querySelector(".msg-streaming"));
@@ -6767,6 +6768,7 @@
       var popApply = pop.querySelector("[data-upd-pop-apply]");
       var popRel = pop.querySelector("[data-upd-pop-release]");
       var targetVer = (prog && prog.target_version) || data.latest_version || "";
+      var managedByDesktop = data.install_kind === "desktop_bundle";
       if (popVers) {
         var curStr = "v" + (data.current_version || readDocAppVersion(document));
         popVers.textContent = (targetVer && targetVer !== data.current_version) ? (curStr + " → v" + targetVer) : curStr;
@@ -6781,6 +6783,9 @@
         } else if (isProgErr) {
           popBadge.textContent = ru ? "Ошибка" : "Error";
           popBadge.className = "status-pill status-error";
+        } else if (managedByDesktop && data.update_available) {
+          popBadge.textContent = ru ? "Через Desktop" : "Via Desktop";
+          popBadge.className = "status-pill status-info";
         } else if (data.update_available) {
           popBadge.textContent = ru ? "Доступно" : "Available";
           popBadge.className = "status-pill status-warning";
@@ -6797,11 +6802,15 @@
         popBarFill.style.width = isActiveStage ? (dlPct > 0 ? (dlPct + "%") : "38%") : (isProgErr ? "100%" : "0%");
       }
       if (popStage) {
-        popStage.textContent = progLabel;
+        if (managedByDesktop && data.update_available && !isActiveStage && !isProgErr) {
+          popStage.textContent = ru ? "Серверный core обновляется через AKES Desktop (Servers → Check Desktop Update…)." : "Server core is managed by AKES Desktop (Servers → Check Desktop Update…).";
+        } else {
+          popStage.textContent = progLabel;
+        }
       }
       if (popAuto && typeof data.auto_update === "boolean") {
         popAuto.checked = Boolean(data.auto_update);
-        popAuto.disabled = data.install_kind === "homebrew" || data.install_kind === "desktop_bundle";
+        popAuto.disabled = data.install_kind === "homebrew" || managedByDesktop;
       }
       if (popApply) {
         var canPopApply = Boolean(data.update_available && data.latest_version && data.can_self_update && !isActiveStage);
@@ -6847,9 +6856,13 @@
       }
     }
     if (statusEl && data) {
+      var managedByDesktop = data.install_kind === "desktop_bundle";
       if (data.error && !data.latest_version) {
         statusEl.textContent = (ru ? "Ошибка проверки: " : "Check error: ") + data.error;
         statusEl.className = "ml-sm text-danger";
+      } else if (managedByDesktop && data.update_available && data.latest_version) {
+        statusEl.textContent = (ru ? "Доступна новая версия сервера: v" : "New server version available: v") + data.latest_version + (ru ? " (обновляется через AKES Desktop)" : " (managed by AKES Desktop)");
+        statusEl.className = "ml-sm status-pill status-info";
       } else if (data.update_available && data.latest_version) {
         statusEl.textContent = (ru ? "Доступна новая версия: v" : "New version available: v") + data.latest_version;
         statusEl.className = "ml-sm status-pill status-warning";
@@ -6936,22 +6949,52 @@
     }
     var url = "/api/version/check" + (forceRefresh ? "?refresh=1" : "");
     fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } })
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (data) {
+          if (r.ok) return data;
+          return data || { error: "HTTP " + r.status };
+        });
+      })
       .then(function (data) {
         if (data) {
           lastVersionCheckAt = Date.now();
           lastVersionCheckPayload = data;
           renderVersionCheckUI(data);
-          if (!forceRefresh && !data.latest_version && !data.error && !autoInitialRefreshTried) {
+          // Initial page load may see empty/stale server cache or a transient cached error.
+          // Force one real refresh so the corner badge appears without opening settings.
+          if (!forceRefresh && !data.latest_version && !autoInitialRefreshTried) {
             autoInitialRefreshTried = true;
             fetchVersionCheck(true, onDone, true);
             return;
           }
+          // If a refresh still failed transiently, retry a couple times.
+          if (forceRefresh && !data.latest_version && data.error && !window.__akesVersionRetryScheduled && (window.__akesVersionRetryCount || 0) < 2) {
+            window.__akesVersionRetryScheduled = true;
+            window.__akesVersionRetryCount = (window.__akesVersionRetryCount || 0) + 1;
+            setTimeout(function () {
+              window.__akesVersionRetryScheduled = false;
+              fetchVersionCheck(true, null, true);
+            }, 15000);
+          }
+          if (data.latest_version && !data.error) {
+            window.__akesVersionRetryCount = 0;
+          }
         }
         if (onDone) onDone(data);
       })
-      .catch(function () {
-        if (onDone) onDone(null);
+      .catch(function (err) {
+        var data = { error: err && err.message ? err.message : "network_error", current_version: readDocAppVersion(document) };
+        lastVersionCheckPayload = data;
+        renderVersionCheckUI(data);
+        if (forceRefresh && !window.__akesVersionRetryScheduled) {
+          window.__akesVersionRetryScheduled = true;
+          setTimeout(function () {
+            window.__akesVersionRetryScheduled = false;
+            autoInitialRefreshTried = false;
+            fetchVersionCheck(true, null, true);
+          }, 15000);
+        }
+        if (onDone) onDone(data);
       });
   }
 
@@ -7029,10 +7072,15 @@
     var popApply = document.querySelector("[data-upd-pop-apply]");
     var progressEl = document.querySelector("[data-version-progress]");
     var ver = (lastVersionCheckPayload && lastVersionCheckPayload.latest_version) ? ("v" + lastVersionCheckPayload.latest_version) : "";
-    akesConfirm(
-      ru ? ("Скачать " + ver + " с GitHub, проверить SHA-256 и перезапустить AKES?") : ("Download " + ver + " from GitHub, verify SHA-256, and restart AKES?"),
-      { title: ru ? "Обновление AKES" : "Update AKES", confirmLabel: ru ? "Обновить" : "Update" }
-    ).then(function (ok) {
+    var confirmFn = (window.akesUI && typeof window.akesUI.confirm === "function")
+      ? window.akesUI.confirm.bind(window.akesUI)
+      : function (opts) { return Promise.resolve(window.confirm((opts && (opts.message || opts.title)) || "")); };
+    confirmFn({
+      title: ru ? "Обновление AKES" : "Update AKES",
+      message: ru ? ("Скачать " + ver + " с GitHub, проверить SHA-256 и перезапустить AKES?") : ("Download " + ver + " from GitHub, verify SHA-256, and restart AKES?"),
+      okText: ru ? "Обновить" : "Update",
+      danger: false
+    }).then(function (ok) {
       if (!ok) return;
       if (applyBtn) { applyBtn.disabled = true; applyBtn.classList.add("is-busy"); }
       if (popApply) { popApply.disabled = true; popApply.classList.add("is-busy"); }
@@ -7049,8 +7097,9 @@
         credentials: "same-origin",
         headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() }
       }).then(function (r) {
-        return r.json().then(function (d) {
+        return r.json().catch(function () { return null; }).then(function (d) {
           if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+          if (!d) throw new Error("empty response");
           return d;
         });
       }).then(function (d) {
@@ -7083,6 +7132,7 @@
           progressEl.className = "status-pill status-error mt-sm";
           progressEl.textContent = (ru ? "Ошибка обновления: " : "Update error: ") + (err ? err.message : "unknown");
         }
+        fetchVersionCheck(true, null, true);
         uiToast((ru ? "Ошибка обновления: " : "Update failed: ") + (err ? err.message : "unknown"), "error");
       });
     });

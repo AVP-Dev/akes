@@ -121,7 +121,7 @@ func (a *Application) inspectSelfUpdateCapability(assetURL, checksumsURL string)
 	base := filepath.Base(resolved)
 	switch {
 	case a.isDesktopRuntimeMode() || strings.Contains(lower, ".app/contents/macos/"):
-		return resolved, "desktop_bundle", false, "managed by AKES Desktop app bundle; update through AKES Desktop"
+		return resolved, "desktop_bundle", false, "managed by AKES Desktop app bundle; update through AKES Desktop (Servers → Check Desktop Update…)"
 	case strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe"):
 		return resolved, "test", false, "self-update is disabled for test binaries"
 	}
@@ -150,6 +150,9 @@ func (a *Application) populateSelfUpdateFields(st *VersionCheckStatus) {
 	st.ChecksumAvailable = st.ChecksumsURL != ""
 	st.CanSelfUpdate = canUpdate
 	st.SelfUpdateReason = reason
+	if installKind == "desktop_bundle" && st.UpdateAvailable && st.SelfUpdateReason == "" {
+		st.SelfUpdateReason = "server core updates are managed by AKES Desktop"
+	}
 }
 
 func (a *Application) setUpdateProgress(stage, targetVer string, downloaded, total int64, msg, errMsg string, auto bool) {
