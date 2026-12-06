@@ -1100,7 +1100,7 @@
           sync();
           if (document.querySelector(".chat-main") && root.classList.contains("keyboard-open")) {
             window.scrollTo(0, 0);
-            var chatPage = document.querySelector(".main-area:has(.chat-main)");
+            var chatPage = document.getElementById("akes-messages");
             if (chatPage) chatPage.scrollTop = chatPage.scrollHeight;
           }
         }, 60);
@@ -2493,7 +2493,7 @@
   var convId = chatForm.getAttribute("data-conv-id") || "";
   var msgInput = document.getElementById("akes-chat-input");
   var msgList = document.getElementById("akes-messages");
-  var chatScroller = document.querySelector(".main-area:has(.chat-main)");
+  var chatScroller = msgList || document.querySelector(".main-area:has(.chat-main)");
   var sendBtn = document.getElementById("akes-send-btn");
   var stopBtn = document.getElementById("akes-stop-btn");
   var attInput = document.getElementById("akes-file-input");

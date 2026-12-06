@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.10] - 2026-12-07
+
+### Fixed
+- **Chat scrollbar placement:** the message stream is now a full-width scroll pane with the reading column centered by padding, so the scrollbar sits at the far edge of the workspace instead of next to the text.
+- **Chat auto-scroll:** `scrollChatToBottom`, near-bottom detection, and the mobile keyboard focus handler now target `#akes-messages` rather than the old `.main-area` scroll container.
+- **Web/Host controls:** removed visible Web and Host text from the composer and the `+` tools menu; both are icon-only controls with `aria-label`/`title` and a compact 30px hit target.
+- **Release/build metadata:** bumped to `v0.5.10`; PWA cache is `akes-static-v30`.
+
+### Verification
+- `node tests/frontend_test.js` — 42/42.
+- `./scripts/verify-project.sh` — full Acceptance Gate.
+- Playwright: scroll position at the full-width pane edge, auto-scroll to bottom, icon-only composer/tools menu, desktop and mobile layouts.
+
 ## [0.5.9] - 2026-12-07
 
 ### Fixed

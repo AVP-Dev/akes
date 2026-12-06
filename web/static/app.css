@@ -3535,11 +3535,12 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
   display: flex;
   flex-direction: column;
   gap: 22px;
-  padding: 24px 24px 16px;
+  padding: 24px max(24px, calc((100% - var(--reading-w)) / 2)) 16px;
   width: 100%;
-  max-width: var(--reading-w);
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   overflow-anchor: none;
+  scrollbar-gutter: stable;
 }
 .msg { border-radius: var(--radius-md); }
 .msg-user {
@@ -3701,9 +3702,11 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
 .composer-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
+  justify-content: center;
+  gap: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border-radius: var(--radius-full);
   border: 1px solid var(--border-subtle);
   background: transparent;
@@ -4265,7 +4268,7 @@ summary::marker { content: ""; }
   .chat-related-tasks { padding: 8px 14px 0; }
   .composer { padding: 6px 12px max(10px, env(safe-area-inset-bottom)); }
   .composer-box { padding: 8px 10px; }
-  .composer-chip { height: 28px; padding: 0 8px; }
+  .composer-chip { height: 30px; padding: 0; }
   .composer-left { gap: 4px; }
   .chat-welcome { padding: 16px 14px 10px; }
   .chat-welcome h1 { font-size: 19px; }

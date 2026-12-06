@@ -822,7 +822,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Mobile must expose the context panel as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v29";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v30";'),
     "Static PWA cache must be versioned for the spatial shell redesign"
   );
   assert(
@@ -1007,6 +1007,33 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 41: Mobile navigation, class isolation, and header actions passed");
 })();
 
+(function testEdgeScrollbarAndIconOnlyToolToggles() {
+  const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+  assert(
+    appCssSource.includes("padding: 24px max(24px, calc((100% - var(--reading-w)) / 2)) 16px;") &&
+      appCssSource.includes("scrollbar-gutter: stable;"),
+    "Chat scrollbar must live on the full-width pane, not on the reading column"
+  );
+  assert(
+    appJsSource.includes('var chatScroller = msgList || document.querySelector(".main-area:has(.chat-main)");'),
+    "Chat auto-scroll and scroll-to-bottom must target the real message scroller"
+  );
+  assert(
+    !chatHtml.includes("<span>Web</span>") &&
+      !chatHtml.includes('<span>{{call .T "chat.host"}}</span>') &&
+      !chatHtml.includes('<span>{{call .T "pipeline.web"}}</span>') &&
+      chatHtml.includes('data-tool-quick="web"') &&
+      chatHtml.includes('aria-label="{{call .T "chat.host"}}"'),
+    "Web and Host must be icon-only in both the composer and the tools menu"
+  );
+  assert(
+    appCssSource.includes("width: 30px;\n  height: 30px;") &&
+      appCssSource.includes(".composer-chip { height: 30px; padding: 0; }"),
+    "Icon-only composer toggles must keep a compact 30px hit target"
+  );
+  console.log("✔ Test 42: Edge scrollbar and icon-only Web/Host toggles passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 41 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 42 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

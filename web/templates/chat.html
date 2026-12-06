@@ -176,17 +176,15 @@
                   <input id="akes-file-input" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/tiff,image/heic,image/heif,image/avif,audio/wav,audio/x-wav,audio/mpeg,audio/ogg,audio/webm,audio/mp4,audio/flac,audio/aac,audio/aiff,audio/amr,video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,video/3gpp,.bmp,.tif,.tiff,.heic,.heif,.avif,.mp3,.wav,.ogg,.opus,.webm,.m4a,.flac,.aac,.aiff,.aif,.amr,.mp4,.m4v,.mov,.mkv,.avi,.3gp,.pdf,.doc,.docx,.docm,.dotx,.dotm,.xls,.xlsx,.xlsm,.xltx,.xltm,.ppt,.pptx,.pptm,.potx,.potm,.odt,.ods,.odp,.rtf,.pages,.numbers,.key,.zip,.epub,.csv,.tsv,.xml,.txt,.md,.markdown,.rst,.adoc,.tex,.go,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.vue,.svelte,.rs,.java,.kt,.swift,.cs,.php,.rb,.c,.cpp,.cc,.h,.hpp,.json,.jsonl,.ndjson,.yaml,.yml,.toml,.ini,.conf,.cfg,.env,.properties,.eml,.ics,.vcf,.bib,.sql,.sh,.zsh,.bash,.ps1,.bat,.css,.scss,.less,.html,.htm,.proto,.graphql,.gql,.tf,.hcl,.log,.diff,.patch" hidden>
                 </label>
                 <div class="popover-divider"></div>
-                <button type="button" class="popover-item {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
+                <button type="button" class="popover-item {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" aria-label="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
                   <span class="popover-item-label">
                     <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
-                    <span>{{call $.T "pipeline.web"}}</span>
                   </span>
                   <span class="popover-switch"></span>
                 </button>
-                <button type="button" class="popover-item {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту просмотр разрешённых папок хоста">
+                <button type="button" class="popover-item {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" aria-label="{{call $.T "chat.host"}}" title="{{call $.T "chat.host"}}">
                   <span class="popover-item-label">
                     <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
-                    <span>{{call $.T "chat.host"}}</span>
                   </span>
                   <span class="popover-switch"></span>
                 </button>
@@ -204,13 +202,11 @@
                 </label>
               </div>
             </div>
-            <button type="button" class="composer-chip {{if $d.WebToolsEnabled}}active{{end}}" data-tool-quick="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
-              <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-globe"/></svg>
-              <span>Web</span>
+            <button type="button" class="composer-chip {{if $d.WebToolsEnabled}}active{{end}}" data-tool-quick="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" aria-label="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
             </button>
-            <button type="button" class="composer-chip {{if $d.HostToolsEnabled}}active{{end}}" data-tool-quick="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="{{call $.T "chat.host"}}">
-              <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-monitor"/></svg>
-              <span>{{call $.T "chat.host"}}</span>
+            <button type="button" class="composer-chip {{if $d.HostToolsEnabled}}active{{end}}" data-tool-quick="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" aria-label="{{call $.T "chat.host"}}" title="{{call $.T "chat.host"}}">
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
             </button>
           </div>
           <div class="composer-right">
@@ -259,29 +255,25 @@
                     <input id="akes-file-input" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/tiff,image/heic,image/heif,image/avif,audio/wav,audio/x-wav,audio/mpeg,audio/ogg,audio/webm,audio/mp4,audio/flac,audio/aac,audio/aiff,audio/amr,video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,video/3gpp,.bmp,.tif,.tiff,.heic,.heif,.avif,.mp3,.wav,.ogg,.opus,.webm,.m4a,.flac,.aac,.aiff,.aif,.amr,.mp4,.m4v,.mov,.mkv,.avi,.3gp,.pdf,.doc,.docx,.docm,.dotx,.dotm,.xls,.xlsx,.xlsm,.xltx,.xltm,.ppt,.pptx,.pptm,.potx,.potm,.odt,.ods,.odp,.rtf,.pages,.numbers,.key,.zip,.epub,.csv,.tsv,.xml,.txt,.md,.markdown,.rst,.adoc,.tex,.go,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.vue,.svelte,.rs,.java,.kt,.swift,.cs,.php,.rb,.c,.cpp,.cc,.h,.hpp,.json,.jsonl,.ndjson,.yaml,.yml,.toml,.ini,.conf,.cfg,.env,.properties,.eml,.ics,.vcf,.bib,.sql,.sh,.zsh,.bash,.ps1,.bat,.css,.scss,.less,.html,.htm,.proto,.graphql,.gql,.tf,.hcl,.log,.diff,.patch" hidden>
                   </label>
                   <div class="popover-divider"></div>
-                  <button type="button" class="popover-item {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
+                  <button type="button" class="popover-item {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" aria-label="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
                     <span class="popover-item-label">
                       <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
-                      <span>{{call $.T "pipeline.web"}}</span>
                     </span>
                     <span class="popover-switch"></span>
                   </button>
-                  <button type="button" class="popover-item {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="Разрешить агенту просмотр разрешённых папок хоста">
+                  <button type="button" class="popover-item {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" aria-label="{{call $.T "chat.host"}}" title="{{call $.T "chat.host"}}">
                     <span class="popover-item-label">
                       <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
-                      <span>{{call $.T "chat.host"}}</span>
                     </span>
                     <span class="popover-switch"></span>
                   </button>
                 </div>
               </div>
-              <button type="button" class="composer-chip {{if $d.WebToolsEnabled}}active{{end}}" data-tool-quick="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" title="{{if $d.LocalOnly}}{{call .T "pipeline.local"}}{{else}}{{call .T "pipeline.web"}}{{end}}">
-                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-globe"/></svg>
-                <span>Web</span>
+              <button type="button" class="composer-chip {{if $d.WebToolsEnabled}}active{{end}}" data-tool-quick="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" aria-label="{{if $d.LocalOnly}}{{call .T "pipeline.local"}}{{else}}{{call .T "pipeline.web"}}{{end}}" title="{{if $d.LocalOnly}}{{call .T "pipeline.local"}}{{else}}{{call .T "pipeline.web"}}{{end}}">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
               </button>
-              <button type="button" class="composer-chip {{if $d.HostToolsEnabled}}active{{end}}" data-tool-quick="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" title="{{call .T "chat.host"}}">
-                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-monitor"/></svg>
-                <span>{{call .T "chat.host"}}</span>
+              <button type="button" class="composer-chip {{if $d.HostToolsEnabled}}active{{end}}" data-tool-quick="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" aria-label="{{call .T "chat.host"}}" title="{{call .T "chat.host"}}">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
               </button>
             </div>
             <div class="composer-right">
