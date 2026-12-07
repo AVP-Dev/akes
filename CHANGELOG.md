@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.0] - 2026-12-07
+
+### Added
+- `project.resolve`: discover projects across registered projects, local filesystem (trusted roots + user repo dir), and GitHub without cloning.
+- `project.create`: create a new project folder (optional git init) in a chosen parent and register it.
+- `project.activate`: resolve a project for binding to the current conversation.
+- `project.run_checks`: return configured verification checks for a project.
+- `prototype.create_html`: create a quick HTML prototype/dashboard artifact in a conversation workspace.
+- Prompt guidance for project find/create/activate flow to reduce trivial permission noise.
+
+### Changed
+- Project search now spans registered, local, and GitHub sources.
+- System prompt instructs the model to call `project.resolve` first when a project is named.
+
 ## [0.5.10] - 2026-12-07
 
 ### Fixed
