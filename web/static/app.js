@@ -7342,6 +7342,34 @@
     });
   }
 
+  // System check button
+  (function () {
+    var btn = document.querySelector("[data-system-check-btn]");
+    var result = document.querySelector("[data-system-check-result]");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      if (result) result.textContent = isRU() ? "Проверяю..." : "Checking...";
+      fetch("/api/system/check", { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" } })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (result) {
+            var r = data.results || {};
+            var lines = [];
+            for (var k in r) {
+              var v = r[k];
+              lines.push(k + ": " + (v.status || JSON.stringify(v)));
+            }
+            result.textContent = lines.join(" | ");
+          }
+        })
+        .catch(function (e) {
+          if (result) result.textContent = (isRU() ? "Ошибка: " : "Error: ") + e.message;
+        })
+        .finally(function () { btn.disabled = false; });
+    });
+  })();
+	
   function startInteractiveSelfUpdate() {
     var ru = isRU();
     var btn = document.querySelector("[data-version-check-btn]");

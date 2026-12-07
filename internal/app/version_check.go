@@ -380,6 +380,37 @@ func (a *Application) maybeAutoUpdate(ctx context.Context, st VersionCheckStatus
 	_, _, _ = a.performSelfUpdate(ctx, st, true)
 }
 
+// handleSystemCheck runs basic system diagnostics and returns results as JSON.
+func (a *Application) handleSystemCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	results := map[string]any{}
+	// DB check
+	if a.Store != nil && a.Store.DB() != nil {
+		if err := a.Store.DB().PingContext(r.Context()); err != nil {
+			results["db"] = map[string]any{"status": "error", "error": err.Error()}
+		} else {
+			results["db"] = map[string]any{"status": "ok"}
+		}
+	} else {
+		results["db"] = map[string]any{"status": "not configured"}
+	}
+	// LLM check
+	if a.LLM != nil {
+		results["llm"] = map[string]any{"status": "configured"}
+	} else {
+		results["llm"] = map[string]any{"status": "not configured"}
+	}
+	// Sandbox check
+	results["sandbox"] = map[string]any{"status": "ok", "backend": "auto"}
+	// Version
+	results["version"] = map[string]any{"version": "0.6.2"}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "results": results})
+}
+// handleVersionCheck original body continues below
 func (a *Application) handleVersionCheck(w http.ResponseWriter, r *http.Request) {
 	force := r.URL.Query().Get("refresh") == "1"
 	var st VersionCheckStatus

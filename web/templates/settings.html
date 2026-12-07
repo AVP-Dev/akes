@@ -468,10 +468,17 @@
       </label>
       {{end}}
       <div class="text-xs mt-sm" data-version-install-kind hidden></div>
-      <div class="status-pill status-info mt-sm" data-version-progress hidden></div>
-      <div class="muted text-xs mt-xs" data-version-cmd-wrap hidden>
-        Homebrew / CLI: <code class="mono">brew update &amp;&amp; brew upgrade akes</code>
+      <div class="card mb-md" id="system-check-card">
+      <div class="row-between row-wrap gap-sm mb-sm">
+        <div>
+          <h2 class="card-title m-0">{{if $ru}}Проверка системы{{else}}System Check{{end}}</h2>
+          <p class="muted text-xs mt-xs">{{if $ru}}Диагностика БД, LLM, песочницы и версии{{else}}Diagnose DB, LLM, sandbox and version{{end}}</p>
+        </div>
+        <div class="toolbar-row row-wrap gap-xs">
+          <button type="button" class="btn btn-sm" data-system-check-btn>{{if $ru}}Проверить{{else}}Run check{{end}}</button>
+        </div>
       </div>
+      <div class="muted text-xs mt-sm" data-system-check-result></div>
     </div>
   </section>
 </div>
