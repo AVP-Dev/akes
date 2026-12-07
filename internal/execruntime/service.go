@@ -2,6 +2,7 @@ package execruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -247,7 +248,46 @@ func (s *Service) WriteFile(ctx context.Context, wsID, relPath, content, encodin
 	return s.workspaces.WriteFile(ctx, wsID, relPath, content, encoding)
 }
 
-// ListFiles lists contents inside an authorized workspace.
+// SavePrototypeHTML creates a conversation workspace, writes an HTML file into it,
+// registers it as a downloadable artifact, and returns the artifact URL. Used for
+// quick prototypes/dashboards the user can open in a browser.
+func (s *Service) SavePrototypeHTML(ctx context.Context, convID, title, html string) (map[string]any, error) {
+	if !s.cfg.Execution.CodeExecutionEnabled() {
+		return nil, ErrDisabled
+	}
+	if strings.TrimSpace(convID) == "" {
+		return nil, errors.New("conversation_id is required")
+	}
+	if strings.TrimSpace(html) == "" {
+		return nil, errors.New("html is required")
+	}
+	ws, err := s.CreateWorkspace(ctx, WorkspaceConversation, convID, "")
+	if err != nil {
+		return nil, err
+	}
+	before, _ := s.artifacts.SnapshotWorkspace(ws.RootPath)
+	if _, err := s.WriteFile(ctx, ws.ID, "index.html", html, "utf-8"); err != nil {
+		return nil, err
+	}
+	arts, err := s.artifacts.RegisterGeneratedArtifacts(ctx, ws, "prototype", before)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"workspace_id": ws.ID,
+		"files":       []string{"index.html"},
+	}
+	if len(arts) > 0 {
+		out["artifact_id"] = arts[0].ID
+		out["download_url"] = arts[0].DownloadURL
+		out["mime_type"] = arts[0].MimeType
+		out["size_bytes"] = arts[0].SizeBytes
+	}
+	if strings.TrimSpace(title) != "" {
+		out["title"] = title
+	}
+	return out, nil
+}
 func (s *Service) ListFiles(ctx context.Context, wsID, relPath string, recursive bool) ([]FileEntry, error) {
 	return s.workspaces.ListFiles(ctx, wsID, relPath, recursive)
 }

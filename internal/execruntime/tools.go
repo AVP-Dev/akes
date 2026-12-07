@@ -146,6 +146,33 @@ func RegisterTools(reg *tools.Registry, svc *Service) error {
 		return err
 	}
 
+	// prototype.create_html
+	if err := reg.Register(tools.Tool{
+		Name:        "prototype.create_html",
+		Description: "Create a quick HTML prototype/dashboard in a conversation workspace and return a downloadable artifact URL the user can open in a browser.",
+		AccessLevel: domain.AccessPrepare,
+		Timeout:     15 * time.Second,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"conversation_id": map[string]any{"type": "string", "description": "Conversation ID (defaults to active conversation)"},
+				"title":           map[string]any{"type": "string", "description": "Optional prototype title"},
+				"html":            map[string]any{"type": "string", "description": "Full HTML document content"},
+			},
+			"required":             []string{"html"},
+			"additionalProperties": false,
+		},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			convID := strArg(args, "conversation_id")
+			if convID == "" {
+				convID = domain.ConversationID(ctx)
+			}
+			return svc.SavePrototypeHTML(ctx, convID, strArg(args, "title"), strArg(args, "html"))
+		},
+	}); err != nil {
+		return err
+	}
+
 	return reg.Register(tools.Tool{
 		Name:        "workspace_list",
 		Description: "List files and directories inside an authorized execution workspace.",
