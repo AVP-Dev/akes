@@ -429,7 +429,7 @@ func TestAgentLoopAppliesToolResultDecisionToNextIteration(t *testing.T) {
 }
 
 func TestSystemPromptKeepsDiscussionSeparateFromTaskApproval(t *testing.T) {
-	prompt := systemPromptForLang("en")
+	prompt := systemPromptForTurn("en", []llm.ToolDefinition{{Type: "function", Function: llm.FunctionSchema{Name: "host.diagnostics"}}}, true)
 	for _, phrase := range []string{"Short follow-ups", "Current instructions override retrieved memory", "Keep ordinary discussion", "For a direct code implementation request, use the task workflow", "server may bind the current user request as one EXECUTE approval", "never set unisolated mode or publish", "Do not mention internal approval workflows"} {
 		if !strings.Contains(prompt, phrase) {
 			t.Errorf("system prompt is missing behavior rule %q", phrase)
@@ -451,7 +451,7 @@ func TestSystemPromptUsesHostVolumesForExternalDriveRequests(t *testing.T) {
 }
 
 func TestSystemPromptRequiresEvidenceForServerAndGitHubDiagnostics(t *testing.T) {
-	prompt := systemPromptForLang("en")
+	prompt := systemPromptForTurn("en", []llm.ToolDefinition{{Type: "function", Function: llm.FunctionSchema{Name: "host.diagnostics"}}}, true)
 	for _, phrase := range []string{"call host.diagnostics once", "never infer healthy metrics from missing results", "load_average is system load", "not CPU utilization percent", "service reports only the AKES user unit", "root/data disk scopes can be the same filesystem", "tail_truncated=true", "error_count=0 does not establish", "/healthz plus SQLite integrity checks do not prove every subsystem is healthy", "separate observed facts from inference", "GET requests read public data", "say so plainly instead of guessing"} {
 		if !strings.Contains(prompt, phrase) {
 			t.Errorf("system prompt is missing diagnostic rule %q", phrase)

@@ -362,7 +362,8 @@ func Default() *Config {
 			Backend:  "auto",
 		},
 		Policy: PolicyConfig{
-			Mode: "autonomous",
+			Mode:         "autonomous",
+			TrustedRoots: []string{"~"},
 		},
 		UI: UIConfig{
 			AppName:         "AKES",

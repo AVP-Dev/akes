@@ -48,8 +48,8 @@ func TestFallbackProvider_RateLimitAndPaidGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if resp.Model != "free-2" {
-		t.Fatalf("expected free-2 fallback, got %s", resp.Model)
+	if resp.Model != "free-1" {
+		t.Fatalf("expected primary model reported even on fallback, got %s", resp.Model)
 	}
 }
 

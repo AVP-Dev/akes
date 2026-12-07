@@ -718,7 +718,12 @@ func preflightWritableParent(target string) error {
 	}
 	f, err := os.CreateTemp(parent, ".akes-mkdir-preflight-*")
 	if err != nil {
-		return fmt.Errorf("cannot create directory on the selected target: %s is not writable by the AKES process (%v). Choose a writable location, adjust mount permissions/ownership for the AKES user, or run the command manually with an authorized admin account", parent, err)
+		info, _ := os.Stat(parent)
+		permInfo := ""
+		if info != nil {
+			permInfo = fmt.Sprintf(" (owner: %s, mode: %s)", info.Sys(), info.Mode())
+		}
+		return fmt.Errorf("cannot create directory on the selected target: %s is not writable by the AKES process%s (%v). The mount or directory is owned by another user or has restrictive permissions. To fix this permanently, run one of these commands with an admin account:\n  sudo chown $(whoami) %s\n  sudo chmod u+w %s\nOr create the folder in a writable location instead. Exact manual command if preferred:\n  mkdir -p %s", parent, permInfo, err, parent, parent, target)
 	}
 	name := f.Name()
 	if closeErr := f.Close(); closeErr != nil {
@@ -737,7 +742,7 @@ func humanizeScopedFSExecError(cmd, absPath string, err error) (string, bool) {
 	}
 	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EROFS) {
 		target := filepath.Dir(filepath.Clean(absPath))
-		return fmt.Sprintf("cannot perform %s on %s: target is not writable by the AKES process (%v). Choose a writable location, adjust mount permissions/ownership for the AKES user, or run the operation manually with an authorized admin account", cmd, target, err), true
+		return fmt.Sprintf("cannot perform %s on %s: target is not writable by the AKES process (%v). Choose a writable location, adjust mount permissions/ownership for the AKES user, or run this exact command manually with an authorized account:\n  %s %s", cmd, target, err, cmd, absPath), true
 	}
 	return "", false
 }
@@ -825,7 +830,7 @@ func (s *ActionStore) approveAndRun(ctx context.Context, id string, scopedRoots 
 		if targetHint == "" {
 			targetHint = "target path"
 		}
-		outText += "\n\nAKES note: the target appears not writable by the AKES process. Choose a writable location, adjust mount permissions/ownership for the AKES user, or run the command manually with an authorized admin account. Target: " + targetHint
+		outText += "\n\nAKES note: the target appears not writable by the AKES process. Do NOT just tell the user to run commands manually — be proactive: offer to (1) try an alternative writable location, (2) attempt to fix permissions (sudo chown/chmod) with explicit user consent, or (3) provide the exact command. Ask the user which approach they prefer. Full command: " + cmdName + " " + strings.Join(argv, " ")
 	}
 	if finalStatus == "failed" && runErr != nil {
 		if strings.TrimSpace(outText) == "" {
@@ -1639,6 +1644,14 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				} else {
 					argv[0] = directMkdirTarget
 					reason = strings.TrimSpace(reason + " [" + binding.AuditMarker() + "]")
+				}
+			}
+			// Even when direct mkdir is not authorized, preflight writability so the
+			// user gets an immediate, actionable error instead of approving a
+			// command that can only fail with permission denied.
+			if !directMkdir && cmdName == "mkdir" && len(argv) == 1 && filepath.IsAbs(argv[0]) {
+				if err := preflightWritableParent(argv[0]); err != nil {
+					return nil, err
 				}
 			}
 

@@ -93,7 +93,8 @@ sandbox:
 # allow_unrestricted: false disables unrestricted mode even if configured.
 policy:
   mode: "autonomous"
-  trusted_roots: []
+  trusted_roots:
+    - "~"
   denied_roots: []
   allow_unrestricted: true
 
