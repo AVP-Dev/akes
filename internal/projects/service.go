@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -614,7 +615,177 @@ func (s *Service) EffectiveRules(p Project) string {
 	return strings.TrimSpace(string(raw))
 }
 
-// GetProjectContext satisfies conversation.ProjectHook.
+// ProjectCandidate describes a candidate project found during resolution, tagged
+// with its discovery source so the caller can decide whether to activate or clone.
+type ProjectCandidate struct {
+	Source         string  `json:"source"` // registered | local | github
+	Project        Project `json:"project,omitempty"`
+	LocalPath      string  `json:"local_path,omitempty"`
+	GitHubFullName string  `json:"github_full_name,omitempty"`
+	CloneURL       string  `json:"clone_url,omitempty"`
+	CloneAvailable bool    `json:"clone_available,omitempty"`
+}
+
+// ResolveCandidates searches registered projects, then local filesystem roots, then
+// GitHub for a project matching nameOrRef. It never clones or mutates state.
+func (s *Service) ResolveCandidates(ctx context.Context, nameOrRef string) ([]ProjectCandidate, error) {
+	nameOrRef = strings.TrimSpace(nameOrRef)
+	if nameOrRef == "" {
+		return nil, errors.New("name_or_ref is required")
+	}
+
+	var out []ProjectCandidate
+
+	// 1. Registered projects.
+	if ps, err := s.List(ctx, nameOrRef); err == nil {
+		for _, p := range ps {
+			out = append(out, ProjectCandidate{Source: "registered", Project: p, LocalPath: p.LocalPath, GitHubFullName: p.GitHubFullName})
+		}
+	}
+	// Also try exact Find (covers slug/name/full_name).
+	if p, err := s.Find(ctx, nameOrRef); err == nil {
+		// Dedup by ID.
+		found := false
+		for _, c := range out {
+			if c.Project.ID == p.ID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, ProjectCandidate{Source: "registered", Project: p, LocalPath: p.LocalPath, GitHubFullName: p.GitHubFullName})
+		}
+	}
+
+	if len(out) > 0 {
+		return out, nil
+	}
+
+	// 2. Local filesystem: walk trusted roots + user repo dir for a matching directory basename.
+	userID := domain.UserIDFromContext(ctx)
+	roots := []string{}
+	if s.repoDir != "" && userID != "" {
+		roots = append(roots, filepath.Join(s.repoDir, userID))
+	}
+	if s.policyFn != nil {
+		if pol := s.policyFn(); pol != nil {
+			roots = append(roots, pol.Evaluator().TrustedRoots()...)
+		}
+	}
+	roots = append(roots, s.allowedRoots...)
+	seenDirs := map[string]bool{}
+	lowerName := strings.ToLower(nameOrRef)
+	for _, root := range roots {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			continue
+		}
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		if real, rErr := filepath.EvalSymlinks(absRoot); rErr == nil {
+			absRoot = real
+		}
+		_ = filepath.WalkDir(absRoot, func(p string, d os.DirEntry, wErr error) error {
+			if wErr != nil {
+				if d != nil && d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !d.IsDir() {
+				return nil
+			}
+			if d.Name() == ".git" || d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			if strings.ToLower(d.Name()) == lowerName {
+				if seenDirs[p] {
+					return filepath.SkipDir
+				}
+				seenDirs[p] = true
+				// Must contain .git or be a directory we can register.
+				out = append(out, ProjectCandidate{Source: "local", LocalPath: p})
+				return filepath.SkipDir
+			}
+			// Limit depth to avoid huge walks.
+			rel, _ := filepath.Rel(absRoot, p)
+			if rel != "." && strings.Count(filepath.ToSlash(rel), "/") >= 4 {
+				return filepath.SkipDir
+			}
+			return nil
+		})
+	}
+
+	if len(out) > 0 {
+		return out, nil
+	}
+
+	// 3. GitHub search (if client available).
+	if s.gh != nil {
+		repos, err := s.gh.SearchRepositories(ctx, nameOrRef, 10)
+		if err == nil {
+			for _, r := range repos {
+				out = append(out, ProjectCandidate{
+					Source:         "github",
+					GitHubFullName: r.FullName,
+					CloneURL:       r.CloneURL,
+					CloneAvailable: true,
+				})
+			}
+		}
+	}
+
+	return out, nil
+}
+
+// CreateProjectFolder creates a new project directory (optionally git-initialized) in
+// parentPath and registers it. parentPath defaults to the user's repository root.
+func (s *Service) CreateProjectFolder(ctx context.Context, name, parentPath string, gitInit bool) (Project, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Project{}, errors.New("project name is required")
+	}
+	userID := domain.UserIDFromContext(ctx)
+	if parentPath == "" {
+		if s.repoDir == "" {
+			return Project{}, errors.New("no repository root configured")
+		}
+		parentPath = s.repoDir
+		if userID != "" {
+			parentPath = filepath.Join(s.repoDir, userID)
+		}
+	}
+	parentPath, err := s.ValidateUserLocalPath(ctx, parentPath)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := os.MkdirAll(parentPath, 0o750); err != nil {
+		return Project{}, err
+	}
+	target := filepath.Join(parentPath, makeSlug(name))
+	if _, err := os.Stat(target); err == nil {
+		return Project{}, fmt.Errorf("target directory already exists: %s", target)
+	}
+	if err := os.MkdirAll(target, 0o750); err != nil {
+		return Project{}, err
+	}
+	if gitInit {
+		// Best-effort git init; non-fatal if git missing.
+		_ = runGitInit(ctx, target)
+	}
+	return s.Register(ctx, RegisterInput{
+		Name:         name,
+		LocalPath:    target,
+		InitLocalDir: false,
+	})
+}
+
+func runGitInit(ctx context.Context, dir string) error {
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "init")
+	return cmd.Run()
+}
 func (s *Service) GetProjectContext(ctx context.Context, projectID string) (*contextbuilder.ProjectContext, error) {
 	p, err := s.Get(ctx, projectID)
 	if err != nil {

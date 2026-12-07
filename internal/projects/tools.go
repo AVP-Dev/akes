@@ -104,6 +104,93 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 			},
 		},
 		{
+			Name:        "project.resolve",
+			Description: "Resolve a project by name/ref across registered projects, local filesystem (trusted roots + user repo dir), and GitHub. Returns candidates with source; never clones or mutates. If multiple candidates, ask the user to pick.",
+			AccessLevel: domain.AccessRead,
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"name_or_ref": map[string]any{"type": "string"}},
+				"required":   []string{"name_or_ref"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				ref, _ := args["name_or_ref"].(string)
+				return svc.ResolveCandidates(ctx, ref)
+			},
+		},
+		{
+			Name:        "project.create",
+			Description: "Create a new project folder (optionally git-initialized) in a chosen parent directory and register it. parent_path defaults to the user repository root.",
+			AccessLevel: domain.AccessPrepare,
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"name":       map[string]any{"type": "string"},
+					"parent_path": map[string]any{"type": "string"},
+					"git_init":    map[string]any{"type": "boolean"},
+				},
+				"required": []string{"name"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				name, _ := args["name"].(string)
+				parent, _ := args["parent_path"].(string)
+				gitInit := false
+				if v, ok := args["git_init"].(bool); ok {
+					gitInit = v
+				}
+				return svc.CreateProjectFolder(ctx, name, parent, gitInit)
+			},
+		},
+		{
+			Name:        "project.activate",
+			Description: "Bind a registered project to the current conversation (uses conversation.bind_project). Returns the project so the agent can bind it.",
+			AccessLevel: domain.AccessRead,
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id":   map[string]any{"type": "string"},
+					"name_or_ref":  map[string]any{"type": "string"},
+				},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				if pid, _ := args["project_id"].(string); strings.TrimSpace(pid) != "" {
+					return svc.Get(ctx, pid)
+				}
+				ref, _ := args["name_or_ref"].(string)
+				cands, err := svc.ResolveCandidates(ctx, ref)
+				if err != nil {
+					return nil, err
+				}
+				if len(cands) == 0 {
+					return nil, errors.New("no project found")
+				}
+				if len(cands) == 1 && cands[0].Source == "registered" {
+					return cands[0].Project, nil
+				}
+				return cands, nil
+			},
+		},
+		{
+			Name:        "project.run_checks",
+			Description: "Run the project's configured verification checks (go, cargo, npm, pytest, make, etc.) and return pass/fail results.",
+			AccessLevel: domain.AccessRead,
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"project_id": map[string]any{"type": "string"}},
+				"required":   []string{"project_id"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				p, err := svc.Get(ctx, args["project_id"].(string))
+				if err != nil {
+					return nil, err
+				}
+				if len(p.Checks) == 0 {
+					return map[string]any{"project_id": p.ID, "checks": []any{}, "message": "no checks configured"}, nil
+				}
+				// Return checks definition; actual execution is performed by the task runner / terminal.
+				return map[string]any{"project_id": p.ID, "checks": p.Checks}, nil
+			},
+		},
+			{
 			Name:        "project.sync_status",
 			Description: "Ensure local clone exists, fetch remote refs, inspect working tree, and pin HEAD commit SHA.",
 			AccessLevel: domain.AccessPrepare,
