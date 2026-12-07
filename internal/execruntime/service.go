@@ -275,7 +275,7 @@ func (s *Service) SavePrototypeHTML(ctx context.Context, convID, title, html str
 	}
 	out := map[string]any{
 		"workspace_id": ws.ID,
-		"files":       []string{"index.html"},
+		"files":        []string{"index.html"},
 	}
 	if len(arts) > 0 {
 		out["artifact_id"] = arts[0].ID

@@ -124,7 +124,7 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"name":       map[string]any{"type": "string"},
+					"name":        map[string]any{"type": "string"},
 					"parent_path": map[string]any{"type": "string"},
 					"git_init":    map[string]any{"type": "boolean"},
 				},
@@ -147,8 +147,8 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"project_id":   map[string]any{"type": "string"},
-					"name_or_ref":  map[string]any{"type": "string"},
+					"project_id":  map[string]any{"type": "string"},
+					"name_or_ref": map[string]any{"type": "string"},
 				},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -190,7 +190,7 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 				return map[string]any{"project_id": p.ID, "checks": p.Checks}, nil
 			},
 		},
-			{
+		{
 			Name:        "project.sync_status",
 			Description: "Ensure local clone exists, fetch remote refs, inspect working tree, and pin HEAD commit SHA.",
 			AccessLevel: domain.AccessPrepare,
