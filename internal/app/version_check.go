@@ -410,6 +410,7 @@ func (a *Application) handleSystemCheck(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "results": results})
 }
+
 // handleVersionCheck original body continues below
 func (a *Application) handleVersionCheck(w http.ResponseWriter, r *http.Request) {
 	force := r.URL.Query().Get("refresh") == "1"
