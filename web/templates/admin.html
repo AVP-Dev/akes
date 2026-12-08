@@ -91,6 +91,37 @@
         </details>
       </div>
 
+      {{if $d.Config}}
+      <div class="panel-item">
+        <h3 class="card-subtitle mb-xs">{{if $ru}}Автономность и доступ к файлам{{else}}Autonomy &amp; File Access{{end}}</h3>
+        <p class="muted text-xs mb-sm">{{if $ru}}Управляет, что агент может делать без подтверждения. В режиме autonomous создание папок/файлов, git clone и правки внутри доверенных папок выполняются молча; удаление и выход за их пределы требуют подтверждения. Явно названные вами пути выполняются по одноразовому разрешению.{{else}}Controls what the agent may do without confirmation. In autonomous mode, mkdir/write/git clone and edits inside trusted roots run silently; deletion and out-of-root actions require confirmation. Paths you name explicitly run under a one-shot grant.{{end}}</p>
+        <div class="grid-2">
+          <div class="field">
+            <label>{{if $ru}}Режим{{else}}Mode{{end}}</label>
+            <select class="select" name="policy_mode">
+              <option value="safe" {{if eq $d.Config.Policy.EffectiveMode "safe"}}selected{{end}}>{{if $ru}}safe — только чтение{{else}}safe — read-only{{end}}</option>
+              <option value="autonomous" {{if eq $d.Config.Policy.EffectiveMode "autonomous"}}selected{{end}}>{{if $ru}}autonomous — работа в доверенных папках{{else}}autonomous — work inside trusted roots{{end}}</option>
+              <option value="unrestricted" {{if eq $d.Config.Policy.EffectiveMode "unrestricted"}}selected{{end}}>{{if $ru}}unrestricted — без доп. подтверждений{{else}}unrestricted — no extra confirmations{{end}}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>{{if $ru}}Разрешить режим unrestricted{{else}}Allow unrestricted mode{{end}}</label>
+            <label class="checkbox-row"><input type="checkbox" name="policy_allow_unrestricted" {{if $d.Config.Policy.UnrestrictedEnabled}}checked{{end}}><span>{{if $ru}}Разрешить{{else}}Enabled{{end}}</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <label>{{if $ru}}Доверенные папки (через запятую){{else}}Trusted roots (comma-separated){{end}}</label>
+          <input class="input" name="policy_trusted_roots" value="{{range $i, $r := $d.Config.Policy.TrustedRoots}}{{if $i}}, {{end}}{{$r}}{{end}}" placeholder="~, /mnt/storage/work, /home/alexios/projects">
+          <p class="muted text-xs">{{if $ru}}Внутри этих папок агент работает свободно в режиме autonomous.{{else}}Inside these directories the agent works freely in autonomous mode.{{end}}</p>
+        </div>
+        <div class="field">
+          <label>{{if $ru}}Запрещённые папки (через запятую){{else}}Denied roots (comma-separated){{end}}</label>
+          <input class="input" name="policy_denied_roots" value="{{range $i, $r := $d.Config.Policy.DeniedRoots}}{{if $i}}, {{end}}{{$r}}{{end}}" placeholder="/etc, /var/lib, ~/secrets">
+          <p class="muted text-xs">{{if $ru}}Всегда запрещены, даже в режиме unrestricted (системные пути защищены жёстко).{{else}}Always blocked, even in unrestricted mode (system paths are hard-denied).{{end}}</p>
+        </div>
+      </div>
+      {{end}}
+
       <details class="panel-item" data-details-key="system-env-fallbacks">
         <summary class="muted text-sm cursor-pointer font-medium">{{if $ru}}Устаревшие / ENV-интеграции (GitHub, ASR{{if not $d.Connections}}, резервный LLM{{end}}){{else}}Legacy / ENV integrations (GitHub, ASR{{if not $d.Connections}}, fallback LLM{{end}}){{end}}</summary>
         <div class="stack-md mt-sm">

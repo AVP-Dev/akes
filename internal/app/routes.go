@@ -25,6 +25,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/hybrid"
 	"github.com/AVP-Dev/akes/internal/llm"
 	"github.com/AVP-Dev/akes/internal/memory"
+	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/review"
@@ -1943,6 +1944,17 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	if v := strings.TrimSpace(r.FormValue("default_executor")); v != "" {
 		candidate.Execution.DefaultExecutor = v
 	}
+	if r.Form.Has("policy_mode") {
+		candidate.Policy.Mode = strings.ToLower(strings.TrimSpace(r.FormValue("policy_mode")))
+	}
+	if r.Form.Has("policy_trusted_roots") {
+		candidate.Policy.TrustedRoots = splitComma(r.FormValue("policy_trusted_roots"))
+	}
+	if r.Form.Has("policy_denied_roots") {
+		candidate.Policy.DeniedRoots = splitComma(r.FormValue("policy_denied_roots"))
+	}
+	allowUnrestricted := r.FormValue("policy_allow_unrestricted") == "on"
+	candidate.Policy.AllowUnrestricted = &allowUnrestricted
 	candidate.Execution.AllowUnisolated = r.FormValue("allow_unisolated") == "on"
 	candidate.Execution.AllowNetworkInSandbox = r.FormValue("allow_network_in_sandbox") == "on"
 	if userCnt, uErr := a.Users.Count(r.Context()); uErr == nil && userCnt > 1 {
@@ -2005,6 +2017,14 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 
 	*a.Config = candidate
 	a.Projects.SetAllowedRoots(a.Config.Execution.AllowedProjectRoots)
+	if a.Policy != nil {
+		a.Policy = policy.NewService(policy.Config{
+			Mode:              policy.Mode(a.Config.Policy.EffectiveMode()),
+			TrustedRoots:      append(append([]string{}, a.Config.Policy.TrustedRoots...), a.Config.Execution.AllowedProjectRoots...),
+			DeniedRoots:       a.Config.Policy.DeniedRoots,
+			AllowUnrestricted: a.Config.Policy.AllowUnrestricted,
+		}, a.Policy.Store())
+	}
 	a.Conversation.SetLoopTimeout(a.Config.Execution.LoopTimeoutSeconds)
 	a.LLM.Reload(a.Config.LLM)
 	a.ASR = speech.NewOpenAIASR(a.Config.ASR, a.Redactor)
@@ -2021,6 +2041,17 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	a.Runner.SetGitHubClient(a.GitHub)
 	a.Redactor.AddSecrets(a.Config.KnownSecrets()...)
 	http.Redirect(w, r, safeInternalRedirect(r.FormValue("next"), "/settings?notice=saved"), http.StatusSeeOther)
+}
+
+// splitComma splits a comma-separated form value into trimmed non-empty entries.
+func splitComma(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func resolveRequestLang(ctx context.Context, r *http.Request, defaultLang string) domain.Language {

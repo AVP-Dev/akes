@@ -25,6 +25,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/gateway"
 	"github.com/AVP-Dev/akes/internal/git"
 	"github.com/AVP-Dev/akes/internal/github"
+	"github.com/AVP-Dev/akes/internal/hostfs"
 	"github.com/AVP-Dev/akes/internal/hosttools"
 	"github.com/AVP-Dev/akes/internal/hybrid"
 	"github.com/AVP-Dev/akes/internal/llm"
@@ -824,6 +825,12 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		}),
 		hosttools.RegisterDiagnostics(reg, store, cfg.Storage.DataDir, filepath.Join(cfg.Storage.LogsDir, "akes.log"), cfg.Server.ListenAddr),
 		hosttools.RegisterVolumes(reg),
+		hostfs.RegisterTools(reg, func() *policy.Service {
+			if appRef != nil {
+				return appRef.Policy
+			}
+			return policySvc
+		}, termActions),
 		terminal.RegisterTools(reg, termDir, cfg.Execution.TerminalAccessMode, func() *policy.Service {
 			if appRef != nil {
 				return appRef.Policy
@@ -1114,6 +1121,9 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				continue
 			}
 			if !hostOn && len(d.Function.Name) >= 5 && d.Function.Name[:5] == "host." {
+				continue
+			}
+			if !hostOn && len(d.Function.Name) >= 3 && d.Function.Name[:3] == "fs." {
 				continue
 			}
 			if !execOn {

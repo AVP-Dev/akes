@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/AVP-Dev/akes/internal/domain"
 )
@@ -437,6 +439,68 @@ func UserOwnedPath(path string, roots []string) bool {
 		}
 	}
 	return false
+}
+
+// PathNamedInText reports whether candidate appears in text as a whole path token, i.e. not as a
+// prefix/substring of a longer path. It is used to confirm that the user explicitly named an exact
+// path in the current turn before auto-issuing a one-shot grant (prevents e.g. authorizing
+// "/data/backup" from the request "delete /data/backup2"). Returns false for trivial candidates.
+func PathNamedInText(text, candidate string) bool {
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" || candidate == "/" || candidate == "~" || candidate == "." {
+		return false
+	}
+	if text == "" {
+		return false
+	}
+	for idx := 0; idx <= len(text)-len(candidate); {
+		j := strings.Index(text[idx:], candidate)
+		if j < 0 {
+			return false
+		}
+		start := idx + j
+		end := start + len(candidate)
+		if pathBoundaryBefore(text, start) && pathBoundaryAfter(text, end) {
+			return true
+		}
+		idx = start + 1
+	}
+	return false
+}
+
+func pathBoundaryBefore(text string, start int) bool {
+	if start <= 0 {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(text[:start])
+	return !isPathContinuation(r)
+}
+
+func pathBoundaryAfter(text string, end int) bool {
+	if end >= len(text) {
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(text[end:])
+	// A trailing slash denotes the same directory (e.g. "/work/" == "/work"), but a slash that is
+	// followed by another path segment ("/work/child") is a sub-path and must not auto-authorize.
+	if r == '/' {
+		rest := text[end+size:]
+		if rest == "" {
+			return true
+		}
+		next, _ := utf8.DecodeRuneInString(rest)
+		return !isPathContinuation(next)
+	}
+	return !isPathContinuation(r)
+}
+
+// isPathContinuation reports whether r could be part of the same path token. A path named in free
+// text must be bounded by non-path characters (whitespace, punctuation, quotes) on both sides.
+func isPathContinuation(r rune) bool {
+	if r == '_' || r == '-' || r == '.' || r == '/' || r == '~' {
+		return true
+	}
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 // RequireAuthenticated rejects anonymous policy mutations.

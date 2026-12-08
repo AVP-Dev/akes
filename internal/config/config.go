@@ -438,6 +438,15 @@ type RuntimeOverrides struct {
 	AllowUnisolated       *bool                    `yaml:"allow_unisolated,omitempty"`
 	AllowNetworkInSandbox *bool                    `yaml:"allow_network_in_sandbox,omitempty"`
 	LoopTimeoutSeconds    int                      `yaml:"loop_timeout_seconds,omitempty"`
+	Policy                *RuntimePolicyOverrides  `yaml:"policy,omitempty"`
+}
+
+// RuntimePolicyOverrides persists UI-edited managed-autonomy policy settings.
+type RuntimePolicyOverrides struct {
+	Mode              string   `yaml:"mode,omitempty"`
+	TrustedRoots      []string `yaml:"trusted_roots,omitempty"`
+	DeniedRoots       []string `yaml:"denied_roots,omitempty"`
+	AllowUnrestricted *bool    `yaml:"allow_unrestricted,omitempty"`
 }
 
 type RuntimeDecisionOverrides struct {
@@ -557,6 +566,20 @@ func (c *Config) loadRuntimeOverrides() {
 	if rt.LoopTimeoutSeconds > 0 {
 		c.Execution.LoopTimeoutSeconds = rt.LoopTimeoutSeconds
 	}
+	if rt.Policy != nil {
+		if strings.TrimSpace(rt.Policy.Mode) != "" {
+			c.Policy.Mode = rt.Policy.Mode
+		}
+		if rt.Policy.TrustedRoots != nil {
+			c.Policy.TrustedRoots = rt.Policy.TrustedRoots
+		}
+		if rt.Policy.DeniedRoots != nil {
+			c.Policy.DeniedRoots = rt.Policy.DeniedRoots
+		}
+		if rt.Policy.AllowUnrestricted != nil {
+			c.Policy.AllowUnrestricted = rt.Policy.AllowUnrestricted
+		}
+	}
 }
 
 // SaveRuntimeOverrides persists UI-edited non-secret settings to DataDir/akes.runtime.yaml.
@@ -601,6 +624,12 @@ func (c *Config) SaveRuntimeOverrides() error {
 		AllowUnisolated:       boolPtr(c.Execution.AllowUnisolated),
 		AllowNetworkInSandbox: boolPtr(c.Execution.AllowNetworkInSandbox),
 		LoopTimeoutSeconds:    c.Execution.LoopTimeoutSeconds,
+		Policy: &RuntimePolicyOverrides{
+			Mode:              c.Policy.EffectiveMode(),
+			TrustedRoots:      append([]string(nil), c.Policy.TrustedRoots...),
+			DeniedRoots:       append([]string(nil), c.Policy.DeniedRoots...),
+			AllowUnrestricted: c.Policy.AllowUnrestricted,
+		},
 	}
 	data, err := yaml.Marshal(rt)
 	if err != nil {
@@ -655,35 +684,35 @@ func (c *Config) applyEnvOverrides() {
 		if b, err := strconv.ParseBool(v); err == nil {
 			c.Sandbox.Required = &b
 		}
-		if v := strings.TrimSpace(os.Getenv("AKES_POLICY_MODE")); v != "" {
-			c.Policy.Mode = v
-		}
-		if v := strings.TrimSpace(os.Getenv("AKES_POLICY_TRUSTED_ROOTS")); v != "" {
-			parts := strings.Split(v, ",")
-			out := make([]string, 0, len(parts))
-			for _, p := range parts {
-				p = strings.TrimSpace(p)
-				if p != "" {
-					out = append(out, p)
-				}
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_POLICY_MODE")); v != "" {
+		c.Policy.Mode = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_POLICY_TRUSTED_ROOTS")); v != "" {
+		parts := strings.Split(v, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			p = strings.TrimSpace(p)
+			if p != "" {
+				out = append(out, p)
 			}
-			c.Policy.TrustedRoots = out
 		}
-		if v := strings.TrimSpace(os.Getenv("AKES_POLICY_DENIED_ROOTS")); v != "" {
-			parts := strings.Split(v, ",")
-			out := make([]string, 0, len(parts))
-			for _, p := range parts {
-				p = strings.TrimSpace(p)
-				if p != "" {
-					out = append(out, p)
-				}
+		c.Policy.TrustedRoots = out
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_POLICY_DENIED_ROOTS")); v != "" {
+		parts := strings.Split(v, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			p = strings.TrimSpace(p)
+			if p != "" {
+				out = append(out, p)
 			}
-			c.Policy.DeniedRoots = out
 		}
-		if v := strings.TrimSpace(os.Getenv("AKES_POLICY_ALLOW_UNRESTRICTED")); v != "" {
-			if b, err := strconv.ParseBool(v); err == nil {
-				c.Policy.AllowUnrestricted = &b
-			}
+		c.Policy.DeniedRoots = out
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_POLICY_ALLOW_UNRESTRICTED")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Policy.AllowUnrestricted = &b
 		}
 	}
 }

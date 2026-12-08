@@ -406,7 +406,7 @@ func (a *Application) handleSystemCheck(w http.ResponseWriter, r *http.Request) 
 	// Sandbox check
 	results["sandbox"] = map[string]any{"status": "ok", "backend": "auto"}
 	// Version
-	results["version"] = map[string]any{"version": "0.6.2"}
+	results["version"] = map[string]any{"version": buildinfo.Version}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "results": results})
 }

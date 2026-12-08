@@ -20,7 +20,7 @@ func RegisterTools(reg *tools.Registry, resolver ServiceResolver) error {
 	return reg.Register(tools.Tool{
 		Name:        "policy.grant_path",
 		Description: "Create a one-shot path grant after the user explicitly confirmed a specific path candidate. Use only when the user clearly asked to allow that exact path/operation once. The grant is scoped to the current user and expires quickly.",
-		AccessLevel: domain.AccessExecute,
+		AccessLevel: domain.AccessPrepare,
 		Timeout:     5 * time.Second,
 		Parameters: map[string]any{
 			"type": "object",
@@ -63,6 +63,11 @@ func RegisterTools(reg *tools.Registry, resolver ServiceResolver) error {
 			// Never create grants for hard-denied paths.
 			if rule, why := HardDenyReason(canonical); rule != "" {
 				return nil, fmt.Errorf("cannot grant hard-denied path: %s (%s)", why, rule)
+			}
+			// The LLM cannot grant authority: the user must have named this exact path in the
+			// current turn. This blocks prompt-injection from minting grants for unnamed paths.
+			if !PathNamedInText(tools.TurnRequest(ctx), canonical) && !PathNamedInText(tools.TurnRequest(ctx), rawPath) {
+				return nil, fmt.Errorf("path grant requires the user to name the exact path %q in the current request; ask the user to confirm it explicitly", rawPath)
 			}
 			grant, err := svc.Store().CreateGrant(ctx, Grant{
 				ConversationID: domain.ConversationID(ctx),

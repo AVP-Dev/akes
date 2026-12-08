@@ -141,6 +141,26 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 			},
 		},
 		{
+			Name:        "project.clone",
+			Description: "Clone a Git repository into a local directory (inside trusted roots/allowed_project_roots or the user repository root) and register it. target_dir may be omitted to use the user repository root with a derived folder name. Runs silently inside trusted roots in autonomous mode.",
+			AccessLevel: domain.AccessPrepare,
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"remote_url": map[string]any{"type": "string", "description": "Git remote URL to clone."},
+					"target_dir": map[string]any{"type": "string", "description": "Local destination directory (optional)."},
+					"name":       map[string]any{"type": "string", "description": "Optional project display name."},
+				},
+				"required": []string{"remote_url"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				remoteURL, _ := args["remote_url"].(string)
+				target, _ := args["target_dir"].(string)
+				name, _ := args["name"].(string)
+				return svc.CloneProject(ctx, remoteURL, target, name)
+			},
+		},
+		{
 			Name:        "project.activate",
 			Description: "Bind a registered project to the current conversation (uses conversation.bind_project). Returns the project so the agent can bind it.",
 			AccessLevel: domain.AccessRead,

@@ -782,6 +782,69 @@ func (s *Service) CreateProjectFolder(ctx context.Context, name, parentPath stri
 	})
 }
 
+// CloneProject clones remoteURL into targetDir, validates the target against the access policy,
+// registers the resulting project, and returns it. The clone runs with the user's token when the
+// remote is a GitHub URL; server-local mirror sources use the explicit file transport fallback.
+func (s *Service) CloneProject(ctx context.Context, remoteURL, targetDir, name string) (Project, error) {
+	remoteURL = strings.TrimSpace(remoteURL)
+	if remoteURL == "" {
+		return Project{}, errors.New("remote_url is required")
+	}
+	if strings.HasPrefix(remoteURL, "-") {
+		return Project{}, errors.New("invalid remote_url")
+	}
+	userID := domain.UserIDFromContext(ctx)
+	target := strings.TrimSpace(targetDir)
+	if target == "" {
+		if s.repoDir == "" {
+			return Project{}, errors.New("no repository root configured; specify target_dir")
+		}
+		base := s.repoDir
+		if userID != "" {
+			base = filepath.Join(s.repoDir, userID)
+		}
+		leaf := strings.TrimSuffix(filepath.Base(strings.TrimSuffix(remoteURL, ".git")), ".git")
+		if leaf == "" || leaf == "." {
+			leaf = makeSlug(name)
+		}
+		target = filepath.Join(base, leaf)
+	}
+	target, err := s.ValidateUserLocalPath(ctx, target)
+	if err != nil {
+		return Project{}, err
+	}
+	if _, statErr := os.Stat(target); statErr == nil {
+		return Project{}, fmt.Errorf("target directory already exists: %s", target)
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return Project{}, statErr
+	}
+	if s.storageQuotaFn != nil && userID != "" {
+		if qErr := s.storageQuotaFn(ctx, userID); qErr != nil {
+			return Project{}, qErr
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+		return Project{}, err
+	}
+	if err := s.git.CloneWithToken(ctx, remoteURL, target, s.tokenFor(ctx)); err != nil {
+		if git.IsLocalPath(remoteURL) {
+			err = s.git.CloneWithTokenAllowLocal(ctx, remoteURL, target, s.tokenFor(ctx))
+		}
+		if err != nil {
+			return Project{}, err
+		}
+	}
+	displayName := strings.TrimSpace(name)
+	if displayName == "" {
+		displayName = filepath.Base(target)
+	}
+	return s.Register(ctx, RegisterInput{
+		Name:      displayName,
+		RemoteURL: remoteURL,
+		LocalPath: target,
+	})
+}
+
 func runGitInit(ctx context.Context, dir string) error {
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "init")
 	return cmd.Run()

@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.6.3] - 2026-12-07
+
+### Added
+- **Typed host filesystem tools (`internal/hostfs`):** `fs.mkdir`, `fs.write`, `fs.delete`, `fs.copy`, `fs.move` (`PREPARE`) and `fs.list`, `fs.stat` (`READ`). They enforce `internal/policy` server-side and use `os.Root` without a shell (symlink-safe for not-yet-existing targets).
+- **Silent one-shot grants for explicitly named paths:** a mutation denied by policy is auto-authorized with a one-shot `policy_grants` grant when the user names the exact path in the attended current turn; agent-proposed changes on unnamed paths surface the standard approval card. Matching is token-exact (`policy.PathNamedInText`) so `/data/backup` is never authorized by a request naming `/data/backup2`.
+- **`project.clone`:** policy-validated clone+register that runs silently inside trusted roots.
+- **Autonomy settings UI:** Admin now exposes `policy.mode`, `trusted_roots`, `denied_roots`, and `allow_unrestricted`, persisted to `akes.runtime.yaml` and hot-reloaded without restart.
+
+### Changed
+- `policy.grant_path` is now exposed to the conversation loop (`PREPARE` instead of `EXECUTE`); it additionally requires the user to name the exact path in the current turn, so a prompt injection cannot mint authority for an unnamed path.
+- System prompt guides the model to use typed `fs.*` tools, to ask for a location when none is given, and to use `policy.grant_path` only for explicitly confirmed paths.
+
+### Fixed
+- `AKES_POLICY_MODE`/`AKES_POLICY_TRUSTED_ROOTS`/`AKES_POLICY_DENIED_ROOTS`/`AKES_POLICY_ALLOW_UNRESTRICTED` were silently ignored unless `AKES_SANDBOX_REQUIRED` was also set.
+- `handleSystemCheck` reported a hardcoded `0.6.2`; it now reports `buildinfo.Version`.
+
+### Verification
+- `go build ./...`, `go test ./...` (with `-race` on affected packages), and full `./scripts/verify-project.sh` (8/8 required checks, 0 warnings).
+
+## [0.6.2] - 2026-12-07
+
+### Added
+- System check button with backend endpoint.
+- Managed-autonomy policy engine (`internal/policy`) with modes, impact classes, trusted/denied roots, hard-denied paths, and one-shot grants.
+
+### Fixed
+- Permission handling and model display.
+
+## [0.6.1] - 2026-12-07
+
+### Fixed
+- Aligned server and desktop with the release tag.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

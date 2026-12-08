@@ -103,3 +103,20 @@ Audit of file/path/terminal/git access controls, confirmation gates, and "access
 - Wired policy into hosttools path resolution, terminal_exec/terminal_request classification, and project local-path validation; execution runtime sandbox/workspace confinement and task approvals remain intact.
 - Tool denials now return concrete `ACCESS_DENIED` messages (reason + mode/impact/path/rule + required action).
 - `sandbox fail-closed`, `InspectExecCommand` hard blocks, sensitive-path protections, and user isolation remain enforced.
+
+## Completion — Gaps Closed (2026-12-07)
+
+The following completes the managed-autonomy wiring; gaps 1–6 above are now closed.
+
+- **Typed host FS tools (`internal/hostfs`, `fs.*`):** `fs.mkdir`, `fs.write`, `fs.delete`, `fs.copy`, `fs.move` (`PREPARE`) and `fs.list`, `fs.stat` (`READ`). Each mutation canonicalizes the path, evaluates `policy.EvaluatePath`, and applies the following:
+  - allowed by policy (trusted root, or `unrestricted`) → executes silently;
+  - denied but the user **explicitly named the exact path** in the attended current turn → a one-shot grant is created automatically (`direct_user_request`) and the operation runs with no extra prompt;
+  - denied and the path was not explicitly named (agent-proposed/ambiguous) → a pending approval is queued through the standard confirmation card (`terminal_pending_actions`), or a `needs_approval` directive is returned for content-bearing writes;
+  - `CodeDeniedHard`/`CodeDeniedInvalidPath` → always rejected, never grantable.
+  Executors anchor on the nearest existing ancestor via `os.Root` (no shell), rejecting symlink escapes for not-yet-existing targets.
+- **`policy.grant_path` reachable in chat:** reclassified from `EXECUTE` to `PREPARE`, so the conversation loop can expose it. Its guards (attended direct intent, hard-deny rejection, one-use, short expiry) are unchanged.
+- **`project.clone`:** new `PREPARE` tool that validates the destination via policy and clones+registers inside trusted roots; reconciles the system-prompt reference that previously had no tool.
+- **Policy editable + hot-reloaded:** `admin.html` exposes `policy_mode`, `policy_trusted_roots`, `policy_denied_roots`, `policy_allow_unrestricted`; `handleUpdateSettings` persists them (`akes.runtime.yaml`) and rebuilds `app.Policy` without restart. Existing resolvers read `appRef.Policy` per call.
+- **ENV fix:** `AKES_POLICY_*` overrides now apply independently of `AKES_SANDBOX_REQUIRED`.
+- **OS read-only mounts:** unchanged and correct — `host.volumes`/`preflightWritableParent`/`humanizeScopedFSExecError` keep surfacing actionable chown/chmod/remount guidance; no attempt is made to bypass a genuinely read-only mount.
+- **Explicit-path matching is token-exact (`policy.PathNamedInText`):** a one-shot grant is auto-issued only when the exact path appears in the user turn as a whole path token. `"/data/backup"` is NOT authorized by a request that names `"/data/backup2"` (prefix/sibling/sub-path matches fall back to the approval card). `policy.grant_path` additionally rejects any path the user did not name in the current turn, so a prompt injection cannot mint authority for an unnamed path.

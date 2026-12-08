@@ -5,7 +5,7 @@
 | Level | Purpose | Enforcement |
 |---|---|---|
 | `READ` | File reads, `git status/log/diff`, memory/history/skill search, read-only subagent | Allowed within configured user/project scope |
-| `PREPARE` | Task drafts, project registration, `memory.propose`, `skill.save`, `schedule.create`, sync/clone | Allowed per project and user policy |
+| `PREPARE` | Task drafts, project registration, `memory.propose`, `skill.save`, `schedule.create`, sync/clone, typed host FS (`fs.*`), `project.clone`, `policy.grant_path` | Allowed per project and user policy; `fs.*`/`project.clone` additionally gate on `internal/policy` (trusted roots, impact, one-shot grants) |
 | `EXECUTE` | Running CLI agents or non-allowlisted MCP tools | Requires server-side `approval` bound to `task_id` and `spec_hash` |
 | `PUBLISH` | Commit, branch push, PR or GitHub repository creation | Requires separate `PUBLISH` confirmation |
 | `DESTRUCTIVE` | Merge, data deletion, deployment | Requires explicit user confirmation (never auto-executed) |
@@ -28,6 +28,7 @@ Before spawning a subprocess, `execution.Runner`:
 - Inputs from repositories, attachments, web pages, GitHub, and agent outputs are marked as untrusted data and cannot authorize tools.
 - `security.Redactor` masks keys, tokens, and Telegram bot secrets in logs, tool outputs, diffs, and UI.
 - `security.IsSensitivePath` and `os.OpenRoot` block `fs.*` access to `.env`, private keys, `.git`, and symlink traversal (including non-existent targets).
+- Managed autonomy is Go-enforced (`internal/policy`): modes `safe/autonomous/unrestricted`, impact classes, trusted/denied roots, hard-denied system/secret paths, and one-shot grants. In `autonomous` mode, additive/modify operations inside trusted roots run without a prompt; destructive actions and out-of-root paths require approval or a one-shot grant. A one-shot grant is auto-issued only for a path the user explicitly names in the attended current turn; hard-denied paths are never grantable. Advisory Decision/model output is never authoritative.
 - `git.Client` forces `-c core.hooksPath=/dev/null -c core.fsmonitor=false`, and `execution.Runner` verifies `.git` file integrity in worktrees before diff/publish.
 - Authentication: strong password hashing (15-char minimum), `HttpOnly`/`SameSite=Lax` cookies, CSRF tokens, `Origin` checks, and per-IP/account rate limiting. `akes set-password` accepts passwords only via echo-disabled TTY or `--stdin` (`argv` rejected).
 - **Lightweight Multi-User & RBAC:** two roles (`admin` and `user`), strict `user_id` isolation across all tables and FTS5 indexes, no admin access to private user conversations/memory/projects/keys/logs, no impersonation, last-admin protection, and isolated `cli_home/<user_id>` in OS sandbox.

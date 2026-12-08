@@ -3080,11 +3080,15 @@ Priorities: Stay anchored to the active conversation history above all. Short fo
 		return compact
 	}
 
-	var hasFileScope, hasHostDiag, hasHostVolumes, hasTerminal, hasExecRuntime, hasProjectOrTask, hasRecallTools bool
+	var hasFileScope, hasHostDiag, hasHostVolumes, hasTerminal, hasExecRuntime, hasProjectOrTask, hasRecallTools, hasHostFS, hasGrant bool
 	hasProjectOrTask = hasProject
 	for _, d := range toolDefs {
 		name := d.Function.Name
 		switch {
+		case name == "fs.mkdir" || name == "fs.write" || name == "fs.delete" || name == "fs.copy" || name == "fs.move" || name == "fs.list" || name == "fs.stat":
+			hasHostFS = true
+		case name == "policy.grant_path":
+			hasGrant = true
 		case name == "file.prepare" || name == "file.execute_workflow":
 			hasFileScope = true
 		case name == "host.diagnostics":
@@ -3130,6 +3134,12 @@ Priorities: Answer the latest user request directly. Short follow-ups refer to t
 	}
 	if hasTerminal {
 		b.WriteString("\n8. Inspect only through read-only tools supplied for this turn. For terminal tools, command is only the executable name and args contains argv exactly once; never repeat arguments in both fields. Prefer typed tools over terminal commands whenever available.")
+	}
+	if hasHostFS {
+		b.WriteString("\n- For creating/removing/writing/moving/copying files and directories on the host, use the typed fs.* tools (fs.mkdir, fs.write, fs.delete, fs.copy, fs.move, fs.list, fs.stat) instead of shell commands. They enforce access policy server-side: inside trusted roots they run silently in autonomous mode; a path the user names explicitly (e.g. \"создай папку ~/work/demo\" or \"удали /data/a и /data/b\") is authorized with a one-shot grant automatically. If the user asks to create/write but does NOT give a location, ask which directory before acting — never guess a path. If a result is status=needs_approval or awaiting_user_approval, do not retry blindly: explain the reason and wait for confirmation.")
+	}
+	if hasGrant {
+		b.WriteString("\n- policy.grant_path creates a one-shot grant ONLY when the user explicitly approved an exact path/operation in this turn. Use it after the user confirms a specific path you proposed; never use it to broaden or infer scope.")
 	}
 	if hasExecRuntime {
 		b.WriteString("\n11. For computation, data analysis, scripting, checking/parsing attached files, or generating files/charts/reports, use the local Execution Runtime (workspace_create, file_write, file_read, workspace_list, code_execute) with Python 3, Go, or Bash. When the user asks to write or run a script to inspect, parse, or verify data or an attached file, execute it in the sandbox yourself rather than only printing code in chat (unless the user explicitly asks for code only without running it). Conversation attachments are staged into inputs/ on workspace_create; if attachment evidence has truncated=true or needs full/exact inspection (e.g. DOCX, XLSX, CSV, JSON, archives), use workspace_create and a Python stdlib script (zipfile, xml.etree.ElementTree, csv, json — do not assume third-party packages like python-docx or network access) via code_execute, or parse_document for PDF pages. Inspect stdout, stderr, and exit codes to fix errors directly; if code_execute is unavailable or blocked, report the exact reason and fall back to available read-only evidence; never claim execution results or generated artifacts unless code_execute confirmed them.")

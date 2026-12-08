@@ -596,6 +596,26 @@ func (s *ActionStore) CreateInScopeChecked(userID, convID, scopeID, taskID, cmd 
 	return act, nil
 }
 
+// QueueFSMutation persists a typed filesystem mutation as a pending approval so the standard
+// confirmation card is rendered and the existing approve/reject flow (executeScopedFileCommand)
+// runs it under os.Root. Used by internal/hostfs for agent-proposed or unapproved fs.* actions.
+func (s *ActionStore) QueueFSMutation(ctx context.Context, command string, args []string, reason string) (string, error) {
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" {
+		return "", errors.New("authenticated user_id required for approval-gated host actions")
+	}
+	cmd, normArgs := normalizeCommandArgs(command, args)
+	risk := ClassifyCommandRisk(cmd, normArgs)
+	if risk.Level == "blocked" {
+		return "", fmt.Errorf("blocked by security policy: %s", risk.Risks)
+	}
+	act, err := s.CreateInScopeChecked(userID, domain.ConversationID(ctx), domain.ExecutionScopeID(ctx), domain.TaskID(ctx), cmd, normArgs, reason, risk, nil)
+	if err != nil {
+		return "", err
+	}
+	return act.ID, nil
+}
+
 func (s *ActionStore) Get(id string) *PendingAction {
 	if s.db != nil {
 		row := s.db.QueryRow(`SELECT id, user_id, conversation_id, execution_scope_id, task_id, command, args, reason, risk, risks, status, output, exit_code, created_at

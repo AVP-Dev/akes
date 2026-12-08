@@ -1,6 +1,6 @@
 [package]
 name = "akes-desktop"
-version = "0.6.2"
+version = "0.6.3"
 description = "AKES Personal AI Harness — Cross-Platform Desktop Shell"
 authors = ["AVPdev"]
 license = "MIT"

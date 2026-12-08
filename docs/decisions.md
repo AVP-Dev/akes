@@ -837,3 +837,16 @@ A direct code implementation request currently creates a draft task, then waits 
 - **Decision:** Add `internal/policy` as a pure Go evaluator for modes (`safe/autonomous/unrestricted`), impact classes (`inspect/additive/modify/destructive`), trusted/denied roots, hard denies, and one-shot path grants. Wire it into hosttools, terminal tools/actions, and project path validation. Keep `internal/decision` advisory-only.
 - **Safety invariants:** hard-deny critical system/secret paths; sandbox fail-closed; `InspectExecCommand` remains mandatory; no LLM decision authorizes execution; user isolation and task approval binding remain server-side.
 - **Consequences:** Routine additive/modify actions inside trusted roots run without extra prompts in autonomous mode; destructive or outside-root actions return concrete denial/required-action guidance and require explicit approval or a scoped one-shot grant.
+
+## ADR-034: Typed Host FS Tools and Silent Explicit-Path Grants (2026-12-07)
+
+- **Status:** Accepted (implemented)
+- **Context:** ADR-022 added the policy engine but left three practical gaps: `policy.grant_path` was unreachable from the conversation loop (registered `EXECUTE`, loop exposes `READ`+`PREPARE`), there was no first-class typed host FS tool (mutations relied on `terminal_exec` heuristics), and policy could only be changed via YAML + restart. Users still hit "no access" for ordinary `mkdir`/write and could not add trusted folders from the UI.
+- **Decision:**
+  1. Add `internal/hostfs` typed tools (`fs.mkdir`, `fs.write`, `fs.delete`, `fs.copy`, `fs.move`, `fs.list`, `fs.stat`) that canonicalize paths, evaluate `internal/policy`, and execute via `os.Root` without a shell.
+  2. Authorization precedence for a denied mutation: (a) if the user explicitly named the exact path in the attended current turn, auto-issue a one-shot `policy_grants` grant and execute silently; (b) otherwise queue a standard `terminal_pending_actions` approval card (or return `needs_approval` for content-bearing writes). Hard-denied and invalid paths are never grantable.
+  3. Reclassify `policy.grant_path` from `EXECUTE` to `PREPARE` so the model can create grants only after explicit user confirmation; its existing guards are unchanged.
+  4. Add `project.clone` (`PREPARE`), policy-validated and silent inside trusted roots.
+  5. Expose `policy.mode/trusted_roots/denied_roots/allow_unrestricted` in Admin settings, persist via `akes.runtime.yaml`, and hot-reload `app.Policy` without restart. Fix `AKES_POLICY_*` env overrides to apply independently of `AKES_SANDBOX_REQUIRED`.
+- **Safety invariants (unchanged):** hard-deny system/secret paths, sandbox fail-closed, `InspectExecCommand`, `user_id` isolation, and task approvals bound to `task_id + spec_hash` remain enforced. LLM/Decision output never authorizes; only Go policy and, for out-of-root destructive actions, explicit user confirmation (or a one-shot grant for the exact named path) do.
+- **Consequences:** Common file/dir operations and `git clone` inside trusted roots run without prompts; explicitly named paths work anywhere non-hard-denied; agent-proposed changes to unnamed paths still require confirmation. A genuinely read-only OS mount is reported with actionable fixes and is not bypassed.

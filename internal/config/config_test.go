@@ -90,6 +90,79 @@ func TestDecisionModelRuntimeOverridesSurviveRestart(t *testing.T) {
 	}
 }
 
+func TestPolicyRuntimeOverridesPersist(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("AKES_DATA_DIR", dataDir)
+	basePath := filepath.Join(dataDir, "akes.yaml")
+	if err := os.WriteFile(basePath, []byte("storage:\n  data_dir: "+dataDir+"\npolicy:\n  mode: autonomous\n  trusted_roots:\n    - \"~\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowUnrestricted := true
+	cfg.Policy.Mode = "autonomous"
+	cfg.Policy.TrustedRoots = []string{"~", "/mnt/storage/work"}
+	cfg.Policy.DeniedRoots = []string{"/var/lib"}
+	cfg.Policy.AllowUnrestricted = &allowUnrestricted
+	if err := cfg.SaveRuntimeOverrides(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Policy.Mode != "autonomous" {
+		t.Fatalf("expected mode autonomous, got %q", reloaded.Policy.Mode)
+	}
+	found := false
+	for _, r := range reloaded.Policy.TrustedRoots {
+		if r == "/mnt/storage/work" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected persisted trusted root, got %+v", reloaded.Policy.TrustedRoots)
+	}
+	if len(reloaded.Policy.DeniedRoots) != 1 || reloaded.Policy.DeniedRoots[0] != "/var/lib" {
+		t.Fatalf("expected persisted denied root, got %+v", reloaded.Policy.DeniedRoots)
+	}
+	if reloaded.Policy.AllowUnrestricted == nil || !*reloaded.Policy.AllowUnrestricted {
+		t.Fatalf("expected persisted allow_unrestricted=true")
+	}
+}
+
+func TestPolicyEnvOverridesWithoutSandboxRequired(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("AKES_DATA_DIR", dataDir)
+	t.Setenv("AKES_POLICY_MODE", "autonomous")
+	t.Setenv("AKES_POLICY_TRUSTED_ROOTS", "/a,/b")
+	t.Setenv("AKES_POLICY_DENIED_ROOTS", "/etc")
+	t.Setenv("AKES_POLICY_ALLOW_UNRESTRICTED", "false")
+	// Deliberately do not set AKES_SANDBOX_REQUIRED.
+	basePath := filepath.Join(dataDir, "akes.yaml")
+	if err := os.WriteFile(basePath, []byte("storage:\n  data_dir: "+dataDir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Policy.Mode != "autonomous" {
+		t.Fatalf("expected env mode applied, got %q", cfg.Policy.Mode)
+	}
+	if len(cfg.Policy.TrustedRoots) != 2 || cfg.Policy.TrustedRoots[0] != "/a" || cfg.Policy.TrustedRoots[1] != "/b" {
+		t.Fatalf("expected env trusted roots, got %+v", cfg.Policy.TrustedRoots)
+	}
+	if len(cfg.Policy.DeniedRoots) != 1 || cfg.Policy.DeniedRoots[0] != "/etc" {
+		t.Fatalf("expected env denied roots, got %+v", cfg.Policy.DeniedRoots)
+	}
+	if cfg.Policy.AllowUnrestricted == nil || *cfg.Policy.AllowUnrestricted {
+		t.Fatalf("expected env allow_unrestricted=false applied")
+	}
+}
+
 func TestLoopTimeoutSecondsDefaultValidationAndPersistence(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AKES_DATA_DIR", dataDir)
