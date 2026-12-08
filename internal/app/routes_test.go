@@ -965,6 +965,11 @@ func TestSpatialShellRendersEverySection(t *testing.T) {
 				}
 			}
 		}
+		if path == "/" {
+			if strings.Count(body, `data-new-chat`) != 1 || !strings.Contains(body, `href="/" data-new-chat`) || strings.Contains(body, `class="new-chat-form"`) {
+				t.Fatalf("GET / must expose exactly one primary New conversation action and no duplicate sidebar button")
+			}
+		}
 		if path == "/projects" {
 			for _, needle := range []string{`class="sidebar-project-group"`, `GitHub`, `Local sample`, `owner/repo`} {
 				if !strings.Contains(body, needle) {

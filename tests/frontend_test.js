@@ -495,7 +495,8 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(!composerWelcome.includes('id="akes-welcome-project"') && !composerWelcome.includes('id="akes-welcome-model-btn"') && composerWelcome.includes('id="akes-voice-btn"'), "Welcome composer must match active composer (+ left, mic and send right)");
   assert(appJsSource.includes('initProjectPicker()') && appJsSource.includes('positionTopbarPopover('), "app.js must wire project folder popover and mobile fixed positioning");
   assert(appJsSource.includes('pop.style.maxHeight') && appJsSource.includes('window.innerWidth > 820') && appJsSource.includes('!firstText && !(attHidden && attHidden.value)'), "app.js must clamp mobile popover height, avoid mobile search auto-focus jump, and allow welcome attachment submit");
-  assert(appJsSource.includes('navigateTo("/", { syncSidebar: true })') && !appJsSource.includes('fetch("/conversations", {'), "Sidebar New chat must open / lazily without posting /conversations");
+  assert(layoutSource.includes('data-new-chat') && layoutSource.includes('{{call .T "chat.new"}}') && !layoutSource.includes('class="new-chat-form"'), "The primary Chat navigation item must be relabeled as New conversation and replace the duplicate sidebar button");
+  assert(appJsSource.includes('if (link.hasAttribute("data-new-chat")) navigateTo("/", { syncSidebar: true });'), "The command palette must preserve lazy clean-draft navigation for New conversation");
   console.log("✔ Test 27: Unified welcome, folder trigger, mobile fixed popovers, and lazy new chat passed");
 })();
 
@@ -837,7 +838,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v35";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v36";'),
     "Static PWA cache must be versioned for the unified sidebar redesign"
   );
   assert(

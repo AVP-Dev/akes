@@ -2415,7 +2415,6 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
 @media (max-width: 820px) {
   .sidebar-toggle-btn { display: none; }
 }
-.new-chat-form { margin: 0 0 0.35rem; }
 .history-group { display: flex; flex-direction: column; gap: 0.1rem; margin-bottom: 0.5rem; }
 .history-group-label {
   padding: 0.25rem 0.55rem 0.15rem;
@@ -3086,7 +3085,6 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
   gap: var(--gutter-sm);
 }
 .panel-actions { display: flex; flex-direction: column; gap: var(--gutter-sm); }
-.panel-actions .new-chat-form { margin: 0; }
 .sidebar .new-chat-btn {
   width: 100%;
   min-height: 34px;

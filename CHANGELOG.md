@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.2] - 2026-12-08
+
+### Changed
+- Merged duplicate chat entry points into one primary **New conversation** navigation action. It retains the lazy clean-draft behavior; the separate New conversation button is removed.
+- Bumped the PWA static asset cache to `akes-static-v36`.
+
+### Verification
+- `./scripts/verify-project.sh` — 8 required checks passed, 0 warnings; frontend suite passed 42/42.
+
 ## [0.7.1] - 2026-12-08
 
 ### Fixed

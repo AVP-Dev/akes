@@ -765,22 +765,18 @@
 
     function collectCommands() {
       var items = [];
-      var newChat = document.querySelector(".new-chat-form");
-      if (newChat) items.push({
-        label: ru ? "Новый диалог" : "New conversation",
-        detail: ru ? "Начать с чистого контекста" : "Start with a clean context",
-        keywords: "chat create new conversation диалог чат создать",
-        run: function () { newChat.requestSubmit ? newChat.requestSubmit() : newChat.submit(); }
-      });
       document.querySelectorAll("#akes-sidebar .nav-link[href]").forEach(function (link) {
         if (!link.getClientRects().length) return;
         var label = (link.textContent || "").trim() || link.getAttribute("aria-label") || link.getAttribute("title") || "";
         if (!label) return;
         items.push({
           label: label,
-          detail: link.getAttribute("href") || "",
-          keywords: label + " " + (link.getAttribute("href") || ""),
-          run: function () { window.location.assign(link.href); }
+          detail: link.hasAttribute("data-new-chat") ? (ru ? "Начать с чистого контекста" : "Start with a clean context") : (link.getAttribute("href") || ""),
+          keywords: label + " " + (link.getAttribute("href") || "") + (link.hasAttribute("data-new-chat") ? " chat create new conversation диалог чат создать" : ""),
+          run: function () {
+            if (link.hasAttribute("data-new-chat")) navigateTo("/", { syncSidebar: true });
+            else window.location.assign(link.href);
+          }
         });
       });
       [
@@ -6940,14 +6936,6 @@
           if (!r.ok) throw new Error();
           window.location.reload();
         }).catch(function () { window.location.reload(); });
-        return;
-      }
-
-      // New Chat button opens clean welcome draft screen lazily (without creating empty DB rows)
-      if (action === "/conversations" && (form.method || "").toLowerCase() === "post") {
-        evt.preventDefault();
-        if (typeof window.akesCloseSidebar === "function") window.akesCloseSidebar();
-        navigateTo("/", { syncSidebar: true });
         return;
       }
 

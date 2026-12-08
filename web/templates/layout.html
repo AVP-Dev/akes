@@ -200,13 +200,6 @@
 {{define "context_panel_body"}}
 {{if eq .ActiveNav "chat"}}
   <div class="panel-actions">
-    <form method="post" action="/conversations" class="new-chat-form">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <button type="submit" class="btn btn-sm new-chat-btn" title="{{call .T "chat.new"}}">
-        <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-plus"/></svg>
-        <span>{{call .T "chat.new"}}</span>
-      </button>
-    </form>
     <button type="button" class="panel-search-btn" data-command-open title="{{if eq .Lang "ru"}}Быстрый переход · Ctrl/⌘K{{else}}Quick switch · Ctrl/⌘K{{end}}">
       <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-search"/></svg>
       <span>{{if eq .Lang "ru"}}Поиск{{else}}Search{{end}}</span>
@@ -642,8 +635,8 @@
       </button>
     </div>
     <nav class="panel-mobile-nav" aria-label="{{if eq .Lang "ru"}}Разделы{{else}}Sections{{end}}">
-      <a class="panel-nav-item nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/" title="{{call .T "nav.chat"}}" aria-label="{{call .T "nav.chat"}}">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg><span>{{call .T "nav.chat"}}</span>
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/" data-new-chat title="{{call .T "chat.new"}}" aria-label="{{call .T "chat.new"}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg><span>{{call .T "chat.new"}}</span>
       </a>
       <a class="panel-nav-item nav-link {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects" title="{{call .T "nav.projects"}}" aria-label="{{call .T "nav.projects"}}">
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-folder"/></svg><span>{{call .T "nav.projects"}}</span>
