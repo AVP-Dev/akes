@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.1] - 2026-12-08
+
+### Fixed
+- Restored temporary hover/focus expansion of the collapsed desktop sidebar as an overlay so its navigation and chat history are discoverable without changing the saved collapsed state; centered the compact brand icon.
+- Registered the authenticated `GET /api/version/check` route used by Settings → Updates and the update badge.
+- Bumped the PWA static asset cache to `akes-static-v35`.
+
+### Verification
+- `./scripts/verify-project.sh` — 8 required checks passed, 0 warnings; frontend suite passed 42/42.
+
 ## [0.7.0] - 2026-12-08
 
 ### Added

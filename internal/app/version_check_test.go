@@ -16,6 +16,33 @@ import (
 	"github.com/AVP-Dev/akes/internal/buildinfo"
 )
 
+func TestVersionCheckHTTPRouteIsAuthenticatedAndRegistered(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	sess, err := app.Web.Sessions().Create(context.Background(), u.ID, "test", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/version/check", nil)
+	req.AddCookie(&http.Cookie{Name: "akes_session", Value: sess.Token})
+	rec := httptest.NewRecorder()
+	app.Web.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/version/check returned %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var status VersionCheckStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatalf("decode version check response: %v", err)
+	}
+	if status.CurrentVersion != buildinfo.Version {
+		t.Fatalf("version check reported current=%q, want %q", status.CurrentVersion, buildinfo.Version)
+	}
+}
+
 func TestSemverCompareAndVersionCheckEndpoint(t *testing.T) {
 	if !isNewerSemver("0.4.4", "0.4.3") || !isNewerSemver("v0.4.10", "0.4.3") || !isNewerSemver("1.0.0", "0.9.9") {
 		t.Fatal("expected newer semvers to return true")

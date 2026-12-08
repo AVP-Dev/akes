@@ -816,11 +816,14 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
       layoutSource.includes('class="sidebar-brand"'),
     "Primary navigation and the chat list must live in one unified sidebar"
   );
-  const collapsedRule = appCssSource.slice(appCssSource.indexOf('.sidebar[data-sidebar-collapsed="true"],'));
+  const collapsedRule = appCssSource.slice(appCssSource.indexOf('.sidebar[data-sidebar-collapsed="true"]:not(:hover):not(:focus-within)'));
   assert(
     collapsedRule.includes('width: var(--rail-w);') &&
-      collapsedRule.includes('flex: 0 0 var(--rail-w);'),
-    "Collapsing the unified sidebar must retain a compact icon navigation rail"
+      collapsedRule.includes('flex: 0 0 var(--rail-w);') &&
+      appCssSource.includes('.sidebar[data-sidebar-collapsed="true"]:hover,') &&
+      appCssSource.includes('position: absolute;') &&
+      collapsedRule.includes('.panel-head { justify-content: center; }'),
+    "Collapsed navigation must stay compact, reveal its history as an overlay on hover/focus, and center the brand icon"
   );
   assert(
     appCssSource.includes('.inspector[data-inspector-collapsed="true"]') &&
@@ -834,7 +837,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v34";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v35";'),
     "Static PWA cache must be versioned for the unified sidebar redesign"
   );
   assert(
@@ -958,13 +961,14 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 39: Offline font bundle and desktop token parity passed");
 })();
 
-(function testStableCompactSidebarAndInspectorToggle() {
+(function testHoverExpandableSidebarAndInspectorToggle() {
   assert(
     !layoutSource.includes('id="akes-panel-hover-zone"') &&
       !appJsSource.includes("function initSidebarHoverReveal()") &&
-      !appJsSource.includes('sb.classList.add("is-hover-open")') &&
-      appCssSource.includes('width: var(--rail-w);'),
-    "The collapsed unified sidebar must remain a stable icon rail and never pop open on hover"
+      appCssSource.includes('.sidebar[data-sidebar-collapsed="true"]:hover,') &&
+      appCssSource.includes('box-shadow: var(--shadow-popover);') &&
+      appCssSource.includes('justify-content: center;'),
+    "The collapsed sidebar must expand over content on hover with centered compact branding"
   );
   assert(
     layoutSource.includes('id="akes-inspector-toggle"') &&
@@ -988,7 +992,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
       appJsSource.includes("Next message · after current response"),
     "A second text sent during generation must be visibly queued as a separate next turn, not silently steered into the current answer"
   );
-  console.log("✔ Test 40: Stable compact sidebar, queued turns, and inspector toggle passed");
+  console.log("✔ Test 40: Hover-expandable sidebar, queued turns, and inspector toggle passed");
 })();
 
 (function testMobileNavLayoutIsolationAndHeaderActions() {
