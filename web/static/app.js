@@ -7368,8 +7368,11 @@
       var applied = Boolean(d && d.auto_update);
       cbs.forEach(function (cb) { cb.checked = applied; });
       if (lastVersionCheckPayload) lastVersionCheckPayload.auto_update = applied;
+      if (d && d.check_started) fetchVersionCheck(false, null, true);
       uiToast(applied
-        ? (ru ? "Автообновление в фоне включено" : "Background auto-update enabled")
+        ? (d && d.check_started
+          ? (ru ? "Автообновление включено — проверяю обновления сейчас" : "Auto-update enabled — checking for updates now")
+          : (ru ? "Автообновление в фоне включено" : "Background auto-update enabled"))
         : (ru ? "Автообновление в фоне выключено" : "Background auto-update disabled"), "success");
     }).catch(function (err) {
       cbs.forEach(function (cb) { cb.checked = !nextVal; });

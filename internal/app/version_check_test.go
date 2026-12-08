@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AVP-Dev/akes/internal/buildinfo"
 )
@@ -161,8 +162,75 @@ func TestSemverCompareAndVersionCheckEndpoint(t *testing.T) {
 	}
 }
 
+func TestEnablingAutoUpdateImmediatelyChecksAvailableRelease(t *testing.T) {
+	a := newTestApp(t)
+	assetName := expectedReleaseAssetName()
+	newBin := []byte("updated-binary")
+	sum := sha256.Sum256(newBin)
+	sumHex := hex.EncodeToString(sum[:])
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v9.9.9", "name": "AKES v9.9.9", "html_url": srv.URL + "/release",
+				"assets": []map[string]any{
+					{"name": assetName, "browser_download_url": srv.URL + "/binary"},
+					{"name": "SHA256SUMS.txt", "browser_download_url": srv.URL + "/sums"},
+				},
+			})
+		case "/sums":
+			_, _ = fmt.Fprintf(w, "%s  %s\n", sumHex, assetName)
+		case "/binary":
+			_, _ = w.Write(newBin)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	binPath := filepath.Join(t.TempDir(), "akes")
+	if err := os.WriteFile(binPath, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.verCache.apiURL = srv.URL + "/latest"
+	a.verCache.client = srv.Client()
+	a.verCache.downloadClient = srv.Client()
+	a.verCache.execPathFn = func() (string, error) { return binPath, nil }
+	restarted := make(chan string, 1)
+	a.SetRestartHook(func(p string) { restarted <- p })
+
+	req := httptest.NewRequest(http.MethodPost, "/api/version/auto-update", strings.NewReader(`{"enabled":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.handleSetAutoUpdate(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("enable auto-update: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		AutoUpdate   bool `json:"auto_update"`
+		CheckStarted bool `json:"check_started"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || !response.AutoUpdate || !response.CheckStarted {
+		t.Fatalf("expected enabled preference and immediate check signal, response=%+v err=%v", response, err)
+	}
+	select {
+	case <-restarted:
+	case <-time.After(5 * time.Second):
+		progress := a.getUpdateProgress()
+		t.Fatalf("enabling auto-update should immediately check and install an available release; progress=%+v", progress)
+	}
+	got, err := os.ReadFile(binPath)
+	if err != nil || string(got) != string(newBin) {
+		t.Fatalf("expected background update on enable, got %q err=%v", got, err)
+	}
+}
+
 func TestAutoUpdateSettingAndBackgroundExecution(t *testing.T) {
 	a := newTestApp(t)
+	// This test separately exercises preference persistence and a manually driven
+	// background update; the immediate-on-enable behavior has its own integration test.
+	// Keep the app background worker disabled while this fixture replaces version-cache dependencies.
+	a.bgCtx = nil
 	if !a.isAutoUpdateEnabled(context.Background()) {
 		t.Fatal("expected server auto_update enabled by default")
 	}

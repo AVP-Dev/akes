@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.4] - 2026-12-08
+
+### Fixed
+- Enabling server auto-update now starts an immediate background release check instead of waiting up to 15 minutes for the next polling interval. The UI surfaces that check and the background process records unsupported/error outcomes rather than remaining silently in a checking state.
+
+### Verification
+- Regression test reproduces the former behavior (no update after enabling), then verifies the available release is fetched and applied automatically after the preference is turned on.
+- `./scripts/verify-project.sh` — all 8 required checks passed, 0 warnings; frontend 43/43; race tests, secret scan, and Linux amd64/arm64 builds passed.
+
 ## [0.7.3] - 2026-12-08
 
 ### Added

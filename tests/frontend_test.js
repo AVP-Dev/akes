@@ -653,6 +653,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
       appCssSource.includes("akes-has-update") &&
       appJsSource.includes("initUpdateCornerPopover") &&
       appJsSource.includes("setAutoUpdatePreference") &&
+      appJsSource.includes("d.check_started") &&
       appJsSource.includes("startInteractiveSelfUpdate"),
     "Top-right circular update ring and floating progress popover must be wired cleanly"
   );

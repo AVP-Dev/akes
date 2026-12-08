@@ -444,7 +444,35 @@ func (a *Application) handleSetAutoUpdate(w http.ResponseWriter, r *http.Request
 		writeVersionErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"auto_update": enabled})
+	autoEnabled := a.isAutoUpdateEnabled(r.Context())
+	checkStarted := enabled && autoEnabled && a.bgCtx != nil && a.bgCtx.Err() == nil
+	if checkStarted {
+		ctx := a.bgCtx
+		a.setUpdateProgress("checking", "", 0, 0, "checking latest release", "", true)
+		go func() {
+			st := a.refreshVersionStatus(ctx)
+			switch {
+			case ctx.Err() != nil:
+				return
+			case st.Error != "" && st.LatestVersion == "":
+				a.setUpdateProgress("error", "", 0, 0, st.Error, st.Error, true)
+			case !st.UpdateAvailable:
+				a.setUpdateProgress("idle", st.LatestVersion, 0, 0, "no update available", "", true)
+			case !st.CanSelfUpdate:
+				a.setUpdateProgress("error", st.LatestVersion, 0, 0, st.SelfUpdateReason, st.SelfUpdateReason, true)
+			default:
+				a.verCache.mu.RLock()
+				hasRestartHook := a.verCache.restartHook != nil
+				a.verCache.mu.RUnlock()
+				if !hasRestartHook {
+					a.setUpdateProgress("error", st.LatestVersion, 0, 0, "automatic update restart hook unavailable", "automatic update restart hook unavailable", true)
+					return
+				}
+				a.maybeAutoUpdate(ctx, st)
+			}
+		}()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"auto_update": autoEnabled, "check_started": checkStarted})
 }
 
 func writeVersionErr(w http.ResponseWriter, status int, msg string) {
