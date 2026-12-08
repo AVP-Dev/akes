@@ -60,6 +60,7 @@ github:
 - `github.client_secret` (plain value) also exists for setups without env management —
   prefer the `_env` variant on servers.
 - Restart AKES (or save via the admin UI, which applies immediately).
+- A valid Client ID is required for Device Flow. AKES does not include a shared/default OAuth Client ID; without one, code issuance is disabled and the UI points to this configuration step.
 
 ## 3. Connect an account
 

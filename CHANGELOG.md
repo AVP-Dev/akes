@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.5] - 2026-12-08
+
+### Fixed
+- Desktop external HTTP(S) links now open through the computer's default browser, including links using `target="_blank"`; unsupported schemes and embedded URL credentials are rejected.
+- GitHub Device Flow no longer sends an invalid built-in placeholder Client ID. When no GitHub Client ID is configured, the connection action is disabled with setup guidance and the API returns a direct configuration error.
+
+### Verification
+- Added regression coverage for external URL validation, configured GitHub Client ID requirements, and desktop link routing.
+
 ## [0.7.4] - 2026-12-08
 
 ### Fixed

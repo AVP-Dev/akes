@@ -48,12 +48,15 @@
       {{if $d.GitHub.WebFlowAvailable}}
         <a class="btn btn-sm" href="/api/github/web/start">{{if $ru}}Войти через GitHub{{else}}Sign in via GitHub{{end}}</a>
       {{end}}
-      <button type="button" class="btn btn-primary btn-sm" onclick="akesGitHubDeviceFlow(this)">
+      <button type="button" class="btn btn-primary btn-sm" onclick="akesGitHubDeviceFlow(this)" {{if not $d.GitHub.ClientIDSet}}disabled{{end}}>
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-shield"/></svg>
         <span>{{if $ru}}Подключить GitHub{{else}}Connect GitHub{{end}}</span>
       </button>
     </div>
   </div>
+  {{if not $d.GitHub.ClientIDSet}}
+    <p class="muted text-xs mt-sm mb-0">{{if $ru}}Для получения кода сначала настройте GitHub App: добавьте Client ID в «Настройки администратора → GitHub App». Секрет для Device Flow не нужен.{{else}}To get an authorization code, first configure a GitHub App Client ID in Admin Settings → GitHub App. Device Flow does not need a client secret.{{end}}</p>
+  {{end}}
   <div id="akes-gh-device-flow" class="mt-sm" hidden>
     <div class="local-card">
       <p class="mb-xs">{{if $ru}}1. Откройте{{else}}1. Open{{end}} <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">github.com/login/device</a></p>

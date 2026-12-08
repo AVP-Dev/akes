@@ -206,6 +206,23 @@ func TestEnvRefAccount(t *testing.T) {
 	_ = os.Unsetenv("AKES_TEST_GH_TOKEN")
 }
 
+func TestStartDeviceFlowRequiresClientID(t *testing.T) {
+	requested := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = true
+		_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "device", "user_code": "USER-CODE"})
+	}))
+	defer srv.Close()
+
+	o := NewOAuthClient(srv.URL, "", "", "", nil)
+	if _, err := o.StartDeviceFlow(context.Background()); err == nil || !strings.Contains(err.Error(), "Client ID is required") {
+		t.Fatalf("expected missing Client ID error, got %v", err)
+	}
+	if requested {
+		t.Fatal("must not request a device code without a configured Client ID")
+	}
+}
+
 func TestDeviceFlowLifecycle(t *testing.T) {
 	var stage atomic.Value
 	stage.Store("pending")

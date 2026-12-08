@@ -385,6 +385,28 @@ fn restart_local_core(app: AppHandle, state: tauri::State<'_, AppState>) -> Resu
     state.sidecar.start(&app)
 }
 
+fn parse_external_http_url(raw: &str) -> Result<Url, String> {
+    let url = Url::parse(raw).map_err(|e| format!("invalid external URL: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(
+            "only HTTP(S) links without embedded credentials can be opened externally".to_string(),
+        );
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let parsed = parse_external_http_url(&url)?;
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|e| format!("failed to open external URL: {e}"))
+}
+
 #[tauri::command]
 fn notify_user(app: AppHandle, title: String, body: String) -> Result<(), String> {
     app.notification()
@@ -566,6 +588,7 @@ pub fn run() {
             pick_directory,
             restart_local_core,
             notify_user,
+            open_external_url,
             check_desktop_update,
             apply_desktop_update,
             set_desktop_auto_update,
@@ -602,7 +625,21 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{origin_capability_pattern, should_hide_on_close};
+    use super::{origin_capability_pattern, parse_external_http_url, should_hide_on_close};
+
+    #[test]
+    fn external_url_validation_accepts_http_and_https_and_rejects_other_schemes_or_credentials() {
+        assert_eq!(
+            parse_external_http_url("https://github.com/login/device")
+                .unwrap()
+                .as_str(),
+            "https://github.com/login/device"
+        );
+        assert!(parse_external_http_url("http://example.com/path").is_ok());
+        assert!(parse_external_http_url("javascript:alert(1)").is_err());
+        assert!(parse_external_http_url("file:///etc/passwd").is_err());
+        assert!(parse_external_http_url("https://user:pass@example.com").is_err());
+    }
 
     #[test]
     fn only_macos_main_window_close_is_intercepted_for_hide_to_dock() {

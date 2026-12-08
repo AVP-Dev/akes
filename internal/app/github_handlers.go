@@ -134,6 +134,11 @@ func (a *Application) handleGitHubStatus(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *Application) handleGitHubDeviceStart(w http.ResponseWriter, r *http.Request) {
+	cfg := a.currentConfig().GitHub
+	if strings.TrimSpace(cfg.ClientID) == "" && strings.TrimSpace(cfg.DeviceClientID) == "" {
+		http.Error(w, "GitHub OAuth Client ID is not configured. Register a GitHub App and set github.client_id (or github.device_client_id).", http.StatusBadRequest)
+		return
+	}
 	oauth := a.githubOAuth()
 	if oauth == nil {
 		writeGitHubError(w, errors.New("GitHub OAuth client is not configured"))

@@ -200,6 +200,20 @@ func TestOAuthStateSingleUse(t *testing.T) {
 	}
 }
 
+func TestGitHubDeviceStartRequiresConfiguredClientID(t *testing.T) {
+	app, cookie, csrf := ghTestApp(t)
+	app.Config.GitHub.ClientID = ""
+	app.Config.GitHub.DeviceClientID = ""
+
+	rr := ghJSON(t, app, cookie, csrf, http.MethodPost, "/api/github/device/start", nil)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when Client ID is missing, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "github.client_id") {
+		t.Fatalf("expected actionable Client ID setup guidance, got %q", rr.Body.String())
+	}
+}
+
 func TestGitHubDeviceFlowUsesConfiguredClientID(t *testing.T) {
 	for _, tc := range []struct {
 		name, clientID, deviceClientID, wantClientID string

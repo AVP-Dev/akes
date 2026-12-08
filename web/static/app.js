@@ -72,6 +72,24 @@
     }
     return null;
   }
+
+  function handleDesktopExternalLinkClick(evt, invoke) {
+    if (!invoke || evt.defaultPrevented || evt.button !== 0) return;
+    var link = evt.target && evt.target.closest ? evt.target.closest("a[href]") : null;
+    if (!link) return;
+    var url;
+    try { url = new URL(link.href, window.location.href); } catch (_) { return; }
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.origin === window.location.origin) return;
+    evt.preventDefault();
+    evt.stopImmediatePropagation();
+    invoke("open_external_url", { url: url.href }).catch(function (error) {
+      uiToast((isRU() ? "Не удалось открыть ссылку: " : "Could not open link: ") + String(error), "error");
+    });
+  }
+
+  document.addEventListener("click", function (evt) {
+    handleDesktopExternalLinkClick(evt, getTauriNotifyInvoke());
+  }, true);
   function isDesktopNotifyUnfocused(force) {
     if (force) return true;
     var unfocused = document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());

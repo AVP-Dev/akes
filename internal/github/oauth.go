@@ -16,9 +16,6 @@ import (
 )
 
 const (
-	// DefaultDeviceClientID is the public OAuth app client ID used by the Device Flow.
-	// It carries no secret by design (GitHub Device Flow never requires one).
-	DefaultDeviceClientID = "Ov23liAKESDeviceFlow"
 	// DeviceFlowScopes are the minimum scopes required by the implemented features:
 	// repository browsing, clone/push (contents), and branch management.
 	DeviceFlowScopes = "repo,read:org"
@@ -150,7 +147,11 @@ func (o *OAuthClient) postForm(ctx context.Context, path string, form url.Values
 // StartDeviceFlow requests a device + user code pair from https://github.com/login/device/code.
 func (o *OAuthClient) StartDeviceFlow(ctx context.Context) (DeviceCode, error) {
 	var dc DeviceCode
-	form := url.Values{"client_id": {o.deviceClientID()}, "scope": {DeviceFlowScopes}}
+	clientID := strings.TrimSpace(o.deviceClientID())
+	if clientID == "" {
+		return DeviceCode{}, errors.New("GitHub OAuth Client ID is required for Device Flow")
+	}
+	form := url.Values{"client_id": {clientID}, "scope": {DeviceFlowScopes}}
 	if err := o.postForm(ctx, "/login/device/code", form, &dc); err != nil {
 		return DeviceCode{}, err
 	}

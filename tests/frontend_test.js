@@ -33,11 +33,15 @@ function buildSandbox() {
     String: String,
     Number: Number,
     Array: Array,
+    URL: URL,
+    window: { location: { href: "http://127.0.0.1:8080/projects", origin: "http://127.0.0.1:8080" } },
+    uiToast: function () {},
     JSON: JSON,
     isRU: function () { return true; },
     escapeHTML: null,
     tryRenderAdaptiveComponent: null,
-    renderMarkdownSegment: null
+    renderMarkdownSegment: null,
+    handleDesktopExternalLinkClick: null
   };
 
   const escapeMatch = appJsSource.match(/function escapeHTML\(str\)\s*\{[\s\S]*?\n  \}/);
@@ -48,6 +52,8 @@ function buildSandbox() {
 
   const mdMatch = appJsSource.match(/function renderMarkdownSegment\(text\)\s*\{[\s\S]*?\n  \}/);
   assert(mdMatch, "Must find renderMarkdownSegment in app.js");
+  const externalLinkMatch = appJsSource.match(/function handleDesktopExternalLinkClick\(evt, invoke\)\s*\{[\s\S]*?\n  \}/);
+  assert(externalLinkMatch, "Must find desktop external-link router in app.js");
 
   const code = `
     var ICON_COPY = '<svg></svg>';
@@ -55,6 +61,7 @@ function buildSandbox() {
     ${escapeMatch[0]}
     ${adaptiveMatch[0]}
     ${mdMatch[0]}
+    ${externalLinkMatch[0]}
   `;
 
   vm.createContext(sandbox);
@@ -62,7 +69,7 @@ function buildSandbox() {
   return sandbox;
 }
 
-const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildSandbox();
+const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDesktopExternalLinkClick } = buildSandbox();
 
 // TEST 1: XSS sanitization in escapeHTML
 (function testEscapeHTML() {
@@ -308,6 +315,23 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(appJsSource.includes("adaptive-sequence-wrap"), "app.js must handle sequences");
   assert(appJsSource.includes("adaptive-breakdown-wrap"), "app.js must handle breakdowns");
   assert(appJsSource.includes("data-plain-text"), "app.js must support data-plain-text for copy/TTS");
+  assert(appJsSource.includes('document.addEventListener("click", function (evt)') && appJsSource.includes('handleDesktopExternalLinkClick(evt, getTauriNotifyInvoke())'), "Desktop external-link router must capture clicks before other handlers");
+  const calls = [];
+  let prevented = false;
+  let stopped = false;
+  const externalEvent = {
+    defaultPrevented: false,
+    button: 0,
+    target: { closest: () => ({ href: "https://github.com/login/device" }) },
+    preventDefault: () => { prevented = true; },
+    stopImmediatePropagation: () => { stopped = true; },
+  };
+  handleDesktopExternalLinkClick(externalEvent, (command, args) => { calls.push([command, args]); return Promise.resolve(); });
+  assert(prevented && stopped && calls.length === 1, "Desktop external link click must suppress WebView navigation and invoke the native opener");
+  assert(calls[0][0] === "open_external_url" && calls[0][1].url === "https://github.com/login/device", "Desktop opener must receive the clicked HTTP(S) URL");
+  calls.length = 0;
+  handleDesktopExternalLinkClick({ ...externalEvent, preventDefault: () => {}, stopImmediatePropagation: () => {}, target: { closest: () => ({ href: "http://127.0.0.1:8080/settings" }) } }, (command, args) => { calls.push([command, args]); return Promise.resolve(); });
+  assert(calls.length === 0, "Same-origin links must stay inside the AKES WebView");
   console.log("✔ Test 14: app.js source integrity passed");
 })();
 
@@ -847,7 +871,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v38";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v39";'),
     "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(

@@ -1,5 +1,12 @@
 # State Ledger — AKES
 
+## Release Candidate: v0.7.5 — Desktop External Links and GitHub Device Flow
+
+- **Root cause—external links:** Desktop web pages use `target="_blank"` for external links, while the app's PJAX click handler skips non-`_self` targets. The native `on_navigation` callback only covers the current WebView, so the new-window navigation was not reliably handed to the OS browser. Desktop clicks now route HTTP(S) URLs through a validated native opener command; browser deployments retain native link behavior. Non-HTTP(S) schemes and embedded credentials are rejected. Added Rust URL validation and frontend routing regression checks.
+- **Root cause—missing GitHub code:** When neither `github.client_id` nor `github.device_client_id` was configured, AKES submitted a literal placeholder Client ID (`Ov23liAKESDeviceFlow`) to GitHub. Since Device Flow needs a real Client ID from a registered GitHub App/OAuth App, GitHub would reject the request before issuing a user code. Removed the placeholder fallback, added actionable API feedback and disabled the Connect action until configured, plus a regression test. The Client ID must be set by the deployment owner; it is not embedded in source.
+- **Verification:** `./scripts/verify-project.sh` passed all 8 required checks, 0 warnings; frontend 43/43; race tests, secret scan, and Linux amd64/arm64 builds passed. Desktop `cargo test` passed 12 tests. Negative mutation checks confirmed the external-link and missing-Client-ID regressions fail when their guards are removed. `git diff --check` is clean.
+- Version set to 0.7.5; awaiting approval before commit/publish.
+
 ## Release Candidate: v0.7.4 — Auto-Update Responsiveness
 
 - **Auto-update root cause and fix:** The preference endpoint only persisted `updates.auto_update`; it did not check for releases. The background loop checks on startup and then every 15 minutes, so enabling the preference after startup could leave an available release untouched until the next tick. Enabling now immediately launches a release check on the app background context, automatically applies an eligible update under the existing idle/restart/sandbox-independent update safeguards, and exposes progress/errors. A regression test failed before the fix (no background progress/restart after enabling) and passes after. `./scripts/verify-project.sh` passed all 8 required checks, 0 warnings, including race tests, secret scan, and Linux amd64/arm64 builds; frontend 43/43.

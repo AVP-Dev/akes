@@ -23,9 +23,6 @@ func (a *Application) githubOAuth() *github.OAuthClient {
 		// Keep the dedicated override for deployments with a separate device client.
 		deviceID = strings.TrimSpace(cfg.ClientID)
 	}
-	if deviceID == "" {
-		deviceID = github.DefaultDeviceClientID
-	}
 	return github.NewOAuthClient(cfg.OAuthBaseURL, deviceID, cfg.ClientID, secret, a.Redactor)
 }
 
