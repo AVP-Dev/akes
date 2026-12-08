@@ -462,7 +462,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(appJsSource.includes("function appendArtifactChips("), "app.js must provide appendArtifactChips for generated artifacts");
   assert(appJsSource.includes('href.indexOf("/artifacts/") === 0'), "PJAX navigation must bypass /artifacts/ download links");
   assert(chatHtml.includes("MessageArtifacts") && chatHtml.includes("msg-artifact-chip"), "chat.html must render persisted generated artifacts as downloadable attachments");
-  console.log("✔ Test 25: Local code execution status and artifact attachment UI passed");
+  assert(chatHtml.includes("MessageAttachments") && chatHtml.includes("attachment-name") && chatHtml.includes("formatBytes $att.SizeBytes"), "chat.html must render persisted attachment names, types, and human-readable sizes");
+  assert(appJsSource.includes("function formatAttachmentSize(bytes)") && appJsSource.includes('card.className = "attachment-card attachment-pending"'), "composer must show uploaded files as removable preview cards with formatted size");
+  assert(appJsSource.includes('lnk.className = "msg-attachment"') && appJsSource.includes('meta.textContent = (att.mime_type || att.kind || "file")'), "newly sent messages must render attached file metadata consistently with history");
+  console.log("✔ Test 25: Local code execution status and attachment cards passed");
 })();
 
 // TEST 26: Failed/timed-out code_execute renders error status in both history and live SSE
@@ -699,8 +702,8 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   const accountHtml = fs.readFileSync(path.join(__dirname, "../web/templates/account.html"), "utf-8");
   const adminHtml = fs.readFileSync(path.join(__dirname, "../web/templates/admin.html"), "utf-8");
 
-  // Sidebar nav includes /memory while settings_subnav excludes /memory
-  const sidebarNavStart = layoutHtml.indexOf('<nav class="rail-nav nav-links"');
+  // Unified sidebar nav includes /memory while settings_subnav excludes /memory
+  const sidebarNavStart = layoutHtml.indexOf('<nav class="panel-mobile-nav"');
   const sidebarNav = sidebarNavStart >= 0 ? layoutHtml.slice(sidebarNavStart, layoutHtml.indexOf("</nav>", sidebarNavStart)) : "";
   assert(sidebarNav.includes('href="/memory"'), "Sidebar nav must include /memory link");
   const subnavStart = settingsHtml.indexOf('{{define "settings_subnav"}}');
@@ -800,26 +803,24 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 35: Restructured settings architecture, admin gating, and sub-pages passed");
 })();
 
-(function testSpatialRailAndCollapsiblePanels() {
+(function testUnifiedSidebarAndCollapsibleInspector() {
   assert(
     tokensCssSource.includes('--rail-w: 52px;') &&
-      tokensCssSource.includes('--panel-w: 224px;') &&
+      tokensCssSource.includes('--panel-w: 252px;') &&
       tokensCssSource.includes('--inspector-w: 352px;'),
-    "The spatial shell must expose 52px rail, 224px context panel, and 352px inspector tokens"
+    "The unified shell must expose a 52px compact sidebar, 252px expanded sidebar, and 352px inspector"
   );
   assert(
-    appCssSource.includes('.icon-rail {') &&
-      appCssSource.includes('width: var(--rail-w);') &&
-      appCssSource.includes('flex: 0 0 var(--rail-w);'),
-    "The icon rail must be a fixed 52px first column"
+    !layoutSource.includes('class="icon-rail"') &&
+      layoutSource.includes('class="panel-mobile-nav"') &&
+      layoutSource.includes('class="sidebar-brand"'),
+    "Primary navigation and the chat list must live in one unified sidebar"
   );
   const collapsedRule = appCssSource.slice(appCssSource.indexOf('.sidebar[data-sidebar-collapsed="true"],'));
   assert(
-    collapsedRule.includes('width: 0;') &&
-      collapsedRule.includes('flex: 0 0 0;') &&
-      collapsedRule.includes('opacity: 0;') &&
-      !collapsedRule.slice(0, 500).includes('min(260px'),
-    "Collapsing the context panel must remove it from the layout instead of shrinking into a second rail"
+    collapsedRule.includes('width: var(--rail-w);') &&
+      collapsedRule.includes('flex: 0 0 var(--rail-w);'),
+    "Collapsing the unified sidebar must retain a compact icon navigation rail"
   );
   assert(
     appCssSource.includes('.inspector[data-inspector-collapsed="true"]') &&
@@ -830,21 +831,29 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     appCssSource.includes('@media (max-width: 820px)') &&
       appCssSource.includes('.sidebar.open,') &&
       appCssSource.includes('transform: translateX(0);'),
-    "Mobile must expose the context panel as an off-canvas drawer"
+    "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v31";'),
-    "Static PWA cache must be versioned for the spatial shell redesign"
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v34";'),
+    "Static PWA cache must be versioned for the unified sidebar redesign"
   );
   assert(
-    layoutSource.includes('class="rail-logo"') &&
+    layoutSource.includes('class="sidebar-brand"') &&
       layoutSource.includes('id="akes-sidebar-toggle"') &&
       layoutSource.includes('id="akes-inspector-toggle"') &&
       appJsSource.includes('window.akesToggleSidebar()') &&
       appJsSource.includes('window.akesCloseInspector'),
-    "Rail, panel and inspector toggles must be wired across desktop and mobile"
+    "Unified sidebar and inspector toggles must be wired across desktop and mobile"
   );
-  console.log("✔ Test 36: Spatial rail, collapsible panel, and inspector passed");
+  assert(
+    layoutSource.includes('data-sidebar-list-view="chats"') &&
+      layoutSource.includes('data-sidebar-list-view="tasks"') &&
+      appJsSource.includes('localStorage.setItem(storageKey, view)') &&
+      layoutSource.includes('class="sidebar-project-group"') &&
+      layoutSource.includes('.Project.GitHubFullName'),
+    "Sidebar must provide a persisted Chats/Tasks switch and collapsible GitHub/Local project groups"
+  );
+  console.log("✔ Test 36: Unified navigation sidebar and inspector passed");
 })();
 
 (function testCommandPaletteAndRuntimeStatus() {
@@ -949,19 +958,13 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 39: Offline font bundle and desktop token parity passed");
 })();
 
-(function testCollapsedPanelHoverRevealAndInspectorToggle() {
+(function testStableCompactSidebarAndInspectorToggle() {
   assert(
-    layoutSource.includes('id="akes-panel-hover-zone"') &&
-      appJsSource.includes("function initSidebarHoverReveal()") &&
-      appJsSource.includes('sb.classList.add("is-hover-open")') &&
-      appJsSource.includes('sb.classList.remove("is-hover-open")'),
-    "Collapsed context panel must reveal as an overlay on hover/focus"
-  );
-  assert(
-    appCssSource.includes(".sidebar[data-sidebar-collapsed=\"true\"].is-hover-open") &&
-      appCssSource.includes("position: absolute;\n    left: var(--rail-w);") &&
-      appCssSource.includes("width: var(--panel-w);"),
-    "Hover reveal must be an absolute overlay so the header never shifts"
+    !layoutSource.includes('id="akes-panel-hover-zone"') &&
+      !appJsSource.includes("function initSidebarHoverReveal()") &&
+      !appJsSource.includes('sb.classList.add("is-hover-open")') &&
+      appCssSource.includes('width: var(--rail-w);'),
+    "The collapsed unified sidebar must remain a stable icon rail and never pop open on hover"
   );
   assert(
     layoutSource.includes('id="akes-inspector-toggle"') &&
@@ -969,7 +972,23 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
       !appJsSource.includes("insp.classList.add(\"is-hover-open\")"),
     "The content-heavy right inspector must stay button-driven, not hover-driven"
   );
-  console.log("✔ Test 40: Collapsed panel hover reveal and inspector toggle passed");
+  assert(
+    layoutSource.includes('aria-controls="akes-sidebar"') &&
+      appJsSource.includes('window.innerWidth <= 820 ? open : sb.getAttribute("data-sidebar-collapsed") !== "true"') &&
+      appJsSource.includes('evt.key === "Escape" && window.innerWidth <= 820'),
+    "Sidebar expanded state and Escape behavior must reflect the mobile drawer, not desktop collapse preference"
+  );
+  var queueStart = appJsSource.indexOf("var runActive = !!");
+  var queueEnd = appJsSource.indexOf("// Append user bubble immediately", queueStart);
+  var queueCode = appJsSource.slice(queueStart, queueEnd);
+  assert(
+    queueCode.includes("queuedTurnText = text") &&
+      !queueCode.includes("/steer") &&
+      appJsSource.includes("dispatchQueuedTurn();") &&
+      appJsSource.includes("Next message · after current response"),
+    "A second text sent during generation must be visibly queued as a separate next turn, not silently steered into the current answer"
+  );
+  console.log("✔ Test 40: Stable compact sidebar, queued turns, and inspector toggle passed");
 })();
 
 (function testMobileNavLayoutIsolationAndHeaderActions() {

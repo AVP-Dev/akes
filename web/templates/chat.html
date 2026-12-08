@@ -39,11 +39,17 @@
           <div class="msg msg-{{.Role}}{{if .ToolCalls}} msg-intermediate{{end}}" data-msg-id="{{.ID}}" data-role="{{.Role}}"{{if .ToolCalls}} data-intermediate="1" hidden{{end}}>
             {{if ne .Role "user"}}<div class="msg-role">{{if .ModelID}}{{.ModelID}}{{else}}AKES{{end}}</div>{{end}}
             {{if .AttachmentIDs}}
-              <div class="msg-atts">
+              <div class="msg-atts msg-attachments">
                 {{range .AttachmentIDs}}
-                  <a href="/attachments/{{.}}" target="_blank" class="msg-att-link">
-                    <img src="/attachments/{{.}}" alt="Вложение" class="msg-att-img" loading="lazy" onerror="this.outerHTML='<span class=\'meta-chip\'>Вложение</span>'">
-                  </a>
+                  {{$att := index $d.MessageAttachments .}}
+                  {{if $att.ID}}
+                    <a href="/attachments/{{$att.ID}}" class="msg-attachment{{if eq $att.Kind "image"}} msg-attachment-image{{end}}" data-attachment-id="{{$att.ID}}"{{if eq $att.Kind "image"}} target="_blank" rel="noopener"{{end}} title="{{$att.SafeName}} · {{$att.MimeType}} · {{formatBytes $att.SizeBytes}}">
+                      {{if eq $att.Kind "image"}}<img src="/attachments/{{$att.ID}}" alt="{{$att.SafeName}}" class="msg-att-img" loading="lazy">{{else}}<span class="attachment-file-icon" aria-hidden="true">{{if eq $att.Kind "audio"}}♫{{else if eq $att.Kind "video"}}▶{{else}}▤{{end}}</span>{{end}}
+                      <span class="attachment-info"><span class="attachment-name">{{$att.SafeName}}</span><span class="attachment-meta">{{if eq $att.Kind "image"}}{{if eq $.Lang "ru"}}Изображение{{else}}Image{{end}}{{else if eq $att.Kind "audio"}}{{if eq $.Lang "ru"}}Аудио{{else}}Audio{{end}}{{else if eq $att.Kind "video"}}{{if eq $.Lang "ru"}}Видео{{else}}Video{{end}}{{else}}{{$att.MimeType}}{{end}} · {{formatBytes $att.SizeBytes}}</span></span>
+                    </a>
+                  {{else}}
+                    <a href="/attachments/{{.}}" class="msg-attachment msg-attachment-missing" title="{{if eq $.Lang "ru"}}Скачать вложение{{else}}Download attachment{{end}}"><span class="attachment-file-icon" aria-hidden="true">📎</span><span class="attachment-info"><span class="attachment-name">{{if eq $.Lang "ru"}}Вложение{{else}}Attachment{{end}}</span><span class="attachment-meta">{{if eq $.Lang "ru"}}Файл недоступен для предпросмотра{{else}}Preview unavailable{{end}}</span></span></a>
+                  {{end}}
                 {{end}}
               </div>
             {{end}}

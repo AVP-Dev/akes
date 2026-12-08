@@ -37,6 +37,16 @@
 </div>
 {{end}}
 
+{{define "sidebar_project_item"}}
+<a class="panel-row" href="/projects?q={{.Project.Name}}" title="{{.Project.LocalPath}}">
+  <span class="panel-row-body">
+    <span class="panel-row-title">{{.Project.Name}}</span>
+    <span class="panel-row-meta mono">{{if .Project.GitHubFullName}}{{.Project.GitHubFullName}}{{else}}{{.Project.DefaultBranch}}{{end}}{{if .Project.LastSyncSHA}} · {{printf "%.7s" .Project.LastSyncSHA}}{{end}}</span>
+  </span>
+  <span class="status-dot status-{{.Project.LastSyncStatus}}" aria-hidden="true"></span>
+</a>
+{{end}}
+
 {{define "chat_header_project"}}
 {{$d := .Data}}
 {{$activeProjID := $d.ActiveConv.ProjectID}}
@@ -156,6 +166,37 @@
 {{end}}
 {{end}}
 
+{{define "sidebar_list_switch"}}
+<div class="sidebar-list-switch" role="tablist" aria-label="{{if eq .Lang "ru"}}Списки{{else}}Lists{{end}}">
+  <button type="button" class="sidebar-list-tab" role="tab" id="sidebar-chats-tab" aria-controls="sidebar-chats-panel" data-sidebar-list-view="chats" aria-selected="true">{{if eq .Lang "ru"}}Чаты{{else}}Chats{{end}}</button>
+  <button type="button" class="sidebar-list-tab" role="tab" id="sidebar-tasks-tab" aria-controls="sidebar-tasks-panel" data-sidebar-list-view="tasks" aria-selected="false">{{if eq .Lang "ru"}}Задачи{{else}}Tasks{{end}}</button>
+</div>
+{{$hasPinned := false}}{{$hasToday := false}}{{$hasWeek := false}}{{$hasOlder := false}}
+{{range .Convs}}
+  {{$g := convGroup .Pinned .UpdatedAt}}
+  {{if eq $g "pinned"}}{{$hasPinned = true}}{{end}}
+  {{if eq $g "today"}}{{$hasToday = true}}{{end}}
+  {{if eq $g "week"}}{{$hasWeek = true}}{{end}}
+  {{if eq $g "older"}}{{$hasOlder = true}}{{end}}
+{{end}}
+<div id="sidebar-chats-panel" class="sidebar-history sidebar-list-panel" data-sidebar-list-panel="chats" role="tabpanel" aria-labelledby="sidebar-chats-tab" aria-label="{{if eq .Lang "ru"}}История чатов{{else}}Chat history{{end}}">
+  {{if $hasPinned}}<div class="history-group"><div class="history-group-label">{{if eq .Lang "ru"}}Закреплённые{{else}}Pinned{{end}}</div>{{range .Convs}}{{if eq (convGroup .Pinned .UpdatedAt) "pinned"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $.ActiveID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}</div>{{end}}
+  {{if $hasToday}}<div class="history-group"><div class="history-group-label">{{if eq .Lang "ru"}}Сегодня{{else}}Today{{end}}</div>{{range .Convs}}{{if eq (convGroup .Pinned .UpdatedAt) "today"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $.ActiveID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}</div>{{end}}
+  {{if $hasWeek}}<div class="history-group"><div class="history-group-label">{{if eq .Lang "ru"}}Прошлые 7 дней{{else}}Previous 7 days{{end}}</div>{{range .Convs}}{{if eq (convGroup .Pinned .UpdatedAt) "week"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $.ActiveID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}</div>{{end}}
+  {{if $hasOlder}}<div class="history-group"><div class="history-group-label">{{if eq .Lang "ru"}}Ранее{{else}}Earlier{{end}}</div>{{range .Convs}}{{if eq (convGroup .Pinned .UpdatedAt) "older"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $.ActiveID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}</div>{{end}}
+  {{if not .Convs}}<p class="panel-empty">{{if eq .Lang "ru"}}Чатов пока нет.{{else}}No chats yet.{{end}}</p>{{end}}
+</div>
+<div id="sidebar-tasks-panel" class="sidebar-task-list sidebar-list-panel" data-sidebar-list-panel="tasks" role="tabpanel" aria-labelledby="sidebar-tasks-tab" aria-label="{{if eq .Lang "ru"}}Задачи{{else}}Tasks{{end}}" hidden>
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Последние задачи{{else}}Recent tasks{{end}}</div>
+  <div class="panel-list">
+    {{range .Tasks}}
+      <a class="panel-row" href="/tasks#akes-task-{{.ID}}"><span class="panel-row-body"><span class="panel-row-title">{{.Title}}</span><span class="panel-row-meta mono">{{.Status}}{{if .ElapsedSeconds}} · {{.ElapsedSeconds}}s{{end}}</span></span><span class="status-pill status-{{.Status}}"><span class="status-dot" aria-hidden="true"></span></span></a>
+    {{else}}<p class="panel-empty">{{if eq $.Lang "ru"}}Задач пока нет.{{else}}No tasks yet.{{end}}</p>{{end}}
+  </div>
+  <a class="panel-add" href="/tasks">{{if eq .Lang "ru"}}Все задачи{{else}}All tasks{{end}} →</a>
+</div>
+{{end}}
+
 {{define "context_panel_body"}}
 {{if eq .ActiveNav "chat"}}
   <div class="panel-actions">
@@ -172,41 +213,7 @@
       <kbd>⌘K</kbd>
     </button>
   </div>
-  {{$activeConvID := .Data.ActiveConv.ID}}
-  {{$hasPinned := false}}{{$hasToday := false}}{{$hasWeek := false}}{{$hasOlder := false}}
-  {{range .SidebarConvs}}
-    {{$g := convGroup .Pinned .UpdatedAt}}
-    {{if eq $g "pinned"}}{{$hasPinned = true}}{{end}}
-    {{if eq $g "today"}}{{$hasToday = true}}{{end}}
-    {{if eq $g "week"}}{{$hasWeek = true}}{{end}}
-    {{if eq $g "older"}}{{$hasOlder = true}}{{end}}
-  {{end}}
-  <div class="sidebar-history" aria-label="Conversations">
-    {{if $hasPinned}}
-      <div class="history-group">
-        <div class="history-group-label">{{if eq .Lang "ru"}}Закреплённые{{else}}Pinned{{end}}</div>
-        {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "pinned"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
-      </div>
-    {{end}}
-    {{if $hasToday}}
-      <div class="history-group">
-        <div class="history-group-label">{{if eq .Lang "ru"}}Сегодня{{else}}Today{{end}}</div>
-        {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "today"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
-      </div>
-    {{end}}
-    {{if $hasWeek}}
-      <div class="history-group">
-        <div class="history-group-label">{{if eq .Lang "ru"}}Прошлые 7 дней{{else}}Previous 7 days{{end}}</div>
-        {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "week"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
-      </div>
-    {{end}}
-    {{if $hasOlder}}
-      <div class="history-group">
-        <div class="history-group-label">{{if eq .Lang "ru"}}Ранее{{else}}Earlier{{end}}</div>
-        {{range .SidebarConvs}}{{if eq (convGroup .Pinned .UpdatedAt) "older"}}{{template "conv_history_item" (dict "Conv" . "ActiveID" $activeConvID "CSRFToken" $.CSRFToken "Lang" $.Lang)}}{{end}}{{end}}
-      </div>
-    {{end}}
-  </div>
+  {{template "sidebar_list_switch" (dict "Convs" .SidebarConvs "Tasks" .SidebarTasks "ActiveID" .Data.ActiveConv.ID "CSRFToken" .CSRFToken "Lang" .Lang)}}
 {{else if eq .ActiveNav "projects"}}
   {{$d := .Data}}
   <form method="get" action="/projects" class="panel-search-form">
@@ -214,20 +221,22 @@
     <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-search"/></svg>
     <input class="panel-search-input" type="search" name="q" value="{{$d.Query}}" placeholder="{{call .T "chat.filter_repos"}}" aria-label="{{call .T "common.search"}}">
   </form>
-  <div class="panel-section-label">{{if eq .Lang "ru"}}Репозитории{{else}}Repositories{{end}}</div>
-  <div class="panel-list">
-    {{range $d.Projects}}
-      <a class="panel-row" href="/projects?q={{.Project.Name}}" title="{{.Project.LocalPath}}">
-        <span class="panel-row-body">
-          <span class="panel-row-title">{{.Project.Name}}</span>
-          <span class="panel-row-meta mono">{{.Project.DefaultBranch}}{{if .Project.LastSyncSHA}} · {{printf "%.7s" .Project.LastSyncSHA}}{{end}}</span>
-        </span>
-        <span class="status-dot status-{{.Project.LastSyncStatus}}" aria-hidden="true"></span>
-      </a>
-    {{else}}
-      <p class="panel-empty">{{if eq .Lang "ru"}}Проектов пока нет.{{else}}No repositories yet.{{end}}</p>
-    {{end}}
-  </div>
+  <div class="panel-section-label">{{if eq .Lang "ru"}}Проекты{{else}}Projects{{end}}</div>
+  {{$hasGitHubProjects := false}}{{$hasLocalProjects := false}}
+  {{range $d.Projects}}{{if .Project.GitHubFullName}}{{$hasGitHubProjects = true}}{{else}}{{$hasLocalProjects = true}}{{end}}{{end}}
+  {{if $hasGitHubProjects}}
+    <details class="sidebar-project-group" open>
+      <summary>GitHub</summary>
+      <div class="panel-list">{{range $d.Projects}}{{if .Project.GitHubFullName}}{{template "sidebar_project_item" .}}{{end}}{{end}}</div>
+    </details>
+  {{end}}
+  {{if $hasLocalProjects}}
+    <details class="sidebar-project-group" open>
+      <summary>{{if eq .Lang "ru"}}Локальные{{else}}Local{{end}}</summary>
+      <div class="panel-list">{{range $d.Projects}}{{if not .Project.GitHubFullName}}{{template "sidebar_project_item" .}}{{end}}{{end}}</div>
+    </details>
+  {{end}}
+  {{if not $d.Projects}}<p class="panel-empty">{{if eq .Lang "ru"}}Проектов пока нет.{{else}}No projects yet.{{end}}</p>{{end}}
   <a class="panel-add" href="/projects">
     <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
     <span>{{call .T "projects.add"}}</span>
@@ -245,20 +254,7 @@
     <span class="panel-stat"><span>{{if eq .Lang "ru"}}В работе{{else}}Running{{end}}</span><strong class="tabular-nums">{{$running}}</strong></span>
     <span class="panel-stat"><span>{{if eq .Lang "ru"}}Готово{{else}}Completed{{end}}</span><strong class="tabular-nums">{{$completed}}</strong></span>
   </div>
-  <div class="panel-section-label">{{if eq .Lang "ru"}}Очередь выполнения{{else}}Execution queue{{end}}</div>
-  <div class="panel-list">
-    {{range $d.Tasks}}
-      <a class="panel-row" href="/tasks#akes-task-{{.Task.ID}}">
-        <span class="panel-row-body">
-          <span class="panel-row-title">{{.Task.Title}}</span>
-          <span class="panel-row-meta mono">{{.Task.Status}}{{if .Task.ElapsedSeconds}} · {{.Task.ElapsedSeconds}}s{{end}}</span>
-        </span>
-        <span class="status-pill status-{{.Task.Status}}"><span class="status-dot" aria-hidden="true"></span></span>
-      </a>
-    {{else}}
-      <p class="panel-empty">{{if eq .Lang "ru"}}Задач пока нет.{{else}}No tasks yet.{{end}}</p>
-    {{end}}
-  </div>
+  {{template "sidebar_list_switch" (dict "Convs" .SidebarConvs "Tasks" .SidebarTasks "ActiveID" "" "CSRFToken" .CSRFToken "Lang" .Lang)}}
 {{else if eq .ActiveNav "agents"}}
   {{$d := .Data}}
   <div class="panel-section-label">{{if eq .Lang "ru"}}Агенты и MCP{{else}}Agents &amp; MCP{{end}}</div>
@@ -328,7 +324,7 @@
 {{define "workspace_header"}}
 <header class="workspace-header">
   <div class="hdr-cluster hdr-cluster-left">
-    <button type="button" id="akes-sidebar-toggle" class="hdr-btn sidebar-toggle-btn" aria-label="Toggle sidebar" aria-expanded="true">
+    <button type="button" id="akes-sidebar-toggle" class="hdr-btn sidebar-toggle-btn" aria-label="Toggle sidebar" aria-controls="akes-sidebar" aria-expanded="true">
       <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-sidebar"/></svg>
     </button>
     {{if eq .ActiveNav "chat"}}{{template "chat_header_project" .}}{{end}}
@@ -631,86 +627,35 @@
 <body>
 {{template "icon_sprite"}}
 <div class="app-shell" data-active-nav="{{.ActiveNav}}">
-  <aside class="icon-rail" aria-label="{{if eq .Lang "ru"}}Основная навигация{{else}}Primary navigation{{end}}">
-    <a href="/" class="rail-logo" title="{{.AppName}} v{{.Version}}" aria-label="{{.AppName}}">
-      <svg viewBox="0 0 120 120" fill="none" aria-hidden="true">
-        <path d="M28 92 V56 L56 28 H66 V44 L42 68 V92 H28 Z" fill="currentColor"/>
-        <path d="M72 44 H86 V92 H72 V76 H54 V62 H72 V44 Z" class="logo-accent"/>
-      </svg>
-    </a>
-    <div class="rail-divider" aria-hidden="true"></div>
-    <nav class="rail-nav nav-links" aria-label="{{if eq .Lang "ru"}}Разделы{{else}}Sections{{end}}">
-      <a class="rail-btn nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/" title="{{call .T "nav.chat"}}" aria-label="{{call .T "nav.chat"}}">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg>
-      </a>
-      <a class="rail-btn nav-link {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects" title="{{call .T "nav.projects"}}" aria-label="{{call .T "nav.projects"}}">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-folder"/></svg>
-      </a>
-      <a class="rail-btn nav-link {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks" title="{{call .T "nav.tasks"}}" aria-label="{{call .T "nav.tasks"}}">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-tasks"/></svg>
-      </a>
-      <a class="rail-btn nav-link {{if eq .ActiveNav "agents"}}active{{end}}" href="/agents" title="{{call .T "nav.agents"}}" aria-label="{{call .T "nav.agents"}}">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-terminal"/></svg>
-      </a>
-      <a class="rail-btn nav-link {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory" title="{{call .T "nav.memory"}}" aria-label="{{call .T "nav.memory"}}">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-memory"/></svg>
-      </a>
-    </nav>
-    <div class="rail-footer">
-      <form method="post" action="/ui/theme" data-theme-form class="rail-form">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <input type="hidden" name="next" value="{{.CurrentPath}}">
-        <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else if eq .Theme "light"}}auto{{else}}dark{{end}}">
-        <button type="submit" class="rail-btn theme-toggle-btn" data-theme-toggle title="{{call .T "theme.toggle"}}: {{if eq .Theme "dark"}}{{call .T "theme.dark"}}{{else if eq .Theme "light"}}{{call .T "theme.light"}}{{else}}{{call .T "theme.auto"}}{{end}}" aria-label="{{call .T "theme.toggle"}}">
-          <svg class="ico ico-sm theme-ico theme-ico-dark" aria-hidden="true"><use href="#ico-moon"/></svg>
-          <svg class="ico ico-sm theme-ico theme-ico-light" aria-hidden="true"><use href="#ico-sun"/></svg>
-          <svg class="ico ico-sm theme-ico theme-ico-auto" aria-hidden="true"><use href="#ico-monitor"/></svg>
-        </button>
-      </form>
-      <a class="rail-btn {{if or (eq .ActiveNav "settings") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "about") (eq .ActiveNav "onboarding")}}active{{end}}" href="/settings" title="{{call .T "nav.settings"}}" aria-label="{{call .T "nav.settings"}}">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-settings"/></svg>
-      </a>
-      <a class="rail-profile" href="/account" title="{{if eq .Lang "ru"}}Профиль{{else}}Profile{{end}}: {{.Username}}" aria-label="{{if eq .Lang "ru"}}Профиль{{else}}Profile{{end}}">
-        <span aria-hidden="true">{{printf "%.1s" .Username}}</span>
-      </a>
-    </div>
-  </aside>
-
   <div id="akes-sidebar-backdrop" class="sidebar-backdrop" onclick="akesCloseSidebar()" aria-hidden="true"></div>
-  <div id="akes-panel-hover-zone" class="panel-hover-zone" aria-hidden="true"></div>
-  <aside id="akes-sidebar" class="sidebar context-panel" data-sidebar-collapsed="false" aria-label="{{if eq .Lang "ru"}}Контекстная панель{{else}}Context panel{{end}}">
+  <aside id="akes-sidebar" class="sidebar context-panel" data-sidebar-collapsed="false" aria-label="{{if eq .Lang "ru"}}Основная навигация{{else}}Primary navigation{{end}}">
     <div class="panel-head">
-      <span class="panel-title">
-        {{if eq .ActiveNav "chat"}}{{if eq .Lang "ru"}}Сессии{{else}}Sessions{{end}}
-        {{else if eq .ActiveNav "projects"}}{{if eq .Lang "ru"}}Репозитории{{else}}Repositories{{end}}
-        {{else if eq .ActiveNav "tasks"}}{{if eq .Lang "ru"}}Очередь{{else}}Queue{{end}}
-        {{else if eq .ActiveNav "agents"}}{{if eq .Lang "ru"}}Агенты и MCP{{else}}Agents &amp; MCP{{end}}
-        {{else if eq .ActiveNav "memory"}}{{if eq .Lang "ru"}}Память{{else}}Memory{{end}}
-        {{else if eq .ActiveNav "onboarding"}}{{if eq .Lang "ru"}}Настройка{{else}}Setup{{end}}
-        {{else}}{{call .T "nav.settings"}}{{end}}
-      </span>
-      <button type="button" class="panel-close" data-sidebar-close aria-label="{{if eq .Lang "ru"}}Закрыть панель{{else}}Close panel{{end}}">
+      <a href="/" class="sidebar-brand" title="{{.AppName}} v{{.Version}}" aria-label="{{.AppName}}">
+        <svg viewBox="0 0 120 120" fill="none" aria-hidden="true">
+          <path d="M28 92 V56 L56 28 H66 V44 L42 68 V92 H28 Z" fill="currentColor"/>
+          <path d="M72 44 H86 V92 H72 V76 H54 V62 H72 V44 Z" class="logo-accent"/>
+        </svg>
+        <span>{{.AppName}}</span>
+      </a>
+      <button type="button" class="panel-close" data-sidebar-close aria-label="{{if eq .Lang "ru"}}Закрыть меню{{else}}Close menu{{end}}">
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-close"/></svg>
       </button>
     </div>
-    <nav class="panel-mobile-nav" aria-label="{{if eq .Lang "ru"}}Основная навигация{{else}}Primary navigation{{end}}">
-      <a class="panel-nav-item nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/">
+    <nav class="panel-mobile-nav" aria-label="{{if eq .Lang "ru"}}Разделы{{else}}Sections{{end}}">
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "chat"}}active{{end}}" href="/" title="{{call .T "nav.chat"}}" aria-label="{{call .T "nav.chat"}}">
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-chat"/></svg><span>{{call .T "nav.chat"}}</span>
       </a>
-      <a class="panel-nav-item nav-link {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects">
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "projects"}}active{{end}}" href="/projects" title="{{call .T "nav.projects"}}" aria-label="{{call .T "nav.projects"}}">
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-folder"/></svg><span>{{call .T "nav.projects"}}</span>
       </a>
-      <a class="panel-nav-item nav-link {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks">
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks" title="{{call .T "nav.tasks"}}" aria-label="{{call .T "nav.tasks"}}">
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-tasks"/></svg><span>{{call .T "nav.tasks"}}</span>
       </a>
-      <a class="panel-nav-item nav-link {{if eq .ActiveNav "agents"}}active{{end}}" href="/agents">
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "agents"}}active{{end}}" href="/agents" title="{{call .T "nav.agents"}}" aria-label="{{call .T "nav.agents"}}">
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-terminal"/></svg><span>{{call .T "nav.agents"}}</span>
       </a>
-      <a class="panel-nav-item nav-link {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory">
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "memory"}}active{{end}}" href="/memory" title="{{call .T "nav.memory"}}" aria-label="{{call .T "nav.memory"}}">
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-memory"/></svg><span>{{call .T "nav.memory"}}</span>
-      </a>
-      <a class="panel-nav-item nav-link {{if or (eq .ActiveNav "settings") (eq .ActiveNav "account") (eq .ActiveNav "admin") (eq .ActiveNav "about") (eq .ActiveNav "onboarding")}}active{{end}}" href="/settings">
-        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-settings"/></svg><span>{{call .T "nav.settings"}}</span>
       </a>
     </nav>
     <div class="panel-body" data-panel-body>
@@ -721,7 +666,25 @@
         <svg class="ico ico-sm shrink-0" aria-hidden="true"><use href="#ico-download"/></svg>
         <span>{{call .T "pwa.install"}}</span>
       </button>
+      <div class="sidebar-account-tools">
+        <a class="panel-nav-item nav-link sidebar-settings-link {{if or (eq .ActiveNav "settings") (eq .ActiveNav "admin") (eq .ActiveNav "about") (eq .ActiveNav "onboarding")}}active{{end}}" href="/settings" title="{{call .T "nav.settings"}}" aria-label="{{call .T "nav.settings"}}">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-settings"/></svg><span>{{call .T "nav.settings"}}</span>
+        </a>
+        <a class="sidebar-account nav-link {{if eq .ActiveNav "account"}}active{{end}}" href="/account" title="{{if eq .Lang "ru"}}Профиль{{else}}Profile{{end}}: {{.Username}}" aria-label="{{if eq .Lang "ru"}}Профиль{{else}}Profile{{end}}: {{.Username}}">
+          <span class="rail-profile" aria-hidden="true">{{printf "%.1s" .Username}}</span><span class="sidebar-account-name">{{.Username}}</span>
+        </a>
+      </div>
       <div class="sidebar-utils">
+        <form method="post" action="/ui/theme" data-theme-form class="form-inline sidebar-theme-form">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="next" value="{{.CurrentPath}}">
+          <input type="hidden" name="theme" value="{{if eq .Theme "dark"}}light{{else if eq .Theme "light"}}auto{{else}}dark{{end}}">
+          <button type="submit" class="icon-btn theme-toggle-btn" data-theme-toggle title="{{call .T "theme.toggle"}}" aria-label="{{call .T "theme.toggle"}}">
+            <svg class="ico ico-sm theme-ico theme-ico-dark" aria-hidden="true"><use href="#ico-moon"/></svg>
+            <svg class="ico ico-sm theme-ico theme-ico-light" aria-hidden="true"><use href="#ico-sun"/></svg>
+            <svg class="ico ico-sm theme-ico theme-ico-auto" aria-hidden="true"><use href="#ico-monitor"/></svg>
+          </button>
+        </form>
         <form method="post" action="/ui/lang" data-lang-form class="form-inline">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="next" value="{{.CurrentPath}}">

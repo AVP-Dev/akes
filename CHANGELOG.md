@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.7.0] - 2026-12-08
+
+### Added
+- Chat attachments now render as clear file cards with image previews, filenames, MIME types, and human-readable sizes, both before sending and in message history. Non-image files are downloadable from their card.
+- Unified the desktop/mobile navigation into one sidebar: section links at the top, contextual lists below, and Settings/account at the bottom. The compact 52px state retains shortcuts without hover pop-outs; expanded width is 252px.
+- Added a persistent Chats/Tasks list switch and collapsible GitHub/Local project groups.
+- Text submitted during an active response is displayed and queued as the next distinct turn instead of being silently merged as steering; one next text turn may be queued.
+
+### Changed
+- Preserve the serving fallback model ID and map provider-reported cached/reasoning token usage into metering; add prompt-free per-model stream timing diagnostics.
+- Bumped the PWA static asset cache to `akes-static-v34`.
+
+### Fixed
+- Chat streaming withholds generic textual tool-call markup even when the provider also returns structured tool calls, while preserving similar literal tags such as `<tool_caller>`.
+- The terminal SSE response, including an empty response, is authoritative over locally accumulated deltas; empty completions show a localized fallback instead of stale partial text or a blank bubble.
+- Removed brittle phrase-based web, recall, and script/file routing triggers; structured routes retain their corresponding tools while no-tool turns avoid unrelated tool schemas.
+
+### Verification
+- `./scripts/verify-project.sh` — 8 required checks passed, 0 warnings; frontend suite passed 42/42.
+
 ## [0.6.4] - 2026-12-08
 
 ### Fixed
@@ -9,7 +29,6 @@
 
 ### Changed
 - Preserve the serving fallback model ID and map provider-reported cached/reasoning token usage into metering; add prompt-free per-model stream timing diagnostics.
-- Bumped the PWA static asset cache to `akes-static-v31`.
 
 ### Verification
 - `./scripts/verify-project.sh` — 8 required checks passed, 0 warnings.

@@ -193,6 +193,56 @@ func (s *Store) Get(ctx context.Context, id string) (Attachment, error) {
 	return att, err
 }
 
+// GetMany retrieves attachment metadata for the current user in bounded batches.
+func (s *Store) GetMany(ctx context.Context, ids []string) (map[string]Attachment, error) {
+	out := make(map[string]Attachment, len(ids))
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	userID := domain.UserIDFromContext(ctx)
+	for start := 0; start < len(unique); start += 500 {
+		end := min(start+500, len(unique))
+		batch := unique[start:end]
+		placeholders := strings.TrimRight(strings.Repeat("?,", len(batch)), ",")
+		args := make([]any, 0, len(batch)+1)
+		args = append(args, userID)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		rows, err := s.db.DB().QueryContext(ctx, `
+			SELECT id, COALESCE(conversation_id,''), COALESCE(project_id,''), filename, safe_name, mime_type, kind, size_bytes, sha256, storage_path, created_at
+			FROM attachments WHERE user_id = ? AND id IN (`+placeholders+")", args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var att Attachment
+			if err := rows.Scan(&att.ID, &att.ConversationID, &att.ProjectID, &att.Filename, &att.SafeName, &att.MimeType, &att.Kind, &att.SizeBytes, &att.SHA256, &att.StoragePath, &att.CreatedAt); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out[att.ID] = att
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func sanitizeFilename(name string) string {
 	base := filepath.Base(strings.TrimSpace(name))
 	base = strings.ReplaceAll(base, "..", "_")

@@ -79,6 +79,20 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 			}
 			return b / (1024 * 1024)
 		},
+		"formatBytes": func(b int64) string {
+			if b < 1024 {
+				return fmt.Sprintf("%d B", b)
+			}
+			units := []string{"KB", "MB", "GB", "TB"}
+			value := float64(b)
+			for _, unit := range units {
+				value /= 1024
+				if value < 1024 || unit == "TB" {
+					return fmt.Sprintf("%.1f %s", value, unit)
+				}
+			}
+			return ""
+		},
 		"dict": func(values ...any) map[string]any {
 			m := make(map[string]any, len(values)/2)
 			for i := 0; i+1 < len(values); i += 2 {
@@ -486,6 +500,7 @@ type pageData struct {
 	IsAdmin            bool
 	Data               any
 	SidebarConvs       any
+	SidebarTasks       any
 	T                  func(string) string
 }
 
@@ -506,9 +521,11 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 	}
 	var data any
 	var sidebarConvs any
+	var sidebarTasks any
 	if s.pageDataLoader != nil && activeNav != "" {
 		data = s.pageDataLoader(r.Context(), activeNav, r)
 		sidebarConvs = s.pageDataLoader(r.Context(), "sidebar_convs", r)
+		sidebarTasks = s.pageDataLoader(r.Context(), "sidebar_tasks", r)
 	}
 	s.bootstrapMu.Lock()
 	bootPath := s.bootstrapPath
@@ -536,6 +553,7 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 		BootstrapTokenPath: bootPath,
 		Data:               data,
 		SidebarConvs:       sidebarConvs,
+		SidebarTasks:       sidebarTasks,
 		T:                  func(k string) string { return T(lang, k) },
 	}
 }

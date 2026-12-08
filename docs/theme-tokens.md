@@ -77,8 +77,8 @@ palette in `tokens.css`:
 | Alias | Purpose |
 |---|---|
 | `--bg-canvas` | Center workspace surface |
-| `--bg-rail` | 52px far-left icon rail |
-| `--bg-panel` | 224px context panel and 352px inspector |
+| `--bg-rail` | Compact 52px unified navigation sidebar |
+| `--bg-panel` | 252px expanded navigation sidebar and 352px inspector |
 | `--bg-elevated` | Composer, popovers, cards |
 | `--bg-hover`, `--bg-active`, `--bg-chip` | Interaction and metadata surfaces |
 | `--border-subtle`, `--border-strong` | Hairlines and control outlines |
@@ -92,16 +92,17 @@ palette in `tokens.css`:
 
 ```css
 --rail-w: 52px;
---panel-w: 224px;
+--panel-w: 252px;
 --inspector-w: 352px;
 --header-h: 48px;
 --reading-w: 768px;
 ```
 
-Desktop uses the four-zone shell: rail → collapsible context panel → single-row
-header + center scene → collapsible inspector. Below `820px` the rail is hidden,
-the context panel becomes an off-canvas drawer, and the inspector becomes a
-bottom sheet.
+Desktop uses one collapsible navigation sidebar (252px expanded, 52px compact)
+with primary sections, recent chats, and account controls; the sidebar never
+expands on hover. The workspace header + center scene and collapsible inspector
+remain separate. Below `820px` the same sidebar becomes an off-canvas drawer,
+with section links above the contextual list; the inspector becomes a bottom sheet.
 
 ### Shape, spacing and motion
 
@@ -149,11 +150,11 @@ font bundle, the `@font-face` block, and the `desktop/ui/` mirror.
    joined project · model control.
 8. **Panel state:** `#akes-sidebar` uses `data-sidebar-collapsed`; the inspector
    uses `data-inspector-collapsed`. Both persist in `localStorage`
-   (`akes_sidebar_collapsed`, `akes_inspector_collapsed`) and never move the
-   header. A collapsed context panel reveals on hover/focus as an absolute
-   overlay (`is-hover-open`) below the header; the right inspector stays
-   button-driven by an icon-only control at the end of the header.
-9. **Mobile navigation:** the drawer includes `.panel-mobile-nav` with Chat,
-   Projects, Tasks, Agents, Memory and Settings so no section depends on the
-   desktop-only rail. Sidebar list rows use `.panel-row`; `.panel-item` remains
-   reserved for content form cards.
+   (`akes_sidebar_collapsed`, `akes_inspector_collapsed`). The unified sidebar
+   stays as a 52px icon rail when collapsed; it never opens on hover. The right
+   inspector stays button-driven by an icon-only control at the end of the header.
+9. **Navigation:** `.panel-mobile-nav` is the same primary navigation on desktop
+   and mobile. Chats/Tasks tabs switch the list below it; project repositories
+   are grouped into collapsible GitHub/Local sections. Settings and account
+   controls stay at the bottom. Sidebar list rows use `.panel-row`; `.panel-item`
+   remains reserved for content form cards.

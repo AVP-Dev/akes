@@ -397,7 +397,10 @@
     if (bd) bd.classList.toggle("open", open);
     document.body.classList.toggle("sidebar-open", open);
     var toggle = document.getElementById("akes-sidebar-toggle");
-    if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (toggle) {
+      var expanded = window.innerWidth <= 820 ? open : sb.getAttribute("data-sidebar-collapsed") !== "true";
+      toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+    }
   }
 
   window.akesOpenSidebar = function () {
@@ -415,7 +418,7 @@
   };
 
   document.addEventListener("keydown", function (evt) {
-    if (evt.key === "Escape") {
+    if (evt.key === "Escape" && window.innerWidth <= 820) {
       setSidebarOpen(false);
     }
   });
@@ -475,6 +478,32 @@
     }, { passive: true });
   })();
 
+  (function initSidebarListView() {
+    var storageKey = "akes_sidebar_list_view";
+    function apply(view, persist) {
+      if (view !== "tasks" && view !== "chats") {
+        try { view = localStorage.getItem(storageKey) || "chats"; } catch (_) { view = "chats"; }
+      }
+      document.querySelectorAll("[data-sidebar-list-view]").forEach(function (button) {
+        var selected = button.getAttribute("data-sidebar-list-view") === view;
+        button.setAttribute("aria-selected", selected ? "true" : "false");
+        button.classList.toggle("active", selected);
+      });
+      document.querySelectorAll("[data-sidebar-list-panel]").forEach(function (panel) {
+        panel.hidden = panel.getAttribute("data-sidebar-list-panel") !== view;
+      });
+      if (persist) {
+        try { localStorage.setItem(storageKey, view); } catch (_) {}
+      }
+    }
+    window.akesApplySidebarListView = function () { apply(null, false); };
+    apply(null, false);
+    document.addEventListener("click", function (evt) {
+      var button = evt.target.closest("[data-sidebar-list-view]");
+      if (button) apply(button.getAttribute("data-sidebar-list-view"), true);
+    });
+  })();
+
   (function initMobileSidebarAutoClose() {
     var sb = document.getElementById("akes-sidebar");
     if (!sb) return;
@@ -482,7 +511,7 @@
       if (window.innerWidth > 820) setSidebarOpen(false);
     });
     sb.addEventListener("click", function (evt) {
-      if (window.innerWidth <= 820 && evt.target.closest("a.nav-link, a.history-item, [data-settings-tab], [data-sidebar-close]")) {
+      if (window.innerWidth <= 820 && evt.target.closest("a.nav-link, a.history-item, .panel-row, [data-settings-tab], [data-sidebar-close]")) {
         setSidebarOpen(false);
       }
     });
@@ -493,12 +522,12 @@
     if (!sb) return;
     function applyCollapsed(collapsed) {
       sb.setAttribute("data-sidebar-collapsed", collapsed ? "true" : "false");
-      if (!collapsed) sb.classList.remove("is-hover-open");
       var shell = document.querySelector(".app-shell");
       if (shell) shell.setAttribute("data-sidebar-collapsed", collapsed ? "true" : "false");
       var btn = document.getElementById("akes-sidebar-toggle");
       if (btn) {
-        btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        var expanded = window.innerWidth <= 820 ? sb.classList.contains("open") : !collapsed;
+        btn.setAttribute("aria-expanded", expanded ? "true" : "false");
         btn.setAttribute("aria-label", collapsed ? (isRU() ? "Развернуть панель" : "Expand panel") : (isRU() ? "Свернуть панель" : "Collapse panel"));
       }
       var logo = sb.querySelector("[data-sidebar-logo]");
@@ -519,13 +548,6 @@
 
     document.addEventListener("click", function (evt) {
       var collapsed = sb.getAttribute("data-sidebar-collapsed") === "true";
-      var logo = evt.target.closest("[data-sidebar-logo]");
-      if (logo && collapsed && window.innerWidth > 820) {
-        evt.preventDefault();
-        applyCollapsed(false);
-        try { localStorage.setItem("akes_sidebar_collapsed", "false"); } catch (_) {}
-        return;
-      }
       var toggle = evt.target.closest("#akes-sidebar-toggle");
       if (!toggle) return;
       if (window.innerWidth <= 820) {
@@ -537,47 +559,6 @@
       try {
         localStorage.setItem("akes_sidebar_collapsed", next ? "true" : "false");
       } catch (_) {}
-    });
-  })();
-
-  // Collapsed context panel reveals itself on hover/focus as an overlay. The
-  // layout width stays zero, so the header never shifts; the right inspector
-  // remains button-driven because it is content-heavy and should not pop up.
-  (function initSidebarHoverReveal() {
-    var sb = document.getElementById("akes-sidebar");
-    var zone = document.getElementById("akes-panel-hover-zone");
-    if (!sb || !zone) return;
-    var closeTimer = 0;
-    function collapsed() { return sb.getAttribute("data-sidebar-collapsed") === "true"; }
-    function open() {
-      if (window.innerWidth <= 820 || !collapsed()) return;
-      clearTimeout(closeTimer);
-      sb.classList.add("is-hover-open");
-    }
-    function close() {
-      clearTimeout(closeTimer);
-      sb.classList.remove("is-hover-open");
-    }
-    function scheduleClose() {
-      clearTimeout(closeTimer);
-      closeTimer = setTimeout(close, 180);
-    }
-    zone.addEventListener("mouseenter", open);
-    zone.addEventListener("mouseleave", scheduleClose);
-    sb.addEventListener("mouseenter", function () { clearTimeout(closeTimer); });
-    sb.addEventListener("mouseleave", scheduleClose);
-    sb.addEventListener("focusin", open);
-    sb.addEventListener("focusout", function () {
-      setTimeout(function () {
-        if (!sb.contains(document.activeElement)) scheduleClose();
-      }, 0);
-    });
-    document.addEventListener("click", function (evt) {
-      if (evt.target.closest("#akes-sidebar-toggle")) { close(); return; }
-      if (evt.target.closest("#akes-sidebar a[href]")) close();
-    });
-    window.addEventListener("resize", function () {
-      if (window.innerWidth > 820) close();
     });
   })();
 
@@ -722,7 +703,6 @@
   window.akesSyncShellRegions = function (doc, targetUrl) {
     var curSidebar = document.getElementById("akes-sidebar");
     var nextSidebar = doc ? doc.getElementById("akes-sidebar") : null;
-    if (curSidebar) curSidebar.classList.remove("is-hover-open");
     if (curSidebar && nextSidebar) {
       var curBody = curSidebar.querySelector("[data-panel-body]");
       var nextBody = nextSidebar.querySelector("[data-panel-body]");
@@ -731,6 +711,7 @@
         var curScroll = curHist ? curHist.scrollTop : 0;
         var curBodyScroll = curBody.scrollTop;
         curBody.innerHTML = nextBody.innerHTML;
+        if (window.akesApplySidebarListView) window.akesApplySidebarListView();
         var nextHist = curBody.querySelector(".sidebar-history");
         if (nextHist) nextHist.scrollTop = curScroll;
         curBody.scrollTop = curBodyScroll;
@@ -761,7 +742,10 @@
     }
     var sideToggle = document.getElementById("akes-sidebar-toggle");
     if (sideToggle && curSidebar) {
-      sideToggle.setAttribute("aria-expanded", curSidebar.getAttribute("data-sidebar-collapsed") === "true" ? "false" : "true");
+      var sidebarExpanded = window.innerWidth <= 820
+        ? curSidebar.classList.contains("open")
+        : curSidebar.getAttribute("data-sidebar-collapsed") !== "true";
+      sideToggle.setAttribute("aria-expanded", sidebarExpanded ? "true" : "false");
     }
     var inspToggle = document.getElementById("akes-inspector-toggle");
     if (inspToggle && curInsp) {
@@ -788,7 +772,7 @@
         keywords: "chat create new conversation диалог чат создать",
         run: function () { newChat.requestSubmit ? newChat.requestSubmit() : newChat.submit(); }
       });
-      document.querySelectorAll(".icon-rail a.nav-link[href], .panel-mobile-nav a.nav-link[href]").forEach(function (link) {
+      document.querySelectorAll("#akes-sidebar .nav-link[href]").forEach(function (link) {
         if (!link.getClientRects().length) return;
         var label = (link.textContent || "").trim() || link.getAttribute("aria-label") || link.getAttribute("title") || "";
         if (!label) return;
@@ -2514,6 +2498,8 @@
   var streamSource = null;
   var activePostAbort = null;
   var activeTypingCleanup = null;
+  var queuedTurnText = "";
+  var queuedTurnBubble = null;
   var lastTurnFinishedAt = 0;
   var lastAudioBlob = null;
   var lastAudioName = "voice.webm";
@@ -2690,6 +2676,18 @@
 
   var pendingAttachments = [];
 
+  function formatAttachmentSize(bytes) {
+    var size = Number(bytes) || 0;
+    if (size < 1024) return size + " B";
+    var units = ["KB", "MB", "GB", "TB"];
+    var value = size;
+    for (var i = 0; i < units.length; i++) {
+      value /= 1024;
+      if (value < 1024 || i === units.length - 1) return value.toFixed(1) + " " + units[i];
+    }
+    return "";
+  }
+
   function syncAttachmentUI() {
     if (attHidden) {
       attHidden.value = pendingAttachments.map(function (a) { return a.id; }).join(",");
@@ -2697,28 +2695,45 @@
     if (!attBadges) return;
     attBadges.innerHTML = "";
     pendingAttachments.forEach(function (att, idx) {
-      var chip = document.createElement("span");
-      chip.className = "att-chip";
+      var card = document.createElement("div");
+      card.className = "attachment-card attachment-pending";
       if (att.kind === "image") {
         var img = document.createElement("img");
         img.src = "/attachments/" + encodeURIComponent(att.id);
         img.alt = att.safe_name || "image";
-        chip.appendChild(img);
+        img.className = "attachment-preview";
+        card.appendChild(img);
+      } else {
+        var icon = document.createElement("span");
+        icon.className = "attachment-file-icon";
+        icon.setAttribute("aria-hidden", "true");
+        icon.textContent = att.kind === "audio" ? "♫" : (att.kind === "video" ? "▶" : "▤");
+        card.appendChild(icon);
       }
-      var lbl = document.createElement("span");
-      lbl.textContent = att.safe_name || att.id;
-      chip.appendChild(lbl);
+      var info = document.createElement("span");
+      info.className = "attachment-info";
+      var name = document.createElement("span");
+      name.className = "attachment-name";
+      name.textContent = att.safe_name || att.id;
+      name.title = att.safe_name || att.id;
+      info.appendChild(name);
+      var meta = document.createElement("span");
+      meta.className = "attachment-meta";
+      meta.textContent = (att.mime_type || att.kind || "file") + " · " + formatAttachmentSize(att.size_bytes);
+      info.appendChild(meta);
+      card.appendChild(info);
       var del = document.createElement("button");
       del.type = "button";
-      del.className = "att-chip-del";
+      del.className = "att-chip-del attachment-remove";
       del.textContent = "×";
-      del.title = "Убрать";
+      del.title = isRU() ? "Убрать вложение" : "Remove attachment";
+      del.setAttribute("aria-label", del.title);
       del.addEventListener("click", function () {
         pendingAttachments.splice(idx, 1);
         syncAttachmentUI();
       });
-      chip.appendChild(del);
-      attBadges.appendChild(chip);
+      card.appendChild(del);
+      attBadges.appendChild(card);
     });
   }
 
@@ -3311,6 +3326,21 @@
     document.removeEventListener("click", onApprovalDocClick);
   });
 
+  function dispatchQueuedTurn() {
+    if (!queuedTurnText || !msgInput) return;
+    var queuedText = queuedTurnText;
+    queuedTurnText = "";
+    if (queuedTurnBubble && queuedTurnBubble.parentNode) queuedTurnBubble.remove();
+    queuedTurnBubble = null;
+    msgInput.value = queuedText;
+    msgInput.style.height = "auto";
+    window.setTimeout(function () {
+      if (!chatForm.isConnected) return;
+      if (chatForm.requestSubmit) chatForm.requestSubmit(sendBtn);
+      else if (sendBtn) sendBtn.click();
+    }, 0);
+  }
+
   function attachStream(aDiv, aBody, reloadOnIdle, uDiv, startedAt) {
     if (!convId || !window.EventSource) return;
     if (streamSource) streamSource.close();
@@ -3736,6 +3766,7 @@
           aDiv.remove();
           streamSource.close();
           cleanupUI();
+          dispatchQueuedTurn();
           return;
         }
         // Terminal content is the server's authoritative, persisted turn result.
@@ -3793,6 +3824,7 @@
         }
         streamSource.close();
         cleanupUI();
+        dispatchQueuedTurn();
         syncCrossDevice();
       } else if (ev.type === "idle") {
         if (reloadOnIdle) {
@@ -3818,6 +3850,7 @@
           }
           streamSource.close();
           cleanupUI();
+          dispatchQueuedTurn();
           syncCrossDevice();
         }
       } else if (ev.type === "error") {
@@ -3845,6 +3878,7 @@
         );
         streamSource.close();
         cleanupUI();
+        dispatchQueuedTurn();
         syncCrossDevice();
       }
     };
@@ -3967,6 +4001,7 @@
         stopBtn.hidden = true;
         sendBtn.disabled = false;
         sendBtn.hidden = false;
+        dispatchQueuedTurn();
       });
     });
   }
@@ -5018,40 +5053,32 @@
     if (!text && !attIds) return;
 
     var runActive = !!((streamSource && streamSource.readyState !== 2) || activePostAbort || (stopBtn && !stopBtn.hidden));
-    if (runActive && text && !attIds) {
-      var steerBody = new URLSearchParams();
-      steerBody.set("content", text);
-      steerBody.set("csrf_token", csrfToken());
+    if (runActive) {
+      if (!text || attIds) {
+        uiToast(isRU() ? "Вложения можно отправить после завершения текущего ответа." : "Attachments can be sent after the current response finishes.", "warning");
+        return;
+      }
+      if (queuedTurnText) {
+        uiToast(isRU() ? "Уже есть одно сообщение в очереди; дождитесь его отправки." : "One message is already queued; wait for it to be sent.", "warning");
+        return;
+      }
+      queuedTurnText = text;
+      queuedTurnBubble = document.createElement("div");
+      queuedTurnBubble.className = "msg msg-user msg-queued";
+      queuedTurnBubble.setAttribute("data-role", "user");
+      var queuedBody = document.createElement("div");
+      queuedBody.className = "msg-body";
+      queuedBody.textContent = text;
+      var queuedLabel = document.createElement("div");
+      queuedLabel.className = "queued-turn-label";
+      queuedLabel.textContent = isRU() ? "Следующее сообщение · после текущего ответа" : "Next message · after current response";
+      queuedTurnBubble.appendChild(queuedBody);
+      queuedTurnBubble.appendChild(queuedLabel);
+      msgList.appendChild(queuedTurnBubble);
       msgInput.value = "";
       msgInput.style.height = "auto";
-      fetch("/api/conversations/" + convId + "/steer", {
-        method: "POST",
-        headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken(), "Content-Type": "application/x-www-form-urlencoded" },
-        body: steerBody.toString(),
-        credentials: "same-origin",
-      }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (d) {
-        if (d && d.steered) {
-          var sDiv = document.createElement("div");
-          sDiv.className = "msg msg-user";
-          var sBody = document.createElement("div");
-          sBody.className = "msg-body";
-          sBody.textContent = text;
-          sDiv.appendChild(sBody);
-          msgList.appendChild(sDiv);
-          scrollChatToBottom();
-          uiToast(isRU() ? "Корректировка передана агенту" : "Steering sent to agent", "info");
-        } else {
-          uiToast(isRU() ? "Не удалось передать корректировку. Дождитесь ответа или остановите его." : "Could not send steering. Wait for the response or stop it.", "warning");
-          if (msgInput && !msgInput.value) msgInput.value = text;
-        }
-      }).catch(function () {
-        uiToast(isRU() ? "Не удалось передать корректировку." : "Could not send steering.", "error");
-        if (msgInput && !msgInput.value) msgInput.value = text;
-      });
-      return;
-    }
-    if (runActive) {
-      uiToast(isRU() ? "Дождитесь ответа или остановите его перед отправкой нового сообщения с вложениями." : "Wait for the current response or stop it before sending a new message with attachments.", "warning");
+      scrollMsgListIfPinned();
+      uiToast(isRU() ? "Сообщение поставлено следующим после текущего ответа." : "Message queued after the current response.", "info");
       return;
     }
 
@@ -5065,20 +5092,34 @@
       pendingAttachments.forEach(function (att) {
         var lnk = document.createElement("a");
         lnk.href = "/attachments/" + encodeURIComponent(att.id);
-        lnk.target = "_blank";
-        lnk.className = "msg-att-link";
+        lnk.className = "msg-attachment" + (att.kind === "image" ? " msg-attachment-image" : "");
+        lnk.title = (att.safe_name || "file") + " · " + (att.mime_type || att.kind || "file") + " · " + formatAttachmentSize(att.size_bytes);
         if (att.kind === "image") {
+          lnk.target = "_blank";
+          lnk.rel = "noopener";
           var im = document.createElement("img");
           im.src = "/attachments/" + encodeURIComponent(att.id);
           im.alt = att.safe_name || "image";
           im.className = "msg-att-img";
           lnk.appendChild(im);
         } else {
-          var bd = document.createElement("span");
-          bd.className = "badge";
-          bd.textContent = "📎 " + (att.safe_name || "file");
-          lnk.appendChild(bd);
+          var icon = document.createElement("span");
+          icon.className = "attachment-file-icon";
+          icon.setAttribute("aria-hidden", "true");
+          icon.textContent = att.kind === "audio" ? "♫" : (att.kind === "video" ? "▶" : "▤");
+          lnk.appendChild(icon);
         }
+        var info = document.createElement("span");
+        info.className = "attachment-info";
+        var name = document.createElement("span");
+        name.className = "attachment-name";
+        name.textContent = att.safe_name || "file";
+        info.appendChild(name);
+        var meta = document.createElement("span");
+        meta.className = "attachment-meta";
+        meta.textContent = (att.mime_type || att.kind || "file") + " · " + formatAttachmentSize(att.size_bytes);
+        info.appendChild(meta);
+        lnk.appendChild(info);
         attsDiv.appendChild(lnk);
       });
       uDiv.appendChild(attsDiv);
@@ -6613,11 +6654,11 @@
       var path = u.pathname;
       var convParam = u.searchParams.get("conv") || "";
 
-      document.querySelectorAll(".icon-rail .nav-link, .sidebar .nav-link").forEach(function (lnk) {
+      document.querySelectorAll("#akes-sidebar .nav-link").forEach(function (lnk) {
         var href = lnk.getAttribute("href") || "";
         var active = false;
         if (href === "/") active = (path === "/");
-        else if (href === "/settings") active = (path === "/settings" || path === "/account" || path === "/admin" || path === "/onboarding" || path === "/about");
+        else if (href === "/settings") active = (path === "/settings" || path === "/admin" || path === "/onboarding" || path === "/about");
         else active = (path === href || path.indexOf(href + "/") === 0);
         lnk.classList.toggle("active", active);
         if (active) lnk.setAttribute("aria-current", "page"); else lnk.removeAttribute("aria-current");

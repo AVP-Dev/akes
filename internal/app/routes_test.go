@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/attachments"
 	"github.com/AVP-Dev/akes/internal/capabilities"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/conversation"
@@ -24,6 +25,38 @@ import (
 	"github.com/AVP-Dev/akes/internal/tasks"
 	"github.com/AVP-Dev/akes/internal/terminal"
 )
+
+func TestChatPageDataIncludesOwnedAttachmentMetadata(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+	conv, err := app.Conversation.CreateConversation(ctx, "", "Attachments", "ru")
+	if err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	att, err := app.Attachments.Save(ctx, conv.ID, "", "notes.txt", strings.NewReader("hello attachment"))
+	if err != nil {
+		t.Fatalf("save attachment: %v", err)
+	}
+	if _, err := app.Conversation.AppendMessage(ctx, conversation.StoredMessage{
+		Conversation:  conv.ID,
+		Role:          "user",
+		Content:       "See attached",
+		AttachmentIDs: []string{att.ID},
+	}); err != nil {
+		t.Fatalf("append message: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/?conv="+conv.ID, nil)
+	data := app.loadPageData(ctx, "chat", req).(map[string]any)
+	got := data["MessageAttachments"].(map[string]attachments.Attachment)[att.ID]
+	if got.ID != att.ID || got.SafeName != "notes.txt" || got.SizeBytes != int64(len("hello attachment")) || got.Kind != "text" {
+		t.Fatalf("chat page attachment metadata mismatch: %+v", got)
+	}
+}
 
 func TestFilterTasksForQuickSearch(t *testing.T) {
 	items := []tasks.Task{
@@ -894,6 +927,13 @@ func TestSpatialShellRendersEverySection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
+	userCtx := domain.WithUser(context.Background(), adminUser)
+	if _, err := app.Projects.Register(userCtx, projects.RegisterInput{Name: "Local sample"}); err != nil {
+		t.Fatalf("register local project: %v", err)
+	}
+	if _, err := app.Projects.Register(userCtx, projects.RegisterInput{Name: "GitHub sample", GitHubFullName: "owner/repo"}); err != nil {
+		t.Fatalf("register GitHub project: %v", err)
+	}
 	h := app.Web.Handler()
 	doGet := func(path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -910,9 +950,26 @@ func TestSpatialShellRendersEverySection(t *testing.T) {
 			t.Fatalf("GET %s expected 200, got %d: %s", path, rr.Code, rr.Body.String())
 		}
 		body := rr.Body.String()
-		for _, needle := range []string{`class="app-shell"`, `class="icon-rail"`, `id="akes-sidebar"`, `class="workspace-header"`, `id="akes-inspector"`} {
+		for _, needle := range []string{`class="app-shell"`, `class="panel-mobile-nav"`, `id="akes-sidebar"`, `class="workspace-header"`, `id="akes-inspector"`} {
 			if !strings.Contains(body, needle) {
 				t.Fatalf("GET %s missing spatial shell marker %q", path, needle)
+			}
+		}
+		if strings.Contains(body, `class="icon-rail"`) {
+			t.Fatalf("GET %s must render one unified sidebar, not a separate icon rail", path)
+		}
+		if path == "/" || path == "/tasks" {
+			for _, needle := range []string{`data-sidebar-list-view="chats"`, `data-sidebar-list-view="tasks"`, `data-sidebar-list-panel="chats"`, `data-sidebar-list-panel="tasks"`} {
+				if !strings.Contains(body, needle) {
+					t.Fatalf("GET %s missing chat/task sidebar control %q", path, needle)
+				}
+			}
+		}
+		if path == "/projects" {
+			for _, needle := range []string{`class="sidebar-project-group"`, `GitHub`, `Local sample`, `owner/repo`} {
+				if !strings.Contains(body, needle) {
+					t.Fatalf("GET %s missing grouped project entry %q", path, needle)
+				}
 			}
 		}
 		if strings.Contains(body, "/static/tokens.css") == false {

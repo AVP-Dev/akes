@@ -285,6 +285,9 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 	case "sidebar_convs":
 		convs, _ := a.Conversation.ListSidebarConversations(ctx, 30)
 		return convs
+	case "sidebar_tasks":
+		list, _ := a.Tasks.List(ctx, "", "", 30)
+		return list
 	case "admin":
 		return a.loadAdminPageData(ctx)
 	case "chat":
@@ -348,6 +351,11 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		if a.TerminalActions != nil && activeConv.ID != "" {
 			pendingActions = a.TerminalActions.GetPendingForConversation(domain.UserIDFromContext(ctx), activeConv.ID)
 		}
+		var messageAttachmentIDs []string
+		for _, msg := range msgs {
+			messageAttachmentIDs = append(messageAttachmentIDs, msg.AttachmentIDs...)
+		}
+		messageAttachments, _ := a.Attachments.GetMany(ctx, messageAttachmentIDs)
 		messageArtifacts := make(map[string][]execruntime.Artifact)
 		if a.ExecRuntime != nil && activeConv.ID != "" {
 			if arts, aErr := a.ExecRuntime.ListConversationArtifacts(ctx, activeConv.ID); aErr == nil {
@@ -359,28 +367,29 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			}
 		}
 		return map[string]any{
-			"Conversations":     convs,
-			"ActiveConv":        activeConv,
-			"Messages":          msgs,
-			"MessageArtifacts":  messageArtifacts,
-			"PendingActions":    pendingActions,
-			"TotalTokens":       formatTokenCount(totalTokens),
-			"Projects":          projs,
-			"RelatedTasks":      relatedTasks,
-			"Connections":       conns,
-			"ActiveModelConnID": activeConnID,
-			"ActiveModelID":     activeModelID,
-			"ActiveModels":      modelOptions,
-			"HasModelOverride":  hasRole && activeRole.ScopeType == "conversation",
-			"ActiveExecutor":    execVal,
-			"Agents":            a.Agents.DetectAll(ctx),
-			"ShowOnboarding":    showOnboarding,
-			"Presets":           providers.BuiltinPresets,
-			"IsRunning":         a.Conversation.IsRunning(activeConv.ID),
-			"ASREnabled":        a.getASR().Enabled(),
-			"WebToolsEnabled":   !pipelineSettings.LocalOnly && a.isToolGroupEnabled(ctx, "web"),
-			"LocalOnly":         pipelineSettings.LocalOnly,
-			"HostToolsEnabled":  !pipelineSettings.LocalOnly && a.isToolGroupEnabled(ctx, "host"),
+			"Conversations":      convs,
+			"ActiveConv":         activeConv,
+			"Messages":           msgs,
+			"MessageAttachments": messageAttachments,
+			"MessageArtifacts":   messageArtifacts,
+			"PendingActions":     pendingActions,
+			"TotalTokens":        formatTokenCount(totalTokens),
+			"Projects":           projs,
+			"RelatedTasks":       relatedTasks,
+			"Connections":        conns,
+			"ActiveModelConnID":  activeConnID,
+			"ActiveModelID":      activeModelID,
+			"ActiveModels":       modelOptions,
+			"HasModelOverride":   hasRole && activeRole.ScopeType == "conversation",
+			"ActiveExecutor":     execVal,
+			"Agents":             a.Agents.DetectAll(ctx),
+			"ShowOnboarding":     showOnboarding,
+			"Presets":            providers.BuiltinPresets,
+			"IsRunning":          a.Conversation.IsRunning(activeConv.ID),
+			"ASREnabled":         a.getASR().Enabled(),
+			"WebToolsEnabled":    !pipelineSettings.LocalOnly && a.isToolGroupEnabled(ctx, "web"),
+			"LocalOnly":          pipelineSettings.LocalOnly,
+			"HostToolsEnabled":   !pipelineSettings.LocalOnly && a.isToolGroupEnabled(ctx, "host"),
 		}
 
 	case "projects":
