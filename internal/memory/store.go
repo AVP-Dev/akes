@@ -638,6 +638,25 @@ func (s *Store) Archive(ctx context.Context, id string) error {
 	return nil
 }
 
+// ArchiveAllActive archives the current user's active and candidate memories without deleting them.
+func (s *Store) ArchiveAllActive(ctx context.Context) (int64, error) {
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" {
+		return 0, errors.New("authenticated user required")
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.DB().ExecContext(ctx, `UPDATE memory_entries SET status = 'archived', updated_at = ? WHERE user_id = ? AND status IN ('active', 'candidate') AND deleted_at IS NULL`, now, userID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	s.db.RecordAudit(ctx, "memory", "archive_all_active", "user", "memory_set", userID, "ok", map[string]any{"archived_count": n})
+	return n, nil
+}
+
 // Delete soft-deletes a memory entry and removes it from FTS indexes so it cannot be returned or auto-restored.
 func (s *Store) Delete(ctx context.Context, id string) error {
 	userID := domain.UserIDFromContext(ctx)

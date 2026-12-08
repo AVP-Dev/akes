@@ -38,8 +38,9 @@ type JobRunner func(ctx context.Context, job Job) error
 
 // Scheduler manages SQLite-backed recurring jobs.
 type Scheduler struct {
-	store  *storage.Store
-	runner JobRunner
+	store       *storage.Store
+	runner      JobRunner
+	redactError func(string) string
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -49,6 +50,12 @@ type Scheduler struct {
 // New creates a Scheduler backed by SQLite.
 func New(store *storage.Store, runner JobRunner) *Scheduler {
 	return &Scheduler{store: store, runner: runner}
+}
+
+// SetErrorRedactor sanitizes runner failures before persisting them in SQLite.
+// Configure it before Start; the callback is immutable while jobs are running.
+func (s *Scheduler) SetErrorRedactor(redact func(string) string) {
+	s.redactError = redact
 }
 
 // ParseNextRun computes the next UTC execution time for supported expressions:
@@ -91,6 +98,17 @@ func (s *Scheduler) Create(ctx context.Context, projectID, name, expr, prompt, k
 	userID := domain.UserIDFromContext(ctx)
 	if userID == "" {
 		return Job{}, errors.New("authenticated user_id required")
+	}
+	projectID = strings.TrimSpace(projectID)
+	if projectID != "" {
+		var owned string
+		err := s.store.DB().QueryRowContext(ctx, `SELECT id FROM projects WHERE id = ? AND user_id = ?`, projectID, userID).Scan(&owned)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Job{}, errors.New("project not found")
+		}
+		if err != nil {
+			return Job{}, err
+		}
 	}
 	now := time.Now().UTC()
 	nextRun, err := ParseNextRun(expr, now)
@@ -149,6 +167,47 @@ func (s *Scheduler) List(ctx context.Context) ([]Job, error) {
 		out = append(out, j)
 	}
 	return out, rows.Err()
+}
+
+// Update changes a user-owned scheduled job while preserving its enabled state and last-run result.
+func (s *Scheduler) Update(ctx context.Context, jobID, projectID, name, expr, prompt, kind string) error {
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" {
+		return errors.New("authenticated user_id required")
+	}
+	name = strings.TrimSpace(name)
+	prompt = strings.TrimSpace(prompt)
+	projectID = strings.TrimSpace(projectID)
+	if name == "" || prompt == "" {
+		return errors.New("name and prompt are required")
+	}
+	if projectID != "" {
+		var owned string
+		if err := s.store.DB().QueryRowContext(ctx, `SELECT id FROM projects WHERE id = ? AND user_id = ?`, projectID, userID).Scan(&owned); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errors.New("project not found")
+			}
+			return err
+		}
+	}
+	nextRun, err := ParseNextRun(expr, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if kind != "task_draft" {
+		kind = "conversation"
+	}
+	res, err := s.store.DB().ExecContext(ctx, `
+		UPDATE scheduled_jobs SET project_id = ?, name = ?, schedule_expr = ?, prompt = ?, kind = ?, next_run_at = ?, updated_at = ?
+		WHERE id = ? AND user_id = ?`,
+		projectID, name, strings.TrimSpace(expr), prompt, kind, nextRun.Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339Nano), jobID, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // SetEnabled enables or disables a user-owned scheduled job.
@@ -247,6 +306,9 @@ func (s *Scheduler) RunDue(ctx context.Context, now time.Time) (int, error) {
 					}
 				}
 			}()
+			if s.redactError != nil && errMsg != "" {
+				errMsg = s.redactError(errMsg)
+			}
 			persistCtx, persistCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_, _ = s.store.DB().ExecContext(persistCtx,
 				`UPDATE scheduled_jobs SET last_status = ?, last_error = ? WHERE id = ?`,

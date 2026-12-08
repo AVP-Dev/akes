@@ -765,8 +765,12 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   // Memory add form is toggle-hidden (+ Remember fact) and scope badges are localized
   assert(
     memoryHtml.includes('id="akes-new-memory" class="card mb-md" hidden') &&
-      memoryHtml.includes('call $.T (printf "memory.scope.%s" .Scope)'),
-    "Memory add form must be collapsed behind toggle button with localized scope badges"
+      memoryHtml.includes('call $.T (printf "memory.scope.%s" .Scope)') &&
+      memoryHtml.includes('name="status"') &&
+      memoryHtml.includes('value="all"') &&
+      memoryHtml.includes('UI restoration is unavailable') &&
+      memoryHtml.includes('Restore'),
+    "Memory UI must filter lifecycle status, distinguish archive/delete, restore archived entries, and show provenance"
   );
 
   // app.js legacy hash mappings and sidebar /settings highlight exclusion of /memory
@@ -788,8 +792,10 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   // agents.html Default Executor selector
   assert(
     agentsHtml.includes('name="role_name" value="executor"') &&
-      agentsHtml.includes('name="executor_name"'),
-    "agents.html must include Default Executor selector"
+      agentsHtml.includes('name="executor_name"') &&
+      agentsHtml.includes('Why this CLI was not detected') &&
+      agentsHtml.includes('agents.cli_auth_hint'),
+    "agents.html must expose executor selection, CLI detection failures, and isolated-profile auth status"
   );
 
   // account.html and admin.html alert banners for .Notice and .Error
@@ -856,8 +862,8 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
       layoutSource.includes('data-sidebar-list-view="tasks"') &&
       appJsSource.includes('localStorage.setItem(storageKey, view)') &&
       layoutSource.includes('class="sidebar-project-group"') &&
-      layoutSource.includes('.Project.GitHubFullName'),
-    "Sidebar must provide a persisted Chats/Tasks switch and collapsible GitHub/Local project groups"
+      layoutSource.includes('{{range $d.ProjectGroups}}'),
+    "Sidebar must provide a persisted Chats/Tasks switch and path-derived workspace-area project groups"
   );
   console.log("✔ Test 36: Unified navigation sidebar and inspector passed");
 })();
@@ -1070,6 +1076,29 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   console.log("✔ Test 42: Edge scrollbar, consolidated tool menu, and smooth sidebar passed");
 })();
 
+(function testChatFirstAutomationAndLifecycleControls() {
+  const automationHtml = fs.readFileSync(path.join(__dirname, "../web/templates/automations.html"), "utf-8");
+  const memoryHtml = fs.readFileSync(path.join(__dirname, "../web/templates/memory.html"), "utf-8");
+  const tasksHtml = fs.readFileSync(path.join(__dirname, "../web/templates/tasks.html"), "utf-8");
+  assert(
+    layoutSource.includes('href="/automations"') &&
+      layoutSource.includes('{{template "automations_body" .}}') &&
+      automationHtml.includes('action="/automations"') &&
+      automationHtml.includes('action="/automations/{{.ID}}/toggle"') &&
+      automationHtml.includes('action="/automations/{{.ID}}/delete"') &&
+      automationHtml.includes('LastStatus'),
+    "Automations must have a dedicated create/manage view with visible last-run outcome"
+  );
+  assert(
+    tasksHtml.includes('href="/"') && tasksHtml.includes("Create task in chat") &&
+      memoryHtml.includes('action="/memory/archive-all"') &&
+      memoryHtml.includes("Archive all active memory") &&
+      layoutSource.includes('action="/conversations/clear"'),
+    "Chat must be primary for task entry and history/memory lifecycle actions must be explicit"
+  );
+  console.log("✔ Test 43: Chat-first automation and lifecycle controls passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 42 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 43 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

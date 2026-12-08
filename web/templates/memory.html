@@ -11,6 +11,11 @@
     <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-memory'); el.hidden=!el.hidden;">+ {{call .T "memory.add"}}</button>
   </div>
 
+  <form method="post" action="/memory/archive-all" class="toolbar-row mb-md" onsubmit="return confirm('{{if $ru}}Архивировать все активные записи и кандидаты памяти этого аккаунта? Их можно восстановить по фильтру «В архиве».{{else}}Archive all active and candidate memories for this account? They remain recoverable from the Archived filter.{{end}}')">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-sm" type="submit">{{if $ru}}Архивировать всю активную память{{else}}Archive all active memory{{end}}</button>
+  </form>
+
   <div id="akes-new-memory" class="card mb-md" hidden>
     <h2 class="card-title mb-sm">{{call .T "memory.add"}}</h2>
     <form method="post" action="/memory" class="stack-sm">
@@ -72,6 +77,13 @@
       <option value="idea" {{if eq $d.Scope "idea"}}selected{{end}}>{{call .T "memory.scope.idea"}}</option>
       <option value="episodic" {{if eq $d.Scope "episodic"}}selected{{end}}>{{call .T "memory.scope.episodic"}}</option>
     </select>
+    <select class="select w-auto" name="status" aria-label="{{if $ru}}Статус памяти{{else}}Memory status{{end}}">
+      <option value="active" {{if or (eq $d.Status "") (eq $d.Status "active")}}selected{{end}}>{{call .T "memory.status.active"}}</option>
+      <option value="candidate" {{if eq $d.Status "candidate"}}selected{{end}}>{{call .T "memory.status.candidate"}}</option>
+      <option value="archived" {{if eq $d.Status "archived"}}selected{{end}}>{{call .T "memory.status.archived"}}</option>
+      <option value="superseded" {{if eq $d.Status "superseded"}}selected{{end}}>{{call .T "memory.status.superseded"}}</option>
+      <option value="all" {{if eq $d.Status "all"}}selected{{end}}>{{if $ru}}Все статусы{{else}}All statuses{{end}}</option>
+    </select>
     <button type="submit" class="btn btn-sm">{{call .T "common.search"}}</button>
   </form>
 
@@ -83,14 +95,17 @@
             <strong>{{.Title}}</strong>
             <span class="meta-chip">{{call $.T (printf "memory.scope.%s" .Scope)}}</span>
             <span class="status-pill status-{{.Status}}"><span class="status-dot" aria-hidden="true"></span>{{call $.T (printf "memory.status.%s" .Status)}}</span>
+            {{if .Source}}<span class="meta-chip" title="{{.SourceReference}}">{{if $ru}}Источник{{else}}Source{{end}}: {{.Source}}</span>{{end}}
             {{if .CanonicalKey}}<span class="meta-chip mono">{{.CanonicalKey}}</span>{{end}}
           </div>
           <div class="toolbar-row">
-            {{if eq (printf "%s" .Status) "candidate"}}
-              <form method="post" action="/memory/{{.ID}}/activate" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Подтвердить{{else}}Approve{{end}}</button></form>
+            {{if or (eq (printf "%s" .Status) "candidate") (eq (printf "%s" .Status) "archived")}}
+              <form method="post" action="/memory/{{.ID}}/activate" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-primary btn-sm" type="submit">{{if eq (printf "%s" .Status) "archived"}}{{if $ru}}Восстановить{{else}}Restore{{end}}{{else}}{{if $ru}}Подтвердить{{else}}Approve{{end}}{{end}}</button></form>
             {{end}}
-            <form method="post" action="/memory/{{.ID}}/archive" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-sm" type="submit">{{if $ru}}В архив{{else}}Archive{{end}}</button></form>
-            <form method="post" action="/memory/{{.ID}}/delete" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger btn-sm" type="submit">{{call $.T "common.delete"}}</button></form>
+            {{if ne (printf "%s" .Status) "archived"}}
+              <form method="post" action="/memory/{{.ID}}/archive" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-sm" type="submit" title="{{if $ru}}Сохранить запись, но исключить её из активной памяти{{else}}Keep the entry but exclude it from active memory{{end}}">{{if $ru}}В архив{{else}}Archive{{end}}</button></form>
+            {{end}}
+            <form method="post" action="/memory/{{.ID}}/delete" class="form-inline"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger btn-sm" type="submit" title="{{if $ru}}Убрать запись из списка и поиска; восстановление через интерфейс недоступно{{else}}Remove this entry from the list and search; UI restoration is unavailable{{end}}">{{if $ru}}Удалить{{else}}Delete{{end}}</button></form>
           </div>
         </div>
         <p class="my-xs pre-wrap">{{.Content}}</p>

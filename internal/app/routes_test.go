@@ -19,6 +19,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -917,6 +918,123 @@ func TestUpdateProviderRotatesAPIKeyInSameRequest(t *testing.T) {
 	}
 }
 
+func TestMemoryPageDefaultsToActiveAndCanFilterArchived(t *testing.T) {
+	app := newTestApp(t)
+	user, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "en", "dark")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := domain.WithUser(context.Background(), user)
+	for _, entry := range []memory.SaveInput{
+		{Scope: domain.MemoryScopeUser, Title: "active fact", Content: "keep this", Status: domain.MemoryStatusActive, Source: "user"},
+		{Scope: domain.MemoryScopeUser, Title: "archived fact", Content: "hide this", Status: domain.MemoryStatusArchived, Source: "agent"},
+	} {
+		if _, err := app.Memory.Save(ctx, entry); err != nil {
+			t.Fatalf("save memory: %v", err)
+		}
+	}
+	load := func(path string) string {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		data := app.loadPageData(ctx, "memory", req).(map[string]any)
+		var titles []string
+		for _, e := range data["Entries"].([]memory.Entry) {
+			titles = append(titles, e.Title)
+		}
+		return strings.Join(titles, ",")
+	}
+	if got := load("/memory"); got != "active fact" {
+		t.Fatalf("default memory view should show only active entries, got %q", got)
+	}
+	if got := load("/memory?status=archived"); got != "archived fact" {
+		t.Fatalf("archived filter should show archived entries, got %q", got)
+	}
+	if got := load("/memory?status=all"); !strings.Contains(got, "active fact") || !strings.Contains(got, "archived fact") {
+		t.Fatalf("all-status filter should include active and archived entries, got %q", got)
+	}
+}
+
+func TestClearConversationHistoryIsUserScoped(t *testing.T) {
+	app := newTestApp(t)
+	u1, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "en", "dark")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u2, err := app.Users.CreateUser(context.Background(), "other", domain.RoleUser, "hash", false, "en", "dark")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx1 := domain.WithUser(context.Background(), u1)
+	ctx2 := domain.WithUser(context.Background(), u2)
+	if _, err := app.Conversation.CreateConversation(ctx1, "", "Owned by admin", "en"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := app.Conversation.CreateConversation(ctx2, "", "Owned by other", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := app.Conversation.ClearHistory(ctx1)
+	if err != nil || deleted != 1 {
+		t.Fatalf("expected one owned conversation cleared, got %d err=%v", deleted, err)
+	}
+	if _, err := app.Conversation.GetConversation(ctx2, other.ID); err != nil {
+		t.Fatalf("other user's conversation must remain: %v", err)
+	}
+	if _, err := app.Conversation.ClearHistory(context.Background()); err == nil {
+		t.Fatal("unauthenticated clear must fail")
+	}
+}
+
+func TestAutomationManagementRoutes(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "en", "dark")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+	sess, err := app.Web.Sessions().Create(ctx, u.ID, "test", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := app.Web.Handler()
+	post := func(path string, values url.Values) *httptest.ResponseRecorder {
+		values.Set("csrf_token", sess.CSRFToken)
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: "akes_session", Value: sess.Token})
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+	created := post("/automations", url.Values{
+		"name": {"daily check"}, "schedule_expr": {"@daily"}, "prompt": {"summarize changes"}, "kind": {"conversation"},
+	})
+	if created.Code != http.StatusSeeOther {
+		t.Fatalf("create automation expected 303, got %d: %s", created.Code, created.Body.String())
+	}
+	jobs, err := app.Scheduler.List(ctx)
+	if err != nil || len(jobs) != 1 || !jobs[0].Enabled {
+		t.Fatalf("expected one enabled automation, got %+v err=%v", jobs, err)
+	}
+	if got := post("/automations/"+jobs[0].ID+"/toggle", url.Values{}).Code; got != http.StatusSeeOther {
+		t.Fatalf("toggle automation expected 303, got %d", got)
+	}
+	jobs, err = app.Scheduler.List(ctx)
+	if err != nil || len(jobs) != 1 || jobs[0].Enabled {
+		t.Fatalf("expected automation to be paused, got %+v err=%v", jobs, err)
+	}
+	if got := post("/automations/"+jobs[0].ID+"/delete", url.Values{}).Code; got != http.StatusSeeOther {
+		t.Fatalf("delete automation expected 303, got %d", got)
+	}
+	jobs, err = app.Scheduler.List(ctx)
+	if err != nil || len(jobs) != 0 {
+		t.Fatalf("expected automation deleted, got %+v err=%v", jobs, err)
+	}
+	bad := post("/automations", url.Values{"name": {"bad"}, "schedule_expr": {"99:99"}, "prompt": {"x"}})
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid schedule expected 400, got %d", bad.Code)
+	}
+}
+
 func TestSpatialShellRendersEverySection(t *testing.T) {
 	app := newTestApp(t)
 	adminUser, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "en", "dark")
@@ -944,7 +1062,7 @@ func TestSpatialShellRendersEverySection(t *testing.T) {
 		return rr
 	}
 
-	for _, path := range []string{"/", "/projects", "/tasks", "/memory", "/agents", "/settings", "/account", "/about", "/admin", "/onboarding?step=1"} {
+	for _, path := range []string{"/", "/projects", "/tasks", "/automations", "/memory", "/agents", "/settings", "/account", "/about", "/admin", "/onboarding?step=1"} {
 		rr := doGet(path)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("GET %s expected 200, got %d: %s", path, rr.Code, rr.Body.String())
@@ -971,7 +1089,7 @@ func TestSpatialShellRendersEverySection(t *testing.T) {
 			}
 		}
 		if path == "/projects" {
-			for _, needle := range []string{`class="sidebar-project-group"`, `GitHub`, `Local sample`, `owner/repo`} {
+			for _, needle := range []string{`class="sidebar-project-group"`, `General`, `Other`, `Local sample`, `GitHub sample`, `owner/repo`} {
 				if !strings.Contains(body, needle) {
 					t.Fatalf("GET %s missing grouped project entry %q", path, needle)
 				}
@@ -983,7 +1101,7 @@ func TestSpatialShellRendersEverySection(t *testing.T) {
 	}
 
 	// Every non-chat section must expose a context panel and an inspector body.
-	for _, path := range []string{"/projects", "/tasks", "/memory", "/agents", "/settings", "/account", "/about", "/admin"} {
+	for _, path := range []string{"/projects", "/tasks", "/automations", "/memory", "/agents", "/settings", "/account", "/about", "/admin"} {
 		body := doGet(path).Body.String()
 		if !strings.Contains(body, `data-panel-body`) || !strings.Contains(body, `data-inspector-body`) {
 			t.Fatalf("GET %s missing context panel or inspector body", path)

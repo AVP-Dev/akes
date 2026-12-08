@@ -19,6 +19,11 @@ func (a *Application) githubOAuth() *github.OAuthClient {
 	secret := config.ResolveSecret(cfg.ClientSecret, cfg.ClientSecretEnv)
 	deviceID := strings.TrimSpace(cfg.DeviceClientID)
 	if deviceID == "" {
+		// GitHub Apps use the configured Client ID for both device and web flows.
+		// Keep the dedicated override for deployments with a separate device client.
+		deviceID = strings.TrimSpace(cfg.ClientID)
+	}
+	if deviceID == "" {
 		deviceID = github.DefaultDeviceClientID
 	}
 	return github.NewOAuthClient(cfg.OAuthBaseURL, deviceID, cfg.ClientID, secret, a.Redactor)

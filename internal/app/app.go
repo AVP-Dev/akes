@@ -779,6 +779,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		_, err = convSvc.RunTurn(ctx, conv.ID, job.Prompt, nil)
 		return err
 	})
+	sched.SetErrorRedactor(redactor.Redact)
 
 	// Register all internal tools
 	bridgeMgr := hybrid.NewBridgeManager(store, redactor)

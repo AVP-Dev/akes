@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -10,6 +12,52 @@ import (
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/storage"
 )
+
+func TestSchedulerRedactsPersistedRunErrors(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	sched := New(store, func(context.Context, Job) error { return errors.New("token=sensitive-value") })
+	sched.SetErrorRedactor(func(s string) string { return strings.ReplaceAll(s, "sensitive-value", "[REDACTED]") })
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "owner", Role: domain.RoleUser})
+	if _, err := sched.Create(ctx, "", "failure", "@every 1m", "test", "conversation"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sched.RunDue(context.Background(), time.Now().UTC().Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := sched.List(ctx)
+	if err != nil || len(jobs) != 1 || strings.Contains(jobs[0].LastError, "sensitive-value") || !strings.Contains(jobs[0].LastError, "[REDACTED]") {
+		t.Fatalf("expected sanitized run error, got %+v err=%v", jobs, err)
+	}
+}
+
+func TestSchedulerUpdateOwnership(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	sched := New(store, nil)
+	owner := domain.WithUser(context.Background(), &domain.User{ID: "owner", Role: domain.RoleUser})
+	other := domain.WithUser(context.Background(), &domain.User{ID: "other", Role: domain.RoleUser})
+	job, err := sched.Create(owner, "", "before", "@daily", "old prompt", "conversation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sched.Update(other, job.ID, "", "stolen", "@hourly", "changed", "task_draft"); err == nil {
+		t.Fatal("expected cross-user update to fail")
+	}
+	if err := sched.Update(owner, job.ID, "", "after", "@hourly", "new prompt", "task_draft"); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := sched.List(owner)
+	if err != nil || len(jobs) != 1 || jobs[0].Name != "after" || jobs[0].Kind != "task_draft" || jobs[0].ScheduleExpr != "@hourly" || jobs[0].Prompt != "new prompt" {
+		t.Fatalf("updated automation not persisted: %+v err=%v", jobs, err)
+	}
+}
 
 func TestScheduler_CreateRunDueAndIsolation(t *testing.T) {
 	dir := t.TempDir()

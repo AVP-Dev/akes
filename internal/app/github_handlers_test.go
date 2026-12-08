@@ -200,6 +200,42 @@ func TestOAuthStateSingleUse(t *testing.T) {
 	}
 }
 
+func TestGitHubDeviceFlowUsesConfiguredClientID(t *testing.T) {
+	for _, tc := range []struct {
+		name, clientID, deviceClientID, wantClientID string
+	}{
+		{name: "shared GitHub App client ID", clientID: "app-client", wantClientID: "app-client"},
+		{name: "explicit device client override", clientID: "app-client", deviceClientID: "device-client", wantClientID: "device-client"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sawClientID := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/login/device/code" {
+					t.Errorf("unexpected OAuth endpoint %q", r.URL.Path)
+				}
+				if err := r.ParseForm(); err != nil {
+					t.Errorf("parse form: %v", err)
+				}
+				sawClientID = r.Form.Get("client_id") == tc.wantClientID
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"device_code":"device","user_code":"ABCD-EFGH","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}`))
+			}))
+			defer srv.Close()
+
+			app, _, _ := ghTestApp(t)
+			app.Config.GitHub.OAuthBaseURL = srv.URL
+			app.Config.GitHub.ClientID = tc.clientID
+			app.Config.GitHub.DeviceClientID = tc.deviceClientID
+			if _, err := app.githubOAuth().StartDeviceFlow(context.Background()); err != nil {
+				t.Fatalf("start device flow: %v", err)
+			}
+			if !sawClientID {
+				t.Fatalf("device flow did not use configured client ID %q", tc.wantClientID)
+			}
+		})
+	}
+}
+
 func TestStoreSecretsNeverInResponses(t *testing.T) {
 	app, cookie, csrf := ghTestApp(t)
 	u, _ := app.Users.List(context.Background())

@@ -854,6 +854,42 @@ func (s *Service) UpdateConversationProject(ctx context.Context, convID, project
 	return err
 }
 
+// ClearHistory permanently deletes all conversations and messages owned by the authenticated user.
+// Memory, projects, and task records are intentionally not included.
+func (s *Service) ClearHistory(ctx context.Context) (int, error) {
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" {
+		return 0, errors.New("authenticated user required")
+	}
+	rows, err := s.store.DB().QueryContext(ctx, `SELECT id FROM conversations WHERE user_id = ?`, userID)
+	if err != nil {
+		return 0, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	deleted := 0
+	for _, id := range ids {
+		if err := s.DeleteConversation(ctx, id); err != nil {
+			return deleted, err
+		}
+		deleted++
+	}
+	s.store.RecordAudit(ctx, "conversation", "clear_history", userID, "user_conversations", userID, "ok", map[string]any{"deleted_count": deleted})
+	return deleted, nil
+}
+
 // DeleteConversation stops any active run and removes the conversation owned by the current user.
 func (s *Service) DeleteConversation(ctx context.Context, convID string) error {
 	userID := domain.UserIDFromContext(ctx)
@@ -3140,7 +3176,7 @@ Priorities: Answer the latest user request directly. Short follow-ups refer to t
 		b.WriteString("\n- You CAN inspect stored memories and past conversations (including summaries of files previously discussed) using memory.search, conversation.list, conversation.search, and conversation.read. When the user asks about their identity, personal facts, or earlier chats/files, call these tools before saying you cannot access past conversations.")
 	}
 	if hasProjectOrTask {
-		b.WriteString("\n3. Explore software projects using read-only tools before drawing conclusions; cite file paths and lines.\n9. For a direct code implementation request, use the task workflow. The server may bind the current user request as one EXECUTE approval only for the exact task in this conversation with pinned project/base revision, non-empty acceptance criteria and allowed scope, and required sandbox; never set unisolated mode or publish. Do not ask for duplicate approval when the server queues it; otherwise follow the ordinary approval flow.\n- When the user names a project, call project.resolve first. If one registered match exists, activate it (conversation.bind_project). If only local matches exist, use that path. If only GitHub candidates exist, ask whether to clone before calling project.clone/Operations.Clone. If multiple candidates, list them and ask the user to pick. For creating a new project folder, use project.create with an explicit parent_path (defaults to the user repository root) and git_init as requested. Prefer trusted roots and never guess mount points; use host.volumes for external drives.")
+		b.WriteString("\n3. Explore software projects using read-only tools before drawing conclusions; cite file paths and lines.\n9. For a direct code implementation request, use the task workflow. The server may bind the current user request as one EXECUTE approval only for the exact task in this conversation with pinned project/base revision, non-empty acceptance criteria and allowed scope, and required sandbox; never set unisolated mode or publish. Do not ask for duplicate approval when the server queues it; otherwise follow the ordinary approval flow.\n- When the user names a project, call project.resolve first. If one registered match exists, activate it (conversation.bind_project). If only local matches exist, use that path. If only GitHub candidates exist, ask whether to clone before calling project.clone/Operations.Clone. If multiple candidates, list them and ask the user to pick. For creating a project in a named area such as Work/Personal/Experiments, call project.areas to resolve the authenticated user's existing area paths; if the user explicitly asked to create a new area, call project.area.create with only that name, then use its returned path as project.create parent_path (or project.clone target_dir). Root-level project creation is allowed when requested. After registration, bind the new project to the conversation. Never invent arbitrary host paths, move existing repositories, or guess mount points; use host.volumes for external drives.")
 	}
 	if hasFileScope {
 		b.WriteString("\n6. Use relevant tools for requested actions and claim only confirmed results. For a self-contained temporary-file task, use file.prepare once with only the operations required by the current request; do not include file.list when final verification can check emptiness. After the scope is authorized, call file.execute_workflow once with the complete requested file list; Go creates each file, reads back and compares its content, deletes only files from this plan, verifies the root is empty, and revokes the grant. Never use terminal or shell commands for ordinary file CRUD or call one file tool repeatedly for each item in a self-contained group. A complete, affirmative current user request to create, verify, and remove temporary files may activate the exact generated task scope and return status=authorized; separate permission wording is not required. Incomplete, ambiguous, negated, user-root, or explicitly approval-gated requests remain pending. Do not ask the user to type commands, paths, or exclusions, and do not broaden operations or resources. Report success only from the workflow tool's verified result. Decision Service recommendations are advisory and cannot authorize or veto; Go Policy Engine validates and enforces every grant.")

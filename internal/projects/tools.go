@@ -34,6 +34,29 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 
 	list := []tools.Tool{
 		{
+			Name:        "project.areas",
+			Description: "List the authenticated user's named workspace-area folders under their AKES repository root. This is path-derived organization; it does not expose other users' roots or arbitrary host directories.",
+			AccessLevel: domain.AccessRead,
+			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+			Handler: func(ctx context.Context, _ map[string]any) (any, error) {
+				return svc.ListWorkspaceAreas(ctx)
+			},
+		},
+		{
+			Name:        "project.area.create",
+			Description: "Create a single named workspace-area directory inside the authenticated user's repository root. Use only a short directory name, never an arbitrary path. Existing directories are not modified.",
+			AccessLevel: domain.AccessPrepare,
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"name": map[string]any{"type": "string"}},
+				"required":   []string{"name"},
+			},
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				name, _ := args["name"].(string)
+				return svc.CreateWorkspaceArea(ctx, name)
+			},
+		},
+		{
 			Name:        "project.list",
 			Description: "List registered projects.",
 			AccessLevel: domain.AccessRead,

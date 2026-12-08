@@ -259,6 +259,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /", s.requireAuth(s.handleChat))
 	mux.HandleFunc("GET /projects", s.requireAuth(s.handleProjects))
 	mux.HandleFunc("GET /tasks", s.requireAuth(s.handleTasks))
+	mux.HandleFunc("GET /automations", s.requireAuth(s.handleAutomations))
 	mux.HandleFunc("GET /memory", s.requireAuth(s.handleMemory))
 	mux.HandleFunc("GET /agents", s.requireAuth(s.handleAgents))
 	mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettings))
@@ -857,6 +858,10 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 	s.renderTemplate(w, "layout.html", s.newPageData(r, "tasks", "tasks.title"))
+}
+
+func (s *Server) handleAutomations(w http.ResponseWriter, r *http.Request) {
+	s.renderTemplate(w, "layout.html", s.newPageData(r, "automations", "automations.title"))
 }
 
 func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {

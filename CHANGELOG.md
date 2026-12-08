@@ -2,14 +2,24 @@
 
 ## [0.7.3] - 2026-12-08
 
+### Added
+- Added filesystem-backed, per-user workspace areas under each user's AKES repository root. The Projects view can create named areas, project groups are derived from canonical project paths, and chat now has `project.areas` / `project.area.create` tools for creating or cloning into a selected area without adding a separate category schema.
+- Added a dedicated Automations view to create, edit, pause/resume, and delete user-owned scheduled jobs; show next/last execution and outcome; and reject project references not owned by the current user. `/tasks` now emphasizes chat as the primary task-entry point while retaining manual drafts as a fallback. Added a confirmation-gated Clear chat history action scoped to the signed-in user; it leaves projects and memory untouched.
+- Added a confirmation-gated bulk archive for active/candidate memory. It is reversible, leaves other users' entries untouched, and records an audit event; individual soft-delete semantics remain unchanged.
+
 ### Fixed
 - Removed duplicate Web Search and Host access quick toggles beside the composer `+`; the tools menu now shows clear localized labels for both controls.
 - Selecting files closes the tools menu so the newly added attachment cards become the focus; the attachment action remains available for adding more files.
 - Fixed desktop sidebar expansion snapping to full width: `min-width` changed immediately even though `width` and `flex-basis` used the 320 ms transition. The minimum width now animates with them.
+- GitHub Device Flow now uses the configured GitHub App Client ID when no separate Device Client ID is set; previously the documented Client ID was silently ignored, preventing code issuance/authorization.
+- Memory defaults to active entries and can filter candidates, archived, superseded, or all statuses; archived entries can be restored, and archive versus permanent delete is clearer. Source type is visible.
+- Agent status now shows CLI detection errors and the separate per-user isolated-profile authentication state.
 - Bumped the PWA static asset cache to `akes-static-v38`.
 
 ### Verification
-- `./scripts/verify-project.sh` — all 8 required checks passed, 0 warnings; frontend suite passed 42/42.
+- `./scripts/verify-project.sh` — all 8 required checks passed, 0 warnings; frontend suite passed 43/43.
+- Full acceptance run after workspace areas, automations, scoped history clearing, and bulk memory archive — all 8 required checks passed (format, vet, Go tests, frontend 43/43, race tests, secret scan, Linux amd64/arm64 builds), 0 warnings.
+- Follow-up full `./scripts/verify-project.sh` after GitHub, memory, and agent diagnostics fixes — all 8 required checks passed, 0 warnings; frontend 42/42.
 
 ## [0.7.2] - 2026-12-08
 

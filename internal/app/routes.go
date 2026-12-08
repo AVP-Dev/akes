@@ -29,6 +29,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providers"
 	"github.com/AVP-Dev/akes/internal/review"
+	"github.com/AVP-Dev/akes/internal/scheduler"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/speech"
 	"github.com/AVP-Dev/akes/internal/tasks"
@@ -44,6 +45,7 @@ func (a *Application) mountWebRoutes() {
 		// Conversations & Agent Loop
 		mux.HandleFunc("POST /conversations", authWrap(a.handleCreateConversation))
 		mux.HandleFunc("POST /conversations/{id}/delete", authWrap(a.handleDeleteConversation))
+		mux.HandleFunc("POST /conversations/clear", authWrap(a.handleClearConversationHistory))
 		mux.HandleFunc("POST /conversations/{id}/rename", authWrap(a.handleRenameConversation))
 		mux.HandleFunc("POST /conversations/{id}/pin", authWrap(a.handlePinConversation))
 		mux.HandleFunc("POST /conversations/{id}/project", authWrap(a.handleBindConversationProject))
@@ -81,12 +83,17 @@ func (a *Application) mountWebRoutes() {
 		// Projects
 		mux.HandleFunc("GET /api/fs/browse", authWrap(a.handleBrowseFS))
 		mux.HandleFunc("POST /projects", authWrap(a.handleCreateProject))
+		mux.HandleFunc("POST /projects/areas", authWrap(a.handleCreateWorkspaceArea))
 		mux.HandleFunc("POST /projects/github", authWrap(a.handleRegisterGitHubProject))
 		mux.HandleFunc("POST /projects/{id}/sync", authWrap(a.handleSyncProject))
 		mux.HandleFunc("POST /projects/{id}/config", authWrap(a.handleUpdateProjectConfig))
 
 		// Tasks & Approvals
 		mux.HandleFunc("POST /tasks", authWrap(a.handleCreateTask))
+		mux.HandleFunc("POST /automations", authWrap(a.handleCreateAutomation))
+		mux.HandleFunc("POST /automations/{id}", authWrap(a.handleUpdateAutomation))
+		mux.HandleFunc("POST /automations/{id}/toggle", authWrap(a.handleToggleAutomation))
+		mux.HandleFunc("POST /automations/{id}/delete", authWrap(a.handleDeleteAutomation))
 		mux.HandleFunc("POST /tasks/{id}/approve", authWrap(a.handleApproveTask))
 		mux.HandleFunc("POST /tasks/{id}/cancel", authWrap(a.handleCancelTask))
 		mux.HandleFunc("POST /tasks/{id}/reopen", authWrap(a.handleReopenTask))
@@ -101,6 +108,7 @@ func (a *Application) mountWebRoutes() {
 
 		// Memory
 		mux.HandleFunc("POST /memory", authWrap(a.handleSaveMemory))
+		mux.HandleFunc("POST /memory/archive-all", authWrap(a.handleArchiveAllMemory))
 		mux.HandleFunc("POST /memory/{id}/activate", authWrap(a.handleActivateMemory))
 		mux.HandleFunc("POST /memory/{id}/archive", authWrap(a.handleArchiveMemory))
 		mux.HandleFunc("POST /memory/{id}/delete", authWrap(a.handleDeleteMemory))
@@ -400,6 +408,10 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			Project    projects.Project
 			ChecksJSON string
 		}
+		type projectGroup struct {
+			Name     string
+			Projects []projectView
+		}
 		views := make([]projectView, 0, len(projs))
 		for _, p := range projs {
 			cj := "[]"
@@ -410,13 +422,33 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			}
 			views = append(views, projectView{Project: p, ChecksJSON: cj})
 		}
+		grouped := make(map[string][]projectView)
+		for _, v := range views {
+			area := v.Project.WorkspaceArea
+			if area == "" {
+				area = "Other"
+			}
+			grouped[area] = append(grouped[area], v)
+		}
+		areaNames := make([]string, 0, len(grouped))
+		for area := range grouped {
+			areaNames = append(areaNames, area)
+		}
+		sort.Strings(areaNames)
+		projectGroups := make([]projectGroup, 0, len(areaNames))
+		for _, area := range areaNames {
+			projectGroups = append(projectGroups, projectGroup{Name: area, Projects: grouped[area]})
+		}
 		ghAccounts, _ := a.ghAccountStore().List(ctx)
+		areas, _ := a.Projects.ListWorkspaceAreas(ctx)
 		cfgSnap := a.currentConfig()
 		return map[string]any{
-			"Projects": views,
-			"Agents":   a.Agents.DetectAll(ctx),
-			"Query":    q,
-			"View":     r.URL.Query().Get("view"),
+			"Projects":       views,
+			"ProjectGroups":  projectGroups,
+			"WorkspaceAreas": areas,
+			"Agents":         a.Agents.DetectAll(ctx),
+			"Query":          q,
+			"View":           r.URL.Query().Get("view"),
 			"GitHub": map[string]any{
 				"Accounts":         ghAccounts,
 				"Connected":        len(ghAccounts) > 0,
@@ -424,6 +456,19 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 				"WebFlowAvailable": strings.TrimSpace(cfgSnap.GitHub.ClientID) != "" && strings.TrimSpace(config.ResolveSecret(cfgSnap.GitHub.ClientSecret, cfgSnap.GitHub.ClientSecretEnv)) != "",
 			},
 		}
+
+	case "automations":
+		var jobs []scheduler.Job
+		if a.Scheduler != nil {
+			jobs, _ = a.Scheduler.List(ctx)
+			if a.Redactor != nil {
+				for i := range jobs {
+					jobs[i].LastError = a.Redactor.Redact(jobs[i].LastError)
+				}
+			}
+		}
+		projs, _ := a.Projects.List(ctx, "")
+		return map[string]any{"Jobs": jobs, "Projects": projs}
 
 	case "tasks":
 		st := domain.TaskStatus(r.URL.Query().Get("status"))
@@ -469,8 +514,17 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 	case "memory":
 		q := r.URL.Query().Get("q")
 		scope := domain.MemoryScope(r.URL.Query().Get("scope"))
-		status := domain.MemoryStatus(r.URL.Query().Get("status"))
-		includeInactive := status != "" || q == ""
+		statusParam := r.URL.Query().Get("status")
+		status := domain.MemoryStatus(statusParam)
+		includeInactive := false
+		if statusParam == "" {
+			status = domain.MemoryStatusActive
+		} else if statusParam == "all" {
+			status = ""
+			includeInactive = true
+		} else {
+			includeInactive = true
+		}
 		entries, _ := a.Memory.Search(ctx, memory.SearchFilter{
 			Query:           q,
 			Scope:           scope,
@@ -484,7 +538,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"Projects": projs,
 			"Query":    q,
 			"Scope":    string(scope),
-			"Status":   string(status),
+			"Status":   statusParam,
 		}
 
 	case "agents":
@@ -607,6 +661,14 @@ func (a *Application) handleBindConversationProject(w http.ResponseWriter, r *ht
 	pid := strings.TrimSpace(r.FormValue("project_id"))
 	_ = a.Conversation.UpdateConversationProject(r.Context(), id, pid)
 	http.Redirect(w, r, "/?conv="+id, http.StatusSeeOther)
+}
+
+func (a *Application) handleClearConversationHistory(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.Conversation.ClearHistory(r.Context()); err != nil {
+		http.Error(w, "failed to clear conversation history", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (a *Application) handleDeleteConversation(w http.ResponseWriter, r *http.Request) {
@@ -1621,6 +1683,14 @@ func (a *Application) handleCreateProject(w http.ResponseWriter, r *http.Request
 	http.Redirect(w, r, "/projects", http.StatusSeeOther)
 }
 
+func (a *Application) handleCreateWorkspaceArea(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.Projects.CreateWorkspaceArea(r.Context(), r.FormValue("name")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/projects", http.StatusSeeOther)
+}
+
 func (a *Application) handleRegisterGitHubProject(w http.ResponseWriter, r *http.Request) {
 	ownerRepo := strings.TrimSpace(r.FormValue("owner_repo"))
 	if _, err := a.Projects.RegisterFromGitHub(r.Context(), ownerRepo); err != nil {
@@ -1651,6 +1721,81 @@ func (a *Application) handleUpdateProjectConfig(w http.ResponseWriter, r *http.R
 		return
 	}
 	http.Redirect(w, r, "/projects", http.StatusSeeOther)
+}
+
+func (a *Application) handleCreateAutomation(w http.ResponseWriter, r *http.Request) {
+	if a.Scheduler == nil {
+		http.Error(w, "scheduler unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	projectID := strings.TrimSpace(r.FormValue("project_id"))
+	if projectID != "" {
+		if _, err := a.Projects.Get(r.Context(), projectID); err != nil {
+			http.Error(w, "project not found", http.StatusBadRequest)
+			return
+		}
+	}
+	kind := strings.TrimSpace(r.FormValue("kind"))
+	if _, err := a.Scheduler.Create(r.Context(), projectID, r.FormValue("name"), r.FormValue("schedule_expr"), r.FormValue("prompt"), kind); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/automations", http.StatusSeeOther)
+}
+
+func (a *Application) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) {
+	if a.Scheduler == nil {
+		http.Error(w, "scheduler unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if err := a.Scheduler.Update(r.Context(), r.PathValue("id"), r.FormValue("project_id"), r.FormValue("name"), r.FormValue("schedule_expr"), r.FormValue("prompt"), r.FormValue("kind")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/automations", http.StatusSeeOther)
+}
+
+func (a *Application) handleToggleAutomation(w http.ResponseWriter, r *http.Request) {
+	if a.Scheduler == nil {
+		http.Error(w, "scheduler unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	jobID := r.PathValue("id")
+	jobs, err := a.Scheduler.List(r.Context())
+	if err != nil {
+		http.Error(w, "failed to load automation", http.StatusInternalServerError)
+		return
+	}
+	var enabled bool
+	found := false
+	for _, job := range jobs {
+		if job.ID == jobID {
+			enabled = !job.Enabled
+			found = true
+			break
+		}
+	}
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	if err := a.Scheduler.SetEnabled(r.Context(), jobID, enabled); err != nil {
+		http.Error(w, "failed to update automation", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/automations", http.StatusSeeOther)
+}
+
+func (a *Application) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) {
+	if a.Scheduler == nil {
+		http.Error(w, "scheduler unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if err := a.Scheduler.Delete(r.Context(), r.PathValue("id")); err != nil {
+		http.Error(w, "failed to delete automation", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/automations", http.StatusSeeOther)
 }
 
 func (a *Application) handleCreateTask(w http.ResponseWriter, r *http.Request) {
@@ -1834,6 +1979,14 @@ func (a *Application) handleSaveMemory(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/memory", http.StatusSeeOther)
+}
+
+func (a *Application) handleArchiveAllMemory(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.Memory.ArchiveAllActive(r.Context()); err != nil {
+		http.Error(w, "failed to archive memory", http.StatusInternalServerError)
 		return
 	}
 	http.Redirect(w, r, "/memory", http.StatusSeeOther)

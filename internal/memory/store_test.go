@@ -30,6 +30,38 @@ func insertTestProject(t *testing.T, db *storage.Store, id, name string) {
 	}
 }
 
+func TestArchiveAllActiveIsScopedAndReversible(t *testing.T) {
+	ms, _ := newTestMemoryStore(t)
+	owner := domain.WithUser(context.Background(), &domain.User{ID: "owner", Role: domain.RoleUser})
+	other := domain.WithUser(context.Background(), &domain.User{ID: "other", Role: domain.RoleUser})
+	for _, input := range []SaveInput{
+		{Scope: domain.MemoryScopeUser, Title: "active", Content: "keep me", Status: domain.MemoryStatusActive, Source: "user"},
+		{Scope: domain.MemoryScopeUser, Title: "candidate", Content: "candidate fact", Status: domain.MemoryStatusCandidate, Source: "agent"},
+	} {
+		if _, err := ms.Save(owner, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ms.Save(other, SaveInput{Scope: domain.MemoryScopeUser, Title: "other", Content: "other user's fact", Status: domain.MemoryStatusActive, Source: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	count, err := ms.ArchiveAllActive(owner)
+	if err != nil || count != 2 {
+		t.Fatalf("expected two entries archived, count=%d err=%v", count, err)
+	}
+	archived, err := ms.Search(owner, SearchFilter{IncludeInactive: true, Status: domain.MemoryStatusArchived})
+	if err != nil || len(archived) != 2 {
+		t.Fatalf("archived entries should remain recoverable, got %+v err=%v", archived, err)
+	}
+	stillActive, err := ms.Search(other, SearchFilter{Status: domain.MemoryStatusActive})
+	if err != nil || len(stillActive) != 1 || stillActive[0].Title != "other" {
+		t.Fatalf("another user's memory must remain active, got %+v err=%v", stillActive, err)
+	}
+	if _, err := ms.ArchiveAllActive(context.Background()); err == nil {
+		t.Fatal("unauthenticated bulk archive must fail")
+	}
+}
+
 func TestBilingualSearchAndProjectIsolation(t *testing.T) {
 	ms, db := newTestMemoryStore(t)
 	ctx := context.Background()

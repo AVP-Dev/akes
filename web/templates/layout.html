@@ -207,6 +207,10 @@
     </button>
   </div>
   {{template "sidebar_list_switch" (dict "Convs" .SidebarConvs "Tasks" .SidebarTasks "ActiveID" .Data.ActiveConv.ID "CSRFToken" .CSRFToken "Lang" .Lang)}}
+  <form method="post" action="/conversations/clear" class="panel-add" onsubmit="return confirm('{{if eq .Lang "ru"}}Безвозвратно удалить все диалоги и сообщения этого аккаунта? Память и проекты не затрагиваются.{{else}}Permanently delete all conversations and messages for this account? Memory and projects are not affected.{{end}}')">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-sm btn-danger" type="submit">{{if eq .Lang "ru"}}Очистить историю чатов{{else}}Clear chat history{{end}}</button>
+  </form>
 {{else if eq .ActiveNav "projects"}}
   {{$d := .Data}}
   <form method="get" action="/projects" class="panel-search-form">
@@ -215,18 +219,10 @@
     <input class="panel-search-input" type="search" name="q" value="{{$d.Query}}" placeholder="{{call .T "chat.filter_repos"}}" aria-label="{{call .T "common.search"}}">
   </form>
   <div class="panel-section-label">{{if eq .Lang "ru"}}Проекты{{else}}Projects{{end}}</div>
-  {{$hasGitHubProjects := false}}{{$hasLocalProjects := false}}
-  {{range $d.Projects}}{{if .Project.GitHubFullName}}{{$hasGitHubProjects = true}}{{else}}{{$hasLocalProjects = true}}{{end}}{{end}}
-  {{if $hasGitHubProjects}}
+  {{range $d.ProjectGroups}}
     <details class="sidebar-project-group" open>
-      <summary>GitHub</summary>
-      <div class="panel-list">{{range $d.Projects}}{{if .Project.GitHubFullName}}{{template "sidebar_project_item" .}}{{end}}{{end}}</div>
-    </details>
-  {{end}}
-  {{if $hasLocalProjects}}
-    <details class="sidebar-project-group" open>
-      <summary>{{if eq .Lang "ru"}}Локальные{{else}}Local{{end}}</summary>
-      <div class="panel-list">{{range $d.Projects}}{{if not .Project.GitHubFullName}}{{template "sidebar_project_item" .}}{{end}}{{end}}</div>
+      <summary>{{.Name}}</summary>
+      <div class="panel-list">{{range .Projects}}{{template "sidebar_project_item" .}}{{end}}</div>
     </details>
   {{end}}
   {{if not $d.Projects}}<p class="panel-empty">{{if eq .Lang "ru"}}Проектов пока нет.{{else}}No projects yet.{{end}}</p>{{end}}
@@ -248,6 +244,11 @@
     <span class="panel-stat"><span>{{if eq .Lang "ru"}}Готово{{else}}Completed{{end}}</span><strong class="tabular-nums">{{$completed}}</strong></span>
   </div>
   {{template "sidebar_list_switch" (dict "Convs" .SidebarConvs "Tasks" .SidebarTasks "ActiveID" "" "CSRFToken" .CSRFToken "Lang" .Lang)}}
+{{else if eq .ActiveNav "automations"}}
+  {{$enabled := 0}}
+  {{range .Data.Jobs}}{{if .Enabled}}{{$enabled = add $enabled 1}}{{end}}{{end}}
+  <div class="panel-stats"><span class="panel-stat"><span>{{if eq .Lang "ru"}}Включено{{else}}Enabled{{end}}</span><strong class="tabular-nums">{{$enabled}}</strong></span><span class="panel-stat"><span>{{if eq .Lang "ru"}}Всего{{else}}Total{{end}}</span><strong class="tabular-nums">{{len .Data.Jobs}}</strong></span></div>
+  <p class="panel-empty">{{if eq .Lang "ru"}}Автоматизации выполняются по расписанию и не получают новые разрешения от будущих сообщений.{{else}}Scheduled jobs do not inherit new authority from future messages.{{end}}</p>
 {{else if eq .ActiveNav "agents"}}
   {{$d := .Data}}
   <div class="panel-section-label">{{if eq .Lang "ru"}}Агенты и MCP{{else}}Agents &amp; MCP{{end}}</div>
@@ -644,6 +645,9 @@
       <a class="panel-nav-item nav-link {{if eq .ActiveNav "tasks"}}active{{end}}" href="/tasks" title="{{call .T "nav.tasks"}}" aria-label="{{call .T "nav.tasks"}}">
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-tasks"/></svg><span>{{call .T "nav.tasks"}}</span>
       </a>
+      <a class="panel-nav-item nav-link {{if eq .ActiveNav "automations"}}active{{end}}" href="/automations" title="{{call .T "nav.automations"}}" aria-label="{{call .T "nav.automations"}}">
+        <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-refresh"/></svg><span>{{call .T "nav.automations"}}</span>
+      </a>
       <a class="panel-nav-item nav-link {{if eq .ActiveNav "agents"}}active{{end}}" href="/agents" title="{{call .T "nav.agents"}}" aria-label="{{call .T "nav.agents"}}">
         <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-terminal"/></svg><span>{{call .T "nav.agents"}}</span>
       </a>
@@ -702,6 +706,7 @@
         {{if eq .ActiveNav "chat"}}{{template "chat_body" .}}{{end}}
         {{if eq .ActiveNav "projects"}}{{template "projects_body" .}}{{end}}
         {{if eq .ActiveNav "tasks"}}{{template "tasks_body" .}}{{end}}
+        {{if eq .ActiveNav "automations"}}{{template "automations_body" .}}{{end}}
         {{if eq .ActiveNav "memory"}}{{template "memory_body" .}}{{end}}
         {{if eq .ActiveNav "agents"}}{{template "agents_body" .}}{{end}}
         {{if eq .ActiveNav "settings"}}{{template "settings_body" .}}{{end}}

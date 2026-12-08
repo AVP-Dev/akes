@@ -1,5 +1,39 @@
 # Architecture Decision Records (ADR) — AKES
 
+## ADR-035: Chat-First Workspace Areas, Agent Runs, and Visible Automations
+
+**Date:** 2026-12-08
+**Status:** Accepted
+
+### Context
+
+AKES is primarily a personal remote workbench operated through conversation, not a collection of unrelated CRUD pages. The user needs to create or clone projects into named Work/Personal/Experiment areas, continue in the activated project, supervise background coding runs, and manage recurring automations without conflating these with coding tasks. Existing primitives partially cover this flow (`project.create`, `project.clone`, conversation project binding, isolated task execution, and a SQLite scheduler), but workspace grouping and scheduler management are not cohesive or sufficiently visible.
+
+### Decision
+
+1. Keep chat as the primary entry point for questions, project setup, task creation, and automation authoring. `/tasks` is a run monitor, not the preferred task-entry form; retain manual task creation only as a secondary/fallback path.
+2. Represent user areas (for example Work, Personal, Experiments) as actual named directories under that user's existing repository root. In the first implementation, derive project grouping from the canonical path relative to the user root instead of introducing a duplicate project category field. Existing projects at the root appear in an ungrouped/default area. Never infer or create arbitrary host roots; use the validated per-user root or a user-named path that passes current project/policy checks.
+3. Keep each project as an independently registered repository/folder. Chat-created projects must be registered and explicitly bound to the conversation after creation/clone; only then should project tools and instructions apply. Project bootstrapping from a selected GitHub template/repository is explicit; existing contents are never overwritten silently.
+4. Add a dedicated, user-scoped automation management view over the existing scheduler: create/edit or pause/delete jobs, show schedule, next/last run and status, and provide links to generated conversations/tasks. Unattended jobs never inherit attended direct-user intent, cannot mint grants, and retain current policy/approval/sandbox boundaries. A durable per-run record is required before claiming full execution history.
+5. Keep code-agent runs distinct from scheduled automations. Runs expose task status, executor, progress/evidence, diff, logs, cancellation, and any pending user action. A user clarification must not silently become an execution grant; durable pause/resume-on-reply is a separate task-state design and must be specified/tested before changing the task FSM.
+6. Make memory/history lifecycle understandable and user-scoped: show provenance and lifecycle status, default memory browsing to active items, make archive reversible, and distinguish it from deletion. Any bulk-clear action must be explicit, scoped to the current user, auditable, and confirm the exact target before execution; retain the existing soft-delete/no-auto-restore semantics unless a separate data-retention decision changes them.
+7. Keep settings centralized for system/provider/integration configuration; project pages manage project placement and repository/account selection rather than duplicating global credentials. Explain that CLI executable discovery and per-user isolated CLI authentication are separate states.
+8. Do not pass CLI “YOLO”, bypass-permissions, or equivalent blanket flags to obtain unattended execution. CLI-specific permission behavior remains subordinate to AKES' spec-bound approval, verified worktree, fail-closed OS/container sandbox, and separately gated publication. A non-interactive adapter may avoid redundant prompts only within those server-enforced limits.
+
+### Invariants
+
+- Per-user filesystem roots, project ownership, policy checks, worktrees, task/spec approvals, and fail-closed sandboxing remain authoritative.
+- Direct chat intent may authorize only the exact, bounded attended action supported by a typed adapter. Scheduler, delegated, retrieved, or project-sourced content never supplies fresh user authority.
+- Project creation/clone/activation are separate observable steps; failure or ambiguity must not leave the chat silently bound to the wrong project.
+- Clearing memory/history never crosses user boundaries; publication, external writes, and irreversible actions retain their existing explicit gates.
+
+### Consequences
+
+(+) One chat-first workflow covers project bootstrap and implementation, while run and automation views serve supervision rather than duplicate task authoring.
+(+) Existing project paths and scheduler data can be reused; filesystem-derived areas avoid a redundant category migration initially.
+(-) Area rename/move and project relocation semantics need careful path validation and must not silently move repositories.
+(-) Full automation history and durable clarification/resumption need additional persisted lifecycle records and dedicated regression/security coverage.
+
 > Registry of key engineering decisions for the AKES project (Personal AI Harness v0.1.0).
 > Format: Context → Decision → Invariants → Consequences (+/-).
 

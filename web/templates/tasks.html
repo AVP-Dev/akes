@@ -7,10 +7,10 @@
       <p class="muted page-subtitle m-0">{{if $ru}}Фоновые задачи по изменению кода в изолированных worktree-ветках.{{else}}Background tasks that modify code in isolated worktrees.{{end}}</p>
       {{if $d.Query}}<p class="muted text-sm">{{if $ru}}Поиск{{else}}Search{{end}}: <strong>{{$d.Query}}</strong> · {{if $ru}}найдено{{else}}found{{end}} {{len $d.Tasks}} / 50</p>{{end}}
     </div>
-    <button type="button" class="btn btn-primary btn-sm" onclick="var el=document.getElementById('akes-new-task'); el.hidden=!el.hidden">
-      <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
-      <span>{{if $ru}}Новая задача{{else}}New task{{end}}</span>
-    </button>
+    <div class="toolbar-row gap-xs">
+      <a class="btn btn-primary btn-sm" href="/">{{if $ru}}Поставить задачу в чате{{else}}Create task in chat{{end}}</a>
+      <button type="button" class="btn btn-sm" onclick="var el=document.getElementById('akes-new-task'); el.hidden=!el.hidden">{{if $ru}}Черновик вручную{{else}}Manual draft{{end}}</button>
+    </div>
   </div>
 
   <div id="akes-new-task" class="card mb-md" hidden>
@@ -152,11 +152,11 @@
       </div>
     {{else}}
       <div class="empty-state">
-        <p class="muted mb-sm">{{if $ru}}Задач пока нет. Создайте задачу вручную или попросите агента в чате.{{else}}No tasks yet. Create one manually or ask the agent in chat.{{end}}</p>
-        <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('akes-new-task').hidden=false">
-          <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-plus"/></svg>
-          <span>{{if $ru}}Новая задача{{else}}New task{{end}}</span>
-        </button>
+        <p class="muted mb-sm">{{if $ru}}Поручите работу агенту в чате; здесь появятся состояние, логи и результаты запусков.{{else}}Ask the agent in chat; status, logs, and run results appear here.{{end}}</p>
+        <div class="toolbar-row justify-center gap-xs">
+          <a class="btn btn-primary btn-sm" href="/">{{if $ru}}Открыть чат{{else}}Open chat{{end}}</a>
+          <button type="button" class="btn btn-sm" onclick="document.getElementById('akes-new-task').hidden=false">{{if $ru}}Черновик вручную{{else}}Manual draft{{end}}</button>
+        </div>
       </div>
     {{end}}
   </div>

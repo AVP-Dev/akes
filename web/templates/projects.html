@@ -151,6 +151,27 @@
   </div>
 </div>
 
+<div class="card mb-md">
+  <div class="row-between gap-sm row-wrap">
+    <div>
+      <h3 class="card-subtitle m-0">{{if $ru}}Области-папки{{else}}Workspace areas{{end}}</h3>
+      <p class="muted text-xs mt-xs mb-0">{{if $ru}}Это папки внутри вашего корня проектов; репозитории в них группируются автоматически.{{else}}These are folders inside your repository root; projects inside them are grouped automatically.{{end}}</p>
+    </div>
+    <form method="post" action="/projects/areas" class="toolbar-row gap-xs form-inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input class="input input-sm" name="name" placeholder="{{if $ru}}Например, Работа{{else}}e.g. Work{{end}}" required maxlength="80">
+      <button type="submit" class="btn btn-sm">{{if $ru}}Создать папку{{else}}Create area{{end}}</button>
+    </form>
+  </div>
+  {{if $d.WorkspaceAreas}}
+    <div class="toolbar-row gap-xs mt-sm row-wrap">
+      {{range $d.WorkspaceAreas}}<span class="meta-chip" title="{{.Path}}">{{.Name}}</span>{{end}}
+    </div>
+  {{else}}
+    <p class="muted text-xs mt-sm mb-0">{{if $ru}}Пока нет вложенных областей; проекты в корне отображаются в «General».{{else}}No nested areas yet; projects at the root appear under “General”.{{end}}</p>
+  {{end}}
+</div>
+
 <div class="list-stack">
   {{range $d.Projects}}
     {{$p := .Project}}
@@ -158,6 +179,7 @@
       <div class="row-between gap-sm">
         <div class="min-w-0 row-wrap gap-xs">
           <strong>{{$p.Name}}</strong>
+          {{if $p.WorkspaceArea}}<span class="meta-chip">{{$p.WorkspaceArea}}</span>{{end}}
           <span class="status-pill status-{{$p.LastSyncStatus}}"><span class="status-dot" aria-hidden="true"></span>{{$p.LastSyncStatus}}</span>
           <span class="meta-chip mono">{{$p.DefaultBranch}}</span>
           {{if $p.PreferredAgent}}<span class="meta-chip mono">{{$p.PreferredAgent}}</span>{{end}}

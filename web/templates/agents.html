@@ -58,7 +58,10 @@
             <button type="submit" class="btn btn-sm">{{call $.T "agents.check"}}</button>
           </form>
         </div>
+        {{$auth := index $d.UserCLIStatuses .Name}}
         <div class="muted text-sm mt-xs">{{if .CommandPath}}<code class="mono">{{.CommandPath}}</code> · {{end}}{{.Capabilities.Notes}}</div>
+        {{if .Error}}<div class="alert alert-warning mt-xs">{{if eq $.Lang "ru"}}Причина, почему CLI не обнаружен{{else}}Why this CLI was not detected{{end}}: {{.Error}}</div>{{end}}
+        {{if $auth.AuthStatus}}<div class="muted text-xs mt-xs">{{call $.T "agents.cli_auth"}}: {{call $.T (printf "agents.cli_auth.%s" $auth.AuthStatus)}} · {{call $.T "agents.cli_auth_hint"}}</div>{{end}}
         <details class="mt-xs">
           <summary class="muted text-xs cursor-pointer">{{call $.T "agents.matrix.capabilities"}}</summary>
           <div class="muted text-xs mono mt-xs">

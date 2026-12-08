@@ -1,0 +1,57 @@
+{{define "automations_body"}}
+{{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
+<div class="page-wrap">
+  <div class="page-header">
+    <div><p class="muted page-subtitle m-0">{{if $ru}}Повторяющиеся задания выполняются от вашего имени. Храните в них только нужные инструкции; они не получают полномочий из ваших будущих сообщений.{{else}}Recurring jobs run under your account. Keep prompts scoped; scheduled jobs do not inherit authority from your future messages.{{end}}</p></div>
+  </div>
+  <div class="card mb-md">
+    <h2 class="card-subtitle">{{if $ru}}Новая автоматизация{{else}}New automation{{end}}</h2>
+    <form method="post" action="/automations" class="stack-sm">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="grid-2">
+        <div class="field"><label>{{if $ru}}Название{{else}}Name{{end}}</label><input class="input" name="name" required maxlength="120"></div>
+        <div class="field"><label>{{if $ru}}Расписание (UTC){{else}}Schedule (UTC){{end}}</label><input class="input mono" name="schedule_expr" placeholder="@daily, @hourly, @every 1h, 09:30" required><small class="muted">{{if $ru}}Минимум для @every: 1 минута. Время — UTC.{{else}}@every minimum: 1 minute. Clock times are UTC.{{end}}</small></div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>{{if $ru}}Проект (необязательно){{else}}Project (optional){{end}}</label><select class="select" name="project_id"><option value="">{{if $ru}}Без проекта{{else}}No project{{end}}</option>{{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
+        <div class="field"><label>{{if $ru}}Результат запуска{{else}}Run output{{end}}</label><select class="select" name="kind"><option value="conversation">{{if $ru}}Диалог с результатом{{else}}Conversation result{{end}}</option><option value="task_draft">{{if $ru}}Черновик задачи{{else}}Task draft{{end}}</option></select></div>
+      </div>
+      <div class="field"><label>{{if $ru}}Инструкция для каждого запуска{{else}}Prompt for each run{{end}}</label><textarea class="textarea" name="prompt" rows="3" required></textarea></div>
+      <button class="btn btn-primary btn-sm" type="submit">{{if $ru}}Создать автоматизацию{{else}}Create automation{{end}}</button>
+    </form>
+  </div>
+  <div class="list-stack">
+    {{range $d.Jobs}}
+      {{$job := .}}
+      <article class="card mb-0">
+        <div class="row-between gap-sm row-wrap">
+          <div class="min-w-0">
+            <div class="row-wrap gap-xs"><strong>{{.Name}}</strong><span class="status-pill {{if .Enabled}}status-clean{{else}}status-info{{end}}">{{if .Enabled}}{{if $ru}}Включена{{else}}Enabled{{end}}{{else}}{{if $ru}}Приостановлена{{else}}Paused{{end}}{{end}}</span><span class="meta-chip mono">{{.ScheduleExpr}} UTC</span><span class="meta-chip">{{.Kind}}</span></div>
+            <p class="muted text-xs mt-xs mb-0">{{.Prompt}}</p>
+            {{if .ProjectID}}<p class="muted text-xs mt-xs mb-0">Project: {{.ProjectID}}</p>{{end}}
+          </div>
+          <div class="toolbar-row gap-xs">
+            <form method="post" action="/automations/{{.ID}}/toggle"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-sm" type="submit">{{if .Enabled}}{{if $ru}}Приостановить{{else}}Pause{{end}}{{else}}{{if $ru}}Включить{{else}}Enable{{end}}{{end}}</button></form>
+            <form method="post" action="/automations/{{.ID}}/delete" onsubmit="return confirm('{{if $ru}}Удалить автоматизацию?{{else}}Delete this automation?{{end}}')"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger btn-sm" type="submit">{{call $.T "common.delete"}}</button></form>
+          </div>
+        </div>
+        <details class="mt-sm">
+          <summary class="muted text-xs cursor-pointer">{{if $ru}}Изменить автоматизацию{{else}}Edit automation{{end}}</summary>
+          <form method="post" action="/automations/{{.ID}}" class="stack-sm mt-sm">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <div class="grid-2"><div class="field"><label>{{if $ru}}Название{{else}}Name{{end}}</label><input class="input" name="name" value="{{.Name}}" required></div><div class="field"><label>{{if $ru}}Расписание (UTC){{else}}Schedule (UTC){{end}}</label><input class="input mono" name="schedule_expr" value="{{.ScheduleExpr}}" required></div></div>
+            <div class="grid-2"><div class="field"><label>{{if $ru}}Проект{{else}}Project{{end}}</label><select class="select" name="project_id"><option value="">{{if $ru}}Без проекта{{else}}No project{{end}}</option>{{range $d.Projects}}<option value="{{.ID}}" {{if eq .ID $job.ProjectID}}selected{{end}}>{{.Name}}</option>{{end}}</select></div><div class="field"><label>{{if $ru}}Тип результата{{else}}Output type{{end}}</label><select class="select" name="kind"><option value="conversation" {{if eq $job.Kind "conversation"}}selected{{end}}>conversation</option><option value="task_draft" {{if eq $job.Kind "task_draft"}}selected{{end}}>task_draft</option></select></div></div>
+            <div class="field"><label>Prompt</label><textarea class="textarea" name="prompt" rows="3" required>{{.Prompt}}</textarea></div>
+            <button type="submit" class="btn btn-sm">{{if $ru}}Сохранить изменения{{else}}Save changes{{end}}</button>
+          </form>
+        </details>
+        <div class="muted text-xs mt-sm">{{if $ru}}Следующий запуск{{else}}Next run{{end}}: <span class="mono">{{.NextRunAt}}</span>{{if .LastRunAt}} · {{if $ru}}Последний{{else}}Last{{end}}: <span class="mono">{{.LastRunAt}}</span> · <strong>{{.LastStatus}}</strong>{{end}}</div>
+        {{if .LastError}}<div class="alert alert-error mt-xs">{{.LastError}}</div>{{end}}
+      </article>
+    {{else}}
+      <div class="empty-state"><p class="muted mb-0">{{if $ru}}Автоматизаций пока нет. Их можно создать здесь или попросить об этом в чате.{{else}}No automations yet. Create one here or ask for it in chat.{{end}}</p></div>
+    {{end}}
+  </div>
+</div>
+{{end}}

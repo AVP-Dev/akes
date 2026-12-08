@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/config"
+	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/git"
 	"github.com/AVP-Dev/akes/internal/github"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -41,6 +42,49 @@ func initTestRepo(t *testing.T) string {
 	run("add", "main.go")
 	run("commit", "-m", "initial commit")
 	return dir
+}
+
+func TestWorkspaceAreasAreUserScopedAndPathDerived(t *testing.T) {
+	base := t.TempDir()
+	store, err := storage.Open(filepath.Join(base, "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	repoRoot := filepath.Join(base, "repositories")
+	svc := NewService(store, nil, nil, repoRoot)
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "user-a"})
+
+	area, err := svc.CreateWorkspaceArea(ctx, "Work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if area.Name != "Work" || area.Path != filepath.Join(repoRoot, "user-a", "Work") {
+		t.Fatalf("unexpected area: %+v", area)
+	}
+	if _, err := svc.CreateWorkspaceArea(ctx, "../other-user"); err == nil {
+		t.Fatal("expected traversal-like area name to be rejected")
+	}
+	if _, err := svc.CreateWorkspaceArea(ctx, "Work"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected existing area to be preserved, got %v", err)
+	}
+	areas, err := svc.ListWorkspaceAreas(ctx)
+	if err != nil || len(areas) != 1 || areas[0].Name != "Work" {
+		t.Fatalf("unexpected areas: %+v err=%v", areas, err)
+	}
+	if got := svc.workspaceArea(ctx, filepath.Join(repoRoot, "user-a", "Work", "app")); got != "Work" {
+		t.Fatalf("nested project should group under Work, got %q", got)
+	}
+	if got := svc.workspaceArea(ctx, filepath.Join(repoRoot, "user-a", "app")); got != "General" {
+		t.Fatalf("root-level project should remain General, got %q", got)
+	}
+	otherCtx := domain.WithUser(context.Background(), &domain.User{ID: "user-b"})
+	if got := svc.workspaceArea(otherCtx, filepath.Join(repoRoot, "user-a", "Work", "app")); got != "Other" {
+		t.Fatalf("cross-user path must not be assigned to an area, got %q", got)
+	}
+	if _, err := svc.ListWorkspaceAreas(context.Background()); err == nil {
+		t.Fatal("expected unauthenticated area listing to fail")
+	}
 }
 
 func TestProjectSyncDirtyProtectionAndFSTools(t *testing.T) {

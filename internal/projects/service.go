@@ -38,6 +38,7 @@ type Project struct {
 	GitHubFullName string     `json:"github_full_name,omitempty"`
 	RemoteURL      string     `json:"remote_url,omitempty"`
 	LocalPath      string     `json:"local_path,omitempty"`
+	WorkspaceArea  string     `json:"workspace_area,omitempty"`
 	DefaultBranch  string     `json:"default_branch"`
 	WorkingBranch  string     `json:"working_branch,omitempty"`
 	RulesMD        string     `json:"rules_md,omitempty"`
@@ -346,6 +347,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Project, erro
 		PreferredAgent: strings.TrimSpace(in.PreferredAgent),
 		Checks:         in.Checks,
 		LastSyncStatus: "registered",
+		WorkspaceArea:  s.workspaceArea(ctx, localPath),
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -465,9 +467,129 @@ func (s *Service) List(ctx context.Context, query string) ([]Project, error) {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(chkJ), &p.Checks)
+		p.WorkspaceArea = s.workspaceArea(ctx, p.LocalPath)
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// workspaceArea derives a display group from a project path under the user's
+// repository root. A root-level project remains in General; nested projects use
+// their first directory component as the area. Paths outside that root are Other.
+func (s *Service) workspaceArea(ctx context.Context, localPath string) string {
+	const general = "General"
+	const other = "Other"
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" || s.repoDir == "" || strings.TrimSpace(localPath) == "" {
+		return other
+	}
+	root, err := filepath.Abs(filepath.Join(s.repoDir, userID))
+	if err != nil {
+		return other
+	}
+	projectPath, err := filepath.Abs(localPath)
+	if err != nil {
+		return other
+	}
+	rel, err := filepath.Rel(root, projectPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return other
+	}
+	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+	if len(parts) < 2 || parts[0] == "." {
+		return general
+	}
+	return parts[0]
+}
+
+// ListWorkspaceAreas returns first-level directories in the authenticated user's repository root.
+func (s *Service) ListWorkspaceAreas(ctx context.Context) ([]WorkspaceArea, error) {
+	root, err := s.userRepositoryRoot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return []WorkspaceArea{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	projects, err := s.List(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	projectDirs := make(map[string]struct{})
+	for _, project := range projects {
+		if project.LocalPath == "" {
+			continue
+		}
+		absPath, absErr := filepath.Abs(project.LocalPath)
+		if absErr == nil && filepath.Dir(absPath) == root {
+			projectDirs[filepath.Base(absPath)] = struct{}{}
+		}
+	}
+	areas := make([]WorkspaceArea, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		if _, isProject := projectDirs[entry.Name()]; isProject {
+			continue
+		}
+		areas = append(areas, WorkspaceArea{Name: entry.Name(), Path: filepath.Join(root, entry.Name())})
+	}
+	return areas, nil
+}
+
+// WorkspaceArea is a filesystem-backed project grouping, not a separate database entity.
+type WorkspaceArea struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+func (s *Service) userRepositoryRoot(ctx context.Context) (string, error) {
+	userID := domain.UserIDFromContext(ctx)
+	if userID == "" {
+		return "", errors.New("authenticated user required")
+	}
+	if s.repoDir == "" {
+		return "", errors.New("no repository root configured")
+	}
+	root := filepath.Join(s.repoDir, userID)
+	validated, err := s.ValidateUserLocalPath(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	return validated, nil
+}
+
+// CreateWorkspaceArea creates a single named directory under the user's repository root.
+func (s *Service) CreateWorkspaceArea(ctx context.Context, name string) (WorkspaceArea, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || filepath.IsAbs(name) || strings.ContainsAny(name, `/\\`) || strings.HasPrefix(name, ".") {
+		return WorkspaceArea{}, errors.New("area name must be a single safe directory name")
+	}
+	root, err := s.userRepositoryRoot(ctx)
+	if err != nil {
+		return WorkspaceArea{}, err
+	}
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		return WorkspaceArea{}, err
+	}
+	target := filepath.Join(root, name)
+	validated, err := s.ValidateUserLocalPath(ctx, target)
+	if err != nil {
+		return WorkspaceArea{}, err
+	}
+	if err := os.Mkdir(validated, 0o750); err != nil {
+		return WorkspaceArea{}, err
+	}
+	return WorkspaceArea{Name: name, Path: validated}, nil
 }
 
 // Get fetches a project by exact ID scoped to the current user.
@@ -483,6 +605,7 @@ func (s *Service) Get(ctx context.Context, id string) (Project, error) {
 		return Project{}, ErrProjectNotFound
 	}
 	_ = json.Unmarshal([]byte(chkJ), &p.Checks)
+	p.WorkspaceArea = s.workspaceArea(ctx, p.LocalPath)
 	return p, err
 }
 
@@ -501,6 +624,7 @@ func (s *Service) Find(ctx context.Context, ref string) (Project, error) {
 		return Project{}, ErrProjectNotFound
 	}
 	_ = json.Unmarshal([]byte(chkJ), &p.Checks)
+	p.WorkspaceArea = s.workspaceArea(ctx, p.LocalPath)
 	return p, err
 }
 
@@ -516,6 +640,7 @@ func (s *Service) FindByGitHubRepoID(ctx context.Context, repoID int64) (Project
 		return Project{}, ErrProjectNotFound
 	}
 	_ = json.Unmarshal([]byte(chkJ), &p.Checks)
+	p.WorkspaceArea = s.workspaceArea(ctx, p.LocalPath)
 	return p, err
 }
 
