@@ -808,8 +808,9 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(
     tokensCssSource.includes('--rail-w: 52px;') &&
       tokensCssSource.includes('--panel-w: 252px;') &&
-      tokensCssSource.includes('--inspector-w: 352px;'),
-    "The unified shell must expose a 52px compact sidebar, 252px expanded sidebar, and 352px inspector"
+      tokensCssSource.includes('--inspector-w: 352px;') &&
+      tokensCssSource.includes('--motion-sidebar: 320ms;'),
+    "The unified shell must expose a 52px compact sidebar, 252px expanded sidebar, 352px inspector, and smooth sidebar motion"
   );
   assert(
     !layoutSource.includes('class="icon-rail"') &&
@@ -838,8 +839,8 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v36";'),
-    "Static PWA cache must be versioned for the unified sidebar redesign"
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v37";'),
+    "Static PWA cache must be versioned for the latest sidebar motion"
   );
   assert(
     layoutSource.includes('class="sidebar-brand"') &&

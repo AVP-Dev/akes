@@ -313,7 +313,7 @@
 
   /* Motion */
   --motion-state: 100ms;
-  --motion-sidebar: 200ms;
+  --motion-sidebar: 320ms;
   --motion-popover: 140ms;
   --ease-spatial: cubic-bezier(0.2, 0, 0, 1);
 }

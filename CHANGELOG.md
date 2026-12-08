@@ -4,10 +4,11 @@
 
 ### Changed
 - Merged duplicate chat entry points into one primary **New conversation** navigation action. It retains the lazy clean-draft behavior; the separate New conversation button is removed.
-- Bumped the PWA static asset cache to `akes-static-v36`.
+- Smoothed desktop sidebar hover/focus expansion by extending its motion duration to 320 ms; the shared timing also softens drawer and inspector transitions, while reduced-motion preferences remain respected.
+- Bumped the PWA static asset cache to `akes-static-v37`.
 
 ### Verification
-- `./scripts/verify-project.sh` — 8 required checks passed, 0 warnings; frontend suite passed 42/42.
+- `./scripts/verify-project.sh` — 8 required checks passed, 0 warnings; frontend suite passed 42/42 after the sidebar motion update.
 
 ## [0.7.1] - 2026-12-08
 
