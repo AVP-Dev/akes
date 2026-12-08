@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.3] - 2026-12-08
+
+### Fixed
+- Removed duplicate Web Search and Host access quick toggles beside the composer `+`; the tools menu now shows clear localized labels for both controls.
+- Selecting files closes the tools menu so the newly added attachment cards become the focus; the attachment action remains available for adding more files.
+- Fixed desktop sidebar expansion snapping to full width: `min-width` changed immediately even though `width` and `flex-basis` used the 320 ms transition. The minimum width now animates with them.
+- Bumped the PWA static asset cache to `akes-static-v38`.
+
+### Verification
+- `./scripts/verify-project.sh` — all 8 required checks passed, 0 warnings; frontend suite passed 42/42.
+
 ## [0.7.2] - 2026-12-08
 
 ### Changed

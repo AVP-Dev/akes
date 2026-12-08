@@ -185,12 +185,14 @@
                 <button type="button" class="popover-item {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" aria-label="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
                   <span class="popover-item-label">
                     <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
+                    <span>{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}</span>
                   </span>
                   <span class="popover-switch"></span>
                 </button>
                 <button type="button" class="popover-item {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" aria-label="{{call $.T "chat.host"}}" title="{{call $.T "chat.host"}}">
                   <span class="popover-item-label">
                     <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
+                    <span>{{call $.T "chat.host"}}</span>
                   </span>
                   <span class="popover-switch"></span>
                 </button>
@@ -208,12 +210,6 @@
                 </label>
               </div>
             </div>
-            <button type="button" class="composer-chip {{if $d.WebToolsEnabled}}active{{end}}" data-tool-quick="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" aria-label="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
-              <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
-            </button>
-            <button type="button" class="composer-chip {{if $d.HostToolsEnabled}}active{{end}}" data-tool-quick="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" aria-label="{{call $.T "chat.host"}}" title="{{call $.T "chat.host"}}">
-              <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
-            </button>
           </div>
           <div class="composer-right">
             <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>
@@ -264,23 +260,19 @@
                   <button type="button" class="popover-item {{if $d.WebToolsEnabled}}active{{end}}" data-tool-toggle="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" aria-label="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}" title="{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}">
                     <span class="popover-item-label">
                       <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
+                      <span>{{if $d.LocalOnly}}{{call $.T "pipeline.local"}}{{else}}{{call $.T "pipeline.web"}}{{end}}</span>
                     </span>
                     <span class="popover-switch"></span>
                   </button>
                   <button type="button" class="popover-item {{if $d.HostToolsEnabled}}active{{end}}" data-tool-toggle="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" aria-label="{{call $.T "chat.host"}}" title="{{call $.T "chat.host"}}">
                     <span class="popover-item-label">
                       <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
+                      <span>{{call $.T "chat.host"}}</span>
                     </span>
                     <span class="popover-switch"></span>
                   </button>
                 </div>
               </div>
-              <button type="button" class="composer-chip {{if $d.WebToolsEnabled}}active{{end}}" data-tool-quick="web" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.WebToolsEnabled}}true{{else}}false{{end}}" aria-label="{{if $d.LocalOnly}}{{call .T "pipeline.local"}}{{else}}{{call .T "pipeline.web"}}{{end}}" title="{{if $d.LocalOnly}}{{call .T "pipeline.local"}}{{else}}{{call .T "pipeline.web"}}{{end}}">
-                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-globe"/></svg>
-              </button>
-              <button type="button" class="composer-chip {{if $d.HostToolsEnabled}}active{{end}}" data-tool-quick="host" {{if $d.LocalOnly}}disabled{{end}} aria-pressed="{{if $d.HostToolsEnabled}}true{{else}}false{{end}}" aria-label="{{call .T "chat.host"}}" title="{{call .T "chat.host"}}">
-                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-monitor"/></svg>
-              </button>
             </div>
             <div class="composer-right">
               <button id="akes-voice-retry-btn" type="button" class="btn btn-sm" hidden>Retry ASR</button>

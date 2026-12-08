@@ -2758,6 +2758,7 @@
     attInput.addEventListener("change", function () {
       uploadFiles(attInput.files);
       attInput.value = "";
+      closeAllPopovers(null);
     });
   }
 

@@ -1,7 +1,9 @@
 # State Ledger — AKES
 
-## Current Release: v0.7.2 — Navigation Polish
+## Release Candidate: v0.7.3 — Composer and Sidebar Polish
 
+- **v0.7.3 follow-up:** Removed duplicate Web/Host actions beside `+`, added visible localized names in the tools menu, and made it close after selecting uploads while preserving the ability to add more files. Sidebar expansion now transitions `min-width` as well as `width`/`flex-basis`; the v0.7.2 320 ms duration alone did not prevent the immediate min-width jump. Frontend regression and full `./scripts/verify-project.sh` pass (8/8 required checks, 0 warnings; frontend 42/42). Independent subagent audits remain pending because this session has no subagent launch tool.
+- **Autonomous task supervision assessment:** Existing task queue/worker pool persists task state and execution records; `/tasks` exposes status, counters, diff, log, review and recovery/cancel actions, while `task.status` returns recent lifecycle events. `conversation.clarify` only returns a clarification result to the current chat loop; it is not a durable paused-task/resume-on-reply workflow. See task audit in this release handoff.
 - **v0.7.2 navigation:** Replaced the duplicate Chat/New conversation entry points with one primary **New conversation** item. It keeps the existing clean-draft navigation; the separate context-panel action is removed. Frontend and rendered-template regression tests cover the single-entry behavior.
 - **Sidebar motion:** Extended sidebar motion from 200 ms to 320 ms to make desktop hover/focus expansion feel less abrupt; drawer and inspector use the same token. Reduced-motion preferences remain honored. Frontend test checks timing/cache version; both web and desktop token copies remain identical.
 - **v0.7.1 sidebar/update fixes:** The update-check 404 was a missing authenticated `GET /api/version/check` route registration, not a GitHub outage. Restored desktop sidebar hover/focus overlay expansion and centered the compact logo. The full local gate and hosted CI passed; see [v0.7.1 release](https://github.com/AVP-Dev/akes/releases/tag/v0.7.1).

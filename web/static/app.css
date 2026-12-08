@@ -2967,6 +2967,7 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
   overflow: hidden;
   z-index: 60;
   transition: width var(--motion-sidebar) var(--ease-spatial),
+    min-width var(--motion-sidebar) var(--ease-spatial),
     flex-basis var(--motion-sidebar) var(--ease-spatial),
     opacity var(--motion-sidebar) var(--ease-spatial);
 }

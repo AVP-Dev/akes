@@ -809,8 +809,9 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     tokensCssSource.includes('--rail-w: 52px;') &&
       tokensCssSource.includes('--panel-w: 252px;') &&
       tokensCssSource.includes('--inspector-w: 352px;') &&
-      tokensCssSource.includes('--motion-sidebar: 320ms;'),
-    "The unified shell must expose a 52px compact sidebar, 252px expanded sidebar, 352px inspector, and smooth sidebar motion"
+      tokensCssSource.includes('--motion-sidebar: 320ms;') &&
+      appCssSource.includes('min-width var(--motion-sidebar) var(--ease-spatial),'),
+    "The unified shell must expose a 52px compact sidebar, 252px expanded sidebar, 352px inspector, and animate its minimum width"
   );
   assert(
     !layoutSource.includes('class="icon-rail"') &&
@@ -839,8 +840,8 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v37";'),
-    "Static PWA cache must be versioned for the latest sidebar motion"
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v38";'),
+    "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(
     layoutSource.includes('class="sidebar-brand"') &&
@@ -1055,19 +1056,18 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Chat auto-scroll and scroll-to-bottom must target the real message scroller"
   );
   assert(
-    !chatHtml.includes("<span>Web</span>") &&
-      !chatHtml.includes('<span>{{call .T "chat.host"}}</span>') &&
-      !chatHtml.includes('<span>{{call .T "pipeline.web"}}</span>') &&
-      chatHtml.includes('data-tool-quick="web"') &&
-      chatHtml.includes('aria-label="{{call .T "chat.host"}}"'),
-    "Web and Host must be icon-only in both the composer and the tools menu"
+    !chatHtml.includes('data-tool-quick="web"') &&
+      !chatHtml.includes('data-tool-quick="host"') &&
+      chatHtml.includes('<span>{{call $.T "chat.host"}}</span>') &&
+      chatHtml.includes('{{call $.T "pipeline.web"}}'),
+    "Web and Host controls must appear once with visible labels inside the plus menu"
   );
   assert(
-    appCssSource.includes("width: 30px;\n  height: 30px;") &&
-      appCssSource.includes(".composer-chip { height: 30px; padding: 0; }"),
-    "Icon-only composer toggles must keep a compact 30px hit target"
+    appJsSource.includes("attInput.addEventListener(\"change\"") &&
+      appCssSource.includes("min-width var(--motion-sidebar) var(--ease-spatial),"),
+    "Selecting attachments closes the plus menu and desktop sidebar min-width animates with expansion"
   );
-  console.log("✔ Test 42: Edge scrollbar and icon-only Web/Host toggles passed");
+  console.log("✔ Test 42: Edge scrollbar, consolidated tool menu, and smooth sidebar passed");
 })();
 
 console.log("\n========================================================");
