@@ -508,6 +508,17 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
   assert(appJsSource.includes("aDiv.dataset.interruptedLive = \"1\""), "SSE stream errors must allow recovery through syncCrossDevice instead of permanent dead state");
   assert(appJsSource.includes("Response stream interrupted. Checking whether the request finished…") && appJsSource.includes('routing: "Selecting response route…"'), "SSE interruption and slow decision routing must have visible status text");
   assert(appJsSource.includes("The stream connected after the request ended. Restoring the saved response…") && appJsSource.includes("syncCrossDevice();"), "late SSE connections must restore a completed response instead of leaving the user bubble alone");
+  const emptyCompletionMatch = appJsSource.match(/function emptyAssistantCompletionText\(isRussian\)\s*\{[\s\S]*?\n  \}/);
+  assert(emptyCompletionMatch, "empty terminal responses must have explicit localized fallback text");
+  const emptyCompletionText = vm.runInNewContext(`${emptyCompletionMatch[0]}; emptyAssistantCompletionText`);
+  assert(emptyCompletionText(true).includes("без текста") && emptyCompletionText(false).includes("without a visible answer"), "empty terminal fallback must be localized and visible");
+  const terminalContentMatch = appJsSource.match(/function terminalAssistantContent\(event\)\s*\{[\s\S]*?\n  \}/);
+  assert(terminalContentMatch, "terminal content selection must be independently testable");
+  const terminalAssistantContent = vm.runInNewContext(`${terminalContentMatch[0]}; terminalAssistantContent`);
+  assert.strictEqual(terminalAssistantContent({ content: "" }, "stale partial"), "", "empty server terminal content must replace locally accumulated partial text");
+  assert.strictEqual(terminalAssistantContent({ content: "final" }, "partial"), "final", "nonempty server terminal content must be authoritative");
+  assert(appJsSource.includes("aBody.textContent = emptyAssistantCompletionText(ru);") && !appJsSource.includes("if (!doneSplit.answer && !aBody.textContent.trim()) {\n          aDiv.remove();"), "empty done events must remain visible instead of deleting the assistant bubble");
+  assert(appJsSource.includes("var doneSource = terminalAssistantContent(ev);"), "done handling must use authoritative terminal content, including an empty value");
   assert(appJsSource.includes('retry: "Retrying response…"') && appJsSource.includes('web_search: "Searching the web…"'), "automatic answer retry and server-side web search must show progress");
   console.log("✔ Test 28: Mobile popover portal/visibility and real-time cross-device sync passed");
 })();
@@ -822,7 +833,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment } = buildS
     "Mobile must expose the context panel as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v30";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v31";'),
     "Static PWA cache must be versioned for the spatial shell redesign"
   );
   assert(

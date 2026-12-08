@@ -2,7 +2,7 @@
 
 # AKES — Personal AI Harness
 
-**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.6.3`)**
+**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.6.4`)**
 
 Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn steering · Local Execution Runtime · Sandboxed CLI agents · Mobile PWA
 
@@ -14,7 +14,7 @@ Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn stee
 
 ## Key Capabilities
 
-- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..024`). Zero external database required at runtime.
+- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..025`). Zero external database required at runtime.
 - **Native Sandboxed Execution Runtime (`internal/execruntime`):** Local Python 3, Go, and Bash execution inside isolated `temporary`, `conversation`, and `project` workspaces (`workspace_create`, `file_read`, `file_write`, `code_execute`, `workspace_list`) with fail-closed OS/container sandboxing (`bwrap` explicit allowlists, macOS Seatbelt `(deny default)`, or `docker`), Linux cgroups / host RSS & process watchdogs, and downloadable chat artifacts (`/artifacts/{id}`). See [docs/execution-runtime.md](docs/execution-runtime.md).
 - **Agent Loop, Steering & Cross-Device Live Sync (`internal/conversation`):**
   - Server-controlled loop with dynamic token budgeting (`internal/context`), SSE streaming with replay, stall watchdog, and **mid-turn steering** (`/api/conversations/{id}/steer`).

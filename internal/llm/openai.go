@@ -113,7 +113,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, req ChatRequest) (ChatResponse,
 		Reasoning:    reasoning,
 		ToolCalls:    toolCalls,
 		FinishReason: choice.FinishReason,
-		Usage:        parsed.Usage,
+		Usage:        parsed.Usage.normalized(),
 	}, nil
 }
 
@@ -474,6 +474,28 @@ func isLocalLoopbackURL(raw string) bool {
 	return strings.HasPrefix(raw, "http://127.0.0.1") || strings.HasPrefix(raw, "http://localhost")
 }
 
+type openAIUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+	PromptDetails    struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
+func (u openAIUsage) normalized() Usage {
+	return Usage{
+		PromptTokens:     u.PromptTokens,
+		CompletionTokens: u.CompletionTokens,
+		TotalTokens:      u.TotalTokens,
+		CachedTokens:     u.PromptDetails.CachedTokens,
+		ReasoningTokens:  u.CompletionDetails.ReasoningTokens,
+	}
+}
+
 type openAIChatResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
@@ -485,7 +507,7 @@ type openAIChatResponse struct {
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage Usage `json:"usage"`
+	Usage openAIUsage `json:"usage"`
 }
 
 type openAIStreamChunk struct {
@@ -508,7 +530,7 @@ type openAIStreamChunk struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *Usage `json:"usage"`
+	Usage *openAIUsage `json:"usage"`
 }
 
 func formatSSEErrorPayload(raw json.RawMessage) string {
@@ -554,6 +576,7 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 	var sawSSEData bool
 	var thinkSplitter thinkStreamSplitter
 	var dsmlFilter dsmlStreamSuppressor
+	var genericToolFilter genericToolMarkupFilter
 	toolMap := make(map[int]*ToolCall)
 	res := ChatResponse{Model: defaultModel}
 
@@ -571,7 +594,8 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 			return
 		}
 		contentBuf.WriteString(c)
-		if visible := dsmlFilter.Feed(c); visible != "" && onDelta != nil {
+		visible := genericToolFilter.Feed(dsmlFilter.Feed(c))
+		if visible != "" && onDelta != nil {
 			onDelta(StreamDelta{Content: visible})
 		}
 	}
@@ -580,7 +604,9 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 		if emitTail {
 			emitThinking(tTail)
 			emitContent(cTail)
-			if visibleTail := dsmlFilter.Flush(); visibleTail != "" && onDelta != nil {
+			visibleTail := genericToolFilter.Feed(dsmlFilter.Flush())
+			visibleTail += genericToolFilter.Flush()
+			if visibleTail != "" && onDelta != nil {
 				onDelta(StreamDelta{Content: visibleTail})
 			}
 		} else {
@@ -632,7 +658,7 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 			res.Model = chunk.Model
 		}
 		if chunk.Usage != nil {
-			res.Usage = *chunk.Usage
+			res.Usage = chunk.Usage.normalized()
 		}
 		if len(chunk.Choices) == 0 {
 			continue
@@ -841,15 +867,16 @@ var (
 	textToolCallRe    = regexp.MustCompile(`(?:<\|tool_call\|>\s*(?:call:)?)?([a-zA-Z0-9_.-]+)\s*(?:\{([^{}]*)\}|\(([^()]*)\))(?:\s*<\|/tool_call\|>)?`)
 	unquotedJSONKeyRe = regexp.MustCompile(`([\{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*[:=]`)
 
-	dsmlCallsBlockRe  = regexp.MustCompile(`(?s)<[｜|]DSML[｜|]\s*(?:function_)?calls\b[^>]*>.*?</[｜|]DSML[｜|]\s*(?:function_)?calls\s*>`)
-	dsmlInvokeRe      = regexp.MustCompile(`(?s)<[｜|]DSML[｜|]\s*invoke\s+([^>]*)>(.*?)</[｜|]DSML[｜|]\s*invoke\s*>`)
-	dsmlParamRe       = regexp.MustCompile(`(?s)<[｜|]DSML[｜|]\s*parameter\s+([^>]*)>(.*?)</[｜|]DSML[｜|]\s*parameter\s*>`)
-	dsmlCloseCallsRe  = regexp.MustCompile(`</[｜|]DSML[｜|]\s*(?:function_)?calls\s*>`)
-	dsmlCloseInvokeRe = regexp.MustCompile(`</[｜|]DSML[｜|]\s*invoke\s*>`)
-	dsmlTrailingRe    = regexp.MustCompile(`(?s)<[｜|]DSML[｜|].*$`)
-	dsmlNameAttrRe    = regexp.MustCompile(`\bname\s*=\s*"([^"]+)"`)
-	dsmlStringAttrRe  = regexp.MustCompile(`\bstring\s*=\s*"([^"]+)"`)
-	leakedToolBlockRe = regexp.MustCompile(`(?s)<\|tool_call\|>.*?<\|/tool_call\|>`)
+	dsmlCallsBlockRe   = regexp.MustCompile(`(?s)<[｜|]DSML[｜|]\s*(?:function_)?calls\b[^>]*>.*?</[｜|]DSML[｜|]\s*(?:function_)?calls\s*>`)
+	dsmlInvokeRe       = regexp.MustCompile(`(?s)<[｜|]DSML[｜|]\s*invoke\s+([^>]*)>(.*?)</[｜|]DSML[｜|]\s*invoke\s*>`)
+	dsmlParamRe        = regexp.MustCompile(`(?s)<[｜|]DSML[｜|]\s*parameter\s+([^>]*)>(.*?)</[｜|]DSML[｜|]\s*parameter\s*>`)
+	dsmlCloseCallsRe   = regexp.MustCompile(`</[｜|]DSML[｜|]\s*(?:function_)?calls\s*>`)
+	dsmlCloseInvokeRe  = regexp.MustCompile(`</[｜|]DSML[｜|]\s*invoke\s*>`)
+	dsmlTrailingRe     = regexp.MustCompile(`(?s)<[｜|]DSML[｜|].*$`)
+	dsmlNameAttrRe     = regexp.MustCompile(`\bname\s*=\s*"([^"]+)"`)
+	dsmlStringAttrRe   = regexp.MustCompile(`\bstring\s*=\s*"([^"]+)"`)
+	leakedToolBlockRe  = regexp.MustCompile(`(?s)<\|tool_call\|>.*?<\|/tool_call\|>`)
+	genericToolBlockRe = regexp.MustCompile(`(?is)<tool_call\b[^>]*>.*?(?:</tool_call\s*>|$)`)
 )
 
 func finalizeToolCallsAndContent(content string, toolCalls []ToolCall, tools []ToolDefinition, wireToOrig map[string]string) ([]ToolCall, string) {
@@ -859,21 +886,88 @@ func finalizeToolCallsAndContent(content string, toolCalls []ToolCall, tools []T
 			content = cleaned
 		}
 	}
-	if len(toolCalls) == 0 {
-		content = stripLeakedToolMarkup(content)
-	}
+	// Textual tool markup is never user-facing, even if the provider also
+	// returned valid structured tool calls in the same response.
+	content = stripLeakedToolMarkup(content)
 	return toolCalls, content
 }
 
 func stripLeakedToolMarkup(content string) string {
-	if !strings.Contains(content, "DSML") && !strings.Contains(content, "<|tool_call|>") {
+	if !strings.Contains(content, "DSML") && !strings.Contains(content, "<|tool_call|") && !strings.Contains(strings.ToLower(content), "<tool_call") {
 		return content
 	}
 	cleaned := dsmlCallsBlockRe.ReplaceAllString(content, "")
 	cleaned = dsmlInvokeRe.ReplaceAllString(cleaned, "")
 	cleaned = dsmlTrailingRe.ReplaceAllString(cleaned, "")
 	cleaned = leakedToolBlockRe.ReplaceAllString(cleaned, "")
+	cleaned = genericToolBlockRe.ReplaceAllString(cleaned, "")
 	return strings.TrimSpace(cleaned)
+}
+
+// genericToolMarkupFilter withholds plain-text tool envelopes from live user-visible deltas.
+// Such text is never executed; only provider-supplied structured tool calls are actionable.
+type genericToolMarkupFilter struct {
+	inside  bool
+	pending string
+}
+
+func (f *genericToolMarkupFilter) Feed(chunk string) string {
+	f.pending += chunk
+	var out strings.Builder
+	const openTag = "<tool_call"
+	const closeTag = "</tool_call>"
+	for len(f.pending) > 0 {
+		lower := strings.ToLower(f.pending)
+		if f.inside {
+			idx := strings.Index(lower, closeTag)
+			if idx < 0 {
+				f.pending = ""
+				break
+			}
+			f.pending = f.pending[idx+len(closeTag):]
+			f.inside = false
+			continue
+		}
+		idx := strings.Index(lower, openTag)
+		if idx >= 0 {
+			afterName := idx + len(openTag)
+			if afterName < len(lower) && !isGenericToolTagBoundary(lower[afterName]) {
+				// Similar literal tags (for example, <tool_caller>) are not
+				// envelopes. Emit through the mismatching byte and keep scanning.
+				out.WriteString(f.pending[:afterName+1])
+				f.pending = f.pending[afterName+1:]
+				continue
+			}
+			out.WriteString(f.pending[:idx])
+			end := strings.IndexByte(f.pending[idx:], '>')
+			if end < 0 {
+				f.pending = f.pending[idx:]
+				break
+			}
+			f.pending = f.pending[idx+end+1:]
+			f.inside = true
+			continue
+		}
+		keep := partialSuffixLen(lower, openTag)
+		out.WriteString(f.pending[:len(f.pending)-keep])
+		f.pending = f.pending[len(f.pending)-keep:]
+		break
+	}
+	return out.String()
+}
+
+func isGenericToolTagBoundary(b byte) bool {
+	return b == '>' || b == '/' || b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+func (f *genericToolMarkupFilter) Flush() string {
+	if f.inside || strings.HasPrefix(strings.ToLower(f.pending), "<tool_call") {
+		f.pending = ""
+		return ""
+	}
+	out := f.pending
+	f.pending = ""
+	return out
 }
 
 // dsmlStreamSuppressor hides DeepSeek DSML tool-call markup from live SSE content deltas

@@ -892,6 +892,7 @@ func TestScriptOrFileRequestRetainsToolsDespiteToolRequiredFalse(t *testing.T) {
 	noTools := false
 	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
 		return DecisionHints{
+			Intent:       "execute",
 			Text:         "- tool_required: false (confidence 0.96)",
 			ToolRequired: &noTools,
 		}
@@ -958,6 +959,18 @@ func TestWebSearchRequiredRetainsOnlyWebToolsDespiteToolRequiredFalse(t *testing
 	}
 	if !strings.Contains(gotSystem, "use web.search") {
 		t.Fatalf("expected explicit web search instruction in system prompt, got %q", gotSystem)
+	}
+
+	webRequired = false
+	plainConv, err := svc.CreateConversation(context.Background(), "", "Web availability test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTurn(context.Background(), plainConv.ID, "Расскажи о проекте", nil); err != nil {
+		t.Fatalf("RunTurn with advisory negative web hint failed: %v", err)
+	}
+	if len(gotTools) != 0 {
+		t.Fatalf("negative tool_required hint should omit tool schemas absent a positive route, got %+v", gotTools)
 	}
 }
 
@@ -1073,7 +1086,7 @@ func TestWeatherRequestRunsEnabledWebSearchForModelWithoutToolCalling(t *testing
 			t.Fatalf("model without tool support unexpectedly received tools: %+v", req.Tools)
 		}
 		if strings.Contains(req.Messages[0].Content, "Сейчас 18 °C") && strings.Contains(req.Messages[0].Content, "weather.example/osipovichi") {
-			return llm.ChatResponse{Model: "mock", Content: "Я не имею доступа к данным в реальном времени для Осиповичей."}, nil
+			return llm.ChatResponse{Model: "mock", Content: "По результатам поиска сейчас в Осиповичах 18 °C (https://weather.example/osipovichi)."}, nil
 		}
 		return llm.ChatResponse{Model: "mock", Content: "Не удалось получить данные о погоде."}, nil
 	}}
@@ -1088,9 +1101,9 @@ func TestWeatherRequestRunsEnabledWebSearchForModelWithoutToolCalling(t *testing
 		}
 		return defs
 	})
-	noTools, noWebSearch := false, false
+	noTools, webRequired := false, true
 	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
-		return DecisionHints{ToolRequired: &noTools, WebSearchRequired: &noWebSearch}
+		return DecisionHints{ToolRequired: &noTools, WebSearchRequired: &webRequired}
 	})
 	conv, err := svc.CreateConversation(context.Background(), "", "Weather search test", "ru")
 	if err != nil {
@@ -1152,6 +1165,7 @@ func TestRecallPromptRetainsRecallToolsAndStripsToolRequiredFalse(t *testing.T) 
 	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
 		return DecisionHints{
 			Intent:       "discuss",
+			RoutedTool:   "conversation.search",
 			Text:         "- tool_required: false (confidence 0.79)",
 			ToolRequired: &noTools,
 		}

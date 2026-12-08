@@ -54,6 +54,26 @@ func TestOpenAIPayloadUsesConfiguredSamplingAndOnlySupportedFields(t *testing.T)
 	}
 }
 
+func TestOpenAIUsageNormalizesReportedCachedAndReasoningTokens(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"provider/model-v2","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_tokens_details":{"cached_tokens":60},"completion_tokens_details":{"reasoning_tokens":8}}}`))
+	}))
+	defer srv.Close()
+	profile := config.Default().LLM.Chat
+	profile.BaseURL = srv.URL + "/v1"
+	profile.APIKey = "mock-key"
+	profile.AllowPrivateNetwork = true
+	client := NewOpenAIClient(profile, security.NewRedactor())
+	resp, err := client.Chat(context.Background(), ChatRequest{Messages: []Message{{Role: "user", Content: "hi"}}})
+	if err != nil {
+		t.Fatalf("Chat failed: %v", err)
+	}
+	if resp.Usage.PromptTokens != 100 || resp.Usage.CompletionTokens != 20 || resp.Usage.TotalTokens != 120 || resp.Usage.CachedTokens != 60 || resp.Usage.ReasoningTokens != 8 {
+		t.Fatalf("provider usage was not normalized: %+v", resp.Usage)
+	}
+}
+
 func TestOpenAIPayloadOmitsTemperatureWhenNotEnabled(t *testing.T) {
 	profile := config.Default().LLM.Chat
 	profile.APIKey = "unit-test-key"
@@ -444,6 +464,44 @@ func TestOpenAIStreamSuppressesDSMLAndRecoversToolCall(t *testing.T) {
 	}
 	if res.Content != "Let me check." {
 		t.Fatalf("unexpected cleaned Content: %q", res.Content)
+	}
+}
+
+func TestOpenAIStreamWithholdsGenericToolMarkup(t *testing.T) {
+	chunks := []string{
+		`{"choices":[{"delta":{"content":"Verified. <tool_"},"finish_reason":""}]}`,
+		`{"choices":[{"delta":{"content":"call><function=web_search><parameter name=\"query\">latest model pricing</parameter></function></tool_call> Answer follows. <tool_caller>literal tag</tool_caller>","tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"web_search","arguments":"{\"query\":\"latest model pricing\"}"}}]},"finish_reason":"stop"}]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, ch := range chunks {
+			_, _ = w.Write([]byte("data: " + ch + "\n\n"))
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	var streamed strings.Builder
+	res, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "verify"}},
+		Tools:    []ToolDefinition{{Type: "function", Function: FunctionSchema{Name: "web.search", Description: "search"}}},
+	}, func(d StreamDelta) { streamed.WriteString(d.Content) })
+	if err != nil {
+		t.Fatalf("Stream error: %v", err)
+	}
+	want := "Verified.  Answer follows. <tool_caller>literal tag</tool_caller>"
+	if streamed.String() != want || res.Content != want {
+		t.Fatalf("tool markup must be withheld without hiding similar literal tags: streamed=%q final=%q", streamed.String(), res.Content)
+	}
+	if len(res.ToolCalls) != 1 || res.ToolCalls[0].Function.Name != "web.search" {
+		t.Fatalf("structured tool call should be retained: %+v", res.ToolCalls)
 	}
 }
 

@@ -86,10 +86,9 @@ func (f *FallbackProvider) Chat(ctx context.Context, req ChatRequest) (ChatRespo
 	for _, p := range cands {
 		resp, err := p.Chat(ctx, req)
 		if err == nil {
-			// Keep the reported model consistent with the configured primary, even
-			// when a fallback provider actually served the request, so the UI and
-			// usage telemetry do not show a different model than the user selected.
-			resp.Model = f.primary.Profile().ModelID
+			if strings.TrimSpace(resp.Model) == "" {
+				resp.Model = p.Profile().ModelID
+			}
 			return resp, nil
 		}
 		lastErr = err
@@ -115,9 +114,9 @@ func (f *FallbackProvider) Stream(ctx context.Context, req ChatRequest, onDelta 
 		}
 		resp, err := p.Stream(ctx, req, wrappedDelta)
 		if err == nil {
-			// Keep the reported model consistent with the configured primary, even
-			// when a fallback provider actually served the request.
-			resp.Model = f.primary.Profile().ModelID
+			if strings.TrimSpace(resp.Model) == "" {
+				resp.Model = p.Profile().ModelID
+			}
 			return resp, nil
 		}
 		lastErr = err

@@ -10,6 +10,16 @@
     return document.documentElement.lang === "ru";
   }
 
+  function emptyAssistantCompletionText(isRussian) {
+    return isRussian
+      ? "Модель завершила ответ без текста. Запрос сохранён — попробуйте повторить его."
+      : "The model finished without a visible answer. Your request is saved; please retry.";
+  }
+
+  function terminalAssistantContent(event) {
+    return event && typeof event.content === "string" ? event.content : "";
+  }
+
   function uiToast(message, kind, durationMs) {
     var stack = document.getElementById("akes-toast-stack");
     if (!stack || !message) return;
@@ -3728,24 +3738,22 @@
           cleanupUI();
           return;
         }
-        var doneSource = accumulated || ev.content || "";
+        // Terminal content is the server's authoritative, persisted turn result.
+        // It must replace a locally accumulated stream that may have missed deltas.
+        var doneSource = terminalAssistantContent(ev);
         var doneSplit = splitInlineThink(doneSource);
         var finalThink = [thinkingText, doneSplit.thinking].filter(Boolean).join("\n\n");
-        if (ev.content && !accumulated) {
-          aBody.innerHTML = doneSplit.answer ? renderSafeMarkdown(doneSplit.answer) : "";
-          if (finalThink) {
-            thinkEl.hidden = false;
-            thinkContent.textContent = finalThink;
-          }
+        aBody.innerHTML = doneSplit.answer ? renderSafeMarkdown(doneSplit.answer) : "";
+        if (finalThink) {
+          thinkEl.hidden = false;
+          thinkContent.textContent = finalThink;
         }
         if (Array.isArray(ev.artifacts) && ev.artifacts.length > 0) {
           appendArtifactChips(aDiv, aBody, ev.artifacts);
         }
         if (!doneSplit.answer && !aBody.textContent.trim()) {
-          aDiv.remove();
-          streamSource.close();
-          cleanupUI();
-          return;
+          aBody.textContent = emptyAssistantCompletionText(ru);
+          aBody.classList.add("muted");
         }
         var doneSecs = thinkStartedAt ? Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000)) : 1;
         if (finalThink) {

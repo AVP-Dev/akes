@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.4] - 2026-12-08
+
+### Fixed
+- Chat streaming now withholds generic textual tool-call markup even when the provider also returns structured tool calls, while preserving similar literal tags such as `<tool_caller>`.
+- The terminal SSE response, including an empty response, is authoritative over locally accumulated deltas; empty completions show a localized fallback instead of stale partial text or a blank bubble.
+- Removed brittle phrase-based web, recall, and script/file routing triggers; structured routes retain their corresponding tools while no-tool turns avoid unrelated tool schemas.
+
+### Changed
+- Preserve the serving fallback model ID and map provider-reported cached/reasoning token usage into metering; add prompt-free per-model stream timing diagnostics.
+- Bumped the PWA static asset cache to `akes-static-v31`.
+
+### Verification
+- `./scripts/verify-project.sh` — 8 required checks passed, 0 warnings.
+
 ## [0.6.3] - 2026-12-07
 
 ### Added

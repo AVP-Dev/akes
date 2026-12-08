@@ -82,18 +82,14 @@ Audit of file/path/terminal/git access controls, confirmation gates, and "access
 
 ### 8. Config / schema
 
-- Config has `execution.allowed_project_roots`, `execution.terminal_access_mode`, sandbox settings; no `trusted_roots`/`denied_roots`, no autonomy mode.
-- No policy table for path one-shot grants outside terminal grants.
-- Recent migrations end at `024_task_execution_scope.sql`.
+- Config has `execution.allowed_project_roots`, `execution.terminal_access_mode`, sandbox settings plus a `policy` block (`mode`, `trusted_roots`, `denied_roots`, `allow_unrestricted`); legacy `allowed_project_roots` is merged into trusted roots.
+- Path one-shot grants are stored in the `policy_grants` table (`migrations/025_policy_grants.sql`), in addition to the terminal `terminal_permission_grants` (`migrations/019_scoped_terminal_permissions.sql`).
+- Policy is also editable at runtime via the admin UI (persisted to `akes.runtime.yaml`) and hot-reloaded per resolver call.
+- Per-workspace/project overrides are discovered via `.akes/policy.yaml` within allowed (trusted/workspace) roots only.
 
 ## Gaps vs Requested Behavior
 
-1. No explicit autonomy modes (`safe/autonomous/unrestricted`).
-2. No impact-class model (`INSPECT/ADDITIVE/MODIFY/DESTRUCTIVE`) applied consistently across hosttools/terminal/project ops.
-3. No trusted/denied roots policy with nearest-existing-ancestor symlink-safe resolution for non-existent targets.
-4. No one-shot path grant flow for outside-root or destructive operations with explicit candidate paths.
-5. Denials are often generic ("not permitted in read-only mode", "outside allowed_project_roots") and do not include mode/rule/required action.
-6. Terminal read-only mode blocks harmless/additive commands even when they would be safe inside trusted roots under autonomous mode.
+These gaps were addressed by the policy implementation; see "Implemented" and "Completion — Gaps Closed" below and [managed-autonomy-policy.md](managed-autonomy-policy.md) for the current contract.
 
 ## Implemented (2026-12-06)
 

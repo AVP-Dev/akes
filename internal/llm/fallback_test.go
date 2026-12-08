@@ -14,6 +14,33 @@ type stubProvider struct {
 	strFn   func(ctx context.Context, req ChatRequest, onDelta func(StreamDelta)) (ChatResponse, error)
 }
 
+type captureUsageHook struct{ record UsageRecord }
+
+func (h *captureUsageHook) CheckAndReserve(context.Context, string, string, int, float64) (string, bool, string, error) {
+	return "reservation", true, "", nil
+}
+func (h *captureUsageHook) RecordAndRelease(_ context.Context, _ string, record UsageRecord) {
+	h.record = record
+}
+
+func TestMeteredProviderRecordsReportedTokenCategories(t *testing.T) {
+	hook := &captureUsageHook{}
+	provider := &stubProvider{
+		profile: config.LLMProfile{ModelID: "provider/model"},
+		chatFn: func(context.Context, ChatRequest) (ChatResponse, error) {
+			return ChatResponse{Model: "provider/model", Usage: Usage{PromptTokens: 100, CompletionTokens: 20, CachedTokens: 60, ReasoningTokens: 8}}, nil
+		},
+	}
+	resolved := ResolvedProvider{Provider: provider, ModelID: "provider/model", CostStatus: "unknown"}
+	metered := meter(context.Background(), resolved, RoleTarget{Role: "conversation"}, hook)
+	if _, err := metered.Chat(context.Background(), ChatRequest{}); err != nil {
+		t.Fatalf("metered chat failed: %v", err)
+	}
+	if hook.record.InputTokens != 100 || hook.record.OutputTokens != 20 || hook.record.CachedTokens != 60 || hook.record.ReasoningTokens != 8 {
+		t.Fatalf("provider-reported token categories were not metered: %+v", hook.record)
+	}
+}
+
 func (s *stubProvider) Profile() config.LLMProfile { return s.profile }
 func (s *stubProvider) Chat(ctx context.Context, req ChatRequest) (ChatResponse, error) {
 	return s.chatFn(ctx, req)
@@ -48,8 +75,8 @@ func TestFallbackProvider_RateLimitAndPaidGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if resp.Model != "free-1" {
-		t.Fatalf("expected primary model reported even on fallback, got %s", resp.Model)
+	if resp.Model != "free-2" {
+		t.Fatalf("expected actual fallback model in response, got %s", resp.Model)
 	}
 }
 
@@ -93,8 +120,8 @@ func TestFallbackProvider_StreamErrorEligibilityAndPartialPreserve(t *testing.T)
 	}
 	fp := NewFallbackProvider(primaryFail, []Provider{fbOK}, false)
 	resp, err := fp.Stream(context.Background(), ChatRequest{}, nil)
-	if err != nil || resp.Content != "from fb" {
-		t.Fatalf("expected fallback on pre-delta stream error, got resp=%+v err=%v", resp, err)
+	if err != nil || resp.Content != "from fb" || resp.Model != "p2" {
+		t.Fatalf("expected fallback content and actual fallback model, got resp=%+v err=%v", resp, err)
 	}
 
 	partialPrimary := &stubProvider{

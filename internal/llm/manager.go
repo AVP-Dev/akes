@@ -352,6 +352,8 @@ func (p *meteredProvider) record(ctx context.Context, resID string, dur time.Dur
 		TaskID:            p.target.TaskID,
 		InputTokens:       u.PromptTokens,
 		OutputTokens:      u.CompletionTokens,
+		CachedTokens:      u.CachedTokens,
+		ReasoningTokens:   u.ReasoningTokens,
 		LatencyMS:         dur.Milliseconds(),
 		RequestCount:      attempts.Count,
 		WaitMS:            attempts.Wait.Milliseconds(),
