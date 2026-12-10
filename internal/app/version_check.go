@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -84,6 +85,7 @@ type versionCache struct {
 	execPathFn     func() (string, error)
 	restartHook    func(execPath string)
 	updating       atomic.Bool
+	autoSuspended  atomic.Bool
 }
 
 // SetRestartHook registers the process-level in-place restart callback used by
@@ -92,6 +94,11 @@ func (a *Application) SetRestartHook(fn func(execPath string)) {
 	a.verCache.mu.Lock()
 	a.verCache.restartHook = fn
 	a.verCache.mu.Unlock()
+}
+
+// SuspendAutomaticUpdates prevents this process from retrying a failed upgrade.
+func (a *Application) SuspendAutomaticUpdates() {
+	a.verCache.autoSuspended.Store(true)
 }
 
 func expectedReleaseAssetName() string {
@@ -496,6 +503,11 @@ func (a *Application) handleVersionUpdate(w http.ResponseWriter, r *http.Request
 }
 
 func (a *Application) performSelfUpdate(ctx context.Context, st VersionCheckStatus, auto bool) (map[string]any, int, error) {
+	if auto && a.verCache.autoSuspended.Load() {
+		const msg = "automatic updates suspended after rollback; a manual update is still available"
+		a.setUpdateProgress("error", st.LatestVersion, 0, 0, "", msg, auto)
+		return nil, http.StatusConflict, fmt.Errorf("%s", msg)
+	}
 	if !a.verCache.updating.CompareAndSwap(false, true) {
 		return nil, http.StatusConflict, fmt.Errorf("update is already in progress")
 	}
@@ -576,8 +588,12 @@ func (a *Application) performSelfUpdate(ctx context.Context, st VersionCheckStat
 	}
 
 	a.setUpdateProgress("installing", st.LatestVersion, 0, 0, "replacing binary and saving rollback", "", auto)
-	rollbackPath := st.BinaryPath + ".rollback-pre-v" + buildinfo.Version
-	_ = copyFileForRollback(st.BinaryPath, rollbackPath)
+	rollbackPath := UpdateRollbackPath(st.BinaryPath)
+	if err := copyFileForRollback(st.BinaryPath, rollbackPath); err != nil {
+		msg := "save rollback binary failed: " + err.Error()
+		a.setUpdateProgress("error", st.LatestVersion, 0, 0, "", msg, auto)
+		return nil, http.StatusInternalServerError, fmt.Errorf("save rollback binary failed: %w", err)
+	}
 
 	if err := replaceExecutableFile(tmpPath, st.BinaryPath); err != nil {
 		msg := "replace binary failed: " + err.Error()
@@ -739,27 +755,36 @@ func downloadVerifiedReleaseBinary(ctx context.Context, client *http.Client, ass
 	return tmpPath, nil
 }
 
+// UpdateRollbackPath identifies the previous binary saved by this version.
+func UpdateRollbackPath(binaryPath string) string {
+	return binaryPath + ".rollback-pre-v" + buildinfo.Version
+}
+
 func copyFileForRollback(srcPath, dstPath string) error {
 	src, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
-	tmpDst := dstPath + ".tmp"
-	dst, err := os.OpenFile(tmpDst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	dst, err := os.CreateTemp(filepath.Dir(dstPath), ".akes-rollback-*")
 	if err != nil {
 		return err
 	}
+	defer os.Remove(dst.Name())
+	defer dst.Close()
 	if _, err := io.Copy(dst, src); err != nil {
-		_ = dst.Close()
-		_ = os.Remove(tmpDst)
+		return err
+	}
+	if err := dst.Chmod(0o755); err != nil {
+		return err
+	}
+	if err := dst.Sync(); err != nil {
 		return err
 	}
 	if err := dst.Close(); err != nil {
-		_ = os.Remove(tmpDst)
 		return err
 	}
-	return os.Rename(tmpDst, dstPath)
+	return os.Rename(dst.Name(), dstPath)
 }
 
 func replaceExecutableFile(tmpPath, targetPath string) error {
@@ -769,6 +794,10 @@ func replaceExecutableFile(tmpPath, targetPath string) error {
 		if err := os.Rename(targetPath, oldPath); err != nil {
 			return err
 		}
+		if err := os.Rename(tmpPath, targetPath); err != nil {
+			return errors.Join(err, os.Rename(oldPath, targetPath))
+		}
+		return nil
 	}
 	return os.Rename(tmpPath, targetPath)
 }

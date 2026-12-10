@@ -1,0 +1,7 @@
+{
+  "name": "akes-browser-tests",
+  "private": true,
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

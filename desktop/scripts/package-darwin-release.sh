@@ -4,6 +4,14 @@ set -euo pipefail
 # Packages AKES.app for macOS (<arch> = arm64 | amd64) into
 # <out_dir>/akes-desktop-darwin-<arch>.tar.gz + <out_dir>/akes-desktop-SHA256SUMS.txt.
 # Also updates /Applications/AKES.app if INSTALL_TO_APPLICATIONS=1.
+# Set both variables for Developer ID distribution using an existing keychain.
+SIGN_IDENTITY="${AKES_MACOS_SIGN_IDENTITY:-}"
+NOTARY_PROFILE="${AKES_MACOS_NOTARY_PROFILE:-}"
+if { [ -n "$SIGN_IDENTITY" ] && [ -z "$NOTARY_PROFILE" ]; } ||
+   { [ -z "$SIGN_IDENTITY" ] && [ -n "$NOTARY_PROFILE" ]; }; then
+  echo "Set both AKES_MACOS_SIGN_IDENTITY and AKES_MACOS_NOTARY_PROFILE for notarized packaging." >&2
+  exit 1
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 DESKTOP_DIR="$(dirname "$SCRIPT_DIR")"
@@ -42,7 +50,7 @@ if [ ! -f "$CORE_BIN" ]; then
   exit 1
 fi
 
-STAGE_DIR="$(mktemp -d)"
+STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/akes-package.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 APP_BUNDLE="$STAGE_DIR/AKES.app"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
@@ -78,11 +86,38 @@ if [ -n "$PKG_VER" ]; then
 fi
 plutil -lint "$PLIST"
 
-codesign --force --deep --sign - "$APP_BUNDLE"
+if [ -n "$SIGN_IDENTITY" ]; then
+  SIGN_ARGS=(--force --options runtime --timestamp --sign "$SIGN_IDENTITY")
+  NOTARY_ARGS=(--keychain-profile "$NOTARY_PROFILE")
+  if [ -n "${AKES_MACOS_SIGN_KEYCHAIN:-}" ]; then
+    SIGN_ARGS+=(--keychain "$AKES_MACOS_SIGN_KEYCHAIN")
+    NOTARY_ARGS+=(--keychain "$AKES_MACOS_SIGN_KEYCHAIN")
+  fi
+  codesign "${SIGN_ARGS[@]}" "$APP_BUNDLE/Contents/MacOS/akes-core"
+  codesign "${SIGN_ARGS[@]}" "$APP_BUNDLE/Contents/MacOS/akes-desktop"
+  codesign "${SIGN_ARGS[@]}" "$APP_BUNDLE"
+else
+  codesign --force --deep --sign - "$APP_BUNDLE"
+fi
 codesign --verify --deep --strict "$APP_BUNDLE"
+if [ -n "$NOTARY_PROFILE" ]; then
+  ditto -c -k --keepParent "$APP_BUNDLE" "$STAGE_DIR/notarization.zip"
+  xcrun notarytool submit "$STAGE_DIR/notarization.zip" "${NOTARY_ARGS[@]}" --wait
+  xcrun stapler staple "$APP_BUNDLE"
+  xcrun stapler validate "$APP_BUNDLE"
+fi
 
 mkdir -p "$OUT_DIR"
-COPYFILE_DISABLE=1 tar -C "$STAGE_DIR" -czf "$OUT_DIR/$ASSET_NAME" AKES.app
+if [ -n "$NOTARY_PROFILE" ]; then
+  tar -C "$STAGE_DIR" -czf "$STAGE_DIR/notarized.tar.gz" AKES.app
+  mkdir "$STAGE_DIR/verify-archive"
+  tar -C "$STAGE_DIR/verify-archive" -xzf "$STAGE_DIR/notarized.tar.gz"
+  codesign --verify --deep --strict "$STAGE_DIR/verify-archive/AKES.app"
+  xcrun stapler validate "$STAGE_DIR/verify-archive/AKES.app"
+  mv "$STAGE_DIR/notarized.tar.gz" "$OUT_DIR/$ASSET_NAME"
+else
+  COPYFILE_DISABLE=1 tar -C "$STAGE_DIR" -czf "$OUT_DIR/$ASSET_NAME" AKES.app
+fi
 (cd "$OUT_DIR" && shasum -a 256 "$ASSET_NAME" > akes-desktop-SHA256SUMS.txt)
 
 if [ "${INSTALL_TO_APPLICATIONS:-0}" = "1" ]; then
@@ -90,14 +125,14 @@ if [ "${INSTALL_TO_APPLICATIONS:-0}" = "1" ]; then
   if [ -d /Applications/AKES.app ]; then
     mv /Applications/AKES.app /Applications/AKES.app.bak
   fi
-  if cp -R "$APP_BUNDLE" /Applications/AKES.app; then
-    codesign --force --deep --sign - /Applications/AKES.app
-    codesign --verify --deep --strict /Applications/AKES.app
+  if cp -R "$APP_BUNDLE" /Applications/AKES.app &&
+     codesign --verify --deep --strict /Applications/AKES.app; then
     rm -rf /Applications/AKES.app.bak
     LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     [ -x "$LSREGISTER" ] && "$LSREGISTER" -f /Applications/AKES.app || true
     echo "Updated /Applications/AKES.app to v${PKG_VER:-unknown}"
   else
+    rm -rf /Applications/AKES.app
     [ -d /Applications/AKES.app.bak ] && mv /Applications/AKES.app.bak /Applications/AKES.app
     exit 1
   fi

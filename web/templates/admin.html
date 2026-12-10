@@ -24,6 +24,16 @@
         <h3 class="card-subtitle">{{call .T "admin.summary_title"}}</h3>
         <p class="muted my-xs">{{call .T "admin.users_count"}}: <code class="mono tabular-nums">{{$d.TotalUsers}}</code> · {{call .T "admin.active_tasks"}}: <code class="mono tabular-nums">{{$d.ActiveTasks}}</code> · {{call .T "admin.queued_tasks"}}: <code class="mono tabular-nums">{{$d.QueuedTasks}}</code></p>
         <p class="muted my-xs">{{call .T "admin.total_executions"}}: <code class="mono tabular-nums">{{$d.TotalExecutions}}</code> · {{call .T "admin.audit_events"}}: <code class="mono tabular-nums">{{$d.TotalAuditEvents}}</code></p>
+        {{with $d.AutomationQueue}}
+          <p class="muted my-xs">{{if $ru}}Автоматизации{{else}}Automations{{end}}:
+            <code class="mono tabular-nums">{{.Queued}}</code> {{if $ru}}в очереди{{else}}queued{{end}} ·
+            <code class="mono tabular-nums">{{.Running}}</code> {{if $ru}}в работе{{else}}running{{end}} ·
+            <code class="mono tabular-nums">{{.PendingDelivery}}</code> {{if $ru}}ожидают отправки в Telegram{{else}}awaiting Telegram delivery{{end}}
+          </p>
+          <p class="muted text-xs">{{if $ru}}Последняя успешная проверка расписания{{else}}Last successful scheduler poll{{end}}:
+            {{if .LastPoll}}<time class="mono" datetime="{{.LastPoll}}">{{.LastPoll}}</time>{{else}}{{if $ru}}ещё не было{{else}}not yet recorded{{end}}{{end}}
+          </p>
+        {{end}}
         <form method="post" action="/admin/maintenance/integrity" class="mt-sm">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <button type="submit" class="btn btn-sm">{{call .T "admin.check_integrity"}}</button>

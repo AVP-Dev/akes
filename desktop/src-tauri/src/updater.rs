@@ -452,19 +452,6 @@ fn apply_resolved_update(
             return Err("extracted bundle missing AKES.app executable or Info.plist".to_string());
         }
 
-        let sign_status = Command::new("codesign")
-            .args([
-                "--force",
-                "--deep",
-                "--sign",
-                "-",
-                &new_app.to_string_lossy(),
-            ])
-            .status()
-            .map_err(|e| format!("run codesign: {e}"))?;
-        if !sign_status.success() {
-            return Err(format!("codesign failed ({sign_status})"));
-        }
         let verify_status = Command::new("codesign")
             .args(["--verify", "--deep", "--strict", &new_app.to_string_lossy()])
             .status()

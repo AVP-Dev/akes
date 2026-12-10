@@ -223,6 +223,20 @@ func TestStartDeviceFlowRequiresClientID(t *testing.T) {
 	}
 }
 
+func TestStartDeviceFlowReturnsGitHubConfigurationError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"error":"device_flow_disabled","error_description":"Device flow is not enabled for this app"}`))
+	}))
+	defer srv.Close()
+
+	o := NewOAuthClient(srv.URL, "configured-client", "", "", nil)
+	_, err := o.StartDeviceFlow(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "device_flow_disabled") || !strings.Contains(err.Error(), "not enabled for this app") {
+		t.Fatalf("expected GitHub device-flow configuration details, got %v", err)
+	}
+}
+
 func TestDeviceFlowLifecycle(t *testing.T) {
 	var stage atomic.Value
 	stage.Store("pending")

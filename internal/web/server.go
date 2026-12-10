@@ -861,7 +861,18 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAutomations(w http.ResponseWriter, r *http.Request) {
-	s.renderTemplate(w, "layout.html", s.newPageData(r, "automations", "automations.title"))
+	s.RenderAutomations(w, r, "")
+}
+
+func (s *Server) RenderAutomations(w http.ResponseWriter, r *http.Request, telegramPairURL string) {
+	pd := s.newPageData(r, "automations", "automations.title")
+	if telegramPairURL != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		if data, ok := pd.Data.(map[string]any); ok {
+			data["TelegramPairURL"] = telegramPairURL
+		}
+	}
+	s.renderTemplate(w, "layout.html", pd)
 }
 
 func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {

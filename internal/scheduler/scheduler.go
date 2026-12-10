@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -17,30 +19,36 @@ import (
 
 // Job represents a persisted scheduled job in SQLite.
 type Job struct {
-	ID           string `json:"id"`
-	UserID       string `json:"user_id"`
-	ProjectID    string `json:"project_id"`
-	Name         string `json:"name"`
-	ScheduleExpr string `json:"schedule_expr"`
-	Prompt       string `json:"prompt"`
-	Kind         string `json:"kind"` // "conversation" or "task_draft"
-	Enabled      bool   `json:"enabled"`
-	NextRunAt    string `json:"next_run_at"`
-	LastRunAt    string `json:"last_run_at"`
-	LastStatus   string `json:"last_status"`
-	LastError    string `json:"last_error"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
+	ID               string `json:"id"`
+	UserID           string `json:"user_id"`
+	ProjectID        string `json:"project_id"`
+	Name             string `json:"name"`
+	ScheduleExpr     string `json:"schedule_expr"`
+	Prompt           string `json:"prompt"`
+	Kind             string `json:"kind"` // "conversation" or "task_draft"
+	Enabled          bool   `json:"enabled"`
+	NextRunAt        string `json:"next_run_at"`
+	LastRunAt        string `json:"last_run_at"`
+	LastStatus       string `json:"last_status"`
+	LastError        string `json:"last_error"`
+	CreatedAt        string `json:"created_at"`
+	UpdatedAt        string `json:"updated_at"`
+	NotificationMode string `json:"notification_mode"`
 }
 
 // JobRunner executes a due job under the owner's user context.
-type JobRunner func(ctx context.Context, job Job) error
+type JobRunner func(ctx context.Context, job Job) (Result, error)
 
 // Scheduler manages SQLite-backed recurring jobs.
 type Scheduler struct {
-	store       *storage.Store
-	runner      JobRunner
-	redactError func(string) string
+	store               *storage.Store
+	runner              JobRunner
+	redactError         func(string) string
+	send                func(context.Context, int64, string) error
+	notificationBaseURL *url.URL
+	reportError         func(context.Context, error)
+	runMu               sync.Mutex
+	lastPoll            atomic.Int64
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -149,7 +157,7 @@ func (s *Scheduler) List(ctx context.Context) ([]Job, error) {
 		return nil, errors.New("authenticated user_id required")
 	}
 	rows, err := s.store.DB().QueryContext(ctx, `
-		SELECT id, user_id, project_id, name, schedule_expr, prompt, kind, enabled, next_run_at, last_run_at, last_status, last_error, created_at, updated_at
+		SELECT id, user_id, project_id, name, schedule_expr, prompt, kind, enabled, next_run_at, last_run_at, last_status, last_error, created_at, updated_at, notification_mode
 		FROM scheduled_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 100`, userID)
 	if err != nil {
 		return nil, err
@@ -160,7 +168,7 @@ func (s *Scheduler) List(ctx context.Context) ([]Job, error) {
 		var j Job
 		var en int
 		if err := rows.Scan(&j.ID, &j.UserID, &j.ProjectID, &j.Name, &j.ScheduleExpr, &j.Prompt, &j.Kind,
-			&en, &j.NextRunAt, &j.LastRunAt, &j.LastStatus, &j.LastError, &j.CreatedAt, &j.UpdatedAt); err != nil {
+			&en, &j.NextRunAt, &j.LastRunAt, &j.LastStatus, &j.LastError, &j.CreatedAt, &j.UpdatedAt, &j.NotificationMode); err != nil {
 			return nil, err
 		}
 		j.Enabled = en == 1
@@ -244,123 +252,77 @@ func (s *Scheduler) Delete(ctx context.Context, jobID string) error {
 	return nil
 }
 
-// RunDue executes any enabled jobs whose next_run_at <= now.
-func (s *Scheduler) RunDue(ctx context.Context, now time.Time) (int, error) {
-	nowStr := now.UTC().Format(time.RFC3339)
-	rows, err := s.store.DB().QueryContext(ctx, `
-		SELECT id, user_id, project_id, name, schedule_expr, prompt, kind, enabled, next_run_at
-		FROM scheduled_jobs WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at ASC LIMIT 20`, nowStr)
-	if err != nil {
-		return 0, err
-	}
-	var due []Job
-	for rows.Next() {
-		var j Job
-		var en int
-		if err := rows.Scan(&j.ID, &j.UserID, &j.ProjectID, &j.Name, &j.ScheduleExpr, &j.Prompt, &j.Kind, &en, &j.NextRunAt); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		j.Enabled = en == 1
-		due = append(due, j)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, err
-	}
-	rows.Close()
-
-	ran := 0
-	for _, j := range due {
-		nextRun, err := ParseNextRun(j.ScheduleExpr, now.UTC())
-		if err != nil {
-			nextRun = now.UTC().Add(24 * time.Hour)
-		}
-		res, err := s.store.DB().ExecContext(ctx, `
-			UPDATE scheduled_jobs SET last_run_at = ?, next_run_at = ?, updated_at = ?
-			WHERE id = ? AND next_run_at <= ? AND enabled = 1`,
-			nowStr, nextRun.Format(time.RFC3339), now.UTC().Format(time.RFC3339Nano), j.ID, nowStr,
-		)
-		if err != nil {
-			continue
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			continue
-		}
-		ran++
-		func(job Job) {
-			status := "ok"
-			errMsg := ""
-			func() {
-				defer func() {
-					if rec := recover(); rec != nil {
-						status = "error"
-						errMsg = fmt.Sprintf("panic: %v", rec)
-					}
-				}()
-				if s.runner != nil {
-					jobCtx := domain.WithUser(ctx, &domain.User{ID: job.UserID, Role: domain.RoleUser})
-					if runErr := s.runner(jobCtx, job); runErr != nil {
-						status = "error"
-						errMsg = runErr.Error()
-					}
-				}
-			}()
-			if s.redactError != nil && errMsg != "" {
-				errMsg = s.redactError(errMsg)
-			}
-			persistCtx, persistCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, _ = s.store.DB().ExecContext(persistCtx,
-				`UPDATE scheduled_jobs SET last_status = ?, last_error = ? WHERE id = ?`,
-				status, errMsg, job.ID,
-			)
-			persistCancel()
-		}(j)
-	}
-	return ran, nil
-}
-
-// Start launches the background polling loop.
+// Start launches the scheduling and notification loops.
 func (s *Scheduler) Start(parent context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 30 * time.Second
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.cancel != nil {
-		s.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
 	s.cancel = cancel
-	s.mu.Unlock()
-
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		defer func() { _ = recover() }()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case t := <-ticker.C:
-				_, _ = s.RunDue(ctx, t)
-			}
+		if err := s.recoverRuns(ctx); err != nil {
+			s.report(ctx, err)
+			return
 		}
+		var workers sync.WaitGroup
+		for range 4 {
+			workers.Go(func() {
+				poll(ctx, time.Second, func() {
+					s.report(ctx, s.drainQueue(ctx))
+				})
+			})
+		}
+		poll(ctx, interval, func() {
+			now := time.Now().UTC()
+			if err := s.enqueueDue(ctx, now); err != nil {
+				s.report(ctx, err)
+				return
+			}
+			s.lastPoll.Store(now.Unix())
+		})
+		workers.Wait()
 	}()
+	if s.send != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			poll(ctx, 10*time.Second, func() {
+				s.report(ctx, s.deliverDue(ctx, time.Now()))
+			})
+		}()
+	}
 }
 
-// Stop halts the background polling loop and waits for exit.
+func poll(ctx context.Context, interval time.Duration, run func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		run()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// Stop halts the background loops and waits for exit.
 func (s *Scheduler) Stop() {
 	s.mu.Lock()
-	cancel := s.cancel
-	s.cancel = nil
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer s.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel()
+		s.wg.Wait()
+		s.lastPoll.Store(0)
+		s.cancel = nil
 	}
-	s.wg.Wait()
 }
 
 // RegisterTools registers schedule.list, schedule.create, schedule.toggle, and schedule.delete.

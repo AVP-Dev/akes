@@ -94,6 +94,11 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /automations/{id}", authWrap(a.handleUpdateAutomation))
 		mux.HandleFunc("POST /automations/{id}/toggle", authWrap(a.handleToggleAutomation))
 		mux.HandleFunc("POST /automations/{id}/delete", authWrap(a.handleDeleteAutomation))
+		mux.HandleFunc("POST /automations/{id}/notifications", authWrap(a.handleAutomationNotificationMode))
+		mux.HandleFunc("POST /automations/telegram/link", authWrap(a.handleAutomationTelegramLink))
+		mux.HandleFunc("POST /automations/telegram/test", authWrap(a.handleAutomationTelegramTest))
+		mux.HandleFunc("POST /automations/telegram/disconnect", authWrap(a.handleAutomationTelegramDisconnect))
+		mux.HandleFunc("POST /automations/telegram/bot", a.Web.RequireAdmin(a.handleAutomationTelegramBot))
 		mux.HandleFunc("POST /tasks/{id}/approve", authWrap(a.handleApproveTask))
 		mux.HandleFunc("POST /tasks/{id}/cancel", authWrap(a.handleCancelTask))
 		mux.HandleFunc("POST /tasks/{id}/reopen", authWrap(a.handleReopenTask))
@@ -459,8 +464,12 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 
 	case "automations":
 		var jobs []scheduler.Job
+		var runs []scheduler.Run
+		var telegramLinked bool
 		if a.Scheduler != nil {
 			jobs, _ = a.Scheduler.List(ctx)
+			runs, _ = a.Scheduler.RecentRuns(ctx)
+			telegramLinked = a.Scheduler.TelegramLinked(ctx)
 			if a.Redactor != nil {
 				for i := range jobs {
 					jobs[i].LastError = a.Redactor.Redact(jobs[i].LastError)
@@ -468,7 +477,13 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			}
 		}
 		projs, _ := a.Projects.List(ctx, "")
-		return map[string]any{"Jobs": jobs, "Projects": projs}
+		return map[string]any{
+			"Jobs": jobs, "Projects": projs, "Runs": runs,
+			"TelegramAvailable": a.Telegram != nil, "TelegramLinked": telegramLinked,
+			"TelegramTestSent":        r.URL.Query().Get("telegram") == "test-sent",
+			"TelegramBotSaved":        r.URL.Query().Get("telegram") == "bot-saved",
+			"TelegramManagedByConfig": a.currentConfig().Telegram.Enabled,
+		}
 
 	case "tasks":
 		st := domain.TaskStatus(r.URL.Query().Get("status"))
@@ -2128,16 +2143,16 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if raw := strings.TrimSpace(r.FormValue("max_llm_calls_per_task")); raw != "" {
 		v, err := strconv.Atoi(raw)
-		if err != nil || v <= 0 {
-			http.Error(w, "invalid max_llm_calls_per_task: must be > 0", http.StatusBadRequest)
+		if err != nil || v < 0 {
+			http.Error(w, "invalid max_llm_calls_per_task: must be >= 0 (0 uses the default)", http.StatusBadRequest)
 			return
 		}
 		candidate.Execution.MaxLLMCallsPerTask = v
 	}
 	if raw := strings.TrimSpace(r.FormValue("max_tokens_per_task")); raw != "" {
 		v, err := strconv.Atoi(raw)
-		if err != nil || v <= 0 {
-			http.Error(w, "invalid max_tokens_per_task: must be > 0", http.StatusBadRequest)
+		if err != nil || v < 0 {
+			http.Error(w, "invalid max_tokens_per_task: must be >= 0 (0 uses the default)", http.StatusBadRequest)
 			return
 		}
 		candidate.Execution.MaxTokensPerTask = v

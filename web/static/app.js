@@ -73,8 +73,18 @@
     return null;
   }
 
-  function handleDesktopExternalLinkClick(evt, invoke) {
-    if (!invoke || evt.defaultPrevented || evt.button !== 0) return;
+  function getDesktopExternalNavigate() {
+    if (window.__TAURI__ && window.__TAURI__.core) {
+      return function (url) { window.location.href = url; };
+    }
+    if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === "function") {
+      return function (url) { window.location.href = url; };
+    }
+    return null;
+  }
+
+  function handleDesktopExternalLinkClick(evt, navigate) {
+    if (!navigate || evt.defaultPrevented || evt.button !== 0) return;
     var link = evt.target && evt.target.closest ? evt.target.closest("a[href]") : null;
     if (!link) return;
     var url;
@@ -82,13 +92,11 @@
     if ((url.protocol !== "http:" && url.protocol !== "https:") || url.origin === window.location.origin) return;
     evt.preventDefault();
     evt.stopImmediatePropagation();
-    invoke("open_external_url", { url: url.href }).catch(function (error) {
-      uiToast((isRU() ? "Не удалось открыть ссылку: " : "Could not open link: ") + String(error), "error");
-    });
+    navigate(url.href);
   }
 
   document.addEventListener("click", function (evt) {
-    handleDesktopExternalLinkClick(evt, getTauriNotifyInvoke());
+    handleDesktopExternalLinkClick(evt, getDesktopExternalNavigate());
   }, true);
   function isDesktopNotifyUnfocused(force) {
     if (force) return true;
@@ -3253,93 +3261,18 @@
     return card;
   }
 
-  function onApprovalDocClick(evt) {
-    var okBtn = evt.target.closest(".approval-btn-ok");
-    var noBtn = evt.target.closest(".approval-btn-no");
-    if (!okBtn && !noBtn) return;
-    var isOk = !!okBtn;
-    var btn = okBtn || noBtn;
-    var aid = btn.getAttribute("data-action-id");
-    if (!aid) return;
-    var grantMode = btn.getAttribute("data-grant-mode") || "once";
-    var card = btn.closest(".approval-card");
-    var row = card ? card.querySelector(".approval-actions-row") : null;
-    var btns = card ? card.querySelectorAll("button") : [btn];
-    btns.forEach(function (b) { b.disabled = true; });
-    var ep = isOk ? "approve" : "reject";
-    var fetchOpts = {
-      method: "POST",
-      headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() },
-      credentials: "same-origin"
-    };
-    if (isOk) {
-      fetchOpts.headers["Content-Type"] = "application/json";
-      var fileScope = card && card.getAttribute("data-file-scope") === "true";
-      function cardArrayAttribute(name) {
-        try {
-          var value = JSON.parse(card && card.getAttribute(name) || "[]");
-          return Array.isArray(value) ? value : [];
-        } catch (_) {
-          return [];
-        }
-      }
-      function csvValues(selector) {
-        return card ? Array.from(card.querySelectorAll(selector)).map(function (el) { return el.value; }).join(",").split(",").map(function (v) { return v.trim(); }).filter(Boolean) : [];
-      }
-      var expiryField = card && card.querySelector(".approval-grant-expiry");
-      fetchOpts.body = JSON.stringify({
-        grant_mode: grantMode,
-        allowed_commands: fileScope ? cardArrayAttribute("data-suggested-commands") : csvValues(".approval-grant-commands"),
-        resource_roots: fileScope ? cardArrayAttribute("data-suggested-resource-roots") : csvValues(".approval-grant-roots"),
-        exclusions: fileScope ? [] : csvValues(".approval-grant-exclusions"),
-        expiry_minutes: expiryField ? Number(expiryField.value || 0) : 0
-      });
-    }
-    fetch("/api/terminal/actions/" + encodeURIComponent(aid) + "/" + ep, fetchOpts).then(function (r) {
-      return r.json().then(function (d) {
-        if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
-        return d;
-      });
-    }).then(function (d) {
-      if (row) row.remove();
-      var resBox = document.createElement("pre");
-      resBox.className = "approval-res-box";
-      resBox.style.marginTop = "0.5rem";
-      resBox.style.fontSize = "0.8rem";
-      if (isOk) {
-        var modeLabel = (d.grant && d.grant.grant_mode) ? (" [" + d.grant.grant_mode + "]") : "";
-        if (card && card.getAttribute("data-file-scope") === "true") {
-          resBox.textContent = (isRU() ? "Область задачи подтверждена" : "Task scope approved") + modeLabel + ".\n" + (d.output || (isRU() ? "Продолжаю выполнение." : "Continuing the task."));
-          uiToast(isRU() ? "Scope подтверждён" : "Scope approved", "success");
-        } else {
-          resBox.textContent = (isRU() ? "Команда выполнена" : "Command executed") + modeLabel + (isRU() ? " (код " : " (exit ") + d.exit_code + "):\n" + (d.output || "(нет вывода)");
-          uiToast(isRU() ? "Команда выполнена" : "Command executed", "success");
-        }
-      } else {
-        resBox.textContent = isRU() ? "Отклонено пользователем." : "Denied by user.";
-        uiToast(isRU() ? "Команда отклонена" : "Command denied", "info");
-      }
-      if (card) card.appendChild(resBox);
-      if (d.continuing && convId && window.EventSource && msgList) {
-        var contDiv = document.createElement("div");
-        contDiv.className = "msg msg-assistant";
-        contDiv.setAttribute("data-role", "assistant");
-        contDiv.dataset.liveTurn = "1";
-        contDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
-        contDiv.querySelector(".msg-role").textContent = activeModelLabel();
-        msgList.appendChild(contDiv);
-        scrollMsgListIfPinned();
-        attachStream(contDiv, contDiv.querySelector(".msg-body"), false);
-      }
-    }).catch(function (err) {
-      btns.forEach(function (b) { b.disabled = false; });
-      uiToast(err.message, "error");
-    });
-  }
-  document.addEventListener("click", onApprovalDocClick);
-  registerCleanup(function () {
-    document.removeEventListener("click", onApprovalDocClick);
-  });
+  registerCleanup(window.akesChatApprovals.bind(csrfToken, isRU, uiToast, function () {
+    if (!convId || !window.EventSource || !msgList) return;
+    var contDiv = document.createElement("div");
+    contDiv.className = "msg msg-assistant";
+    contDiv.setAttribute("data-role", "assistant");
+    contDiv.dataset.liveTurn = "1";
+    contDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
+    contDiv.querySelector(".msg-role").textContent = activeModelLabel();
+    msgList.appendChild(contDiv);
+    scrollMsgListIfPinned();
+    attachStream(contDiv, contDiv.querySelector(".msg-body"), false);
+  }));
 
   function dispatchQueuedTurn() {
     if (!queuedTurnText || !msgInput) return;

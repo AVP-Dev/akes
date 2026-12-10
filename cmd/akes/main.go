@@ -34,14 +34,70 @@ import (
 	"github.com/AVP-Dev/akes/internal/web"
 )
 
+const updateRollbackEnv = "AKES_INTERNAL_UPDATE_ROLLBACK"
+const updateRecoveredEnv = "AKES_INTERNAL_UPDATE_RECOVERED"
+
+type updateRollback struct {
+	Path          string
+	DBPath        string
+	SchemaVersion int
+}
+
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	rollback := os.Getenv(updateRollbackEnv)
+	_ = os.Unsetenv(updateRollbackEnv)
+	if err := runStartup(os.Args, rollback, os.Environ(), os.Executable, execUpdatedBinary); err != nil {
 		fmt.Fprintf(os.Stderr, "akes: %v\n", err)
 		os.Exit(1)
 	}
 }
 
+func runStartup(argv []string, rollbackData string, env []string, executable func() (string, error), launch func(string, []string, []string) error) error {
+	if rollbackData == "" {
+		return run(argv[1:])
+	}
+	var rollback updateRollback
+	if err := json.Unmarshal([]byte(rollbackData), &rollback); err != nil {
+		return fmt.Errorf("decode update rollback metadata: %w", err)
+	}
+	ready := false
+	err := runWithReady(argv[1:], func() { ready = true })
+	if err == nil || ready {
+		return err
+	}
+	path, pathErr := executable()
+	if pathErr == nil {
+		path, pathErr = filepath.EvalSymlinks(path)
+	}
+	if pathErr != nil {
+		return errors.Join(err, fmt.Errorf("resolve executable for rollback: %w", pathErr))
+	}
+	rollbackDir, rollbackDirErr := filepath.EvalSymlinks(filepath.Dir(rollback.Path))
+	if rollbackDirErr != nil {
+		return errors.Join(err, fmt.Errorf("resolve update rollback directory: %w", rollbackDirErr))
+	}
+	rollbackBase := filepath.Base(rollback.Path)
+	if rollbackDir != filepath.Dir(path) || !strings.HasPrefix(rollbackBase, filepath.Base(path)+".rollback-pre-v") {
+		return errors.Join(err, fmt.Errorf("invalid update rollback path"))
+	}
+	rollbackPath := filepath.Join(rollbackDir, rollbackBase)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	version, schemaErr := storage.ReadSchemaVersion(ctx, rollback.DBPath)
+	if schemaErr != nil {
+		return errors.Join(err, fmt.Errorf("verify database before rollback: %w", schemaErr))
+	}
+	if version != rollback.SchemaVersion {
+		return errors.Join(err, fmt.Errorf("database schema changed from %d to %d; restore a compatible backup before restarting the previous release", rollback.SchemaVersion, version))
+	}
+	return restoreAndRestart(path, rollbackPath, argv, env, launch, fmt.Errorf("updated server failed before readiness: %w", err))
+}
+
 func run(args []string) error {
+	return runWithReady(args, nil)
+}
+
+func runWithReady(args []string, onReady func()) error {
 	sub := "serve"
 	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
 		sub = args[0]
@@ -140,6 +196,7 @@ func run(args []string) error {
 		return runServe(cfg, resolvedCfgPath, serveOptions{
 			ReadyJSON:          readyJSON,
 			ShutdownOnStdinEOF: shutdownOnStdinEOF,
+			onReady:            onReady,
 		})
 	case "health":
 		return runHealth(cfg)
@@ -178,6 +235,7 @@ func defaultConfigPath() string {
 type serveOptions struct {
 	ReadyJSON          bool
 	ShutdownOnStdinEOF bool
+	onReady            func()
 }
 
 func acquireInstanceLock(dataDir string) (*oscompat.FileLock, error) {
@@ -220,6 +278,9 @@ func runServe(cfg *config.Config, cfgPath string, opts serveOptions) error {
 		restartMu.Unlock()
 		stop()
 	})
+	if os.Getenv(updateRecoveredEnv) == "1" {
+		application.SuspendAutomaticUpdates()
+	}
 	if opts.ShutdownOnStdinEOF {
 		go func() {
 			_, _ = io.Copy(io.Discard, os.Stdin)
@@ -227,15 +288,27 @@ func runServe(cfg *config.Config, cfgPath string, opts serveOptions) error {
 		}()
 	}
 
-	if err := application.Start(ctx); err != nil {
-		return err
-	}
-
 	ln, err := net.Listen("tcp", cfg.Server.ListenAddr)
 	if err != nil {
 		return err
 	}
+	defer ln.Close()
 	actualAddr := ln.Addr().String()
+
+	if opts.onReady != nil {
+		healthCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := application.Store.QuickHealthCheck(healthCtx)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("updated server database health: %w", err)
+		}
+	}
+	if err := application.Start(ctx); err != nil {
+		return err
+	}
+	if opts.onReady != nil {
+		opts.onReady()
+	}
 
 	httpServer := &http.Server{
 		Addr:              actualAddr,
@@ -296,12 +369,50 @@ func runServe(cfg *config.Config, cfgPath string, opts serveOptions) error {
 		}
 		closeApp()
 		if targetExec != "" {
-			if execErr := execUpdatedBinary(targetExec, os.Args, os.Environ()); execErr != nil {
-				return fmt.Errorf("restart updated binary %s: %w", targetExec, execErr)
+			if restartErr := restartAfterUpdate(targetExec, cfg.Storage.DBPath, os.Args, os.Environ(), execUpdatedBinary); restartErr != nil {
+				return restartErr
 			}
 		}
 		return err
 	}
+}
+
+func restartAfterUpdate(path, dbPath string, argv, env []string, launch func(string, []string, []string) error) error {
+	rollbackPath := app.UpdateRollbackPath(path)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	version, err := storage.ReadSchemaVersion(ctx, dbPath)
+	if err != nil {
+		return restoreAndRestart(path, rollbackPath, argv, env, launch, fmt.Errorf("read pre-update database schema: %w", err))
+	}
+	rollbackData, err := json.Marshal(updateRollback{Path: rollbackPath, DBPath: dbPath, SchemaVersion: version})
+	if err != nil {
+		return restoreAndRestart(path, rollbackPath, argv, env, launch, fmt.Errorf("encode update rollback metadata: %w", err))
+	}
+	updateEnv := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, updateRecoveredEnv+"=") && !strings.HasPrefix(entry, updateRollbackEnv+"=") {
+			updateEnv = append(updateEnv, entry)
+		}
+	}
+	updateEnv = append(updateEnv, updateRollbackEnv+"="+string(rollbackData))
+	err = launch(path, argv, updateEnv)
+	if err == nil {
+		return nil
+	}
+	return restoreAndRestart(path, rollbackPath, argv, env, launch, fmt.Errorf("restart updated binary %s: %w", path, err))
+}
+
+func restoreAndRestart(path, rollbackPath string, argv, env []string, launch func(string, []string, []string) error, updateErr error) error {
+	if err := os.Rename(rollbackPath, path); err != nil {
+		return errors.Join(updateErr, fmt.Errorf("restore previous binary: %w", err))
+	}
+	fmt.Fprintf(os.Stderr, "akes: %v; restarting the previous version\n", updateErr)
+	recoveredEnv := append(append([]string(nil), env...), updateRecoveredEnv+"=1")
+	if err := launch(path, argv, recoveredEnv); err != nil {
+		return errors.Join(updateErr, fmt.Errorf("restart previous binary: %w", err))
+	}
+	return nil
 }
 
 func runHealth(cfg *config.Config) error {

@@ -16,6 +16,7 @@ console.log("=== AKES Frontend Automated Test Suite ===");
 
 const appJsPath = path.join(__dirname, "../web/static/app.js");
 const appJsSource = fs.readFileSync(appJsPath, "utf-8");
+const approvalsSource = fs.readFileSync(path.join(__dirname, "../web/static/chat-approvals.js"), "utf-8");
 const appCssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
 const tokensCssSource = fs.readFileSync(path.join(__dirname, "../web/static/tokens.css"), "utf-8");
 const serviceWorkerSource = fs.readFileSync(path.join(__dirname, "../web/static/sw.js"), "utf-8");
@@ -52,7 +53,7 @@ function buildSandbox() {
 
   const mdMatch = appJsSource.match(/function renderMarkdownSegment\(text\)\s*\{[\s\S]*?\n  \}/);
   assert(mdMatch, "Must find renderMarkdownSegment in app.js");
-  const externalLinkMatch = appJsSource.match(/function handleDesktopExternalLinkClick\(evt, invoke\)\s*\{[\s\S]*?\n  \}/);
+  const externalLinkMatch = appJsSource.match(/function handleDesktopExternalLinkClick\(evt, navigate\)\s*\{[\s\S]*?\n  \}/);
   assert(externalLinkMatch, "Must find desktop external-link router in app.js");
 
   const code = `
@@ -308,14 +309,19 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
   assert(appJsSource.includes("tryRenderAdaptiveComponent"), "app.js must contain tryRenderAdaptiveComponent");
   assert(appJsSource.includes("createApprovalCard"), "app.js must contain createApprovalCard");
   assert(appJsSource.includes("groupHistoryTools"), "app.js must contain groupHistoryTools");
-  assert(appJsSource.includes(".approval-btn-ok"), "app.js must contain approval button handlers");
+  assert(approvalsSource.includes(".approval-btn-ok") && appJsSource.includes("window.akesChatApprovals.bind"), "Chat must wire the approval handlers");
+  assert(layoutSource.indexOf("/static/chat-approvals.js") >= 0 &&
+    layoutSource.indexOf("/static/chat-approvals.js") < layoutSource.indexOf("/static/app.js"),
+    "Approval handlers must load before chat initialization");
+  assert(serviceWorkerSource.includes('"/static/chat-approvals.js"'), "The offline shell must cache the approval script");
   assert(appJsSource.includes("adaptive-metrics-grid"), "app.js must handle metrics");
   assert(appJsSource.includes("adaptive-chart-wrap"), "app.js must handle charts");
   assert(appJsSource.includes("adaptive-diagram-wrap"), "app.js must handle diagrams");
   assert(appJsSource.includes("adaptive-sequence-wrap"), "app.js must handle sequences");
   assert(appJsSource.includes("adaptive-breakdown-wrap"), "app.js must handle breakdowns");
   assert(appJsSource.includes("data-plain-text"), "app.js must support data-plain-text for copy/TTS");
-  assert(appJsSource.includes('document.addEventListener("click", function (evt)') && appJsSource.includes('handleDesktopExternalLinkClick(evt, getTauriNotifyInvoke())'), "Desktop external-link router must capture clicks before other handlers");
+  assert(appJsSource.includes('document.addEventListener("click", function (evt)') && appJsSource.includes('handleDesktopExternalLinkClick(evt, getDesktopExternalNavigate())'), "Desktop external-link router must capture clicks before other handlers");
+  assert(appJsSource.includes("window.location.href = url"), "Desktop external links must be routed through native navigation interception, not an ungranted IPC command");
   const calls = [];
   let prevented = false;
   let stopped = false;
@@ -326,11 +332,12 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
     preventDefault: () => { prevented = true; },
     stopImmediatePropagation: () => { stopped = true; },
   };
-  handleDesktopExternalLinkClick(externalEvent, (command, args) => { calls.push([command, args]); return Promise.resolve(); });
-  assert(prevented && stopped && calls.length === 1, "Desktop external link click must suppress WebView navigation and invoke the native opener");
-  assert(calls[0][0] === "open_external_url" && calls[0][1].url === "https://github.com/login/device", "Desktop opener must receive the clicked HTTP(S) URL");
+  handleDesktopExternalLinkClick(externalEvent, (url) => calls.push(url));
+  assert(prevented && stopped && calls.length === 1, "Desktop external link click must suppress PJAX/WebView handling and navigate for native interception");
+  assert(calls[0] === "https://github.com/login/device", "Desktop navigation interceptor must receive the clicked HTTP(S) URL");
+  assert(!appJsSource.includes("open_external_url"), "Desktop URL routing must not require a separate WebView IPC permission");
   calls.length = 0;
-  handleDesktopExternalLinkClick({ ...externalEvent, preventDefault: () => {}, stopImmediatePropagation: () => {}, target: { closest: () => ({ href: "http://127.0.0.1:8080/settings" }) } }, (command, args) => { calls.push([command, args]); return Promise.resolve(); });
+  handleDesktopExternalLinkClick({ ...externalEvent, preventDefault: () => {}, stopImmediatePropagation: () => {}, target: { closest: () => ({ href: "http://127.0.0.1:8080/settings" }) } }, (url) => calls.push(url));
   assert(calls.length === 0, "Same-origin links must stay inside the AKES WebView");
   console.log("✔ Test 14: app.js source integrity passed");
 })();
@@ -472,7 +479,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
   assert(appJsSource.includes('act.command === "file.scope"'), "Live approval cards must identify generated file scopes");
   assert(appJsSource.includes('act.suggested_commands || []') && appJsSource.includes('act.suggested_resource_roots || []'), "Approval request must submit the server-generated operation set and root");
   assert(appJsSource.includes('guard.profiles') && appJsSource.includes('Decision Service details'), "Card must show compact expandable Decision Service profile outcomes");
-  assert(appJsSource.includes('getAttribute("data-file-scope") === "true"'), "Approval response must describe a scope approval rather than a shell command");
+  assert(approvalsSource.includes('getAttribute("data-file-scope") === "true"'), "Approval response must describe a scope approval rather than a shell command");
   assert(chatHtml.includes('{{if eq .Command "file.scope"}}data-file-scope="true"{{end}}'), "Reloaded approval cards must retain the generated-scope presentation");
   assert(chatHtml.includes("Подтвердить scope для этой задачи"), "Reloaded card must offer one task-scoped confirmation");
   console.log("✔ Test 24: Generated file scope approval and Decision Service diagnostics passed");
@@ -871,7 +878,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v39";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v41";'),
     "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(

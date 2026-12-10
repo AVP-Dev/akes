@@ -44,6 +44,17 @@ jobs:
       - name: Frontend automated tests
         run: node tests/frontend_test.js
 
+      - name: Install Chromium browser test dependencies
+        working-directory: tests/browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Browser chat tests
+        env:
+          AKES_BROWSER_TEST: '1'
+        run: go test ./internal/app -run '^TestBrowserChat$' -count=1 -v
+
       - name: Dependency vulnerability check
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 

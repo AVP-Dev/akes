@@ -202,6 +202,15 @@ If the project cannot run a verification layer, the agent records it as `blocked
 
 ## 12. CI and Release Gate
 
+AKES CI also runs the chat browser smoke test on Chromium. To run it locally:
+
+```sh
+(cd tests/browser && npm ci && npx playwright install chromium)
+AKES_BROWSER_TEST=1 go test ./internal/app -run '^TestBrowserChat$' -count=1 -v
+```
+
+Set `AKES_CHROMIUM_PATH` to an installed Chromium-compatible browser executable to use that browser locally. The fixture runs the real AKES routes and browser assets with a temporary database and deterministic model and command responses. The browser test checks asynchronous send, native SSE resume and replay deduplication, the persisted reply after reload, and acceptance and rejection of pending actions.
+
 The starter kit workflow `.github/workflows/verification.yml` runs the local profile on pushes to `main`, pull requests to `main`, and manual runs. The workflow uses `contents: read`, `pull_request` without trusted-base secrets, checkout without persistent credentials, and verifies Markdown links and a clean working tree. The installer does not transfer the workflow to target projects. Integrate confirmed commands through the project's CI.
 
 Release sequence: green Gate → Conventional Commit → push → confirmed CI check → annotated SemVer tag in the form `vMAJOR.MINOR.PATCH` (for example, `v0.5.4`) → push tag. An empty or red Gate blocks the tag; a GitHub Release is created from the already verified tag.

@@ -19,7 +19,7 @@ func TestSchedulerRedactsPersistedRunErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	sched := New(store, func(context.Context, Job) error { return errors.New("token=sensitive-value") })
+	sched := New(store, func(context.Context, Job) (Result, error) { return Result{}, errors.New("token=sensitive-value") })
 	sched.SetErrorRedactor(func(s string) string { return strings.ReplaceAll(s, "sensitive-value", "[REDACTED]") })
 	ctx := domain.WithUser(context.Background(), &domain.User{ID: "owner", Role: domain.RoleUser})
 	if _, err := sched.Create(ctx, "", "failure", "@every 1m", "test", "conversation"); err != nil {
@@ -68,12 +68,12 @@ func TestScheduler_CreateRunDueAndIsolation(t *testing.T) {
 	defer store.Close()
 
 	var ranCount atomic.Int32
-	sched := New(store, func(ctx context.Context, job Job) error {
+	sched := New(store, func(ctx context.Context, job Job) (Result, error) {
 		if domain.UserIDFromContext(ctx) != "u1" {
 			t.Fatalf("expected job owner u1, got %q", domain.UserIDFromContext(ctx))
 		}
 		ranCount.Add(1)
-		return nil
+		return Result{}, nil
 	})
 
 	ctxU1 := domain.WithUser(context.Background(), &domain.User{ID: "u1", Username: "u1", Role: domain.RoleUser})
@@ -100,5 +100,51 @@ func TestScheduler_CreateRunDueAndIsolation(t *testing.T) {
 	ran, err := sched.RunDue(context.Background(), time.Now().UTC().Add(2*time.Hour))
 	if err != nil || ran != 1 || ranCount.Load() != 1 {
 		t.Fatalf("expected 1 due job run, got ran=%d count=%d err=%v", ran, ranCount.Load(), err)
+	}
+}
+
+func TestSchedulerClaimsNewDueWorkWhileAnotherJobIsRunning(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	firstStarted := make(chan struct{})
+	secondFinished := make(chan struct{})
+	sched := New(store, func(ctx context.Context, job Job) (Result, error) {
+		if job.Name == "slow" {
+			close(firstStarted)
+			<-ctx.Done()
+			return Result{}, ctx.Err()
+		}
+		close(secondFinished)
+		return Result{}, nil
+	})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "owner", Role: domain.RoleUser})
+	createDue := func(name string) {
+		t.Helper()
+		job, err := sched.Create(ctx, "", name, "@hourly", name, "conversation")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.DB().ExecContext(ctx, `UPDATE scheduled_jobs SET next_run_at=? WHERE id=?`,
+			time.Now().UTC().Add(-time.Minute).Format(time.RFC3339), job.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	createDue("slow")
+	sched.Start(context.Background(), 20*time.Millisecond)
+	defer sched.Stop()
+	select {
+	case <-firstStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first job did not start")
+	}
+	createDue("fast")
+	select {
+	case <-secondFinished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the slow job blocked subsequently due work")
 	}
 }

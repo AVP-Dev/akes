@@ -5,6 +5,39 @@
   <div class="page-header">
     <div><p class="muted page-subtitle m-0">{{if $ru}}Повторяющиеся задания выполняются от вашего имени. Храните в них только нужные инструкции; они не получают полномочий из ваших будущих сообщений.{{else}}Recurring jobs run under your account. Keep prompts scoped; scheduled jobs do not inherit authority from your future messages.{{end}}</p></div>
   </div>
+  <section class="card mb-md">
+    <h2 class="card-subtitle">{{if $ru}}Уведомления Telegram{{else}}Telegram notifications{{end}}</h2>
+    {{if $d.TelegramBotSaved}}<p>{{if $ru}}Токен сохранён. Перезапустите AKES, чтобы применить настройку.{{else}}Token saved. Restart AKES to apply the setting.{{end}}</p>{{end}}
+    {{if $d.TelegramAvailable}}
+      {{if $d.TelegramPairURL}}
+        <p>{{if $ru}}Откройте бота на iPhone и нажмите «Запустить». Ссылка действует 10 минут. Затем обновите страницу.{{else}}Open the bot on your phone and tap Start. The link expires in 10 minutes. Then reload this page.{{end}}</p>
+        <a class="btn btn-primary btn-sm" href="{{$d.TelegramPairURL}}" target="_blank" rel="noopener noreferrer">{{if $ru}}Открыть Telegram{{else}}Open Telegram{{end}}</a>
+        <a class="btn btn-sm" href="/automations">{{if $ru}}Обновить статус{{else}}Refresh status{{end}}</a>
+      {{else if $d.TelegramLinked}}
+        <p>{{if $d.TelegramTestSent}}{{if $ru}}Тестовое уведомление отправлено.{{else}}Test notification sent.{{end}}{{else}}{{if $ru}}Telegram подключён. Выберите уведомления в нужной автоматизации.{{else}}Telegram is connected. Choose delivery settings for each automation.{{end}}{{end}}</p>
+        <div class="toolbar-row gap-xs">
+          <form method="post" action="/automations/telegram/test"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-sm">{{if $ru}}Отправить тест{{else}}Send test{{end}}</button></form>
+          <form method="post" action="/automations/telegram/disconnect"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-sm">{{if $ru}}Отключить{{else}}Disconnect{{end}}</button></form>
+        </div>
+      {{else}}
+        <form method="post" action="/automations/telegram/link"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-primary btn-sm">{{if $ru}}Подключить Telegram{{else}}Connect Telegram{{end}}</button></form>
+      {{end}}
+    {{else}}
+      <p class="muted mb-0">{{if $ru}}Администратор должен включить Telegram-бота на сервере. После этого здесь появится подключение.{{else}}Ask your administrator to configure the server's Telegram bot. You can then connect your account here.{{end}}</p>
+    {{end}}
+    {{if and .IsAdmin (not $d.TelegramManagedByConfig)}}
+      <details class="mt-sm">
+        <summary>{{if $ru}}Настройка бота{{else}}Bot setup{{end}}</summary>
+        <form method="post" action="/automations/telegram/bot" class="stack-sm mt-sm">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <p class="muted text-xs">{{if $ru}}Создайте бота через @BotFather и вставьте токен. Настройка вступит в силу после перезапуска AKES.{{else}}Create a bot with @BotFather and enter its token. Restart AKES to apply the setting.{{end}}</p>
+          <label for="automation-bot-token">{{if $ru}}Токен бота{{else}}Bot token{{end}}</label>
+          <input class="input" id="automation-bot-token" type="password" name="bot_token" autocomplete="off" required maxlength="128">
+          <button class="btn btn-sm" type="submit">{{if $ru}}Сохранить токен{{else}}Save token{{end}}</button>
+        </form>
+      </details>
+    {{end}}
+  </section>
   <div class="card mb-md">
     <h2 class="card-subtitle">{{if $ru}}Новая автоматизация{{else}}New automation{{end}}</h2>
     <form method="post" action="/automations" class="stack-sm">
@@ -48,10 +81,36 @@
         </details>
         <div class="muted text-xs mt-sm">{{if $ru}}Следующий запуск{{else}}Next run{{end}}: <span class="mono">{{.NextRunAt}}</span>{{if .LastRunAt}} · {{if $ru}}Последний{{else}}Last{{end}}: <span class="mono">{{.LastRunAt}}</span> · <strong>{{.LastStatus}}</strong>{{end}}</div>
         {{if .LastError}}<div class="alert alert-error mt-xs">{{.LastError}}</div>{{end}}
+        <form method="post" action="/automations/{{.ID}}/notifications" class="toolbar-row gap-xs mt-sm">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <label for="automation-notifications-{{.ID}}">{{if $ru}}Уведомления{{else}}Notifications{{end}}</label>
+          <select class="select" id="automation-notifications-{{.ID}}" name="mode">
+            <option value="off" {{if eq .NotificationMode "off"}}selected{{end}}>{{if $ru}}Выкл.{{else}}Off{{end}}</option>
+            <option value="status" {{if eq .NotificationMode "status"}}selected{{end}}>{{if $ru}}Только статус{{else}}Status only{{end}}</option>
+            <option value="summary" {{if eq .NotificationMode "summary"}}selected{{end}}>{{if $ru}}Статус и фрагмент результата{{else}}Status and result excerpt{{end}}</option>
+          </select>
+          <button type="submit" class="btn btn-sm">{{if $ru}}Сохранить{{else}}Save{{end}}</button>
+        </form>
       </article>
     {{else}}
       <div class="empty-state"><p class="muted mb-0">{{if $ru}}Автоматизаций пока нет. Их можно создать здесь или попросить об этом в чате.{{else}}No automations yet. Create one here or ask for it in chat.{{end}}</p></div>
     {{end}}
   </div>
+  {{if $d.Runs}}
+  <section class="card mt-sm">
+    <h2 class="card-subtitle">{{if $ru}}Последние запуски{{else}}Recent runs{{end}}</h2>
+    <ul class="list-stack">
+      {{range $d.Runs}}
+        <li>
+          <strong>{{.JobName}}</strong> · <time datetime="{{.ScheduledAt}}">{{.ScheduledAt}}</time> · {{.State}}
+          {{if .Delivery}} · Telegram: {{.Delivery}}{{end}}
+          {{if and .ResultID (eq .ResultKind "conversation")}} · <a href="/?conv={{.ResultID}}">{{if $ru}}Открыть результат{{else}}Open result{{end}}</a>{{end}}
+          {{if and .ResultID (eq .ResultKind "task_draft")}} · <a href="/tasks?q={{.ResultID}}">{{if $ru}}Открыть черновик{{else}}Open draft{{end}}</a>{{end}}
+          {{if .Error}}<p class="muted text-xs">{{.Error}}</p>{{end}}
+        </li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
 </div>
 {{end}}

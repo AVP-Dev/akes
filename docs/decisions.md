@@ -1,5 +1,37 @@
 # Architecture Decision Records (ADR) — AKES
 
+## ADR-037: Durable Automation Runs and Telegram Notifications
+
+**Date:** 2026-12-10
+
+**Status:** Accepted
+
+Store scheduled occurrences and advance their schedules in one SQLite transaction. Drain queued occurrences after restart. Mark an already-started occurrence interrupted after process loss because tools may have produced side effects. Run different jobs with bounded concurrency, with at most one unfinished occurrence per job. Store the result reference and the notification outbox item in the same completion transaction. Retry notification delivery independently with a finite retry budget. Telegram has no idempotency key for sends, so an ambiguous response can result in a duplicate message.
+
+Pair an authenticated AKES account with a Telegram private chat using an expiring one-time code. Pairing grants notification delivery only. The existing inbound Telegram allowlist retains its authority over chat and approval commands. Notification delivery is opt-in per automation, with a choice of status only or a short redacted excerpt. A disconnected destination cannot receive queued messages. Preserve existing job definitions and UTC schedule semantics. This follows the design manifest's SQLite source of truth and interruption policy for work with possible external side effects.
+
+## ADR-036: Server Update Recovery and macOS Release Signing
+
+**Date:** 2026-12-10
+
+**Status:** Accepted
+
+### Context
+
+The server could replace its executable without a usable rollback copy, and a replacement process could fail during startup. The macOS updater previously re-signed the archive after extraction, discarding the release publisher's signature.
+
+### Decision
+
+- Require the previous executable to be copied and synced before replacement. Treat the first start as a trial until the listener binds, SQLite responds, and application startup completes. Recover from an OS launch error or a reported trial startup error by restoring and relaunching the previous executable.
+- On a trial startup error, compare the SQLite migration ledger with its pre-update value before relaunching the previous executable. Recovery never rewrites the database. A changed schema requires a compatible backup and deliberate restore.
+- Suspend automatic upgrade retries in the recovered process. Keep manual retry available.
+- Support Developer ID signing and notarization in the macOS release job when configured. Verify and preserve the extracted application signature in the updater.
+
+### Consequences
+
+- This keeps the standalone server update path usable without an external supervisor. Recovering a process killed or hung during startup still requires external supervision.
+- The signed macOS release path requires Apple credentials provisioned on the release runner. Ad hoc packages remain supported.
+
 ## ADR-035: Chat-First Workspace Areas, Agent Runs, and Visible Automations
 
 **Date:** 2026-12-08

@@ -13,7 +13,9 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/execution"
 	"github.com/AVP-Dev/akes/internal/providers"
+	"github.com/AVP-Dev/akes/internal/scheduler"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/users"
 	"github.com/AVP-Dev/akes/internal/web"
@@ -30,6 +32,7 @@ type adminPageData struct {
 	TotalUsers            int
 	ActiveTasks           int
 	QueuedTasks           int
+	AutomationQueue       *scheduler.QueueStatus
 	TotalExecutions       int
 	TotalAuditEvents      int
 	MaxConcurrentTasks    int
@@ -58,8 +61,21 @@ func (a *Application) loadAdminPageData(ctx context.Context) adminPageData {
 	_ = a.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE status = 'queued'`).Scan(&queuedTasks)
 	_ = a.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM task_executions`).Scan(&totalExecs)
 	_ = a.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events`).Scan(&totalAudits)
+	var automationQueue *scheduler.QueueStatus
+	if a.Scheduler != nil {
+		if status, err := a.Scheduler.QueueStatus(ctx); err == nil {
+			automationQueue = &status
+		}
+	}
 
 	cfgSnap := a.currentConfig()
+	// Show effective task-budget defaults in the form when runtime config leaves them unset.
+	if cfgSnap.Execution.MaxLLMCallsPerTask <= 0 {
+		cfgSnap.Execution.MaxLLMCallsPerTask = execution.DefaultMaxLLMCallsPerTask
+	}
+	if cfgSnap.Execution.MaxTokensPerTask <= 0 {
+		cfgSnap.Execution.MaxTokensPerTask = execution.DefaultMaxTokensPerTask
+	}
 	// Stat the database and WAL instead of recursively walking the entire data directory.
 	// DirSize can block page rendering when users/models/attachments have accumulated.
 	var storageBytes int64
@@ -80,6 +96,7 @@ func (a *Application) loadAdminPageData(ctx context.Context) adminPageData {
 		TotalUsers:            len(userList),
 		ActiveTasks:           activeTasks,
 		QueuedTasks:           queuedTasks,
+		AutomationQueue:       automationQueue,
 		TotalExecutions:       totalExecs,
 		TotalAuditEvents:      totalAudits,
 		MaxConcurrentTasks:    cfgSnap.Execution.MaxConcurrentTasks,

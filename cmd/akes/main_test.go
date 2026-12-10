@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,10 +15,117 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/app"
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 )
+
+func TestRestartAfterUpdateRestoresPreviousBinaryOnLaunchFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "akes")
+	if err := os.WriteFile(path, []byte("new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(app.UpdateRollbackPath(path), []byte("previous"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	var launches []string
+	err := restartAfterUpdate(path, updateTestDatabase(t), nil, nil, func(candidate string, _ []string, env []string) error {
+		data, err := os.ReadFile(candidate)
+		if err != nil {
+			return err
+		}
+		launches = append(launches, string(data))
+		if string(data) == "new" {
+			if !strings.Contains(strings.Join(env, "\n"), updateRollbackEnv+"={\"Path\":") {
+				t.Fatal("expected trial launch to receive rollback path")
+			}
+			return errors.New("invalid executable")
+		}
+		if !strings.Contains(strings.Join(env, "\n"), updateRecoveredEnv+"=1") {
+			t.Fatal("expected recovery launch to suppress automatic update retries")
+		}
+		return nil
+	})
+	if err != nil || strings.Join(launches, ",") != "new,previous" {
+		t.Fatalf("expected to relaunch the previous executable, launches=%v, err=%v", launches, err)
+	}
+}
+
+func updateTestDatabase(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "akes.db")
+	store, err := storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestUpdatedServerRollsBackWhenListenerCannotBind(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "akes.yaml")
+	cfg := config.Default()
+	cfg.Storage.DataDir = dir
+	cfg.ResolveStoragePaths()
+	cfg.Storage.DBPath = updateTestDatabase(t)
+	if err := cfg.Save(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "akes")
+	if err := os.WriteFile(path, []byte("new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backup := app.UpdateRollbackPath(path)
+	if err := os.WriteFile(backup, []byte("previous"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var launched bool
+	argv := []string{path, "serve", "--config", cfgPath, "--listen", listener.Addr().String()}
+	version, err := storage.ReadSchemaVersion(context.Background(), cfg.Storage.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := updateRollback{Path: backup, DBPath: cfg.Storage.DBPath, SchemaVersion: version - 1}
+	metadata, err := json.Marshal(rollback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runStartup(argv, string(metadata), nil, func() (string, error) { return path, nil }, func(string, []string, []string) error {
+		t.Fatal("must not start the previous executable against a newer schema")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "database schema changed") {
+		t.Fatalf("expected incompatible schema error, got %v", err)
+	}
+
+	rollback.SchemaVersion = version
+	metadata, err = json.Marshal(rollback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runStartup(argv, string(metadata), nil, func() (string, error) { return path, nil }, func(candidate string, args, env []string) error {
+		launched = true
+		data, err := os.ReadFile(candidate)
+		if err != nil || string(data) != "previous" {
+			t.Fatalf("expected the restored executable, got %q (%v)", data, err)
+		}
+		return nil
+	})
+	if err != nil || !launched {
+		t.Fatalf("expected rollback and relaunch, launched=%v, err=%v", launched, err)
+	}
+}
 
 func TestSetPasswordRejectsArgvAndSupportsStdin(t *testing.T) {
 	dir := t.TempDir()

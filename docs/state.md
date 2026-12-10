@@ -1,5 +1,34 @@
 # State Ledger — AKES
 
+## Release: v0.8.0
+
+- Includes durable automation run and Telegram delivery queues (migration 026), automation notification controls, browser-level chat replay/approval coverage in CI, server update rollback hardening, and optional macOS signing/notarization. The v0.7.6 admin, desktop-link and GitHub Device Flow fixes are included.
+- Fixed the update rollback test on macOS by comparing canonical sibling directories while validating the backup filename. The prior full gate exposed `/var` versus `/private/var` path normalization.
+- `./scripts/verify-project.sh` passed all 8 required checks with 0 warnings: gofmt, vet, unit and race tests, frontend 43/43, secret scan, and Linux amd64/arm64 builds. Browser integration and desktop checks passed in their respective workflows.
+
+## Chat browser verification and scheduler visibility
+
+- CI runs a Chromium smoke test against the real AKES HTTP and browser handlers using a temporary SQLite database, a model stub, and a command runner stub. It tests send and reload, a forced stream interruption with native `Last-Event-ID` replay and duplicate suppression, approval, rejection, and continued conversation. The separate chat approval script retains the existing routes and CSRF handling and is included in the offline asset cache. [Browser test procedure](verification.md#12-ci-and-release-gate)
+- Admin shows the runnable and running automation counts, pending Telegram deliveries, and the last successful scheduler poll. [Scheduler diagnostics](architecture.md#automation-runs-and-notifications)
+- All eight required verification checks passed. The browser test passed on Playwright Chromium and in repeated Chrome runs with the Go race detector. Removing sequence deduplication in a temporary build caused the browser test to fail at the resumed reply assertion.
+
+## Durable automation runs and Telegram notifications
+
+- Migration 026 records scheduled occurrences and a separate delivery queue. Queued work survives restarts; work that had already started is marked interrupted. Four workers process different jobs independently, and delivery retries never repeat the underlying run. Existing schedules retain their UTC semantics. [ADR-037](decisions.md#adr-037-durable-automation-runs-and-telegram-notifications)
+- Automations now shows recent runs, result links, delivery state, per-job notification preferences, private Telegram pairing and test delivery. The optional administrator bot setup stores the token encrypted and applies it on restart. [Setup and recovery behavior](architecture.md#automation-runs-and-notifications)
+- All eight required verification checks passed. Integration tests exercise private pairing and a mock Telegram delivery, durable restart recovery, delivery retry, and concurrent due jobs. The migration test upgrades a database built from the preceding migrations and checks the pre-upgrade backup. A single-worker mutation made the concurrency regression fail as expected. [Scheduler tests](../internal/scheduler/scheduler_test.go) · [Recovery and delivery tests](../internal/scheduler/notifications_test.go)
+
+## Release Candidate: v0.7.6 — Setup and Desktop Link Repairs
+
+- **Update readiness and rollback:** Manual and automatic updates stop if the rollback copy cannot be saved. If the OS rejects the executable or the replacement reports a startup error before binding its listener and initializing the application, the CLI restores and relaunches the previous binary. A read-only schema check blocks relaunch if migrations advanced. The recovery process suppresses automatic retries. [Regression coverage](../cmd/akes/main_test.go) exercises a rejected launch, a real occupied listener, and the schema guard. An unreported crash or hang still requires supervision outside the replacement process.
+- **macOS packaging:** The release pipeline can sign and notarize with configured Apple credentials, checks the packaged signature and stapled ticket, and preserves that signature in desktop self-updates. [Release configuration](architecture.md#server-and-macos-updates)
+- **Update verification:** The full [verification profile](../scripts/verification-profile.tsv) passed all eight checks. The Windows amd64 cross-build and all 12 desktop Rust tests passed. The local macOS arm64 release archive passed checksum and strict signature verification after extraction. Apple notarization was not exercised.
+
+- **Root cause—admin save failure:** The general Admin form submits the task-budget inputs along with GitHub configuration. Unset budget fields were rendered as `0`, while the settings handler rejected zero even though the task runtime treats zero as “use default.” The form now displays effective defaults (24 calls / 250,000 tokens), and the handler accepts zero as default; a regression test saves GitHub Client ID with both budgets zero.
+- **Root cause—desktop link ACL:** The v0.7.5 fix called a custom Tauri command from a remote AKES WebView, but that origin did not have ACL permission for the command. Replaced it with a top-level navigation to the URL, which the existing native navigation handler intercepts and opens with the OS browser. No new IPC capability was granted. Rust rejects non-HTTP(S) URLs and embedded credentials. Regression tests cover routing behavior and URL validation.
+- **Root cause—unexplained GitHub no-code:** GitHub OAuth Device Flow errors were unmarshaled into a response type that discarded `error` and `error_description`, then appeared as a generic missing-code response. The API now preserves GitHub's exact error details for the UI, and regression coverage checks the disabled-device-flow response. If GitHub reports Device Flow disabled, enable the option on the registered app; if it reports an invalid client, verify the saved Client ID.
+- **Verification:** `./scripts/verify-project.sh` passed all 8 required checks, 0 warnings; frontend 43/43; race tests, secret scan, and Linux amd64/arm64 builds passed. Desktop `cargo test` passed 12 tests. Negative mutation checks confirmed the admin-save, link-routing, and GitHub error-detail regressions fail when the corresponding logic is removed. `git diff --check` is clean.
+
 ## Release Candidate: v0.7.5 — Desktop External Links and GitHub Device Flow
 
 - **Root cause—external links:** Desktop web pages use `target="_blank"` for external links, while the app's PJAX click handler skips non-`_self` targets. The native `on_navigation` callback only covers the current WebView, so the new-window navigation was not reliably handed to the OS browser. Desktop clicks now route HTTP(S) URLs through a validated native opener command; browser deployments retain native link behavior. Non-HTTP(S) schemes and embedded credentials are rejected. Added Rust URL validation and frontend routing regression checks.

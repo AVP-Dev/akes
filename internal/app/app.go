@@ -762,24 +762,31 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		}
 		return r.RulesText, true
 	})
-	sched := scheduler.New(store, func(ctx context.Context, job scheduler.Job) error {
+	sched := scheduler.New(store, func(ctx context.Context, job scheduler.Job) (scheduler.Result, error) {
+		owner, err := userStore.GetByID(ctx, job.UserID)
+		if err != nil || owner.Status != domain.UserStatusActive {
+			return scheduler.Result{}, fmt.Errorf("automation owner is unavailable")
+		}
 		ctx = tools.WithDirectUserIntent(ctx, false)
 		if job.Kind == "task_draft" {
-			_, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
+			draft, err := taskSvc.CreateDraft(ctx, tasks.DraftInput{
 				ProjectID:   job.ProjectID,
 				Title:       "[Scheduled] " + job.Name,
 				Description: job.Prompt,
 			})
-			return err
+			return scheduler.Result{ID: draft.ID, Kind: job.Kind}, err
 		}
 		conv, err := convSvc.CreateConversation(ctx, job.ProjectID, "[Scheduled] "+job.Name, "en")
 		if err != nil {
-			return err
+			return scheduler.Result{}, err
 		}
-		_, err = convSvc.RunTurn(ctx, conv.ID, job.Prompt, nil)
-		return err
+		msg, err := convSvc.RunTurn(ctx, conv.ID, job.Prompt, nil)
+		return scheduler.Result{ID: conv.ID, Kind: job.Kind, Summary: msg.Content}, err
 	})
 	sched.SetErrorRedactor(redactor.Redact)
+	sched.SetErrorReporter(func(ctx context.Context, err error) {
+		logger.Error(ctx, "automation worker failed", "error", err.Error())
+	})
 
 	// Register all internal tools
 	bridgeMgr := hybrid.NewBridgeManager(store, redactor)
@@ -981,6 +988,8 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			logger.Warn(context.Background(), "telegram gateway disabled due to config error", map[string]any{"error": tgErr.Error()})
 			tgGW = nil
 		} else {
+			tgGW.SetNotificationPairer(sched.PairTelegram)
+			sched.ConfigureNotifications(tgGW.SendMessage, cfg.Server.BaseURL)
 			tgGW.SetApprovalHandler(func(ctx context.Context, actionID string, approve bool) (string, error) {
 				if approve {
 					act, aErr := termActions.ApproveAndRun(ctx, actionID)
@@ -995,6 +1004,17 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				}
 				return fmt.Sprintf("Rejected %s.", act.ID), nil
 			})
+		}
+	} else if token, tokenErr := loadAutomationBotToken(bgCtx, store, vault); tokenErr != nil {
+		logger.Warn(bgCtx, "could not load automation notification bot credentials")
+	} else if token != "" {
+		tgGW, err = gateway.NewTelegramGateway(gateway.TelegramConfig{BotToken: token}, nil)
+		if err != nil {
+			logger.Warn(bgCtx, "could not initialize automation notification bot")
+		} else {
+			redactor.AddSecrets(token)
+			tgGW.SetNotificationPairer(sched.PairTelegram)
+			sched.ConfigureNotifications(tgGW.SendMessage, cfg.Server.BaseURL)
 		}
 	}
 

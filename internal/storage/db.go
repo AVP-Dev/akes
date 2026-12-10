@@ -109,6 +109,19 @@ func (s *Store) QuickHealthCheck(ctx context.Context) error {
 	return s.db.QueryRowContext(ctx, "SELECT 1;").Scan(&one)
 }
 
+// ReadSchemaVersion reads the migration ledger without opening a writable Store.
+func ReadSchemaVersion(ctx context.Context, dbPath string) (int, error) {
+	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(filepath.ToSlash(dbPath))
+	db, err := sql.Open("sqlite", "file:"+escaped+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var version int
+	err = db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version)
+	return version, err
+}
+
 // IntegrityCheck verifies SQLite database integrity, foreign keys, and FTS5 availability.
 func (s *Store) IntegrityCheck(ctx context.Context) error {
 	var res string
@@ -131,6 +144,10 @@ func (s *Store) IntegrityCheck(ctx context.Context) error {
 
 // Migrate applies unapplied embedded SQL migrations inside transactions.
 func (s *Store) Migrate(ctx context.Context) error {
+	return s.migrate(ctx, migrations.FS)
+}
+
+func (s *Store) migrate(ctx context.Context, migrationFiles fs.FS) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
 		name TEXT NOT NULL,
@@ -139,7 +156,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return fmt.Errorf("ensure schema_migrations: %w", err)
 	}
 
-	entries, err := fs.ReadDir(migrations.FS, ".")
+	entries, err := fs.ReadDir(migrationFiles, ".")
 	if err != nil {
 		return fmt.Errorf("read embedded migrations: %w", err)
 	}
@@ -176,7 +193,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 				return fmt.Errorf("pre-migration backup before %s: %w", name, bErr)
 			}
 		}
-		sqlBytes, err := fs.ReadFile(migrations.FS, name)
+		sqlBytes, err := fs.ReadFile(migrationFiles, name)
 		if err != nil {
 			return err
 		}

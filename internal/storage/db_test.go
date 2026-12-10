@@ -3,10 +3,14 @@ package storage
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
+
+	"github.com/AVP-Dev/akes/migrations"
 )
 
 func TestOpenMigrateIntegrityAndFTS5(t *testing.T) {
@@ -205,28 +209,43 @@ func TestScale1000MessagesFTSAndIntegrity(t *testing.T) {
 func TestPreMigrationBackupCreatedOnUpgrade(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "akes.db")
-	store, err := Open(dbPath)
+	files, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil || len(files) < 2 {
+		t.Fatalf("expected at least two migrations, got %v (%v)", files, err)
+	}
+	previous := fstest.MapFS{}
+	for _, file := range files[:len(files)-1] {
+		data, err := migrations.FS.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous[file] = &fstest.MapFile{Data: data}
+	}
+	store, err := openRaw(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var maxVer int
-	if err := store.DB().QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&maxVer); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.DB().Exec(`DELETE FROM schema_migrations WHERE version = ?`, maxVer); err != nil {
+	defer store.Close()
+	if err := store.migrate(context.Background(), previous); err != nil {
 		t.Fatal(err)
 	}
 	var backupVersion int
 	if err := store.DB().QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&backupVersion); err != nil {
 		t.Fatal(err)
 	}
-	_ = store.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	upgraded, err := Open(dbPath)
 	if err != nil {
 		t.Fatalf("upgrade Open failed: %v", err)
 	}
 	defer upgraded.Close()
+	var upgradedCount int
+	if err := upgraded.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&upgradedCount); err != nil || upgradedCount != len(files) {
+		t.Fatalf("expected all %d migrations after upgrade, got %d (%v)", len(files), upgradedCount, err)
+	}
 
 	matches, err := filepath.Glob(filepath.Join(dir, "backups", fmt.Sprintf("pre-migrate-v%d-*.db", backupVersion)))
 	if err != nil || len(matches) != 1 {
@@ -239,5 +258,9 @@ func TestPreMigrationBackupCreatedOnUpgrade(t *testing.T) {
 	defer snap.Close()
 	if err := snap.IntegrityCheck(context.Background()); err != nil {
 		t.Fatalf("pre-migration snapshot failed integrity check: %v", err)
+	}
+	var snapshotCount int
+	if err := snap.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&snapshotCount); err != nil || snapshotCount != len(files)-1 {
+		t.Fatalf("expected %d migrations in backup, got %d (%v)", len(files)-1, snapshotCount, err)
 	}
 }

@@ -50,3 +50,6 @@ target/
 tmp/
 scratch/
 .tmpgo/
+
+# Browser test dependencies
+/tests/browser/node_modules/

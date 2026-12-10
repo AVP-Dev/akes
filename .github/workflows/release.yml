@@ -73,7 +73,41 @@ jobs:
           workspaces: desktop/src-tauri
 
       - name: Package AKES.app tarball and SHA-256
-        run: ./desktop/scripts/package-darwin-release.sh dist "${{ matrix.target }}"
+        env:
+          AKES_MACOS_SIGN_IDENTITY: ${{ vars.AKES_MACOS_SIGN_IDENTITY }}
+          AKES_MACOS_CERTIFICATE_BASE64: ${{ secrets.AKES_MACOS_CERTIFICATE_BASE64 }}
+          AKES_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.AKES_MACOS_CERTIFICATE_PASSWORD }}
+          AKES_MACOS_NOTARY_KEY_BASE64: ${{ secrets.AKES_MACOS_NOTARY_KEY_BASE64 }}
+          AKES_MACOS_NOTARY_KEY_ID: ${{ secrets.AKES_MACOS_NOTARY_KEY_ID }}
+          AKES_MACOS_NOTARY_ISSUER: ${{ secrets.AKES_MACOS_NOTARY_ISSUER }}
+          AKES_MACOS_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$AKES_MACOS_SIGN_IDENTITY$AKES_MACOS_CERTIFICATE_BASE64$AKES_MACOS_NOTARY_KEY_BASE64$AKES_MACOS_NOTARY_KEY_ID$AKES_MACOS_NOTARY_ISSUER" ]]; then
+            : "${AKES_MACOS_SIGN_IDENTITY:?Configure the Developer ID signing identity}"
+            : "${AKES_MACOS_CERTIFICATE_BASE64:?Configure the Developer ID certificate}"
+            : "${AKES_MACOS_NOTARY_KEY_BASE64:?Configure the notarization API key}"
+            : "${AKES_MACOS_NOTARY_KEY_ID:?Configure the notarization key ID}"
+            : "${AKES_MACOS_NOTARY_ISSUER:?Configure the notarization issuer}"
+            signing_dir="$(mktemp -d)"
+            signing_keychain="$signing_dir/akes-release.keychain-db"
+            trap 'security delete-keychain "$signing_keychain" || true; rm -rf "$signing_dir"' EXIT
+            chmod 700 "$signing_dir"
+            printf '%s' "$AKES_MACOS_CERTIFICATE_BASE64" | base64 -D > "$signing_dir/signing.p12"
+            printf '%s' "$AKES_MACOS_NOTARY_KEY_BASE64" | base64 -D > "$signing_dir/notary.p8"
+            keychain_password="$(openssl rand -hex 32)"
+            security create-keychain -p "$keychain_password" "$signing_keychain"
+            security set-keychain-settings -lut 21600 "$signing_keychain"
+            security unlock-keychain -p "$keychain_password" "$signing_keychain"
+            security import "$signing_dir/signing.p12" -k "$signing_keychain" -P "$AKES_MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$signing_keychain"
+            export AKES_MACOS_NOTARY_PROFILE=akes-release
+            export AKES_MACOS_SIGN_KEYCHAIN="$signing_keychain"
+            xcrun notarytool store-credentials "$AKES_MACOS_NOTARY_PROFILE" --keychain "$signing_keychain" --key "$signing_dir/notary.p8" --key-id "$AKES_MACOS_NOTARY_KEY_ID" --issuer "$AKES_MACOS_NOTARY_ISSUER"
+            unset AKES_MACOS_CERTIFICATE_BASE64 AKES_MACOS_CERTIFICATE_PASSWORD AKES_MACOS_NOTARY_KEY_BASE64
+            rm -f "$signing_dir/signing.p12" "$signing_dir/notary.p8"
+          fi
+          ./desktop/scripts/package-darwin-release.sh dist "$AKES_MACOS_TARGET"
 
       - name: Upload macOS desktop artifact
         uses: actions/upload-artifact@v4

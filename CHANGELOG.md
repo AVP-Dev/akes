@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.8.0] - 2026-12-10
+
+### Added
+- Scheduled automations now persist each run and Telegram delivery independently. Queued work survives restarts, interrupted work is reported, concurrent jobs run independently, and delivery retries do not rerun automation work.
+- Added automation run history and result links, per-automation notifications, private Telegram pairing and test delivery, plus an encrypted administrator bot-token setup in the UI.
+- Added a browser integration test for chat send/reload, SSE replay after disconnect, event deduplication, approvals, rejection and continued replies; CI installs Chromium and runs it against real AKES routes with stubbed model/executor services.
+- Added optional macOS release signing and notarization, with signature preservation during desktop self-update.
+
+### Fixed
+- Server self-update now requires a durable rollback copy and restores the previous executable when the new binary fails before readiness. It checks database schema compatibility before rollback and suspends automatic retry after recovery.
+- Admin settings now display effective default task budgets and allow `0` to mean “use default”; external desktop links use the existing native navigation handler; GitHub Device Flow errors retain actionable details.
+- macOS rollback validation now handles canonical `/var` and `/private/var` paths correctly.
+
+### Verification
+- `./scripts/verify-project.sh` passed all 8 required checks, 0 warnings; frontend 43/43, including race tests, secret scan, and Linux amd64/arm64 builds. Browser integration and desktop checks passed in their respective workflows. See [verification](docs/verification.md) and [state ledger](docs/state.md).
+
+## [0.7.6] - 2026-12-09
+
+### Fixed
+- Admin settings now display the effective default task budgets and allow `0` to mean “use default,” so saving GitHub configuration no longer fails on unrelated unset limits.
+- Desktop external links route through the existing native navigation handler, avoiding an ungranted WebView IPC command while opening valid HTTP(S) links in the system browser.
+- GitHub Device Flow now preserves GitHub's authorization error and description so missing Device Flow enablement or an invalid Client ID is actionable instead of appearing as an unexplained missing code.
+
+### Verification
+- Regressions cover saving GitHub Client ID with default budgets, external link routing without custom IPC, and GitHub Device Flow error details.
+
 ## [0.7.5] - 2026-12-08
 
 ### Fixed

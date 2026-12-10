@@ -63,11 +63,42 @@ type TelegramGateway struct {
 	httpClient *http.Client
 	handler    TurnHandler
 	approver   ApprovalHandler
+	pair       func(context.Context, int64, string, string) (bool, error)
 
 	mu     sync.Mutex
 	offset int64
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+}
+
+// SetNotificationPairer registers a notification-only handler before polling starts.
+func (g *TelegramGateway) SetNotificationPairer(pair func(context.Context, int64, string, string) (bool, error)) {
+	g.pair = pair
+}
+
+func (g *TelegramGateway) BotUsername(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.endpoint("getMe"), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := g.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var data struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Username string `json:"username"`
+		} `json:"result"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&data) != nil ||
+		!data.OK || data.Result.Username == "" || strings.IndexFunc(data.Result.Username, func(r rune) bool {
+		return r != '_' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
+	}) >= 0 {
+		return "", errors.New("telegram bot username unavailable")
+	}
+	return data.Result.Username, nil
 }
 
 // SetApprovalHandler registers a callback for inline /approve and /reject decisions.
@@ -128,10 +159,23 @@ func (g *TelegramGateway) HandleUpdate(ctx context.Context, upd TelegramUpdate) 
 	}
 	chatID := upd.Message.Chat.ID
 	userID, ok := g.cfg.AllowedChatUsers[chatID]
+	text := strings.TrimSpace(upd.Message.Text)
+	if code, pairing := strings.CutPrefix(text, "/start "); pairing && g.pair != nil {
+		if upd.Message.Chat.Type != "private" {
+			return nil
+		}
+		linked, err := g.pair(ctx, chatID, strings.TrimSpace(code), userID)
+		if err != nil {
+			return errors.New("telegram notification pairing failed")
+		}
+		if !linked {
+			return g.SendMessage(ctx, chatID, "AKES: ссылка недействительна или истекла. / Invalid or expired link.")
+		}
+		return g.SendMessage(ctx, chatID, "AKES: уведомления подключены. / Notifications connected.")
+	}
 	if !ok || strings.TrimSpace(userID) == "" {
 		return fmt.Errorf("unauthorized telegram chat_id %d", chatID)
 	}
-	text := strings.TrimSpace(upd.Message.Text)
 	if text == "" {
 		return nil
 	}
@@ -203,10 +247,16 @@ func (g *TelegramGateway) SendMessage(ctx context.Context, chatID int64, text st
 		if err != nil {
 			return err
 		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var reply struct {
+			OK bool `json:"ok"`
+		}
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&reply)
 		resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return fmt.Errorf("telegram sendMessage HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+			return fmt.Errorf("telegram sendMessage HTTP %d", resp.StatusCode)
+		}
+		if decodeErr != nil || !reply.OK {
+			return errors.New("telegram did not confirm delivery")
 		}
 	}
 	return nil

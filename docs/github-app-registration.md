@@ -71,6 +71,8 @@ github:
    refresh transparently; when GitHub revokes access the account switches to
    *re-authorization required* and you repeat step 1–4.
 
+If AKES does not show a user code, confirm **Enable Device Flow** is checked in the GitHub App settings and that its **Client ID** was saved in AKES Admin. The Device Flow status line displays GitHub's exact authorization error when GitHub rejects the request.
+
 Multiple GitHub accounts per user are supported — repeat the connect flow for each account
 and pick the account when cloning.
 

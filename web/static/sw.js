@@ -1,8 +1,9 @@
-const CACHE_NAME = "akes-static-v39";
+const CACHE_NAME = "akes-static-v41";
 const STATIC_ASSETS = [
   "/static/tokens.css",
   "/static/app.css",
   "/static/app.js",
+  "/static/chat-approvals.js",
   "/static/icon.svg",
   "/static/icon-mono.svg",
   "/static/icon-180.png",
@@ -81,7 +82,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname === "/static/app.js" || url.pathname === "/static/app.css" || url.pathname === "/static/tokens.css") {
+  if (url.pathname === "/static/app.js" || url.pathname === "/static/chat-approvals.js" || url.pathname === "/static/app.css" || url.pathname === "/static/tokens.css") {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         fetch(req).then((resp) => {

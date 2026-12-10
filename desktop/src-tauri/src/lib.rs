@@ -400,14 +400,6 @@ fn parse_external_http_url(raw: &str) -> Result<Url, String> {
 }
 
 #[tauri::command]
-fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
-    let parsed = parse_external_http_url(&url)?;
-    app.opener()
-        .open_url(parsed.as_str(), None::<&str>)
-        .map_err(|e| format!("failed to open external URL: {e}"))
-}
-
-#[tauri::command]
 fn notify_user(app: AppHandle, title: String, body: String) -> Result<(), String> {
     app.notification()
         .builder()
@@ -438,10 +430,18 @@ pub fn run() {
                 }
             }
             if scheme == "http" || scheme == "https" {
-                let _ = window
-                    .app_handle()
-                    .opener()
-                    .open_url(url.as_str(), None::<&str>);
+                match parse_external_http_url(url.as_str()) {
+                    Ok(external_url) => {
+                        if let Err(err) = window
+                            .app_handle()
+                            .opener()
+                            .open_url(external_url.as_str(), None::<&str>)
+                        {
+                            eprintln!("akes-desktop: failed to open external URL: {err}");
+                        }
+                    }
+                    Err(err) => eprintln!("akes-desktop: rejected external URL: {err}"),
+                }
             }
             false
         })
@@ -588,7 +588,6 @@ pub fn run() {
             pick_directory,
             restart_local_core,
             notify_user,
-            open_external_url,
             check_desktop_update,
             apply_desktop_update,
             set_desktop_auto_update,

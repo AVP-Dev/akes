@@ -19,6 +19,8 @@ import (
 	"github.com/AVP-Dev/akes/internal/config"
 	"github.com/AVP-Dev/akes/internal/conversation"
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/execution"
+	"github.com/AVP-Dev/akes/internal/gateway"
 	"github.com/AVP-Dev/akes/internal/memory"
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providers"
@@ -176,6 +178,30 @@ func TestHandleUpdateSettingsValidAppliesAndPersists(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(app.Config.Storage.DataDir, "akes.runtime.yaml")); err != nil {
 		t.Fatalf("expected akes.runtime.yaml to be persisted: %v", err)
+	}
+}
+
+func TestAdminCanSaveGitHubClientIDWithDefaultTaskBudgets(t *testing.T) {
+	app := newTestApp(t)
+	app.Config.Execution.MaxLLMCallsPerTask = 0
+	app.Config.Execution.MaxTokensPerTask = 0
+
+	rr := postSettingsForm(app, url.Values{
+		"github_client_id":       {"Ov23liConfiguredClientID"},
+		"max_llm_calls_per_task": {"0"},
+		"max_tokens_per_task":    {"0"},
+	})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("expected settings save to accept default budgets, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if app.Config.GitHub.ClientID != "Ov23liConfiguredClientID" {
+		t.Fatalf("GitHub Client ID was not saved: %q", app.Config.GitHub.ClientID)
+	}
+	page := app.loadAdminPageData(context.Background())
+	if page.Config.Execution.MaxLLMCallsPerTask != execution.DefaultMaxLLMCallsPerTask ||
+		page.Config.Execution.MaxTokensPerTask != execution.DefaultMaxTokensPerTask {
+		t.Fatalf("admin form should show effective task-budget defaults, got calls=%d tokens=%d",
+			page.Config.Execution.MaxLLMCallsPerTask, page.Config.Execution.MaxTokensPerTask)
 	}
 }
 
@@ -986,6 +1012,24 @@ func TestClearConversationHistoryIsUserScoped(t *testing.T) {
 
 func TestAutomationManagementRoutes(t *testing.T) {
 	app := newTestApp(t)
+	var sent atomic.Int32
+	bot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/getMe"):
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"username":"akes_test_bot"}}`))
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+			sent.Add(1)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer bot.Close()
+	app.Telegram, _ = gateway.NewTelegramGateway(gateway.TelegramConfig{
+		BotToken: "mock", BaseURL: bot.URL, AllowLocalBaseURL: true,
+	}, nil)
+	app.Telegram.SetNotificationPairer(app.Scheduler.PairTelegram)
+	app.Scheduler.ConfigureNotifications(app.Telegram.SendMessage, "")
 	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "en", "dark")
 	if err != nil {
 		t.Fatal(err)
@@ -1005,6 +1049,20 @@ func TestAutomationManagementRoutes(t *testing.T) {
 		h.ServeHTTP(rr, req)
 		return rr
 	}
+	link := post("/automations/telegram/link", url.Values{})
+	_, tail, found := strings.Cut(link.Body.String(), "https://t.me/akes_test_bot?start=")
+	code, _, _ := strings.Cut(tail, "\"")
+	if link.Code != http.StatusOK || !found || code == "" || link.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected private pairing link: status %d, found %v", link.Code, found)
+	}
+	if err := app.Telegram.HandleUpdate(ctx, gateway.TelegramUpdate{Message: &gateway.TelegramMessage{
+		Chat: gateway.TelegramChat{ID: 7, Type: "private"}, Text: "/start " + code,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if test := post("/automations/telegram/test", url.Values{}); test.Code != http.StatusSeeOther || sent.Load() != 2 {
+		t.Fatalf("expected confirmation and test notifications, got HTTP %d and %d sends", test.Code, sent.Load())
+	}
 	created := post("/automations", url.Values{
 		"name": {"daily check"}, "schedule_expr": {"@daily"}, "prompt": {"summarize changes"}, "kind": {"conversation"},
 	})
@@ -1014,6 +1072,9 @@ func TestAutomationManagementRoutes(t *testing.T) {
 	jobs, err := app.Scheduler.List(ctx)
 	if err != nil || len(jobs) != 1 || !jobs[0].Enabled {
 		t.Fatalf("expected one enabled automation, got %+v err=%v", jobs, err)
+	}
+	if mode := post("/automations/"+jobs[0].ID+"/notifications", url.Values{"mode": {"summary"}}); mode.Code != http.StatusSeeOther {
+		t.Fatalf("saving notification mode expected 303, got %d", mode.Code)
 	}
 	if got := post("/automations/"+jobs[0].ID+"/toggle", url.Values{}).Code; got != http.StatusSeeOther {
 		t.Fatalf("toggle automation expected 303, got %d", got)
@@ -1032,6 +1093,9 @@ func TestAutomationManagementRoutes(t *testing.T) {
 	bad := post("/automations", url.Values{"name": {"bad"}, "schedule_expr": {"99:99"}, "prompt": {"x"}})
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("invalid schedule expected 400, got %d", bad.Code)
+	}
+	if disconnect := post("/automations/telegram/disconnect", url.Values{}); disconnect.Code != http.StatusSeeOther || app.Scheduler.TelegramLinked(ctx) {
+		t.Fatal("expected disconnected Telegram chat")
 	}
 }
 
@@ -1094,6 +1158,9 @@ func TestSpatialShellRendersEverySection(t *testing.T) {
 					t.Fatalf("GET %s missing grouped project entry %q", path, needle)
 				}
 			}
+		}
+		if path == "/admin" && !strings.Contains(body, "Last successful scheduler poll") {
+			t.Fatal("admin should show scheduler queue and poll information")
 		}
 		if strings.Contains(body, "/static/tokens.css") == false {
 			t.Fatalf("GET %s must load the shared token layer", path)

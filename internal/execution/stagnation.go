@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	defaultMaxLLMCallsPerTask = 24
-	defaultMaxTokensPerTask   = 250000
+	DefaultMaxLLMCallsPerTask = 24
+	DefaultMaxTokensPerTask   = 250000
 )
 
 // AutonomyBudget tracks bounded correction iterations, LLM calls, tokens, and elapsed duration.
@@ -43,10 +43,10 @@ func newAutonomyBudget(t tasks.Task, maxLLMCalls, maxTokens int, maxDuration tim
 		maxCorr = 0
 	}
 	if maxLLMCalls <= 0 {
-		maxLLMCalls = defaultMaxLLMCallsPerTask
+		maxLLMCalls = DefaultMaxLLMCallsPerTask
 	}
 	if maxTokens <= 0 {
-		maxTokens = defaultMaxTokensPerTask
+		maxTokens = DefaultMaxTokensPerTask
 	}
 	return &AutonomyBudget{
 		MaxCorrections:  maxCorr,

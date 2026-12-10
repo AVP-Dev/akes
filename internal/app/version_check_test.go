@@ -137,8 +137,25 @@ func TestSemverCompareAndVersionCheckEndpoint(t *testing.T) {
 		t.Fatalf("binary must remain untouched on checksum mismatch")
 	}
 
-	// Valid SHA-256 downloads, verifies, saves rollback, swaps binary atomically, and schedules restart.
 	sumsBody = fmt.Sprintf("%s  %s\n", sumHex, assetName)
+	rollbackPath := binPath + ".rollback-pre-v" + buildinfo.Version
+	if err := os.Mkdir(rollbackPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	noRollback := httptest.NewRecorder()
+	a.handleVersionUpdate(noRollback, httptest.NewRequest(http.MethodPost, "/api/version/update", nil))
+	if noRollback.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 when rollback cannot be saved, got %d (%s)", noRollback.Code, noRollback.Body.String())
+	}
+	unchanged, err := os.ReadFile(binPath)
+	if err != nil || string(unchanged) != string(origBin) {
+		t.Fatalf("expected original binary after rollback failure, got %q (err=%v)", unchanged, err)
+	}
+	if err := os.Remove(rollbackPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Valid SHA-256 downloads, verifies, saves rollback, swaps binary atomically, and schedules restart.
 	okRec := httptest.NewRecorder()
 	a.handleVersionUpdate(okRec, httptest.NewRequest(http.MethodPost, "/api/version/update", nil))
 	if okRec.Code != http.StatusOK {
@@ -148,7 +165,7 @@ func TestSemverCompareAndVersionCheckEndpoint(t *testing.T) {
 	if err != nil || string(gotNew) != string(newBin) {
 		t.Fatalf("expected binary replaced with v9.9.9 payload, got %q (err=%v)", string(gotNew), err)
 	}
-	rollbackBytes, err := os.ReadFile(binPath + ".rollback-pre-v" + buildinfo.Version)
+	rollbackBytes, err := os.ReadFile(rollbackPath)
 	if err != nil || string(rollbackBytes) != string(origBin) {
 		t.Fatalf("expected rollback backup of original binary")
 	}

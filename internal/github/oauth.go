@@ -146,15 +146,26 @@ func (o *OAuthClient) postForm(ctx context.Context, path string, form url.Values
 
 // StartDeviceFlow requests a device + user code pair from https://github.com/login/device/code.
 func (o *OAuthClient) StartDeviceFlow(ctx context.Context) (DeviceCode, error) {
-	var dc DeviceCode
+	var response struct {
+		DeviceCode
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
 	clientID := strings.TrimSpace(o.deviceClientID())
 	if clientID == "" {
 		return DeviceCode{}, errors.New("GitHub OAuth Client ID is required for Device Flow")
 	}
 	form := url.Values{"client_id": {clientID}, "scope": {DeviceFlowScopes}}
-	if err := o.postForm(ctx, "/login/device/code", form, &dc); err != nil {
+	if err := o.postForm(ctx, "/login/device/code", form, &response); err != nil {
 		return DeviceCode{}, err
 	}
+	if response.Error != "" {
+		if response.ErrorDescription != "" {
+			return DeviceCode{}, fmt.Errorf("GitHub Device Flow (%s): %s", response.Error, response.ErrorDescription)
+		}
+		return DeviceCode{}, fmt.Errorf("GitHub Device Flow: %s", response.Error)
+	}
+	dc := response.DeviceCode
 	if dc.DeviceCode == "" || dc.UserCode == "" {
 		return DeviceCode{}, errors.New("GitHub device flow response missing codes")
 	}
