@@ -1,117 +1,61 @@
-<div align="center">
-
 # AKES — Personal AI Harness
 
-**Self-hosted, single-binary, single-database Personal AI Harness in Go (`v0.8.0`)**
+AKES is a self-hosted web app for working with AI models, files, and Git repositories. The Go server embeds the web UI and uses SQLite for application state. Attachments, repositories, workspaces, and generated artifacts live on disk.
 
-Long-term memory · Procedural skills · MCP (`HTTP` & `stdio`) · Mid-turn steering · Local Execution Runtime · Sandboxed CLI agents · Mobile PWA
+## What you can do
 
-</div>
+- **Chat and collaborate across devices.** Stream responses, steer an active turn, and sync conversations across browser tabs and devices. Upload files and images, and configure speech transcription when needed.
+- **Keep context across conversations.** Search conversation history and long-term memory, maintain core memory blocks, and save reusable, versioned procedural skills.
+- **Connect models and tools.** Configure OpenAI-compatible providers, connect MCP servers over HTTP or stdio, and optionally enable Telegram and scheduled jobs.
+- **Work with repositories.** Explore Git repositories and run supported coding agents in isolated Git worktrees. CLI agent tasks use server-side approval tied to the task specification.
+- **Run local code.** Use Python, Go, or Bash in an isolated workspace and download generated artifacts from the conversation.
 
----
+## Quick start
 
-**AKES** is a self-hosted Personal AI Harness built in Go (`CGO_ENABLED=0`) with embedded pure-Go SQLite (`modernc.org/sqlite`, WAL + FTS5) and embedded HTML/Go templates + PWA assets (`embed.FS`). It combines conversational AI, cross-device live sync, native sandboxed local code execution (Python 3, Go, Bash), bilingual long-term memory, SSRF-safe web & host diagnostics, MCP tool integrations (including headless Playwright via `stdio`), multimodal media/document processing, read-only repository exploration, and sandboxed CLI coding-agent execution (`codex`, `claude`, `opencode`, `agy`, `pi`, `omp`) inside isolated Git worktrees.
+From the repository root, build with Go 1.26.11 or newer. Use a fresh directory for the binary and configuration so the example does not overwrite an existing installation.
 
-## Key Capabilities
-
-- **Single Binary & Automatic Migrations:** Pure-Go SQLite with WAL mode, foreign keys, and embedded versioned migrations (`migrations/001..025`). Zero external database required at runtime.
-- **Native Sandboxed Execution Runtime (`internal/execruntime`):** Local Python 3, Go, and Bash execution inside isolated `temporary`, `conversation`, and `project` workspaces (`workspace_create`, `file_read`, `file_write`, `code_execute`, `workspace_list`) with fail-closed OS/container sandboxing (`bwrap` explicit allowlists, macOS Seatbelt `(deny default)`, or `docker`), Linux cgroups / host RSS & process watchdogs, and downloadable chat artifacts (`/artifacts/{id}`). See [docs/execution-runtime.md](docs/execution-runtime.md).
-- **Agent Loop, Steering & Cross-Device Live Sync (`internal/conversation`):**
-  - Server-controlled loop with dynamic token budgeting (`internal/context`), SSE streaming with replay, stall watchdog, and **mid-turn steering** (`/api/conversations/{id}/steer`).
-  - Seamless DOM updates (edit, retry, delete, rename without page reloads), collapsed-by-default thinking & agent step accordions, persisted response duration (`duration_ms`), Markdown/JSON export, and **`/api/sync`** for real-time multi-device/tab sync.
-- **Bilingual Memory & Procedural Skills (`internal/memory`, `internal/skills`):**
-  - SQLite FTS5 (`unicode61` + `trigram`) + BM25 search across long-term memory and conversation history (`conversation.search`).
-  - Always-in-context **Core Memory Blocks** (`memory.block_set`), candidate consolidation (`memory.consolidate`), and versioned user-isolated procedural skills (`skill.*`).
-- **MCP (`HTTP` & `stdio`), Web, Host & Telegram (`internal/mcp`, `internal/webtools`, `internal/hosttools`, `internal/gateway`):**
-  - Pure-Go JSON-RPC 2.0 MCP client supporting both SSRF-safe HTTP and local `stdio` servers (e.g., `@playwright/mcp`), with `AccessExecute` default for non-allowlisted tools.
-  - `web.fetch`, `web.fetch_many`, `web.search`, `web.sitemap` over `NewSafeHTTPClient`.
-  - Read-only host diagnostics (`host.info`, `host.browse`, `terminal_exec` for `df`, `ls`, `find`, `du`, etc.) and approval-gated `terminal_request`.
-  - Fail-closed Telegram Bot API gateway (`AllowedChatUsers`) with `/approve` / `/reject` and inline callback support, plus SQLite-backed recurring `scheduler`.
-- **Multimodal & Capabilities Pipeline (`internal/capabilities`, `internal/attachments`, `internal/speech`):**
-  - Drag & drop / clipboard uploads with magic-byte checks, SHA-256 deduplication, inline image annotation editor, local-first PDF/video frame extraction, and OpenAI-compatible ASR.
-- **Providers, Models & Personal Rules (`internal/providers`, `internal/context`):** Named custom OpenAI-compatible connections (plus presets for OpenRouter, TokenRouter, NVIDIA, OpenAI, Gemini, DeepSeek, Ollama, etc.), persistent `/models` catalog caching in SQLite (`Free`/`Paid` pricing & context metadata, 6h background refresh), opt-in per-user rules profile (`AGENTS.md` / working style), modular turn system prompt, and system-prompt confidentiality guard.
-- **Decision Service & Model Routing (`internal/decision`, `internal/modelmanager`):** Provider-aware decision profiles, optional local decision models and Cloudflare Workers AI, RU/EN tool intent routing, collapsible single-row live status pill, and visible diagnostics. Decisions remain advisory; permissions and execution outcomes are enforced by Go.
-- **Approval-Gated Task Execution (`internal/tasks`, `internal/approvals`, `internal/execution`, `internal/agents`):**
-  - Finite-state-machine tasks with server-enforced approvals (`spec_hash`), persistent SQLite queue, isolated Git worktrees, fail-closed OS/container sandboxing (`bwrap`, `sandbox-exec`, `docker`), and independent verification.
-
-## Architecture
-
-```text
-Web / Mobile PWA (HTML + Go Templates + Minimal JS + Network-First SW)
-        │
-    HTTP / SSE (/api/sync, /stream, /steer)
-        │
-    AKES Core (Modular Monolith)
-        ├── Agent Loop, Context Budgeting & Tool Registry
-        ├── Capabilities Pipeline & Provider Rate-Limit Queue
-        ├── Memory (FTS5 + Core Blocks) & Versioned Skills
-        ├── MCP Client (HTTP & stdio) + Web/Host/Terminal Tools
-        ├── Project Manager + Git CLI + GitHub REST API
-        ├── Execution Runtime (Workspaces, SandboxRunner & Artifacts)
-        ├── Task Manager, Approvals & Sandboxed Worktree Runner
-        ├── Scheduler + Fail-Closed Telegram Gateway
-        └── Secret Redactor & Audit Journal
-        │
-        ├── SQLite (WAL, FK, FTS5) + Local File Storage
-        └── OpenAI-compatible LLMs / ASR / MCP Servers / CLI Agents
-```
-
-## Requirements
-
-- Go `1.26+` (to build from source)
-- `git` CLI on host
-- For sandboxed CLI agent & local code execution: `bwrap` (Linux Bubblewrap), `sandbox-exec` (macOS), or `docker`, plus `python3`, `go`, and `bash` for the Execution Runtime
-- Optional: Node.js (`npx`) for `stdio` MCP servers like `@playwright/mcp`
-
-## Quick Start
-
-### Homebrew (macOS / Linux)
-
-```bash
-brew install AVP-Dev/apps/akes
-# Upgrade later:
-brew upgrade akes
-```
-
-### Build from Source
-
-```bash
-CGO_ENABLED=0 go build -o akes ./cmd/akes
-cp configs/akes.example.yaml akes.yaml
+```sh
+install_dir="$(mktemp -d)"
+CGO_ENABLED=0 go build -o "$install_dir/akes" ./cmd/akes
+cp configs/akes.example.yaml "$install_dir/akes.yaml"
+cd "$install_dir"
 chmod 600 akes.yaml
-
-./akes doctor --config akes.yaml
 ./akes serve --config akes.yaml
 ```
 
-On first start without users, AKES writes a single-use bootstrap token (`0600`, 30m TTL) to `./data/.akes.bootstrap.token`. Open `http://127.0.0.1:8080/setup` to create the `admin` account and run the Setup Wizard.
+Open [the setup page](http://127.0.0.1:8080/setup). On first start with no users, the server writes a single-use token to `./data/.akes.bootstrap.token` in this installation directory. Use it within 30 minutes to create the initial admin account. After signing in, configure a model provider in Settings and select a model to start chatting. The example configuration starts without an active provider.
 
-## Multi-User & Security Model
+GitHub release builds cover Linux and macOS (amd64 and arm64) and Windows (amd64). The shell examples on this page target macOS and Linux. [GitHub Releases](https://github.com/AVP-Dev/akes/releases)
 
-- **Strict per-user isolation (`admin` / `user`):** Projects, repositories (`repositories/<user_id>`), conversations, memory + FTS5, tasks, approvals, attachments, AES-256-GCM encrypted provider keys, budgets, and isolated CLI `HOME` (`cli_home/<user_id>`) are scoped by `user_id`.
-- **Access tiers:** `READ`, `PREPARE`, `EXECUTE`, `PUBLISH`, `DESTRUCTIVE`. LLM tool calls never bypass server approval gates.
-- **Sandbox fail-closed:** CLI agent execution is blocked by default if no OS/container sandbox is available.
+Git is required for repository workflows. Local execution needs the runtime for the chosen language and a supported sandbox backend. The available backends are Bubblewrap on Linux, `sandbox-exec` on macOS, and Docker. CLI agent tasks also require the chosen agent executable.
 
-## CLI Agents, Backup & Recovery
+## Access and isolation
 
-```bash
-# Authenticate an isolated per-user CLI agent
-./akes cli-login --config akes.yaml --user <username> <codex|claude|opencode|agy|pi|omp>
+- The example listens on `127.0.0.1:8080`. Keep the working directory consistent when running maintenance commands with the example's relative `./data` path.
+- Review `policy` before using host tools. The example sets `policy.mode: autonomous` and includes `~` in `trusted_roots`. The policy can allow file creation and edits in trusted paths without a separate approval. Server-side checks enforce tool access and applicable approvals.
+- Conversations, memory, projects, and task records are scoped to individual users. Stored provider credentials are encrypted, and CLI agents use per-user home directories.
+- The example requires sandboxing and disables unisolated execution. CLI agent tasks and local code execution use separate execution paths.
 
-# Reset user password and revoke all active sessions/streams
-./akes set-password --config akes.yaml --user <username>
+## Operations
 
-# Online SQLite backup & offline restore
-./akes backup --config akes.yaml ./data/backups/manual.db
-./akes restore --config akes.yaml ./data/backups/manual.db
+Run these commands from the same directory as the quick start. Replace `admin` with the target username when needed.
+
+```sh
+./akes doctor --config akes.yaml
+./akes health --config akes.yaml
+./akes cli-login --config akes.yaml --user admin codex
+./akes set-password --config akes.yaml --user admin
 ```
 
-## Documentation
+Use a `.tar.gz` destination for a backup bundle with SQLite and application files, or a `.db` destination for a SQLite-only snapshot. AKES omits secret values from bundled configuration by default. Stop the server before restoring.
 
-Technical documentation under `docs/`: [architecture.md](docs/architecture.md), [execution-runtime.md](docs/execution-runtime.md), [memory.md](docs/memory.md), [security.md](docs/security.md), [providers.md](docs/providers.md), [agents.md](docs/agents.md), [capabilities-pipeline.md](docs/capabilities-pipeline.md), [deployment.md](docs/deployment.md), [development.md](docs/development.md), [state.md](docs/state.md).
+```sh
+./akes backup --config akes.yaml ./data/backups/manual.tar.gz
+./akes restore --config akes.yaml ./data/backups/manual.tar.gz
+```
 
----
+## Further reading
 
-<div align="center">
-<sub>AVPdev · Software Development &amp; Automation · <a href="https://avpdev.com/">avpdev.com</a></sub>
-</div>
+- [Deployment](docs/deployment.md) and [security](docs/security.md)
+- [Provider management](docs/provider-management.md), [CLI agents](docs/agents.md), and [local execution](docs/execution-runtime.md)
+- [Architecture](docs/architecture.md), [development](docs/development.md), and [verification](docs/verification.md)
