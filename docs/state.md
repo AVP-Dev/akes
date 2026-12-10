@@ -1,5 +1,11 @@
 # State Ledger — AKES
 
+## Release Candidate: v0.8.1 — Telegram Setup Status
+
+- Telegram settings now retain the validated bot username alongside the encrypted token, so the UI can distinguish saved credentials from a bot loaded by the running server without redisplaying the secret. Added token and saved-bot connection checks, visible success/failure states, and clear restart guidance. The token can be tested without saving it. The field stays empty after save by design.
+- The updated README from the user is included in `master` before this release candidate.
+- A narrowed positive-check attempt was blocked by the local sandbox's denied loopback bind. The full `./scripts/verify-project.sh` then passed all 8 required checks, 0 warnings, including race tests, secret scan, and Linux amd64/arm64 builds.
+
 ## Release: v0.8.0
 
 - Includes durable automation run and Telegram delivery queues (migration 026), automation notification controls, browser-level chat replay/approval coverage in CI, server update rollback hardening, and optional macOS signing/notarization. The v0.7.6 admin, desktop-link and GitHub Device Flow fixes are included.

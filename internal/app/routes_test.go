@@ -1049,6 +1049,39 @@ func TestAutomationManagementRoutes(t *testing.T) {
 		h.ServeHTTP(rr, req)
 		return rr
 	}
+	checkBot := post("/automations/telegram/bot", url.Values{"action": {"check"}})
+	if checkBot.Code != http.StatusSeeOther || !strings.Contains(checkBot.Header().Get("Location"), "telegram=bot-checked") {
+		t.Fatalf("expected successful Telegram connection check, got HTTP %d: %s", checkBot.Code, checkBot.Body.String())
+	}
+	configured, _, statusErr := automationBotSettingsStatus(ctx, app.Store)
+	if statusErr != nil || configured {
+		t.Fatalf("checking the active bot must not change saved token settings, configured=%v err=%v", configured, statusErr)
+	}
+	activeBot := app.Telegram
+	app.Telegram = nil
+	missingToken := post("/automations/telegram/bot", url.Values{"action": {"check"}})
+	if missingToken.Code != http.StatusSeeOther || !strings.Contains(missingToken.Header().Get("Location"), "telegram=token-missing") {
+		t.Fatalf("expected a clear missing-token status, got HTTP %d", missingToken.Code)
+	}
+	app.Telegram = activeBot
+	nonce, ciphertext, err := app.Vault.Seal("mock-secret", automationBotSettingKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := json.Marshal(automationBotCredential{Nonce: nonce, Ciphertext: ciphertext, Username: "akes_test_bot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Store.DB().ExecContext(ctx, `INSERT INTO settings(key,value_json,updated_at) VALUES(?,?,?)`, automationBotSettingKey, string(saved), time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	checkPage := httptest.NewRecorder()
+	checkReq := httptest.NewRequest(http.MethodGet, "/automations?telegram=bot-checked&bot=akes_test_bot", nil)
+	checkReq.AddCookie(&http.Cookie{Name: "akes_session", Value: sess.Token})
+	h.ServeHTTP(checkPage, checkReq)
+	if checkPage.Code != http.StatusOK || !strings.Contains(checkPage.Body.String(), "Check passed: Telegram responded") || !strings.Contains(checkPage.Body.String(), "@akes_test_bot") || !strings.Contains(checkPage.Body.String(), "Saved token") || strings.Contains(checkPage.Body.String(), "mock-secret") {
+		t.Fatalf("expected visible Telegram check result, got HTTP %d", checkPage.Code)
+	}
 	link := post("/automations/telegram/link", url.Values{})
 	_, tail, found := strings.Cut(link.Body.String(), "https://t.me/akes_test_bot?start=")
 	code, _, _ := strings.Cut(tail, "\"")

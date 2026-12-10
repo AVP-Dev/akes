@@ -466,6 +466,7 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		var jobs []scheduler.Job
 		var runs []scheduler.Run
 		var telegramLinked bool
+		telegramTokenConfigured, telegramBotUsername, telegramSettingsErr := automationBotSettingsStatus(ctx, a.Store)
 		if a.Scheduler != nil {
 			jobs, _ = a.Scheduler.List(ctx)
 			runs, _ = a.Scheduler.RecentRuns(ctx)
@@ -482,6 +483,14 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			"TelegramAvailable": a.Telegram != nil, "TelegramLinked": telegramLinked,
 			"TelegramTestSent":        r.URL.Query().Get("telegram") == "test-sent",
 			"TelegramBotSaved":        r.URL.Query().Get("telegram") == "bot-saved",
+			"TelegramBotChecked":      r.URL.Query().Get("telegram") == "bot-checked",
+			"TelegramBotCheckFailed":  r.URL.Query().Get("telegram") == "bot-check-failed",
+			"TelegramRestartRequired": r.URL.Query().Get("telegram") == "restart-required",
+			"TelegramTokenMissing":    r.URL.Query().Get("telegram") == "token-missing",
+			"TelegramCheckUsername":   r.URL.Query().Get("bot"),
+			"TelegramTokenConfigured": telegramTokenConfigured,
+			"TelegramBotUsername":     telegramBotUsername,
+			"TelegramSettingsError":   telegramSettingsErr != nil,
 			"TelegramManagedByConfig": a.currentConfig().Telegram.Enabled,
 		}
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.8.1] - 2026-12-10
+
+### Improved
+- Telegram bot setup now clearly distinguishes a validated saved token from a bot loaded by the current server process. The bot username is shown without exposing the token, and the UI explains when a restart is required.
+- Added a connection check that validates an entered token or checks the saved active bot, with visible success and failure states. After saving, the secret field stays empty by design; the UI explains how to replace or test the saved token.
+- Clarified Telegram account pairing and test delivery controls. Updated the README setup and security guidance.
+
+### Verification
+- `./scripts/verify-project.sh` passed all 8 required checks, 0 warnings; frontend 43/43, including race tests, secret scan, and Linux amd64/arm64 builds. Browser integration and macOS desktop release workflows completed for v0.8.0.
+
 ## [0.8.0] - 2026-12-10
 
 ### Added

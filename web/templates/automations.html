@@ -7,7 +7,23 @@
   </div>
   <section class="card mb-md">
     <h2 class="card-subtitle">{{if $ru}}Уведомления Telegram{{else}}Telegram notifications{{end}}</h2>
-    {{if $d.TelegramBotSaved}}<p>{{if $ru}}Токен сохранён. Перезапустите AKES, чтобы применить настройку.{{else}}Token saved. Restart AKES to apply the setting.{{end}}</p>{{end}}
+    {{if .IsAdmin}}
+      <div class="alert {{if $d.TelegramAvailable}}alert-success{{end}} mb-sm" aria-live="polite">
+        {{if $d.TelegramManagedByConfig}}
+          {{if $d.TelegramAvailable}}{{if $ru}}Бот загружен из конфигурации сервера. Ниже можно проверить связь с Telegram.{{else}}Bot loaded from server configuration. Use the connection check below to confirm Telegram is responding.{{end}}{{else}}{{if $ru}}Telegram включён в конфигурации, но бот не активен в этом процессе. Проверьте конфигурацию и перезапустите AKES.{{else}}Telegram is enabled in server configuration, but the bot is not active in this process. Check the configuration and restart AKES.{{end}}{{end}}
+        {{else if $d.TelegramTokenConfigured}}
+          {{if $d.TelegramAvailable}}{{if $ru}}Токен сохранён{{if $d.TelegramBotUsername}} для <strong>@{{$d.TelegramBotUsername}}</strong>{{end}} и загружен. Проверьте связь кнопкой ниже.{{else}}Saved token{{if $d.TelegramBotUsername}} for <strong>@{{$d.TelegramBotUsername}}</strong>{{end}} is loaded. Check the connection below.{{end}}{{else}}{{if $ru}}Токен сохранён и проверен{{if $d.TelegramBotUsername}} для <strong>@{{$d.TelegramBotUsername}}</strong>{{end}}. Перезапустите AKES, чтобы бот подключился к работающему серверу.{{else}}Token saved and validated{{if $d.TelegramBotUsername}} for <strong>@{{$d.TelegramBotUsername}}</strong>{{end}}. Restart AKES to load the bot into the running server.{{end}}{{end}}
+        {{else}}
+          {{if $ru}}Токен бота не настроен.{{else}}No bot token is configured.{{end}}
+        {{end}}
+      </div>
+      {{if $d.TelegramSettingsError}}<p class="alert alert-error" role="alert">{{if $ru}}Не удалось прочитать состояние настройки Telegram.{{else}}Could not read Telegram setup status.{{end}}</p>{{end}}
+    {{end}}
+    {{if $d.TelegramBotSaved}}<p class="alert alert-success" role="status">{{if $ru}}Токен сохранён и проверен{{if $d.TelegramBotUsername}} для <strong>@{{$d.TelegramBotUsername}}</strong>{{end}}. Токен скрыт и не будет показан повторно.{{else}}Token saved and validated{{if $d.TelegramBotUsername}} for <strong>@{{$d.TelegramBotUsername}}</strong>{{end}}. It is hidden and will not be displayed again.{{end}}</p>{{end}}
+    {{if $d.TelegramBotChecked}}<p class="alert alert-success" role="status">{{if $ru}}Проверка успешна: Telegram отвечает{{if $d.TelegramCheckUsername}} от <strong>@{{$d.TelegramCheckUsername}}</strong>{{end}}.{{else}}Check passed: Telegram responded{{if $d.TelegramCheckUsername}} as <strong>@{{$d.TelegramCheckUsername}}</strong>{{end}}.{{end}}</p>{{end}}
+    {{if $d.TelegramBotCheckFailed}}<p class="alert alert-error" role="alert">{{if $ru}}Telegram не ответил. Проверьте токен и сетевое соединение сервера.{{else}}Telegram did not respond. Check the token and the server's network connection.{{end}}</p>{{end}}
+    {{if $d.TelegramRestartRequired}}<p class="alert" role="status">{{if $ru}}Сохранённый токен ещё не загружен. Перезапустите AKES или введите токен ниже для проверки.{{else}}The saved token is not loaded yet. Restart AKES or enter the token below to check it.{{end}}</p>{{end}}
+    {{if $d.TelegramTokenMissing}}<p class="alert" role="status">{{if $ru}}Нет сохранённого токена. Введите его выше и нажмите «Проверить связь».{{else}}No saved token is available. Enter one above and click “Check connection.”{{end}}</p>{{end}}
     {{if $d.TelegramAvailable}}
       {{if $d.TelegramPairURL}}
         <p>{{if $ru}}Откройте бота на iPhone и нажмите «Запустить». Ссылка действует 10 минут. Затем обновите страницу.{{else}}Open the bot on your phone and tap Start. The link expires in 10 minutes. Then reload this page.{{end}}</p>
@@ -16,11 +32,12 @@
       {{else if $d.TelegramLinked}}
         <p>{{if $d.TelegramTestSent}}{{if $ru}}Тестовое уведомление отправлено.{{else}}Test notification sent.{{end}}{{else}}{{if $ru}}Telegram подключён. Выберите уведомления в нужной автоматизации.{{else}}Telegram is connected. Choose delivery settings for each automation.{{end}}{{end}}</p>
         <div class="toolbar-row gap-xs">
-          <form method="post" action="/automations/telegram/test"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-sm">{{if $ru}}Отправить тест{{else}}Send test{{end}}</button></form>
+          <form method="post" action="/automations/telegram/test"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-primary btn-sm">{{if $ru}}Проверить отправку{{else}}Check message delivery{{end}}</button></form>
           <form method="post" action="/automations/telegram/disconnect"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-sm">{{if $ru}}Отключить{{else}}Disconnect{{end}}</button></form>
         </div>
       {{else}}
-        <form method="post" action="/automations/telegram/link"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-primary btn-sm">{{if $ru}}Подключить Telegram{{else}}Connect Telegram{{end}}</button></form>
+        <p>{{if $ru}}Бот загружен. Подключите личный аккаунт, чтобы получать уведомления.{{else}}The bot is loaded. Link your personal Telegram account to receive notifications.{{end}}</p>
+        <form method="post" action="/automations/telegram/link"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-primary btn-sm">{{if $ru}}Проверить бота и подключить аккаунт{{else}}Check bot and link account{{end}}</button></form>
       {{end}}
     {{else}}
       <p class="muted mb-0">{{if $ru}}Администратор должен включить Telegram-бота на сервере. После этого здесь появится подключение.{{else}}Ask your administrator to configure the server's Telegram bot. You can then connect your account here.{{end}}</p>
@@ -30,10 +47,13 @@
         <summary>{{if $ru}}Настройка бота{{else}}Bot setup{{end}}</summary>
         <form method="post" action="/automations/telegram/bot" class="stack-sm mt-sm">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <p class="muted text-xs">{{if $ru}}Создайте бота через @BotFather и вставьте токен. Настройка вступит в силу после перезапуска AKES.{{else}}Create a bot with @BotFather and enter its token. Restart AKES to apply the setting.{{end}}</p>
+          <p class="muted text-xs">{{if $ru}}Токен проверяется через Telegram и хранится зашифрованным. Поле не заполняется после сохранения: токен не показывается повторно. Чтобы заменить его, введите новый. Пустое поле при проверке использует сохранённый токен.{{else}}The token is checked with Telegram and stored encrypted. The field stays empty after saving because the secret is never shown again. Enter a new token to replace it; leave it empty to check the saved token.{{end}}</p>
           <label for="automation-bot-token">{{if $ru}}Токен бота{{else}}Bot token{{end}}</label>
-          <input class="input" id="automation-bot-token" type="password" name="bot_token" autocomplete="off" required maxlength="128">
-          <button class="btn btn-sm" type="submit">{{if $ru}}Сохранить токен{{else}}Save token{{end}}</button>
+          <input class="input" id="automation-bot-token" type="password" name="bot_token" autocomplete="new-password" maxlength="128">
+          <div class="toolbar-row gap-xs">
+            <button class="btn btn-sm" type="submit" name="action" value="check">{{if $ru}}Проверить связь{{else}}Check connection{{end}}</button>
+            <button class="btn btn-primary btn-sm" type="submit" name="action" value="save">{{if $ru}}Проверить и сохранить{{else}}Validate and save{{end}}</button>
+          </div>
         </form>
       </details>
     {{end}}

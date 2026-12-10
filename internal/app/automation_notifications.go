@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -21,6 +22,23 @@ var telegramTokenPattern = regexp.MustCompile(`^[0-9]{1,20}:[A-Za-z0-9_-]{20,100
 
 type automationBotCredential struct {
 	Nonce, Ciphertext string
+	Username          string
+}
+
+func automationBotSettingsStatus(ctx context.Context, store *storage.Store) (bool, string, error) {
+	var raw string
+	err := store.DB().QueryRowContext(ctx, `SELECT value_json FROM settings WHERE key=?`, automationBotSettingKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	var rec automationBotCredential
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		return false, "", err
+	}
+	return rec.Nonce != "" && rec.Ciphertext != "", rec.Username, nil
 }
 
 func loadAutomationBotToken(ctx context.Context, store *storage.Store, vault *security.Vault) (string, error) {
@@ -44,20 +62,55 @@ func (a *Application) handleAutomationTelegramBot(w http.ResponseWriter, r *http
 		http.Error(w, "the bot is managed by server configuration", http.StatusConflict)
 		return
 	}
+	action := r.FormValue("action")
+	if action == "" {
+		action = "save"
+	}
+	if action != "save" && action != "check" {
+		http.Error(w, "invalid Telegram action", http.StatusBadRequest)
+		return
+	}
 	token := strings.TrimSpace(r.FormValue("bot_token"))
-	if !telegramTokenPattern.MatchString(token) {
+	var bot *gateway.TelegramGateway
+	if action == "check" && token == "" {
+		bot = a.Telegram
+		if bot == nil {
+			configured, _, statusErr := automationBotSettingsStatus(r.Context(), a.Store)
+			if statusErr != nil {
+				http.Error(w, "could not read saved Telegram settings", http.StatusInternalServerError)
+				return
+			}
+			if configured {
+				http.Redirect(w, r, "/automations?telegram=restart-required", http.StatusSeeOther)
+			} else {
+				http.Redirect(w, r, "/automations?telegram=token-missing", http.StatusSeeOther)
+			}
+			return
+		}
+	} else if !telegramTokenPattern.MatchString(token) {
 		http.Error(w, "invalid Telegram bot token", http.StatusBadRequest)
 		return
+	} else {
+		var err error
+		bot, err = gateway.NewTelegramGateway(gateway.TelegramConfig{BotToken: token}, nil)
+		if err != nil {
+			http.Error(w, "could not configure Telegram", http.StatusBadRequest)
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	bot, err := gateway.NewTelegramGateway(gateway.TelegramConfig{BotToken: token}, nil)
+	username, err := bot.BotUsername(ctx)
 	if err != nil {
-		http.Error(w, "could not configure Telegram", http.StatusBadRequest)
+		if action == "check" {
+			http.Redirect(w, r, "/automations?telegram=bot-check-failed", http.StatusSeeOther)
+			return
+		}
+		http.Error(w, "Telegram did not accept the bot token", http.StatusBadGateway)
 		return
 	}
-	if _, err := bot.BotUsername(ctx); err != nil {
-		http.Error(w, "Telegram did not accept the bot token", http.StatusBadGateway)
+	if action == "check" {
+		http.Redirect(w, r, "/automations?telegram=bot-checked&bot="+url.QueryEscape(username), http.StatusSeeOther)
 		return
 	}
 	nonce, ciphertext, err := a.Vault.Seal(token, automationBotSettingKey)
@@ -65,7 +118,7 @@ func (a *Application) handleAutomationTelegramBot(w http.ResponseWriter, r *http
 		http.Error(w, "could not encrypt Telegram credentials", http.StatusInternalServerError)
 		return
 	}
-	secret, err := json.Marshal(automationBotCredential{Nonce: nonce, Ciphertext: ciphertext})
+	secret, err := json.Marshal(automationBotCredential{Nonce: nonce, Ciphertext: ciphertext, Username: username})
 	if err == nil {
 		_, err = a.Store.DB().ExecContext(ctx, `INSERT INTO settings(key,value_json,updated_at) VALUES(?,?,?)
 			ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`,
