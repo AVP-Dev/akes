@@ -315,8 +315,8 @@ func NewService(
 	maxIter int,
 	loopTimeoutSec int,
 ) *Service {
-	if maxIter <= 0 {
-		maxIter = 15
+	if maxIter < 0 {
+		maxIter = 0
 	}
 	if loopTimeoutSec <= 0 {
 		loopTimeoutSec = 420
@@ -2097,7 +2097,13 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		projCtx, _ = s.projHook.GetProjectContext(runCtx, conv.ProjectID)
 	}
 
-	seenCalls := make(map[string]int)
+	guard := newProgressGuard()
+	readTools := make(map[string]bool)
+	if s.registry != nil {
+		for _, def := range s.registry.DefinitionsForAccess(domain.AccessRead) {
+			readTools[def.Function.Name] = true
+		}
+	}
 	var finalMsg StoredMessage
 	var pendingApprovals []*ActionApproval
 	seenApprovalIDs := make(map[string]bool)
@@ -2371,6 +2377,10 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			s.setPromptDiagnosticModel(convID, resp.Model)
 		}
 
+		if len(stepTools) == 0 && len(resp.ToolCalls) != 0 {
+			return StoredMessage{}, resp, errors.New("model requested tools during tool-free completion"), false
+		}
+
 		storedContent := resp.Content
 		if len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) == "" {
 			storedContent = formatWebSearchFallback(webEvidence, conv.Language)
@@ -2422,7 +2432,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	wrapUpReason := ""
 	softDeadline := turnStarted.Add(loopTimeout - wrapUpReserve)
 
-	for iter := 0; iter < s.maxIter; iter++ {
+	for iter := 0; ; iter++ {
 		if stopCtx.Err() != nil {
 			emitRun(StreamEvent{Type: "error", Error: stopCtx.Err().Error()})
 			return finalMsg, stopCtx.Err()
@@ -2436,7 +2446,11 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			return finalMsg, runCtx.Err()
 		}
 
-		assistantMsg, resp, stepErr, completedPartial := runModelStep(runCtx, toolDefs, "")
+		if s.maxIter > 0 && iter >= s.maxIter {
+			wrapUpReason = "max_iter"
+			break
+		}
+		assistantMsg, resp, stepErr, completedPartial := runModelStep(runCtx, toolDefs, guard.instruction())
 		if completedPartial {
 			return assistantMsg, nil
 		}
@@ -2487,15 +2501,15 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			emitRun(StreamEvent{Type: "activity_step", Content: resp.Content, Tool: "plan"})
 		}
 
-		// Execute tool calls, checking for repeated identical calls to stop infinite loops.
+		// Track actual results, not just the number of model iterations.
+		guard.beginBatch()
 		repeatBlocked := false
 		var stageResults strings.Builder
 		for index, tc := range resp.ToolCalls {
-			sig := tc.Function.Name + ":" + strings.TrimSpace(tc.Function.Arguments)
-			seenCalls[sig]++
-			if seenCalls[sig] > 2 {
+			sig := toolSignature(tc.Function.Name, tc.Function.Arguments)
+			if guard.blocked(sig, readTools[tc.Function.Name]) {
 				repeatBlocked = true
-				errText := fmt.Sprintf("Loop guard: repeated identical tool call %s blocked after 2 attempts.", tc.Function.Name)
+				errText := fmt.Sprintf("Loop guard: repeated tool call %s blocked; choose a different approach or finish using existing evidence.", tc.Function.Name)
 				if _, appendErr := s.AppendMessage(runCtx, StoredMessage{
 					Conversation: convID,
 					Role:         "tool",
@@ -2578,14 +2592,9 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 					}
 				}
 			}
-			// Modifying workspace files or switching workspace invalidates stale execution/read signatures so
-			// iterative edit -> test -> fix -> rerun cycles do not trip the identical-call loop guard.
+			guard.observe(sig, outContent, toolOK, readTools[tc.Function.Name])
 			if res.OK && (tc.Function.Name == "file_write" || tc.Function.Name == "workspace_create") {
-				for k := range seenCalls {
-					if strings.HasPrefix(k, "code_execute:") || strings.HasPrefix(k, "file_read:") {
-						delete(seenCalls, k)
-					}
-				}
+				guard.invalidateWorkspaceReads()
 			}
 			emitRun(StreamEvent{
 				Type:       "tool_result",
@@ -2620,23 +2629,6 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				truncatePreview(s.redactor.Redact(outContent), 700))
 		}
 
-		if repeatBlocked {
-			stopNote := "Остановлено защитой от бесконечного цикла: модель повторила одинаковый вызов инструмента."
-			if conv.Language == "en" {
-				stopNote = "Stopped by loop guard: the model repeated an identical tool call."
-			}
-			finalMsg, _ = s.AppendMessage(runCtx, StoredMessage{
-				Conversation: convID,
-				Role:         "assistant",
-				Content:      stopNote,
-			})
-			for _, appr := range pendingApprovals {
-				emitRun(StreamEvent{Type: "approval_required", Approval: appr})
-			}
-			pendingApprovals = nil
-			emitRun(StreamEvent{Type: "done", Content: stopNote})
-			return finalMsg, nil
-		}
 		if len(pendingApprovals) > 0 {
 			fileScopeApprovals := true
 			for _, appr := range pendingApprovals {
@@ -2667,6 +2659,10 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			emitRun(StreamEvent{Type: "done", Content: approvalNote, MsgID: finalMsg.ID})
 			return finalMsg, nil
 		}
+		if guard.endBatch(repeatBlocked) {
+			wrapUpReason = "loop_guard"
+			break
+		}
 		if !repeatBlocked && s.decisionStage != nil && stageResults.Len() > 0 {
 			state := "Original user request:\n" + truncatePreview(queryText, 900) +
 				"\nResults from the latest tool batch:" + stageResults.String()
@@ -2683,14 +2679,11 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\n" + feedback.Text)
 			}
 		}
-		if iter == s.maxIter-1 {
-			wrapUpReason = "max_iter"
-		}
 	}
 
 	if wrapUpReason != "" && usedTools && stopCtx.Err() == nil {
 		wCtx, wCancel := newWrapUpCtx(wrapUpReserve)
-		wrapInstruction := "Time or iteration budget for tool calls has been reached. Do not request any more tools. Provide the best possible final answer directly from the tool results already collected above, and note any unresolved gaps briefly."
+		wrapInstruction := "The tool loop has ended because of a resource budget or repeated lack of progress. Do not request any more tools. Provide the best possible final answer from the results already collected, clearly noting unresolved work. Do not claim unexecuted actions succeeded."
 		emitRun(StreamEvent{Type: "replace", Content: ""})
 		assistantMsg, wrapResp, wrapErr, completedPartial := runModelStep(wCtx, nil, wrapInstruction)
 		wCancel()
@@ -2717,9 +2710,20 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 
-	limitNote := fmt.Sprintf("Достигнут лимит итераций цикла (%d).", s.maxIter)
+	if stopCtx.Err() != nil {
+		emitRun(StreamEvent{Type: "error", Error: stopCtx.Err().Error()})
+		return finalMsg, stopCtx.Err()
+	}
+	limitNote := "Работа прервана: не удалось сформировать итоговый ответ. Полученные результаты сохранены; незавершённые действия не выполнены."
 	if conv.Language == "en" {
-		limitNote = fmt.Sprintf("Reached maximum agent loop iterations (%d).", s.maxIter)
+		limitNote = "The run ended before a final answer could be generated. Collected results were retained; unfinished actions were not executed."
+	}
+	if wrapUpReason == "loop_guard" {
+		if conv.Language == "en" {
+			limitNote = "Stopped by loop guard: repeated lack of progress; the model could not produce a final answer. Collected results were retained."
+		} else {
+			limitNote = "Защита от зацикливания остановила работу: модель не смогла сформировать итоговый ответ. Полученные результаты сохранены."
+		}
 	}
 	finalMsg, _ = s.AppendMessage(persistCtx(nil), StoredMessage{
 		Conversation: convID,
@@ -2729,7 +2733,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	for _, appr := range pendingApprovals {
 		emitRun(StreamEvent{Type: "approval_required", Approval: appr})
 	}
-	emitRun(StreamEvent{Type: "done", Content: limitNote, MsgID: finalMsg.ID})
+	emitRun(StreamEvent{Type: "done", Content: limitNote, MsgID: finalMsg.ID, Partial: true})
 	return finalMsg, nil
 }
 

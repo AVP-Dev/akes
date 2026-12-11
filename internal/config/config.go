@@ -344,7 +344,7 @@ func Default() *Config {
 			CleanupIntervalMinutes:     30,
 			MaxConcurrentTasks:         1,
 			TaskTimeoutSeconds:         900,
-			MaxAgentLoopIterations:     15,
+			MaxAgentLoopIterations:     0,
 			LoopTimeoutSeconds:         420,
 			DefaultExecutor:            "auto",
 			MaxNativeIterations:        20,
@@ -795,8 +795,13 @@ func (c *Config) Validate() error {
 	if c.Execution.MaxConcurrentTasks <= 0 {
 		c.Execution.MaxConcurrentTasks = 1
 	}
-	if c.Execution.MaxAgentLoopIterations <= 0 {
-		c.Execution.MaxAgentLoopIterations = 15
+	// The historical default (15) is migrated to adaptive mode. Other positive
+	// values remain explicit emergency iteration ceilings.
+	if c.Execution.MaxAgentLoopIterations == 15 {
+		c.Execution.MaxAgentLoopIterations = 0
+	}
+	if c.Execution.MaxAgentLoopIterations < 0 {
+		return errors.New("execution.max_agent_loop_iterations must be non-negative")
 	}
 	if c.Execution.LoopTimeoutSeconds <= 0 {
 		c.Execution.LoopTimeoutSeconds = 420

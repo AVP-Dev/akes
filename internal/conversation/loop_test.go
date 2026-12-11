@@ -358,6 +358,31 @@ func TestAgentLoopToolCallAndLoopGuard(t *testing.T) {
 		t.Fatalf("expected FTS5 message search hit, got %+v err=%v", found, err)
 	}
 
+	// A productive turn can exceed the old default of 15 iterations.
+	longMock := &mockLLM{
+		profile: prof,
+		handler: func(_ llm.ChatRequest, step int) (llm.ChatResponse, error) {
+			if step > 20 {
+				return llm.ChatResponse{Model: "mock", Content: "Completed 20 reads"}, nil
+			}
+			return llm.ChatResponse{Model: "mock", ToolCalls: []llm.ToolCall{{
+				ID:       fmt.Sprintf("tc_long_%d", step),
+				Type:     "function",
+				Function: llm.FunctionCall{Name: "project.ping", Arguments: fmt.Sprintf(`{"msg":"%d"}`, step)},
+			}}}, nil
+		},
+	}
+	mgr.SetProviders(longMock, nil, longMock)
+	svc.maxIter = 0
+	longConv, err := svc.CreateConversation(context.Background(), "", "Long turn", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	longMsg, err := svc.RunTurn(context.Background(), longConv.ID, "Read 20 values", nil)
+	if err != nil || longMsg.Content != "Completed 20 reads" {
+		t.Fatalf("productive long turn failed: %q, %v", longMsg.Content, err)
+	}
+
 	// Now test duplicate tool call loop guard
 	mockRepeat := &mockLLM{
 		profile: prof,
