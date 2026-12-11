@@ -141,10 +141,11 @@ func Build(in BuildInput) BuildResult {
 
 	// Keep policy, project rules and current date intact. Optional retrieved
 	// context is admitted only after reserving mandatory conversation groups.
-	if strings.TrimSpace(in.CurrentDate) != "" {
-		fmt.Fprintf(&sysBuf, "\n\nCurrent date: %s\n", strings.TrimSpace(in.CurrentDate))
-	}
 	stable := sysBuf.String()
+	dateSuffix := ""
+	if strings.TrimSpace(in.CurrentDate) != "" {
+		dateSuffix = fmt.Sprintf("\n\nCurrent date: %s\n", strings.TrimSpace(in.CurrentDate))
+	}
 	sysBuf.Reset()
 	// Tier 2: Semi-stable session context.
 	if strings.TrimSpace(in.Summary) != "" {
@@ -207,7 +208,7 @@ func Build(in BuildInput) BuildResult {
 	}
 
 	optional := sysBuf.String()
-	sysMsg := llm.Message{Role: "system", Content: stable}
+	sysMsg := llm.Message{Role: "system", Content: stable + dateSuffix}
 	prunedTools := 0
 	if totalGroupTokens(groups)+estimateMessageTokens(sysMsg)+EstimateTokens(optional) > budget {
 		groups, prunedTools = pruneOldToolOutputs(groups, 2, 600, 240)
@@ -254,7 +255,7 @@ func Build(in BuildInput) BuildResult {
 			}
 			selected.WriteString(line)
 		}
-		sysMsg.Content += selected.String()
+		sysMsg.Content = stable + selected.String() + dateSuffix
 	}
 	used := estimateMessageTokens(sysMsg) + mandatoryTokens()
 
