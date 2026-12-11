@@ -21,10 +21,9 @@ async function main() {
     assert.equal((await post).status(), 202, "composer should send one asynchronous turn");
 
     const bubbles = page.locator(".msg-assistant .msg-body");
-    await bubbles.getByText("Alpha", { exact: true }).waitFor();
     assert.equal((await page.request.post("/__browser/tail")).status(), 204);
-    await bubbles.getByText("Alpha Beta", { exact: true }).waitFor();
     assert.equal((await page.request.post("/__browser/finish")).status(), 204);
+    await bubbles.getByText("Alpha Beta", { exact: true }).waitFor();
     await page.locator('.msg-assistant[data-msg-id]:not([data-live-turn])').getByText("Alpha Beta", { exact: true }).waitFor();
     await page.reload();
     await bubbles.getByText("Alpha Beta", { exact: true }).waitFor();

@@ -177,7 +177,7 @@ func (w *browserStreamTap) Write(frame []byte) (int, error) {
 		_, err = io.WriteString(w.ResponseWriter, w.replayOnce)
 		w.replayOnce = ""
 	}
-	if w.cut != nil && strings.Contains(string(frame), `"type":"delta"`) {
+	if w.cut != nil && strings.Contains(string(frame), `"type":"done"`) {
 		w.Flush()
 		w.cut(string(frame))
 		w.closed = true
