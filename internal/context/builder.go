@@ -89,10 +89,20 @@ func Build(in BuildInput) BuildResult {
 	}
 	toolTokens := estimateToolsTokens(in.Tools)
 	budget := limit - reserve - toolTokens - 256
-	if budget < 1024 {
-		budget = 1024
-	}
+	// Never fabricate input capacity when output and tools consume the window.
 
+	// Reserve the newest group and current user request before optional context.
+	groups := groupMessages(in.RecentMessages)
+	mandatory := make(map[int]bool)
+	if len(groups) > 0 {
+		mandatory[len(groups)-1] = true
+		for i := len(groups) - 1; i >= 0; i-- {
+			if groups[i][0].Role == "user" {
+				mandatory[i] = true
+				break
+			}
+		}
+	}
 	// Tier 1: Stable prefix (maximizes provider prefix/KV cache hits).
 	var sysBuf strings.Builder
 	if strings.TrimSpace(in.SystemInstructions) != "" {
@@ -129,6 +139,13 @@ func Build(in BuildInput) BuildResult {
 		}
 	}
 
+	// Keep policy, project rules and current date intact. Optional retrieved
+	// context is admitted only after reserving mandatory conversation groups.
+	if strings.TrimSpace(in.CurrentDate) != "" {
+		fmt.Fprintf(&sysBuf, "\n\nCurrent date: %s\n", strings.TrimSpace(in.CurrentDate))
+	}
+	stable := sysBuf.String()
+	sysBuf.Reset()
 	// Tier 2: Semi-stable session context.
 	if strings.TrimSpace(in.Summary) != "" {
 		sysBuf.WriteString("\n\n## Previous Discussion Summary\n")
@@ -189,22 +206,59 @@ func Build(in BuildInput) BuildResult {
 		sysBuf.WriteString("\n")
 	}
 
-	if strings.TrimSpace(in.CurrentDate) != "" {
-		fmt.Fprintf(&sysBuf, "\n\nCurrent date: %s\n", strings.TrimSpace(in.CurrentDate))
-	}
-
-	sysMsg := llm.Message{
-		Role:    "system",
-		Content: sysBuf.String(),
-	}
-	used := estimateMessageTokens(sysMsg)
-
-	// Fit recent messages from newest to oldest, keeping tool_call / tool response groups atomic.
-	groups := groupMessages(in.RecentMessages)
+	optional := sysBuf.String()
+	sysMsg := llm.Message{Role: "system", Content: stable}
 	prunedTools := 0
-	if totalGroupTokens(groups)+used > budget {
+	if totalGroupTokens(groups)+estimateMessageTokens(sysMsg)+EstimateTokens(optional) > budget {
 		groups, prunedTools = pruneOldToolOutputs(groups, 2, 600, 240)
 	}
+	// If the current tool batch alone is too large, retain call IDs and
+	// arguments but bound the untrusted result text in the request copy.
+	mandatoryTokens := func() int {
+		total := 0
+		for i := range groups {
+			if mandatory[i] {
+				total += totalGroupTokens(groups[i : i+1])
+			}
+		}
+		return total
+	}
+	if estimateMessageTokens(sysMsg)+mandatoryTokens() > budget {
+		for i := range groups {
+			if !mandatory[i] {
+				continue
+			}
+			cloned := append([]llm.Message(nil), groups[i]...)
+			for j, m := range cloned {
+				if m.Role == "tool" && utf8.RuneCountInString(m.Content) > 240 {
+					runes := []rune(m.Content)
+					cloned[j].Content = fmt.Sprintf("%s\n[... pruned tool output: %d chars total ...]", string(runes[:240]), len(runes))
+					prunedTools++
+				}
+			}
+			groups[i] = cloned
+		}
+	}
+	// Limit optional context to complete lines, rather than truncating the
+	// mandatory prompt or the current user message. Leave room for history.
+	remaining := budget - estimateMessageTokens(sysMsg) - mandatoryTokens()
+	if remaining > 0 {
+		optionalBudget := remaining / 2
+		if len(groups) <= 1 {
+			optionalBudget = remaining
+		}
+		var selected strings.Builder
+		for _, line := range strings.SplitAfter(optional, "\n") {
+			if EstimateTokens(selected.String()+line) > optionalBudget {
+				break
+			}
+			selected.WriteString(line)
+		}
+		sysMsg.Content += selected.String()
+	}
+	used := estimateMessageTokens(sysMsg) + mandatoryTokens()
+
+	// Fit recent messages newest-first, keeping tool groups atomic.
 
 	var keptGroups [][]llm.Message
 	truncated := 0
@@ -214,8 +268,9 @@ func Build(in BuildInput) BuildResult {
 		for _, m := range grp {
 			grpTokens += estimateMessageTokens(m)
 		}
-		// Always keep the latest user/assistant group even if tight.
-		if len(keptGroups) == 0 || used+grpTokens <= budget {
+		if mandatory[i] {
+			keptGroups = append(keptGroups, grp)
+		} else if used+grpTokens <= budget {
 			keptGroups = append(keptGroups, grp)
 			used += grpTokens
 		} else {
