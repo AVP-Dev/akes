@@ -365,6 +365,8 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
   assert(appCssSource.includes(".chat-main {\n  display: flex;") && appCssSource.includes("flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  overflow: hidden;"), "Chat scene must be a bounded flex column so the composer cannot drift");
   assert(appCssSource.includes(".composer {\n  flex: 0 0 auto;") && appCssSource.includes(".chat-messages {\n  flex: 1;") && appCssSource.includes("overflow-y: auto;"), "Composer must be docked below a scrolling message stream");
   assert(appCssSource.includes(".workspace-header {") && appCssSource.includes("height: var(--header-h);"), "Chat must use the single-row workspace header instead of a second topbar");
+  const headerRule = appCssSource.match(/\.workspace-header\s*\{[^}]*\}/);
+  assert(headerRule && headerRule[0].includes("background: var(--bg-canvas);") && !/backdrop-filter\s*:/.test(headerRule[0]), "Workspace header must use an opaque background without backdrop blur");
   assert(layoutSource.includes('{{template "workspace_header" .}}') && !layoutSource.includes('class="chat-topbar"'), "Header markup must live once in layout.html");
   console.log("✔ Test 17: Chat page pinned controls passed");
 })();
@@ -878,7 +880,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v41";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v42";'),
     "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(

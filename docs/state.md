@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Workspace header rendering fix
+
+- Use an opaque theme background for the shared workspace header instead of backdrop blur to avoid suspected initial-paint WebKit compositing artifacts. Keep other overlays unchanged and advance the PWA static cache. Added a frontend source regression assertion. Native iOS visual reproduction remains unverified.
+
 ## Release Candidate: v0.8.2 — Context Budget and Go Security Update
 
 - The adaptive Context Builder retains mandatory instructions and the latest user request, bounds optional retrieved context and oversized recent tool output, and no longer fabricates a minimum input budget. No additional LLM calls are introduced.

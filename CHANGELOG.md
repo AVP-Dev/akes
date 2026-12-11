@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Remove workspace header backdrop blur to avoid suspected WebKit initial-paint artifacts; refresh the PWA static cache.
+
 ## [0.8.2] - 2026-12-11
 
 ### Fixed

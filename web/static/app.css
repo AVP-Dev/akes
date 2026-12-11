@@ -3332,9 +3332,8 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
   flex: 0 0 var(--header-h);
   padding: 0 var(--gutter-md) 0 10px;
   border-bottom: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-canvas) 92%, transparent);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
+  /* Opaque header avoids WebKit backdrop compositing artifacts on first paint. */
+  background: var(--bg-canvas);
   position: relative;
   z-index: 40;
 }
