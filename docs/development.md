@@ -2,7 +2,7 @@
 
 ## Stack & Requirements
 
-- Go `1.26+`
+- Go `1.27.5+`
 - `git` CLI
 - Pure-Go SQLite: `modernc.org/sqlite` (`CGO_ENABLED=0`)
 
