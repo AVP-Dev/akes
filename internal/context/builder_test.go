@@ -82,11 +82,11 @@ func TestBuildAdaptiveOptionalContext(t *testing.T) {
 	big := strings.Repeat("retrieved evidence ", 10000)
 	res := Build(BuildInput{
 		SystemInstructions: "mandatory policy",
-		ExternalEvidence: big,
-		RelevantHistory: big,
-		RecentMessages: []llm.Message{{Role: "user", Content: "current request"}},
-		ContextLimit: 2048,
-		MaxOutputTokens: 512,
+		ExternalEvidence:   big,
+		RelevantHistory:    big,
+		RecentMessages:     []llm.Message{{Role: "user", Content: "current request"}},
+		ContextLimit:       2048,
+		MaxOutputTokens:    512,
 	})
 	if res.BudgetExceeded || res.EstimatedTokens+512+256 > 2048 {
 		t.Fatalf("optional context exhausted budget: %+v", res)
@@ -105,7 +105,7 @@ func TestBuildNoFabricatedBudget(t *testing.T) {
 
 func TestBuildPreservesCurrentUserAcrossToolResults(t *testing.T) {
 	res := Build(BuildInput{
-		ContextLimit: 4096,
+		ContextLimit:    4096,
 		MaxOutputTokens: 512,
 		RecentMessages: []llm.Message{
 			{Role: "user", Content: "current request"},
