@@ -3,7 +3,7 @@ package buildinfo
 
 import "runtime/debug"
 
-const Version = "0.8.2"
+const Version = "0.8.3"
 
 // These values are populated by the project build commands. Commit falls back
 // to Go's embedded VCS metadata when a caller builds without linker flags.

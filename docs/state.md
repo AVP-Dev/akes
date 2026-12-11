@@ -1,6 +1,6 @@
 # State Ledger — AKES
 
-## Workspace header rendering fix
+## Release Candidate: v0.8.3 — Mobile PWA Rendering Fix
 
 - Use an opaque theme background for the shared workspace header instead of backdrop blur to avoid suspected initial-paint WebKit compositing artifacts. Keep other overlays unchanged and advance the PWA static cache. Added a frontend source regression assertion. Native iOS visual reproduction remains unverified.
 
