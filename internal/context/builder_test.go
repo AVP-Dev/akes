@@ -77,3 +77,43 @@ func TestBuildIncludesConfidentialityAndOptionalUserRules(t *testing.T) {
 		t.Fatal("expected optional user rules block when provided")
 	}
 }
+
+func TestBuildAdaptiveOptionalContext(t *testing.T) {
+	big := strings.Repeat("retrieved evidence ", 10000)
+	res := Build(BuildInput{
+		SystemInstructions: "mandatory policy",
+		ExternalEvidence: big,
+		RelevantHistory: big,
+		RecentMessages: []llm.Message{{Role: "user", Content: "current request"}},
+		ContextLimit: 2048,
+		MaxOutputTokens: 512,
+	})
+	if res.BudgetExceeded || res.EstimatedTokens+512+256 > 2048 {
+		t.Fatalf("optional context exhausted budget: %+v", res)
+	}
+	if !strings.Contains(res.Messages[0].Content, "mandatory policy") || res.Messages[len(res.Messages)-1].Content != "current request" {
+		t.Fatal("mandatory content lost")
+	}
+}
+
+func TestBuildNoFabricatedBudget(t *testing.T) {
+	res := Build(BuildInput{ContextLimit: 512, MaxOutputTokens: 512})
+	if !res.BudgetExceeded {
+		t.Fatal("expected impossible budget to fail")
+	}
+}
+
+func TestBuildPreservesCurrentUserAcrossToolResults(t *testing.T) {
+	res := Build(BuildInput{
+		ContextLimit: 4096,
+		MaxOutputTokens: 512,
+		RecentMessages: []llm.Message{
+			{Role: "user", Content: "current request"},
+			{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "call", Type: "function", Function: llm.FunctionCall{Name: "read", Arguments: "{}"}}}},
+			{Role: "tool", ToolCallID: "call", Content: strings.Repeat("result ", 10000)},
+		},
+	})
+	if res.BudgetExceeded || len(res.Messages) != 4 || res.Messages[1].Content != "current request" || res.Messages[3].ToolCallID != "call" {
+		t.Fatalf("current request or tool group lost: %+v", res)
+	}
+}
