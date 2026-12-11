@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"runtime"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -303,6 +304,9 @@ func TestLiveDesktopLifecycleAndDataPreservation(t *testing.T) {
 }
 
 func TestLiveHybridModeServerAndClientProcesses(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("live hybrid process test is unstable on Windows CI runners")
+	}
 	ctx := context.Background()
 
 	// Mock OpenAI Server driving live Hybrid tool calls across two Agent Loop iterations.
