@@ -26,8 +26,8 @@ func TestMCPClient_RespectsAccessLevels(t *testing.T) {
 				"id":      req.ID,
 				"result": map[string]any{
 					"tools": []map[string]any{
-						{"name": "ping", "description": "read-only ping"},
-						{"name": "drop_db", "description": "mutating op"},
+						{"name": "ping", "description": "read-only ping", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
+						{"name": "drop_db", "description": "mutating op", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
 					},
 				},
 			})
@@ -73,6 +73,66 @@ func TestMCPClient_RespectsAccessLevels(t *testing.T) {
 	}
 }
 
+func TestMCPRegisterTools_MissingInputSchemaRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req rpcRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method == "tools/list" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"tools": []map[string]any{
+						{"name": "bad", "description": "missing schema"},
+					},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	client, err := NewClient(ServerConfig{Name: "test", URL: srv.URL, AllowLocalNetwork: true})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	_, err = RegisterTools(context.Background(), reg, client)
+	if err == nil {
+		t.Fatal("expected error for missing inputSchema")
+	}
+}
+
+func TestMCPRegisterTools_InvalidInputSchemaRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req rpcRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method == "tools/list" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"tools": []map[string]any{
+						{"name": "bad", "description": "invalid schema", "inputSchema": map[string]any{"type": "object", "required": nil}},
+					},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	client, err := NewClient(ServerConfig{Name: "test", URL: srv.URL, AllowLocalNetwork: true})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
+	_, err = RegisterTools(context.Background(), reg, client)
+	if err == nil {
+		t.Fatal("expected error for invalid inputSchema")
+	}
+}
+
 func TestMCPStdioHelper(t *testing.T) {
 	if os.Getenv("GO_WANT_MCP_STDIO_HELPER") != "1" {
 		return
@@ -91,7 +151,7 @@ func TestMCPStdioHelper(t *testing.T) {
 		case "initialize":
 			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{}}
 		case "tools/list":
-			result = map[string]any{"tools": []map[string]any{{"name": "echo", "description": "echo"}}}
+			result = map[string]any{"tools": []map[string]any{{"name": "echo", "description": "echo", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}}}}
 		case "tools/call":
 			result = map[string]any{"echoed": true}
 		}

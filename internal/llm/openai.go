@@ -107,10 +107,18 @@ func (c *OpenAIClient) Chat(ctx context.Context, req ChatRequest) (ChatResponse,
 		content = cleanContent
 	}
 	toolCalls, content := finalizeToolCallsAndContent(content, choice.Message.ToolCalls, req.Tools, wireToOrig)
+	if len(content) > 256*1024 {
+		return ChatResponse{}, errors.New("LLM response exceeded buffer limit")
+	}
+	cleanContent, contentInvalid := SanitizeSpecialTokens(content)
+	cleanReasoning, reasoningInvalid := SanitizeSpecialTokens(reasoning)
+	if contentInvalid || reasoningInvalid {
+		return ChatResponse{}, errors.New("LLM response contained invalid protocol marker")
+	}
 	return ChatResponse{
 		Model:        parsed.Model,
-		Content:      content,
-		Reasoning:    reasoning,
+		Content:      cleanContent,
+		Reasoning:    cleanReasoning,
 		ToolCalls:    toolCalls,
 		FinishReason: choice.FinishReason,
 		Usage:        parsed.Usage.normalized(),
@@ -207,6 +215,16 @@ func (c *OpenAIClient) Stream(ctx context.Context, req ChatRequest, onDelta func
 		if streamErr == nil {
 			restoreToolCallNames(res.ToolCalls, wireToOrig)
 			res.ToolCalls, res.Content = finalizeToolCallsAndContent(res.Content, res.ToolCalls, req.Tools, wireToOrig)
+			if len(res.Content) > 256*1024 {
+				return ChatResponse{}, errors.New("LLM response exceeded buffer limit")
+			}
+			cleanContent, contentInvalid := SanitizeSpecialTokens(res.Content)
+			cleanReasoning, reasoningInvalid := SanitizeSpecialTokens(res.Reasoning)
+			if contentInvalid || reasoningInvalid {
+				return ChatResponse{}, errors.New("LLM response contained invalid protocol marker")
+			}
+			res.Content = cleanContent
+			res.Reasoning = cleanReasoning
 			return res, nil
 		}
 
@@ -328,8 +346,18 @@ func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
 		payload["temperature"] = c.profile.Temperature
 	}
 	if len(req.Tools) > 0 && c.profile.SupportsTools {
-		wireTools := make([]ToolDefinition, len(req.Tools))
-		for i, td := range req.Tools {
+		normalized := make([]ToolDefinition, len(req.Tools))
+		copy(normalized, req.Tools)
+		for i := range normalized {
+			if normalized[i].Function.Parameters == nil {
+				normalized[i].Function.Parameters = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+		}
+		if err := ValidateToolDefinitions(normalized); err != nil {
+			return nil, err
+		}
+		wireTools := make([]ToolDefinition, len(normalized))
+		for i, td := range normalized {
 			wireTools[i] = td
 			wireTools[i].Function.Name = wireName(td.Function.Name)
 		}
@@ -574,9 +602,12 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 	var reasoningBuf strings.Builder
 	var nonSSEBuf strings.Builder
 	var sawSSEData bool
+	var bufferExceeded bool
 	var thinkSplitter thinkStreamSplitter
 	var dsmlFilter dsmlStreamSuppressor
 	var genericToolFilter genericToolMarkupFilter
+	var specialContentFilter specialTokenFilter
+	var specialThinkingFilter specialTokenFilter
 	toolMap := make(map[int]*ToolCall)
 	res := ChatResponse{Model: defaultModel}
 
@@ -585,8 +616,9 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 			return
 		}
 		reasoningBuf.WriteString(t)
-		if onDelta != nil {
-			onDelta(StreamDelta{Reasoning: t})
+		visible := specialThinkingFilter.Feed(t)
+		if visible != "" && onDelta != nil {
+			onDelta(StreamDelta{Reasoning: visible})
 		}
 	}
 	emitContent := func(c string) {
@@ -594,7 +626,10 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 			return
 		}
 		contentBuf.WriteString(c)
-		visible := genericToolFilter.Feed(dsmlFilter.Feed(c))
+		if contentBuf.Len() > 256*1024 {
+			bufferExceeded = true
+		}
+		visible := genericToolFilter.Feed(dsmlFilter.Feed(specialContentFilter.Feed(c)))
 		if visible != "" && onDelta != nil {
 			onDelta(StreamDelta{Content: visible})
 		}
@@ -604,7 +639,8 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 		if emitTail {
 			emitThinking(tTail)
 			emitContent(cTail)
-			visibleTail := genericToolFilter.Feed(dsmlFilter.Flush())
+			visibleTail := specialContentFilter.Feed("")
+			visibleTail += genericToolFilter.Feed(dsmlFilter.Feed(specialContentFilter.Flush()))
 			visibleTail += genericToolFilter.Flush()
 			if visibleTail != "" && onDelta != nil {
 				onDelta(StreamDelta{Content: visibleTail})
@@ -625,6 +661,9 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 	}
 
 	for scanner.Scan() {
+		if bufferExceeded {
+			break
+		}
 		if ctx.Err() != nil {
 			finalizePartial(false)
 			return res, ctx.Err()
@@ -716,6 +755,22 @@ func parseSSEStream(ctx context.Context, r io.Reader, defaultModel string, onDel
 			}
 		}
 		return res, errors.New("read stream: unexpected EOF (empty SSE stream)")
+	}
+	if bufferExceeded {
+		finalizePartial(false)
+		return res, errors.New("LLM response exceeded buffer limit")
+	}
+	flushedContent := specialContentFilter.Flush()
+	flushedThinking := specialThinkingFilter.Flush()
+	if flushedContent != "" && onDelta != nil {
+		onDelta(StreamDelta{Content: flushedContent})
+	}
+	if flushedThinking != "" && onDelta != nil {
+		onDelta(StreamDelta{Reasoning: flushedThinking})
+	}
+	if specialContentFilter.Invalid() || specialThinkingFilter.Invalid() {
+		finalizePartial(false)
+		return res, errors.New("LLM stream error: invalid protocol marker")
 	}
 	finalizePartial(true)
 	if len(toolMap) > 0 {
@@ -901,6 +956,13 @@ func stripLeakedToolMarkup(content string) string {
 	cleaned = dsmlTrailingRe.ReplaceAllString(cleaned, "")
 	cleaned = leakedToolBlockRe.ReplaceAllString(cleaned, "")
 	cleaned = genericToolBlockRe.ReplaceAllString(cleaned, "")
+	cleaned = specialTokenRe.ReplaceAllStringFunc(cleaned, func(match string) string {
+		sub := specialTokenRe.FindStringSubmatch(match)
+		if len(sub) >= 2 && knownSpecialTokens[sub[1]] {
+			return ""
+		}
+		return match
+	})
 	return strings.TrimSpace(cleaned)
 }
 
@@ -1118,6 +1180,93 @@ func recoverDSMLToolCalls(content string, allowed, wireToOrig map[string]string)
 		return nil, content
 	}
 	return calls, stripLeakedToolMarkup(content)
+}
+
+var knownSpecialTokens = map[string]bool{
+	"message_model":            true,
+	"content_invoke_tool_json": true,
+	"end_message":              true,
+}
+
+var specialTokenRe = regexp.MustCompile(`<\|([A-Za-z0-9_]+)\|>`)
+
+func SanitizeSpecialTokens(text string) (string, bool) {
+	invalid := false
+	cleaned := specialTokenRe.ReplaceAllStringFunc(text, func(match string) string {
+		sub := specialTokenRe.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return match
+		}
+		if knownSpecialTokens[sub[1]] {
+			return ""
+		}
+		invalid = true
+		return ""
+	})
+	return cleaned, invalid
+}
+
+type specialTokenFilter struct {
+	pending string
+	invalid bool
+}
+
+func (f *specialTokenFilter) Invalid() bool { return f.invalid }
+
+func (f *specialTokenFilter) Feed(chunk string) string {
+	f.pending += chunk
+	var out strings.Builder
+	for len(f.pending) > 0 {
+		idx := strings.Index(f.pending, "<|")
+		if idx < 0 {
+			keep := partialSuffixLen(f.pending, "<|")
+			out.WriteString(f.pending[:len(f.pending)-keep])
+			f.pending = f.pending[len(f.pending)-keep:]
+			break
+		}
+		out.WriteString(f.pending[:idx])
+		closeIdx := strings.Index(f.pending[idx:], "|>")
+		if closeIdx < 0 {
+			f.pending = f.pending[idx:]
+			break
+		}
+		closeIdx += idx
+		token := f.pending[idx : closeIdx+2]
+		sub := specialTokenRe.FindStringSubmatch(token)
+		if len(sub) >= 2 && knownSpecialTokens[sub[1]] {
+			// known token: strip
+		} else if len(sub) >= 2 {
+			f.invalid = true
+		}
+		f.pending = f.pending[closeIdx+2:]
+	}
+	return out.String()
+}
+
+func (f *specialTokenFilter) Flush() string {
+	if strings.Contains(f.pending, "<|") {
+		sub := specialTokenRe.FindStringSubmatch(f.pending)
+		if len(sub) >= 2 {
+			if knownSpecialTokens[sub[1]] {
+				f.pending = specialTokenRe.ReplaceAllString(f.pending, "")
+			} else {
+				f.invalid = true
+				f.pending = specialTokenRe.ReplaceAllString(f.pending, "")
+			}
+		} else {
+			f.invalid = true
+		}
+	}
+	if f.invalid {
+		out := f.pending
+		f.pending = ""
+		// remove any remaining marker-like text
+		out = specialTokenRe.ReplaceAllString(out, "")
+		return out
+	}
+	out := f.pending
+	f.pending = ""
+	return out
 }
 
 // recoverTextToolCalls parses leaked text-format tool calls (e.g. DeepSeek DSML blocks,

@@ -365,7 +365,7 @@ func RegisterTools(ctx context.Context, reg *tools.Registry, client *Client) (in
 		remoteName := rt.Name
 		params := rt.InputSchema
 		if params == nil {
-			params = map[string]any{"type": "object", "properties": map[string]any{}}
+			return count, fmt.Errorf("mcp tool %q: missing inputSchema", rt.Name)
 		}
 		if err := reg.Register(tools.Tool{
 			Name:        toolName,

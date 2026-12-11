@@ -92,6 +92,31 @@ func TestOpenAIPayloadOmitsTemperatureWhenNotEnabled(t *testing.T) {
 	}
 }
 
+func TestOpenAIBuildPayloadRejectsInvalidSchema(t *testing.T) {
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = "http://example.com/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsTools = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
+	_, err := client.Chat(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+		Tools: []ToolDefinition{{
+			Type: "function",
+			Function: FunctionSchema{
+				Name: "bad",
+				Parameters: map[string]any{
+					"type":     "object",
+					"required": nil,
+				},
+			},
+		}},
+	})
+	if err == nil {
+		t.Fatal("expected schema validation error")
+	}
+}
+
 func TestOpenAIStreamAndToolCalls(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
@@ -259,6 +284,224 @@ func TestOpenAIStreamReasoningAndInlineThinkTags(t *testing.T) {
 	}
 	if res.Content != "Привет!" || gotContent != "\nПривет!" {
 		t.Fatalf("unexpected content: streamed=%q res=%q", gotContent, res.Content)
+	}
+}
+
+func TestOpenAIChatStripsKnownSpecialTokenInReasoning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Answer","reasoning_content":"think <|end_message|> done"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
+
+	res, err := client.Chat(context.Background(), ChatRequest{Messages: []Message{{Role: "user", Content: "hi"}}})
+	if err != nil {
+		t.Fatalf("Chat error: %v", err)
+	}
+	if strings.Contains(res.Reasoning, "end_message") {
+		t.Fatalf("special token leaked in reasoning: %q", res.Reasoning)
+	}
+}
+
+func TestOpenAIStreamStripsKnownSpecialToken(t *testing.T) {
+	chunks := []string{
+		`{"choices":[{"delta":{"content":"Hello <|message_model|> world"},"finish_reason":"stop"}]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, ch := range chunks {
+			_, _ = w.Write([]byte("data: " + ch + "\n\n"))
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	var streamed strings.Builder
+	res, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, func(d StreamDelta) { streamed.WriteString(d.Content) })
+	if err != nil {
+		t.Fatalf("Stream error: %v", err)
+	}
+	if strings.Contains(streamed.String(), "message_model") || strings.Contains(res.Content, "message_model") {
+		t.Fatalf("known special token leaked: streamed=%q final=%q", streamed.String(), res.Content)
+	}
+}
+
+func TestOpenAIStreamRejectsUnknownSpecialToken(t *testing.T) {
+	chunks := []string{
+		`{"choices":[{"delta":{"content":"Hello <|unknown_proto|> world"},"finish_reason":"stop"}]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, ch := range chunks {
+			_, _ = w.Write([]byte("data: " + ch + "\n\n"))
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	_, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, func(StreamDelta) {})
+	if err == nil {
+		t.Fatal("expected error for unknown protocol marker")
+	}
+}
+
+func TestOpenAIStreamSpecialTokenSplitAcrossChunks(t *testing.T) {
+	chunks := []string{
+		`{"choices":[{"delta":{"content":"Hello <"},"finish_reason":""}]}`,
+		`{"choices":[{"delta":{"content":"|message_model|> world"},"finish_reason":"stop"}]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, ch := range chunks {
+			_, _ = w.Write([]byte("data: " + ch + "\n\n"))
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	var streamed strings.Builder
+	res, err := client.Stream(context.Background(), ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}, func(d StreamDelta) { streamed.WriteString(d.Content) })
+	if err != nil {
+		t.Fatalf("Stream error: %v", err)
+	}
+	if strings.Contains(streamed.String(), "message_model") || strings.Contains(res.Content, "message_model") {
+		t.Fatalf("split special token leaked: streamed=%q final=%q", streamed.String(), res.Content)
+	}
+}
+
+func TestOpenAIStreamSpecialTokenOneCharPerChunk(t *testing.T) {
+	token := "<|message_model|>"
+	chunks := make([]string, 0, len(token))
+	for _, r := range token {
+		chunks = append(chunks, string(r))
+	}
+	// wrap in a content delta per character
+	deltas := make([]string, len(chunks))
+	for i, c := range chunks {
+		deltas[i] = `{"choices":[{"delta":{"content":"` + c + `"},"finish_reason":""}]}`
+	}
+	deltas[len(deltas)-1] = `{"choices":[{"delta":{"content":"` + chunks[len(chunks)-1] + `"},"finish_reason":"stop"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, d := range deltas {
+			_, _ = w.Write([]byte("data: " + d + "\n\n"))
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	var streamed strings.Builder
+	res, err := client.Stream(context.Background(), ChatRequest{Messages: []Message{{Role: "user", Content: "hi"}}}, func(d StreamDelta) { streamed.WriteString(d.Content) })
+	if err != nil {
+		t.Fatalf("Stream error: %v", err)
+	}
+	if strings.Contains(streamed.String(), "message_model") || strings.Contains(res.Content, "message_model") {
+		t.Fatalf("token leaked: streamed=%q final=%q", streamed.String(), res.Content)
+	}
+}
+
+func TestOpenAIStreamMultipleKnownMarkersOneChunk(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"a<|message_model|>b<|end_message|>c\"},\"finish_reason\":\"stop\"}]}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	var streamed strings.Builder
+	res, err := client.Stream(context.Background(), ChatRequest{Messages: []Message{{Role: "user", Content: "hi"}}}, func(d StreamDelta) { streamed.WriteString(d.Content) })
+	if err != nil {
+		t.Fatalf("Stream error: %v", err)
+	}
+	if strings.Contains(streamed.String(), "<|") || strings.Contains(res.Content, "<|") {
+		t.Fatalf("markers leaked: streamed=%q final=%q", streamed.String(), res.Content)
+	}
+}
+
+func TestOpenAIStreamUnclosedMarkerAtEOF(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Hello <|message_model\"},\"finish_reason\":\"stop\"}]}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsStream = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor())
+
+	_, err := client.Stream(context.Background(), ChatRequest{Messages: []Message{{Role: "user", Content: "hi"}}}, func(StreamDelta) {})
+	if err == nil {
+		t.Fatal("expected error for unclosed marker at EOF")
+	}
+}
+
+func TestOpenAIChatUnknownMarkerInReasoning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Answer","reasoning_content":"think <|unknown_proto|> done"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = srv.URL + "/v1"
+	prof.APIKey = "mock-key"
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
+
+	_, err := client.Chat(context.Background(), ChatRequest{Messages: []Message{{Role: "user", Content: "hi"}}})
+	if err == nil {
+		t.Fatal("expected error for unknown marker in reasoning")
 	}
 }
 

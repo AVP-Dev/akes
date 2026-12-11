@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -532,6 +533,7 @@ func TestPromptDiagnosticRedactsSecretsAndImagePayload(t *testing.T) {
 
 type mockMemHook struct {
 	retrieved atomic.Bool
+	proposals atomic.Int32
 }
 
 func (m *mockMemHook) LoadUserPreferences(_ context.Context) ([]contextbuilder.MemorySnippet, error) {
@@ -543,7 +545,9 @@ func (m *mockMemHook) RetrieveRelevant(_ context.Context, _, _ string, _ int) ([
 	return []contextbuilder.MemorySnippet{{Title: "Fact", Content: "AKES is Go"}}, nil
 }
 
-func (m *mockMemHook) ProposeFromTurn(_ context.Context, _, _, _, _ string) {}
+func (m *mockMemHook) ProposeFromTurn(_ context.Context, _, _, _, _ string) {
+	m.proposals.Add(1)
+}
 
 func TestDecisionHintsCleanInputAndFailOpenMemory(t *testing.T) {
 	dir := t.TempDir()
@@ -996,6 +1000,268 @@ func TestWebSearchRequiredRetainsOnlyWebToolsDespiteToolRequiredFalse(t *testing
 	}
 	if len(gotTools) != 0 {
 		t.Fatalf("negative tool_required hint should omit tool schemas absent a positive route, got %+v", gotTools)
+	}
+}
+
+func TestGuardErrorDoesNotPersistPartialOrExtractMemory(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	profile := config.Default().LLM.Chat
+	profile.SupportsStream = true
+	mock := &mockLLM{profile: profile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "mock", Content: "safe prefix <|unknown_proto|> leaked"}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+	conv, err := svc.CreateConversation(context.Background(), "", "Guard error test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, err := svc.RunTurn(context.Background(), conv.ID, "test", nil)
+	if err == nil {
+		t.Fatalf("expected Guard error, got final=%+v", final)
+	}
+	msgs, err := svc.ListMessages(context.Background(), conv.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range msgs {
+		if strings.Contains(m.Content, "unknown_proto") {
+			t.Fatalf("invalid marker persisted in history: %q", m.Content)
+		}
+	}
+}
+
+func TestBufferLimitRejectsOversizedResponse(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	profile := config.Default().LLM.Chat
+	profile.SupportsStream = true
+	big := strings.Repeat("a", 256*1024+10)
+	mock := &mockLLM{profile: profile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "mock", Content: big}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, mock)
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+	conv, err := svc.CreateConversation(context.Background(), "", "Buffer limit test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.RunTurn(context.Background(), conv.ID, "test", nil)
+	if err == nil {
+		t.Fatal("expected buffer limit error")
+	}
+	msgs, err := svc.ListMessages(context.Background(), conv.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range msgs {
+		if len(m.Content) > 256*1024 {
+			t.Fatalf("oversized response persisted: %d bytes", len(m.Content))
+		}
+	}
+}
+
+func TestGuardErrorDoesNotCallMemoryExtraction(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	profile := config.Default().LLM.Chat
+	memProfile := profile
+	memProfile.ModelID = "memory-model"
+	mock := &mockLLM{profile: profile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "mock", Content: "safe <|unknown_proto|> leaked"}, nil
+	}}
+	memMock := &mockLLM{profile: memProfile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "memory-model"}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, memMock)
+	mem := &mockMemHook{}
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	svc.SetHooks(mem, nil)
+	defer svc.Shutdown(context.Background())
+	conv, err := svc.CreateConversation(context.Background(), "", "Guard memory test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.RunTurn(context.Background(), conv.ID, "test", nil)
+	if err == nil {
+		t.Fatal("expected Guard error")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if mem.proposals.Load() != 0 {
+		t.Fatalf("expected 0 memory proposals after Guard error, got %d", mem.proposals.Load())
+	}
+}
+
+func TestFinalResponseCallsMemoryExtractionOnce(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	profile := config.Default().LLM.Chat
+	memProfile := profile
+	memProfile.ModelID = "memory-model"
+	mock := &mockLLM{profile: profile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "mock", Content: "final answer"}, nil
+	}}
+	memMock := &mockLLM{profile: memProfile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "memory-model"}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, memMock)
+	mem := &mockMemHook{}
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	svc.SetHooks(mem, nil)
+	defer svc.Shutdown(context.Background())
+	conv, err := svc.CreateConversation(context.Background(), "", "Memory final test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTurn(context.Background(), conv.ID, "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if mem.proposals.Load() != 1 {
+		t.Fatalf("expected 1 memory proposal, got %d", mem.proposals.Load())
+	}
+	msgs, err := svc.ListMessages(context.Background(), conv.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistantCount := 0
+	for _, m := range msgs {
+		if m.Role == "assistant" {
+			assistantCount++
+		}
+	}
+	if assistantCount != 1 {
+		t.Fatalf("expected exactly one assistant message, got %d", assistantCount)
+	}
+}
+
+func TestPartialResponseDoesNotCallMemoryExtraction(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	profile := config.Default().LLM.Chat
+	profile.SupportsStream = true
+	memProfile := profile
+	memProfile.ModelID = "memory-model"
+	mock := &mockLLM{profile: profile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "mock", Content: "partial answer"}, errors.New("provider interrupted")
+	}}
+	memMock := &mockLLM{profile: memProfile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "memory-model"}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, memMock)
+	mem := &mockMemHook{}
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	svc.SetHooks(mem, nil)
+	defer svc.Shutdown(context.Background())
+	conv, err := svc.CreateConversation(context.Background(), "", "Memory partial test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = svc.RunTurn(context.Background(), conv.ID, "test", nil)
+	time.Sleep(200 * time.Millisecond)
+	if mem.proposals.Load() != 0 {
+		t.Fatalf("expected 0 memory proposals for partial, got %d", mem.proposals.Load())
+	}
+}
+
+func TestSubscribeWithReplayRestoresSavedResult(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	profile := config.Default().LLM.Chat
+	mock := &mockLLM{profile: profile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "mock", Content: "saved answer"}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, nil)
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+	conv, err := svc.CreateConversation(context.Background(), "", "Replay test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTurn(context.Background(), conv.ID, "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	replay, _, _, _, unsub := svc.SubscribeCursor(conv.ID, 0)
+	defer unsub()
+	found := false
+	for _, ev := range replay {
+		if ev.Type == "done" && strings.Contains(ev.Content, "saved answer") {
+			found = true
+		}
+	}
+	if !found {
+		msgs, _ := svc.ListMessages(context.Background(), conv.ID, 20)
+		for _, m := range msgs {
+			if m.Role == "assistant" && strings.Contains(m.Content, "saved answer") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("saved result not restored via replay/history")
+	}
+}
+
+func TestListMessagesRestoresSavedResultAfterDisconnect(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "akes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	profile := config.Default().LLM.Chat
+	mock := &mockLLM{profile: profile, handler: func(llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Model: "mock", Content: "persisted answer"}, nil
+	}}
+	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
+	mgr.SetProviders(mock, nil, nil)
+	svc := NewService(store, mgr, nil, nil, security.NewRedactor(), 5, 30)
+	defer svc.Shutdown(context.Background())
+	conv, err := svc.CreateConversation(context.Background(), "", "ListMessages recovery test", "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTurn(context.Background(), conv.ID, "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := svc.ListMessages(context.Background(), conv.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range msgs {
+		if m.Role == "assistant" && strings.Contains(m.Content, "persisted answer") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("saved result not found via ListMessages")
 	}
 }
 

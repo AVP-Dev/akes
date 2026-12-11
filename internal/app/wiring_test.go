@@ -69,8 +69,8 @@ func TestAppWiring_MCPStartupDiscovery(t *testing.T) {
 			"id":      req.ID,
 			"result": map[string]any{
 				"tools": []map[string]any{
-					{"name": "echo", "description": "read echo"},
-					{"name": "write_file", "description": "mutating"},
+					{"name": "echo", "description": "read echo", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
+					{"name": "write_file", "description": "mutating", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
 				},
 			},
 		})

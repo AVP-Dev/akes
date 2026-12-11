@@ -2,10 +2,13 @@ package conversation
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -2144,7 +2147,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		return context.Background()
 	}
 
-	finishAssistantTurn := func(stepCtx context.Context, assistantMsg StoredMessage, visibleContent string, partial bool) {
+	finishAssistantTurn := func(stepCtx context.Context, assistantMsg StoredMessage, visibleContent string, partial bool, extractMemory bool) {
 		for _, appr := range pendingApprovals {
 			emitRun(StreamEvent{Type: "approval_required", Approval: appr})
 		}
@@ -2162,7 +2165,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		if dedicatedMemory && !simpleFileWorkflow {
 			s.scheduleSummaryBatch(ctx, convID)
 		}
-		if s.memHook != nil && dedicatedMemory && !backgroundContinuation {
+		if extractMemory && s.memHook != nil && dedicatedMemory && !backgroundContinuation {
 			bgUser := domain.UserFromContext(ctx)
 			bgCorr := domain.CorrelationID(ctx)
 			s.wg.Add(1)
@@ -2265,6 +2268,29 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			Tools:          stepTools,
 			PromptCacheKey: "akes-conv-" + convID,
 		}
+		if err := llm.ValidateToolDefinitions(chatRequest.Tools); err != nil {
+			safeErr := s.redactor.Redact(err.Error())
+			if s.logger != nil {
+				s.logger.Error(stepCtx, "tool schema validation failed", "error", safeErr)
+			}
+			return StoredMessage{}, llm.ChatResponse{}, errors.New(safeErr), false
+		}
+		if s.logger != nil {
+			for _, td := range chatRequest.Tools {
+				params := td.Function.Parameters
+				if params == nil {
+					params = map[string]any{"type": "object", "properties": map[string]any{}}
+				}
+				if b, mErr := json.Marshal(params); mErr == nil {
+					sum := sha256.Sum256(b)
+					if os.Getenv("AKES_DEBUG_TOOL_SCHEMAS") == "1" {
+						s.logger.Info(stepCtx, "tool schema dump", "tool", td.Function.Name, "schema_sha256", hex.EncodeToString(sum[:]), "schema_bytes", len(b), "parameters", string(b))
+					} else {
+						s.logger.Info(stepCtx, "tool schema dump", "tool", td.Function.Name, "schema_sha256", hex.EncodeToString(sum[:]), "schema_bytes", len(b))
+					}
+				}
+			}
+		}
 		providerStarted := time.Now()
 		var firstDeltaAt time.Time
 		var firstDeltaMu sync.Mutex
@@ -2279,9 +2305,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			if d.Reasoning != "" {
 				emitRun(StreamEvent{Type: "thinking", Content: d.Reasoning})
 			}
-			if d.Content != "" {
-				emitRun(StreamEvent{Type: "delta", Content: d.Content})
-			}
+			// Content is buffered server-side until Response Guard succeeds.
 		})
 		if s.logger != nil {
 			firstDeltaMu.Lock()
@@ -2309,15 +2333,28 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				"completion_tokens", resp.Usage.CompletionTokens,
 				"error", errorText)
 		}
+		cleanContent, contentInvalid := llm.SanitizeSpecialTokens(resp.Content)
+		cleanReasoning, reasoningInvalid := llm.SanitizeSpecialTokens(resp.Reasoning)
+		if contentInvalid || reasoningInvalid {
+			err = errors.New("LLM response contained invalid protocol marker")
+		} else {
+			resp.Content = cleanContent
+			resp.Reasoning = cleanReasoning
+		}
+		if len(resp.Content) > 256*1024 {
+			err = errors.New("LLM response exceeded buffer limit")
+		}
 		if err != nil {
 			safeErr := s.redactor.Redact(err.Error())
-			if !errors.Is(err, context.Canceled) && !errors.Is(stopCtx.Err(), context.Canceled) && len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) != "" {
+			cleanPartial, partialInvalid := llm.SanitizeSpecialTokens(resp.Content)
+			if !partialInvalid && !errors.Is(err, context.Canceled) && !errors.Is(stopCtx.Err(), context.Canceled) && len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) != "" && !strings.Contains(safeErr, "exceeded buffer limit") && !strings.Contains(safeErr, "invalid protocol marker") {
 				notice := fmt.Sprintf("\n\n---\n⚠️ *Генерация прервалась (%s). Показан полученный фрагмент ответа.*", safeErr)
 				if conv.Language == "en" {
 					notice = fmt.Sprintf("\n\n---\n⚠️ *Generation interrupted (%s). Showing partial response.*", safeErr)
 				}
+				emitRun(StreamEvent{Type: "delta", Content: cleanPartial})
 				emitRun(StreamEvent{Type: "delta", Content: notice})
-				visiblePartial := resp.Content + notice
+				visiblePartial := cleanPartial + notice
 				storedPartial := visiblePartial
 				if strings.TrimSpace(resp.Reasoning) != "" {
 					storedPartial = "<think>\n" + strings.TrimSpace(resp.Reasoning) + "\n</think>\n" + visiblePartial
@@ -2335,7 +2372,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 					TokenOutput:  resp.Usage.CompletionTokens,
 					DurationMS:   durMS,
 				}); aErr == nil {
-					finishAssistantTurn(stepCtx, partialMsg, visiblePartial, true)
+					finishAssistantTurn(stepCtx, partialMsg, visiblePartial, true, false)
 					return partialMsg, resp, nil, true
 				}
 			}
@@ -2483,7 +2520,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				})
 				continue
 			}
-			finishAssistantTurn(runCtx, assistantMsg, resp.Content, false)
+			finishAssistantTurn(runCtx, assistantMsg, resp.Content, false, true)
 			return finalMsg, nil
 		}
 		usedTools = true
@@ -2691,7 +2728,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			return assistantMsg, nil
 		}
 		if wrapErr == nil && len(wrapResp.ToolCalls) == 0 {
-			finishAssistantTurn(wCtx, assistantMsg, wrapResp.Content, false)
+			finishAssistantTurn(wCtx, assistantMsg, wrapResp.Content, false, true)
 			return assistantMsg, nil
 		}
 		if wrapErr != nil && wrapUpReason == "deadline" {
