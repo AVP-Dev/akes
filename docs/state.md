@@ -1,5 +1,13 @@
 # State Ledger — AKES
 
+## Release Candidate: v0.8.3 — Mobile PWA and Adaptive Agent Loop
+
+- Use an opaque theme background for the shared workspace header instead of backdrop blur to avoid suspected initial-paint WebKit compositing artifacts. Keep other overlays unchanged and advance the PWA static cache. Added a frontend source regression assertion. Native iOS visual reproduction remains unverified.
+
+- Remove the default 15-iteration stop; retain configured wall-clock timeout, cancellation, permissions, and optional emergency iteration ceilings. The old persisted value 15 migrates to adaptive mode.
+- Detect repeated tool calls with canonical JSON argument signatures and hashed results. Read-only calls can continue while results change; repeated non-read actions retain the existing two-attempt protection. Repeated unproductive batches trigger tool-free synthesis rather than an abrupt stop. No extra model is used for control.
+- Regression tests cover more than 15 productive iterations, repeated reads, changed results, and loop correction. CI and live-provider verification pending.
+
 ## Release Candidate: v0.8.2 — Context Budget and Go Security Update
 
 - The adaptive Context Builder retains mandatory instructions and the latest user request, bounds optional retrieved context and oversized recent tool output, and no longer fabricates a minimum input budget. No additional LLM calls are introduced.

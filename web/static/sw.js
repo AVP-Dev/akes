@@ -1,4 +1,4 @@
-const CACHE_NAME = "akes-static-v41";
+const CACHE_NAME = "akes-static-v42";
 const STATIC_ASSETS = [
   "/static/tokens.css",
   "/static/app.css",
