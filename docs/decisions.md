@@ -916,3 +916,9 @@ A direct code implementation request currently creates a draft task, then waits 
   5. Expose `policy.mode/trusted_roots/denied_roots/allow_unrestricted` in Admin settings, persist via `akes.runtime.yaml`, and hot-reload `app.Policy` without restart. Fix `AKES_POLICY_*` env overrides to apply independently of `AKES_SANDBOX_REQUIRED`.
 - **Safety invariants (unchanged):** hard-deny system/secret paths, sandbox fail-closed, `InspectExecCommand`, `user_id` isolation, and task approvals bound to `task_id + spec_hash` remain enforced. LLM/Decision output never authorizes; only Go policy and, for out-of-root destructive actions, explicit user confirmation (or a one-shot grant for the exact named path) do.
 - **Consequences:** Common file/dir operations and `git clone` inside trusted roots run without prompts; explicitly named paths work anywhere non-hard-denied; agent-proposed changes to unnamed paths still require confirmation. A genuinely read-only OS mount is reported with actionable fixes and is not bypassed.
+
+## ADR-035: Adaptive Conversation Agent Loop
+
+- **Decision:** Default to progress-based continuation with no fixed iteration ceiling. Keep configured wall-clock limits, user cancellation, tool limits and approval gates. Treat the historical configured value 15 as adaptive mode; other positive values are explicit emergency ceilings.
+- **Guard:** Canonical argument signatures and hashed tool results detect repeated read results and unproductive batches. Non-read calls retain the existing repeat protection. A corrective instruction precedes tool-free final synthesis. No additional model or dependencies are required.
+- **Trade-off:** Deterministic novelty is a technical proxy, not proof of semantic progress. Changing results can continue until the resource deadline; repeated failures and unchanged results are bounded. Native task executor limits are unchanged.

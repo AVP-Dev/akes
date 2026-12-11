@@ -64,8 +64,9 @@ execution:
   cleanup_interval_minutes: 30
   max_concurrent_tasks: 1
   task_timeout_seconds: 900
-  max_agent_loop_iterations: 15
-  loop_timeout_seconds: 180
+  # 0 = adaptive loop; positive values other than the legacy default 15 are emergency ceilings.
+  max_agent_loop_iterations: 0
+  loop_timeout_seconds: 420
   sandbox_mode: "auto"
   terminal_access_mode: "read-only"
   allow_unisolated: false

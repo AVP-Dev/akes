@@ -5,6 +5,8 @@
 ### Fixed
 - Remove workspace header backdrop blur to avoid suspected WebKit initial-paint artifacts; refresh the PWA static cache.
 
+- Replace the default 15-iteration conversation limit with adaptive progress detection, corrective feedback and tool-free final synthesis. Retain the configured 420-second default timeout, cancellation and authorization controls.
+
 ## [0.8.2] - 2026-12-11
 
 ### Fixed

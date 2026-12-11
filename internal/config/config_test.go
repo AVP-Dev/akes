@@ -193,3 +193,28 @@ func TestLoopTimeoutSecondsDefaultValidationAndPersistence(t *testing.T) {
 		t.Fatal("expected Validate to reject LoopTimeoutSeconds < 10")
 	}
 }
+
+func TestLegacyAgentIterationLimitMigratesToAdaptiveMode(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("AKES_DATA_DIR", dataDir)
+	path := filepath.Join(dataDir, "akes.yaml")
+	for _, tc := range []struct {
+		yaml string
+		want int
+	}{
+		{"execution:\n  max_agent_loop_iterations: 15\n", 0},
+		{"execution:\n  max_agent_loop_iterations: 0\n", 0},
+		{"execution:\n  max_agent_loop_iterations: 100\n", 100},
+	} {
+		if err := os.WriteFile(path, []byte(tc.yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Execution.MaxAgentLoopIterations != tc.want {
+			t.Fatalf("iteration limit = %d, want %d", cfg.Execution.MaxAgentLoopIterations, tc.want)
+		}
+	}
+}
