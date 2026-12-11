@@ -24,7 +24,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27.5'
 
       - name: Check formatting without modifying files
         run: |
@@ -91,7 +91,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27.5'
       - name: Go test on macOS (Seatbelt sandbox)
         run: CGO_ENABLED=0 go test -count=1 ./...
 
@@ -103,7 +103,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27.5'
       - name: Go test on Windows AMD64 (core & OS-compat packages)
         env:
           CGO_ENABLED: '0'
@@ -136,7 +136,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: '1.27.5'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

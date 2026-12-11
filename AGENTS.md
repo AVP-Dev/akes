@@ -8,7 +8,7 @@ The engineering-standard reconciliation uses Agent Starter Kit revision `e117fdb
 
 ## Project context
 
-- **Stack and versions:** Go 1.26+ (`CGO_ENABLED=0`), pure-Go SQLite (`modernc.org/sqlite`, WAL + FTS5), HTML + Go `html/template` + HTMX 2.0 + minimal JS (embedded via `embed.FS`), YAML (`gopkg.in/yaml.v3`), OpenAI-compatible HTTP LLM/ASR clients, Git CLI + GitHub REST API, isolated CLI agent subprocesses + Git worktrees.
+- **Stack and versions:** Go 1.27.5+ (`CGO_ENABLED=0`), pure-Go SQLite (`modernc.org/sqlite`, WAL + FTS5), HTML + Go `html/template` + HTMX 2.0 + minimal JS (embedded via `embed.FS`), YAML (`gopkg.in/yaml.v3`), OpenAI-compatible HTTP LLM/ASR clients, Git CLI + GitHub REST API, isolated CLI agent subprocesses + Git worktrees.
 - **Structure and module owners:**
   - `cmd/akes/` — CLI entrypoint (`serve`, `health`, `backup`, `restore`, `doctor`, `set-password`, `cli-login`).
   - `internal/config/` — YAML config loading, env overrides, validation, secret resolution.
