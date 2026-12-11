@@ -12,7 +12,7 @@ AKES is a self-hosted web app for working with AI models, files, and Git reposit
 
 ## Quick start
 
-From the repository root, build with Go 1.26.11 or newer. Use a fresh directory for the binary and configuration so the example does not overwrite an existing installation.
+From the repository root, build with Go 1.27.5 or newer. Use a fresh directory for the binary and configuration so the example does not overwrite an existing installation.
 
 ```sh
 install_dir="$(mktemp -d)"
