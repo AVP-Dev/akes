@@ -1,5 +1,12 @@
 # State Ledger — AKES
 
+## Release Candidate: v0.8.2 — Context Budget and Go Security Update
+
+- The adaptive Context Builder retains mandatory instructions and the latest user request, bounds optional retrieved context and oversized recent tool output, and no longer fabricates a minimum input budget. No additional LLM calls are introduced.
+- Go 1.27.5 is pinned for CI and release builds; macOS 13 or later is required. PR CI #180 and master CI #181 passed for the merged code (`c3097322`). Release metadata and workflow changes require their own successful checks.
+- Model-catalog resolution and adaptive tool-schema selection remain separate follow-up work. Live reproduction with the original provider is not verified.
+- Release commits on master use the verified CI-to-release path documented in [verification](verification.md#12-ci-and-release-gate); the tag and release are produced only after the required checks.
+
 ## Release Candidate: v0.8.1 — Telegram Setup Status
 
 - Telegram settings now retain the validated bot username alongside the encrypted token, so the UI can distinguish saved credentials from a bot loaded by the running server without redisplaying the secret. Added token and saved-bot connection checks, visible success/failure states, and clear restart guidance. The token can be tested without saving it. The field stays empty after save by design.

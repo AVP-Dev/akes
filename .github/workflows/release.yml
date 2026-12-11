@@ -4,17 +4,49 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
 
 permissions:
   contents: write
 
 jobs:
   verify-and-server:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'master' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       startsWith(github.event.workflow_run.head_commit.message, 'release: v'))
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release_meta.outputs.tag }}
+      sha: ${{ steps.release_meta.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Resolve release version and commit
+        id: release_meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^const Version = "\([0-9.]*\)"$/\1/p' internal/buildinfo/info.go)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          sha=$(git rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$(git log -1 --format=%s)" == "release: $tag" ]]
+          else
+            [[ "$GITHUB_REF" == "refs/tags/$tag" ]]
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v5
         with:
@@ -36,9 +68,29 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=true -trimpath -ldflags="$build_ldflags" -o dist/akes-windows-amd64.exe ./cmd/akes
           (cd dist && sha256sum akes-* > SHA256SUMS.txt)
 
+      - name: Ensure annotated release tag
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_meta.outputs.tag }}
+          RELEASE_SHA: ${{ steps.release_meta.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          existing=$(git ls-remote --tags origin "refs/tags/$TAG")
+          if [[ -n "$existing" ]]; then
+            peeled=$(git ls-remote --tags origin "refs/tags/$TAG^{}" | cut -f1)
+            [[ "$peeled" == "$RELEASE_SHA" ]] || { echo "Existing release tag is not an annotated tag on the verified commit" >&2; exit 1; }
+          else
+            tag_sha=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$TAG" -f message="AKES $TAG" -f object="$RELEASE_SHA" -f type=commit -f 'tagger[name]=github-actions[bot]' -f 'tagger[email]=41898282+github-actions[bot]@users.noreply.github.com' -f "tagger[date]=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --jq .sha)
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$tag_sha" --silent
+          fi
+
       - name: Publish server binaries to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          target_commitish: ${{ steps.release_meta.outputs.sha }}
           generate_release_notes: true
           files: dist/*
 
@@ -59,6 +111,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ needs.verify-and-server.outputs.sha }}
 
       - uses: actions/setup-go@v5
         with:
@@ -118,7 +171,7 @@ jobs:
             dist/akes-desktop-SHA256SUMS.txt
 
   desktop-macos-publish:
-    needs: desktop-macos-build
+    needs: [verify-and-server, desktop-macos-build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -135,4 +188,6 @@ jobs:
       - name: Attach macOS desktop bundles to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.verify-and-server.outputs.tag }}
+          target_commitish: ${{ needs.verify-and-server.outputs.sha }}
           files: dist-macos/*

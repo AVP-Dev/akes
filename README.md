@@ -25,7 +25,7 @@ chmod 600 akes.yaml
 
 Open [the setup page](http://127.0.0.1:8080/setup). On first start with no users, the server writes a single-use token to `./data/.akes.bootstrap.token` in this installation directory. Use it within 30 minutes to create the initial admin account. After signing in, configure a model provider in Settings and select a model to start chatting. The example configuration starts without an active provider.
 
-GitHub release builds cover Linux and macOS (amd64 and arm64) and Windows (amd64). The shell examples on this page target macOS and Linux. [GitHub Releases](https://github.com/AVP-Dev/akes/releases)
+GitHub release builds cover Linux and macOS (amd64 and arm64) and Windows (amd64). macOS requires version 13 Ventura or newer with Go 1.27. The shell examples on this page target macOS and Linux. [GitHub Releases](https://github.com/AVP-Dev/akes/releases)
 
 Git is required for repository workflows. Local execution needs the runtime for the chosen language and a supported sandbox backend. The available backends are Bubblewrap on Linux, `sandbox-exec` on macOS, and Docker. CLI agent tasks also require the chosen agent executable.
 

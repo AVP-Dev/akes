@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.2] - 2026-12-11
+
+### Fixed
+- Budget optional conversation context against the configured model window, preserving mandatory instructions, the newest message group and the latest user request. Bound oversized tool results in the outgoing request and reject impossible budgets rather than inventing input capacity.
+- Preserve the stable/context/volatile prompt ordering and cover constrained context with regression tests.
+
+### Security and compatibility
+- Build with Go 1.27.5, including upstream standard-library security fixes. macOS 13 Ventura is now the minimum supported macOS version.
+
+### Release
+- Core and Desktop versions are aligned. A successful master CI run for an explicit release commit may initiate the existing verified release workflow; it creates an annotated tag only after the verification gate and server builds pass.
+- Context-budget and toolchain changes passed PR CI #180 and master CI #181. Model-catalog and tool-selection refinements are not part of this patch release.
+
 ## [0.8.1] - 2026-12-10
 
 ### Improved

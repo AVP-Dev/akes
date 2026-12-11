@@ -78,7 +78,7 @@ set_plist_string CFBundlePackageType "APPL"
 set_plist_string CFBundleInfoDictionaryVersion "6.0"
 set_plist_string CFBundleIconFile "icon.icns"
 set_plist_string CFBundleDevelopmentRegion "en"
-set_plist_string LSMinimumSystemVersion "12.0"
+set_plist_string LSMinimumSystemVersion "13.0"
 set_plist_bool NSHighResolutionCapable YES
 if [ -n "$PKG_VER" ]; then
   set_plist_string CFBundleShortVersionString "$PKG_VER"

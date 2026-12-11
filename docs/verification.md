@@ -213,7 +213,7 @@ Set `AKES_CHROMIUM_PATH` to an installed Chromium-compatible browser executable 
 
 The starter kit workflow `.github/workflows/verification.yml` runs the local profile on pushes to `main`, pull requests to `main`, and manual runs. The workflow uses `contents: read`, `pull_request` without trusted-base secrets, checkout without persistent credentials, and verifies Markdown links and a clean working tree. The installer does not transfer the workflow to target projects. Integrate confirmed commands through the project's CI.
 
-Release sequence: green Gate → Conventional Commit → push → confirmed CI check → annotated SemVer tag in the form `vMAJOR.MINOR.PATCH` (for example, `v0.5.4`) → push tag. An empty or red Gate blocks the tag; a GitHub Release is created from the already verified tag.
+Release sequence: green Gate → Conventional Commit → push → confirmed CI check → annotated SemVer tag in the form `vMAJOR.MINOR.PATCH` (for example, `v0.5.4`) → push tag. An empty or red Gate blocks the tag; a GitHub Release is created from the already verified tag. For explicitly authorized releases, a master commit titled `release: vMAJOR.MINOR.PATCH` with a matching Core version also activates the release workflow after successful push CI. The workflow checks out the exact CI-verified commit, runs the full gate, builds server binaries, creates the annotated tag if absent (rejecting an existing tag on a different commit), and publishes the release and desktop assets. The manual annotated-tag path remains supported.
 
 ## 13. Final Checklist
 
