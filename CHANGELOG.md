@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.2] - 2026-12-12
+
+### Fixed
+- Sanitize provider-bound tool schemas instead of failing the whole agent turn: null JSON Schema constraints from MCP servers are dropped or replaced with permissive defaults before any LLM call, so providers no longer reject requests with `null is not of type "array"`.
+- MCP tool discovery no longer aborts on a missing or null `inputSchema`; the tool is registered with an empty object schema. Tool registry stores sanitized parameters.
+- Conversation loop sanitizes the outgoing tool set and logs repaired schema paths; only unrepairable definitions (missing name, type conflict, unsupported type) still fail fast.
+- Add regression coverage for sanitization at schema, payload, registry, and MCP discovery levels.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.2.
+
 ## [0.9.1] - 2026-12-12
 
 ### Fixed

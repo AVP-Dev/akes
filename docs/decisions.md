@@ -1,5 +1,26 @@
 # Architecture Decision Records (ADR) — AKES
 
+## ADR-038: Provider-Bound Tool Schema Sanitization
+
+**Date:** 2026-12-12
+
+**Status:** Accepted
+
+### Context
+
+MCP servers advertise JSON Schemas with explicit `null` constraint values (`required: null`, `enum: null`, `items: null`, nested nulls). The fail-closed validator rejected the whole tool set at registration, discovery, and request time, so a single malformed third-party schema disabled the entire agent loop and surfaced provider `400` rejections (`null is not of type "array"`).
+
+### Decision
+
+- Sanitize provider-bound tool schemas instead of failing the turn: `llm.SanitizeToolSchema`/`SanitizeToolDefinitions` drop null keyword constraints or replace null subschemas with permissive defaults, and every repair is reported as a `ToolSchemaIssue` for diagnostics. Nested subschemas without an explicit `type` remain valid; function parameter roots must be `object` schemas.
+- Registry stores sanitized parameters; `buildPayload` sends only sanitized definitions; the conversation loop sanitizes the outgoing set and logs repaired paths.
+- Only unrepairable definitions fail fast (missing function name, type conflict, unsupported schema type). MCP discovery defaults a missing `inputSchema` to an empty object schema instead of aborting registration of all tools.
+
+### Consequences
+
+- One malformed MCP schema no longer disables unrelated tools or the agent loop. Sanitization is semantics-preserving for valid schemas: valid definitions pass through unchanged.
+- Over-permissive repairs are bounded: null keywords impose no constraint by definition, so dropping them cannot widen accepted arguments beyond what the schema actually constrains.
+
 ## ADR-037: Durable Automation Runs and Telegram Notifications
 
 **Date:** 2026-12-10

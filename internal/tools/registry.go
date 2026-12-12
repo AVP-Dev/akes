@@ -149,15 +149,23 @@ func (r *Registry) Register(t Tool) error {
 		t.Parameters = map[string]any{"type": "object", "properties": map[string]any{}}
 	}
 	if t.Parameters != nil {
-		if err := llm.ValidateToolSchema(llm.ToolDefinition{
+		sanitized, _ := llm.SanitizeToolSchema(llm.ToolDefinition{
 			Type: "function",
 			Function: llm.FunctionSchema{
 				Name:       t.Name,
 				Parameters: t.Parameters,
 			},
+		})
+		if err := llm.ValidateToolSchema(llm.ToolDefinition{
+			Type: "function",
+			Function: llm.FunctionSchema{
+				Name:       t.Name,
+				Parameters: sanitized.Function.Parameters,
+			},
 		}); err != nil {
 			return err
 		}
+		t.Parameters = sanitized.Function.Parameters
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

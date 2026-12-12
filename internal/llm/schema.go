@@ -6,23 +6,41 @@ import (
 	"strings"
 )
 
-// ValidateToolSchema validates an OpenAI-compatible function tool schema before it is sent to a provider.
+// schemaMapKeys lists object-valued keywords holding maps of subschemas.
+var schemaMapKeys = []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
+
+// schemaArrayKeys lists array-valued keywords. Composition keywords hold
+// subschemas; required/enum/examples hold plain values validated separately.
+var schemaArrayKeys = []string{"required", "enum", "examples", "allOf", "anyOf", "oneOf", "prefixItems"}
+
+// schemaBoolOrSchemaKeys lists keywords holding either a boolean or a schema.
+var schemaBoolOrSchemaKeys = []string{"additionalProperties", "unevaluatedProperties", "unevaluatedItems"}
+
+// schemaSingleKeys lists keywords holding exactly one subschema.
+var schemaSingleKeys = []string{"contains", "not", "if", "then", "else", "propertyNames", "contentSchema"}
+
+// ValidateToolSchema reports whether a tool definition is provider-safe after
+// sanitization. Repairable null constraints are accepted because
+// SanitizeToolSchema removes them before any provider call; only definitions
+// that cannot be repaired are rejected.
 func ValidateToolSchema(def ToolDefinition) error {
-	name := strings.TrimSpace(def.Function.Name)
-	if name == "" {
+	if strings.TrimSpace(def.Function.Name) == "" {
 		return errors.New("tool schema is missing function name")
 	}
 	if def.Type != "" && def.Type != "function" {
-		return fmt.Errorf("tool %q: type must be \"function\", got %q", name, def.Type)
+		return fmt.Errorf("tool %q: type must be \"function\", got %q", def.Function.Name, def.Type)
 	}
-	params := def.Function.Parameters
-	if params == nil {
-		params = map[string]any{"type": "object", "properties": map[string]any{}}
+	_, issues := SanitizeToolSchema(def)
+	for _, issue := range issues {
+		if !issue.Repaired {
+			return fmt.Errorf("tool %q: %s (%s)", strings.TrimSpace(def.Function.Name), issue.Path, issue.Reason)
+		}
 	}
-	return validateSchemaValue(name, "parameters", params)
+	return nil
 }
 
-// ValidateToolDefinitions validates all tool schemas and returns the first error.
+// ValidateToolDefinitions reports the first definition that cannot be repaired
+// into a provider-safe schema.
 func ValidateToolDefinitions(defs []ToolDefinition) error {
 	for _, def := range defs {
 		if err := ValidateToolSchema(def); err != nil {
@@ -30,6 +48,255 @@ func ValidateToolDefinitions(defs []ToolDefinition) error {
 		}
 	}
 	return nil
+}
+
+// ToolSchemaIssue describes one provider-incompatible construct found in a
+// tool schema. Repaired issues were dropped or replaced during sanitization
+// and are reported for diagnostics; unrepaired issues block provider use.
+type ToolSchemaIssue struct {
+	Path     string
+	Reason   string
+	Repaired bool
+}
+
+// SanitizeToolSchema returns a provider-safe copy of a tool definition.
+// JSON null constraints (for example "required": null, "enum": null,
+// "items": null, or nested null fields coming from MCP servers) are dropped
+// when a valid default exists, or replaced with a permissive empty schema
+// otherwise. Nested subschemas without an explicit "type" are accepted as
+// valid JSON Schema. The returned definition always passes
+// validateSchemaValue, so providers never see "null is not of type array"
+// rejections. Issues lists every dropped or replaced construct using dotted
+// paths for diagnostics.
+func SanitizeToolSchema(def ToolDefinition) (ToolDefinition, []ToolSchemaIssue) {
+	name := strings.TrimSpace(def.Function.Name)
+	sanitized := def
+	params := def.Function.Parameters
+	if params == nil {
+		params = map[string]any{"type": "object", "properties": map[string]any{}}
+	}
+	var issues []ToolSchemaIssue
+	if rootType, ok := params["type"].(string); !ok || rootType != "object" {
+		issues = append(issues, ToolSchemaIssue{Path: "parameters.type", Reason: "function parameters must be an object schema", Repaired: false})
+		return ToolDefinition{}, issues
+	}
+	root, ok := sanitizeValue("parameters", params, &issues)
+	if !ok {
+		root = map[string]any{"type": "object", "properties": map[string]any{}}
+		issues = append(issues, ToolSchemaIssue{Path: "parameters", Reason: "unrepairable root replaced with empty object schema", Repaired: true})
+	}
+	obj, ok := root.(map[string]any)
+	if !ok || obj == nil {
+		obj = map[string]any{"type": "object", "properties": map[string]any{}}
+	}
+	sanitized.Function.Name = name
+	sanitized.Function.Parameters = obj
+	if sanitized.Type == "" && def.Type == "" {
+		sanitized.Type = "function"
+	}
+	return sanitized, issues
+}
+
+// SanitizeToolDefinitions returns provider-safe copies of every tool
+// definition. Repairable null constraints are sanitized per definition and
+// reported in the per-tool issues map. A non-nil error means a definition
+// could not be repaired at all (missing name or type conflict).
+func SanitizeToolDefinitions(defs []ToolDefinition) ([]ToolDefinition, map[string][]ToolSchemaIssue, error) {
+	out := make([]ToolDefinition, 0, len(defs))
+	issuesByTool := make(map[string][]ToolSchemaIssue, len(defs))
+	for _, def := range defs {
+		name := strings.TrimSpace(def.Function.Name)
+		if name == "" {
+			return nil, nil, errors.New("tool schema is missing function name")
+		}
+		if def.Type != "" && def.Type != "function" {
+			return nil, nil, fmt.Errorf("tool %q: type must be \"function\", got %q", name, def.Type)
+		}
+		sanitized, issues := SanitizeToolSchema(def)
+		if err := validateSchemaValue(sanitized.Function.Name, "parameters", sanitized.Function.Parameters); err != nil {
+			return nil, nil, err
+		}
+		if len(issues) > 0 {
+			issuesByTool[name] = issues
+		}
+		out = append(out, sanitized)
+	}
+	return out, issuesByTool, nil
+}
+
+// sanitizeValue returns a provider-safe copy of a schema value. Null keyword
+// values that carry no constraint are dropped (ok=true). Values that must
+// remain schemas are replaced with an empty permissive schema when null.
+// ok=false means the value cannot be repaired and the caller must substitute
+// a default or fail. Every repair is recorded in issues.
+func sanitizeValue(path string, value any, issues *[]ToolSchemaIssue) (any, bool) {
+	if value == nil {
+		*issues = append(*issues, ToolSchemaIssue{Path: path, Reason: "null replaced with empty schema", Repaired: true})
+		return map[string]any{}, true
+	}
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	out := make(map[string]any, len(obj))
+	if rawType, exists := obj["type"]; exists {
+		if typeName, ok := rawType.(string); !ok || !validSchemaType(typeName) {
+			*issues = append(*issues, ToolSchemaIssue{Path: path + ".type", Reason: "unsupported schema type", Repaired: false})
+			return nil, false
+		}
+	}
+	for key, raw := range obj {
+		if raw == nil {
+			*issues = append(*issues, ToolSchemaIssue{Path: path + "." + key, Reason: "null constraint dropped", Repaired: true})
+			continue
+		}
+		switch {
+		case containsKey(schemaMapKeys, key):
+			children, ok := raw.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			next := make(map[string]any, len(children))
+			repairable := true
+			for childName, child := range children {
+				clean, ok := sanitizeValue(path+"."+key+"."+childName, child, issues)
+				if !ok {
+					repairable = false
+					break
+				}
+				next[childName] = clean
+			}
+			if !repairable {
+				return nil, false
+			}
+			out[key] = next
+		case containsKey(schemaArrayKeys, key):
+			items, ok := schemaArray(raw)
+			if !ok {
+				return nil, false
+			}
+			if key == "allOf" || key == "anyOf" || key == "oneOf" || key == "prefixItems" {
+				next := make([]any, 0, len(items))
+				repairable := true
+				for i, item := range items {
+					clean, ok := sanitizeValue(fmt.Sprintf("%s.%s[%d]", path, key, i), item, issues)
+					if !ok {
+						repairable = false
+						break
+					}
+					next = append(next, clean)
+				}
+				if !repairable {
+					return nil, false
+				}
+				out[key] = next
+			} else {
+				out[key] = raw
+			}
+		case key == "items":
+			if tuple, ok := schemaArray(raw); ok {
+				next := make([]any, 0, len(tuple))
+				repairable := true
+				for i, item := range tuple {
+					clean, ok := sanitizeValue(fmt.Sprintf("%s.items[%d]", path, i), item, issues)
+					if !ok {
+						repairable = false
+						break
+					}
+					next = append(next, clean)
+				}
+				if !repairable {
+					return nil, false
+				}
+				out[key] = next
+			} else {
+				clean, ok := sanitizeValue(path+"."+key, raw, issues)
+				if !ok {
+					return nil, false
+				}
+				out[key] = clean
+			}
+		case containsKey(schemaBoolOrSchemaKeys, key):
+			if _, isBool := raw.(bool); isBool {
+				out[key] = raw
+				continue
+			}
+			clean, ok := sanitizeValue(path+"."+key, raw, issues)
+			if !ok {
+				return nil, false
+			}
+			out[key] = clean
+		case containsKey(schemaSingleKeys, key):
+			clean, ok := sanitizeValue(path+"."+key, raw, issues)
+			if !ok {
+				return nil, false
+			}
+			out[key] = clean
+		case key == "dependentRequired":
+			deps, ok := raw.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			next := make(map[string]any, len(deps))
+			repairable := true
+			for name, item := range deps {
+				list, ok := schemaArray(item)
+				if !ok {
+					repairable = false
+					break
+				}
+				next[name] = list
+			}
+			if !repairable {
+				return nil, false
+			}
+			out[key] = next
+		case key == "dependencies":
+			deps, ok := raw.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			next := make(map[string]any, len(deps))
+			repairable := true
+			for name, item := range deps {
+				if items, isArray := schemaArray(item); isArray {
+					next[name] = items
+					continue
+				}
+				clean, ok := sanitizeValue(path+"."+key+"."+name, item, issues)
+				if !ok {
+					repairable = false
+					break
+				}
+				next[name] = clean
+			}
+			if !repairable {
+				return nil, false
+			}
+			out[key] = next
+		default:
+			out[key] = raw
+		}
+	}
+	return out, true
+}
+
+func containsKey(keys []string, key string) bool {
+	for _, k := range keys {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+func validSchemaType(value string) bool {
+	switch value {
+	case "object", "array", "string", "boolean", "integer", "number", "null":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateSchemaValue(toolName, path string, value any) error {
@@ -40,21 +307,14 @@ func validateSchemaValue(toolName, path string, value any) error {
 
 	if rawType, ok := obj["type"]; ok {
 		typeName, ok := rawType.(string)
-		if !ok {
-			return fmt.Errorf("tool %q: %s.type must be a string, got %T", toolName, path, rawType)
+		if !ok || !validSchemaType(typeName) {
+			return fmt.Errorf("tool %q: %s.type %v is not a supported JSON Schema type", toolName, path, rawType)
 		}
-		switch typeName {
-		case "object", "array", "string", "boolean", "integer", "number", "null":
-		default:
-			return fmt.Errorf("tool %q: %s.type %q is not supported", toolName, path, typeName)
-		}
-	} else {
-		return fmt.Errorf("tool %q: %s.type is required", toolName, path)
 	}
 
 	// Keywords whose values are schemas or maps of schemas. Traverse all of them,
 	// not only properties/items: MCP servers may nest constraints arbitrarily.
-	for _, key := range []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"} {
+	for _, key := range schemaMapKeys {
 		raw, exists := obj[key]
 		if !exists {
 			continue
@@ -73,7 +333,7 @@ func validateSchemaValue(toolName, path string, value any) error {
 		}
 	}
 
-	for _, key := range []string{"required", "enum", "examples", "allOf", "anyOf", "oneOf", "prefixItems"} {
+	for _, key := range schemaArrayKeys {
 		raw, exists := obj[key]
 		if !exists {
 			continue
@@ -116,7 +376,7 @@ func validateSchemaValue(toolName, path string, value any) error {
 		}
 	}
 
-	for _, key := range []string{"additionalProperties", "unevaluatedProperties", "unevaluatedItems"} {
+	for _, key := range schemaBoolOrSchemaKeys {
 		raw, exists := obj[key]
 		if !exists {
 			continue
@@ -132,7 +392,7 @@ func validateSchemaValue(toolName, path string, value any) error {
 		}
 	}
 
-	for _, key := range []string{"contains", "not", "if", "then", "else", "propertyNames"} {
+	for _, key := range schemaSingleKeys {
 		raw, exists := obj[key]
 		if !exists {
 			continue

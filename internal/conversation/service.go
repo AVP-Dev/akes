@@ -2263,17 +2263,27 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 
 		progress("answer")
-		chatRequest := llm.ChatRequest{
-			Messages:       built.Messages,
-			Tools:          stepTools,
-			PromptCacheKey: "akes-conv-" + convID,
-		}
-		if err := llm.ValidateToolDefinitions(chatRequest.Tools); err != nil {
-			safeErr := s.redactor.Redact(err.Error())
+		sanitizedTools, schemaIssues, sanitizeErr := llm.SanitizeToolDefinitions(stepTools)
+		if sanitizeErr != nil {
+			safeErr := s.redactor.Redact(sanitizeErr.Error())
 			if s.logger != nil {
 				s.logger.Error(stepCtx, "tool schema validation failed", "error", safeErr)
 			}
 			return StoredMessage{}, llm.ChatResponse{}, errors.New(safeErr), false
+		}
+		if len(schemaIssues) > 0 && s.logger != nil {
+			for toolName, issues := range schemaIssues {
+				paths := make([]string, 0, len(issues))
+				for _, issue := range issues {
+					paths = append(paths, issue.Path)
+				}
+				s.logger.Warn(stepCtx, "tool schema sanitized", "tool", toolName, "repaired", strings.Join(paths, ","))
+			}
+		}
+		chatRequest := llm.ChatRequest{
+			Messages:       built.Messages,
+			Tools:          sanitizedTools,
+			PromptCacheKey: "akes-conv-" + convID,
 		}
 		if s.logger != nil {
 			for _, td := range chatRequest.Tools {

@@ -15,8 +15,18 @@ func TestValidateToolSchema_RequiredNull(t *testing.T) {
 			},
 		},
 	}
-	if err := ValidateToolSchema(def); err == nil {
-		t.Fatal("expected error for required: null")
+	sanitized, issues := SanitizeToolSchema(def)
+	if len(issues) == 0 {
+		t.Fatal("expected null required to be reported")
+	}
+	if err := ValidateToolSchema(def); err != nil {
+		t.Fatalf("repairable null required must be accepted: %v", err)
+	}
+	if _, exists := sanitized.Function.Parameters["required"]; exists {
+		t.Fatal("null required must be dropped during sanitization")
+	}
+	if err := validateSchemaValue("t", "parameters", sanitized.Function.Parameters); err != nil {
+		t.Fatalf("sanitized schema must validate: %v", err)
 	}
 }
 
@@ -61,7 +71,7 @@ func TestValidateToolSchema_ValidEmptyObject(t *testing.T) {
 	}
 }
 
-func TestValidateToolSchema_RejectsNullSchemaFields(t *testing.T) {
+func TestValidateToolSchema_SanitizesNullSchemaFields(t *testing.T) {
 	tests := []struct {
 		name   string
 		schema map[string]any
@@ -85,14 +95,21 @@ func TestValidateToolSchema_RejectsNullSchemaFields(t *testing.T) {
 					},
 				},
 			}
-			if err := ValidateToolSchema(def); err == nil {
-				t.Fatal("expected null schema field to be rejected")
+			sanitized, issues := SanitizeToolSchema(def)
+			if len(issues) == 0 {
+				t.Fatal("expected null schema field to be reported")
+			}
+			if err := ValidateToolSchema(def); err != nil {
+				t.Fatalf("repairable null schema field must be accepted: %v", err)
+			}
+			if err := validateSchemaValue(sanitized.Function.Name, "parameters", sanitized.Function.Parameters); err != nil {
+				t.Fatalf("sanitized schema must validate: %v", err)
 			}
 		})
 	}
 }
 
-func TestValidateToolSchema_RecursesThroughCompositionAndDefinitions(t *testing.T) {
+func TestValidateToolSchema_SanitizesNestedCompositionAndDefinitions(t *testing.T) {
 	tests := []struct {
 		name   string
 		schema map[string]any
@@ -128,8 +145,10 @@ func TestValidateToolSchema_RecursesThroughCompositionAndDefinitions(t *testing.
 			}},
 		},
 		{
-			name:   "prefixItems null",
-			schema: map[string]any{"type": "array", "prefixItems": nil},
+			name: "prefixItems null",
+			schema: map[string]any{"type": "object", "properties": map[string]any{
+				"tuple": map[string]any{"type": "array", "prefixItems": nil},
+			}},
 		},
 	}
 	for _, tt := range tests {
@@ -141,10 +160,71 @@ func TestValidateToolSchema_RecursesThroughCompositionAndDefinitions(t *testing.
 					Parameters: tt.schema,
 				},
 			}
-			if err := ValidateToolSchema(def); err == nil {
-				t.Fatal("expected nested invalid schema to be rejected")
+			if err := ValidateToolSchema(def); err != nil {
+				t.Fatalf("repairable nested null must be accepted: %v", err)
+			}
+			sanitized, issues := SanitizeToolSchema(def)
+			if len(issues) == 0 {
+				t.Fatal("expected nested null to be reported")
+			}
+			if err := validateSchemaValue(def.Function.Name, "parameters", sanitized.Function.Parameters); err != nil {
+				t.Fatalf("sanitized nested schema must validate: %v", err)
 			}
 		})
+	}
+}
+
+func TestValidateToolSchema_AcceptsNestedSchemasWithoutType(t *testing.T) {
+	def := ToolDefinition{
+		Type: "function",
+		Function: FunctionSchema{
+			Name: "mcp.server.optional-type",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"filter": map[string]any{
+						"properties": map[string]any{
+							"value": map[string]any{"minimum": 1},
+						},
+					},
+					"constraints": map[string]any{
+						"allOf": []any{
+							map[string]any{"minimum": 1},
+							map[string]any{"maximum": 10},
+						},
+					},
+				},
+			},
+		},
+	}
+	sanitized, issues := SanitizeToolSchema(def)
+	if len(issues) != 0 {
+		t.Fatalf("valid nested JSON Schema without type must not report issues: %+v", issues)
+	}
+	if err := ValidateToolSchema(def); err != nil {
+		t.Fatalf("valid nested JSON Schema without type was rejected: %v", err)
+	}
+	if err := validateSchemaValue(def.Function.Name, "parameters", sanitized.Function.Parameters); err != nil {
+		t.Fatalf("sanitized typeless schema must validate: %v", err)
+	}
+}
+
+func TestValidateToolSchema_RequiresObjectRootParameters(t *testing.T) {
+	for _, schema := range []map[string]any{
+		{"properties": map[string]any{}},
+		{"type": "string"},
+		{"type": nil},
+	} {
+		def := ToolDefinition{
+			Type:     "function",
+			Function: FunctionSchema{Name: "mcp.server.invalid-root", Parameters: schema},
+		}
+		if err := ValidateToolSchema(def); err == nil {
+			t.Fatalf("expected invalid root parameters to be rejected: %#v", schema)
+		}
+		if _, issues := SanitizeToolSchema(def); len(issues) == 0 {
+			t.Fatalf("expected root issue to be reported: %#v", schema)
+		}
 	}
 }
 

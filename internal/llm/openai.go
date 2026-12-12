@@ -346,18 +346,17 @@ func (c *OpenAIClient) buildPayload(req ChatRequest) ([]byte, error) {
 		payload["temperature"] = c.profile.Temperature
 	}
 	if len(req.Tools) > 0 && c.profile.SupportsTools {
-		normalized := make([]ToolDefinition, len(req.Tools))
-		copy(normalized, req.Tools)
-		for i := range normalized {
-			if normalized[i].Function.Parameters == nil {
-				normalized[i].Function.Parameters = map[string]any{"type": "object", "properties": map[string]any{}}
-			}
-		}
-		if err := ValidateToolDefinitions(normalized); err != nil {
+		sanitized, _, err := SanitizeToolDefinitions(req.Tools)
+		if err != nil {
 			return nil, err
 		}
-		wireTools := make([]ToolDefinition, len(normalized))
-		for i, td := range normalized {
+		for i := range sanitized {
+			if sanitized[i].Function.Parameters == nil {
+				sanitized[i].Function.Parameters = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+		}
+		wireTools := make([]ToolDefinition, len(sanitized))
+		for i, td := range sanitized {
 			wireTools[i] = td
 			wireTools[i].Function.Name = wireName(td.Function.Name)
 		}

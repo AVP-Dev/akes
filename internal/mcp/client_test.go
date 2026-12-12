@@ -73,7 +73,7 @@ func TestMCPClient_RespectsAccessLevels(t *testing.T) {
 	}
 }
 
-func TestMCPRegisterTools_MissingInputSchemaRejected(t *testing.T) {
+func TestMCPRegisterTools_MissingInputSchemaDefaultsToEmptyObject(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req rpcRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -97,13 +97,20 @@ func TestMCPRegisterTools_MissingInputSchemaRejected(t *testing.T) {
 		t.Fatalf("NewClient: %v", err)
 	}
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
-	_, err = RegisterTools(context.Background(), reg, client)
-	if err == nil {
-		t.Fatal("expected error for missing inputSchema")
+	n, err := RegisterTools(context.Background(), reg, client)
+	if err != nil || n != 1 {
+		t.Fatalf("RegisterTools with missing inputSchema: n=%d err=%v", n, err)
+	}
+	defs := reg.DefinitionsForAccess(domain.AccessExecute)
+	if len(defs) != 1 || defs[0].Function.Name != "mcp.test.bad" {
+		t.Fatalf("expected sanitized mcp.test.bad registration, got %+v", defs)
+	}
+	if typ, _ := defs[0].Function.Parameters["type"].(string); typ != "object" {
+		t.Fatalf("missing inputSchema must default to an object schema, got %#v", defs[0].Function.Parameters)
 	}
 }
 
-func TestMCPRegisterTools_InvalidInputSchemaRejected(t *testing.T) {
+func TestMCPRegisterTools_NullConstraintSchemaSanitized(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req rpcRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -127,9 +134,16 @@ func TestMCPRegisterTools_InvalidInputSchemaRejected(t *testing.T) {
 		t.Fatalf("NewClient: %v", err)
 	}
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
-	_, err = RegisterTools(context.Background(), reg, client)
-	if err == nil {
-		t.Fatal("expected error for invalid inputSchema")
+	n, err := RegisterTools(context.Background(), reg, client)
+	if err != nil || n != 1 {
+		t.Fatalf("RegisterTools with null constraint: n=%d err=%v", n, err)
+	}
+	defs := reg.DefinitionsForAccess(domain.AccessExecute)
+	if len(defs) != 1 {
+		t.Fatalf("expected one sanitized definition, got %+v", defs)
+	}
+	if _, exists := defs[0].Function.Parameters["required"]; exists {
+		t.Fatalf("null required must be dropped during sanitization, got %#v", defs[0].Function.Parameters)
 	}
 }
 

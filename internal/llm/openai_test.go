@@ -92,7 +92,61 @@ func TestOpenAIPayloadOmitsTemperatureWhenNotEnabled(t *testing.T) {
 	}
 }
 
-func TestOpenAIBuildPayloadRejectsInvalidSchema(t *testing.T) {
+func TestOpenAIBuildPayloadSanitizesNullSchemaConstraints(t *testing.T) {
+	prof := config.Default().LLM.Chat
+	prof.BaseURL = "http://example.com/v1"
+	prof.APIKey = "mock-key"
+	prof.SupportsTools = true
+	prof.AllowPrivateNetwork = true
+	client := NewOpenAIClient(prof, security.NewRedactor("mock-key"))
+	payloadBytes, err := client.buildPayload(ChatRequest{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+		Tools: []ToolDefinition{{
+			Type: "function",
+			Function: FunctionSchema{
+				Name: "mcp.server.tool",
+				Parameters: map[string]any{
+					"type":     "object",
+					"required": nil,
+					"properties": map[string]any{
+						"value": map[string]any{"type": "array", "items": nil},
+					},
+				},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("repairable null constraints must be sanitized, not rejected: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
+		t.Fatal(err)
+	}
+	tools, ok := payload["tools"].([]any)
+	if !ok || len(tools) != 1 {
+		t.Fatalf("expected one sanitized tool in payload: %s", payloadBytes)
+	}
+	params, ok := tools[0].(map[string]any)["function"].(map[string]any)["parameters"].(map[string]any)
+	if !ok {
+		t.Fatalf("sanitized tool parameters missing: %s", payloadBytes)
+	}
+	if _, exists := params["required"]; exists {
+		t.Fatalf("null required must not reach the provider: %s", payloadBytes)
+	}
+	props, ok := params["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("sanitized properties missing: %s", payloadBytes)
+	}
+	valueSchema, ok := props["value"].(map[string]any)
+	if !ok {
+		t.Fatalf("sanitized value schema missing: %s", payloadBytes)
+	}
+	if _, exists := valueSchema["items"]; exists {
+		t.Fatalf("null items must be dropped, not sent to the provider: %s", payloadBytes)
+	}
+}
+
+func TestOpenAIBuildPayloadRejectsUnrepairableSchema(t *testing.T) {
 	prof := config.Default().LLM.Chat
 	prof.BaseURL = "http://example.com/v1"
 	prof.APIKey = "mock-key"
@@ -106,8 +160,10 @@ func TestOpenAIBuildPayloadRejectsInvalidSchema(t *testing.T) {
 			Function: FunctionSchema{
 				Name: "bad",
 				Parameters: map[string]any{
-					"type":     "object",
-					"required": nil,
+					"type": "object",
+					"properties": map[string]any{
+						"x": map[string]any{"type": 123},
+					},
 				},
 			},
 		}},

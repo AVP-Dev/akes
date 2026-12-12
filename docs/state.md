@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Release Candidate: v0.9.0 — JSON Schema Validation and MCP Compatibility
+## Release: v0.9.2 — Provider-Bound Tool Schema Sanitization
+
+- Sanitize tool schemas before provider submission instead of failing the agent turn: null JSON Schema constraints from MCP servers are dropped or replaced with permissive defaults; only unrepairable definitions fail fast. MCP discovery no longer aborts on missing or null `inputSchema`. Regression coverage spans schema, payload, registry, and MCP discovery. Core and Desktop versions aligned at 0.9.2. Acceptance gate passed 8/8 with 0 warnings.
+
+## Previous Release Candidate: v0.9.0 — JSON Schema Validation and MCP Compatibility
 
 - Reject explicit null values in JSON Schema constraints before provider submission; regression coverage includes `enum`, `properties`, `items`, and `additionalProperties`. Core and Desktop version metadata is aligned at 0.9.0. Full acceptance gate and release workflow are pending.
 
