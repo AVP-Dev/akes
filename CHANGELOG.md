@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.8] - 2026-12-13
+
+### Fixed
+- Article reader is now a server-rendered same-origin page (`GET /reader?url=`): no JavaScript click interception at all, so neither the desktop WebView opener nor PJAX can steal the click into an external browser.
+- Chat links point to `/reader?url=…` (with conversation id); external hosts open directly in a new tab with a ↗ marker.
+- Reader page: title, source, date, full markdown text, Translate/Summarize working via form POST (JSON and form-encoded), honest «Открыть в браузере» native exit, «← В чат» back link.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.8.
+
 ## [0.9.7] - 2026-12-12
 
 ### Fixed

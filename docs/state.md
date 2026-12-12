@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.8 — Server-rendered reader page
+
+- Reader is `GET /reader?url=` server-rendered page: chat links are plain same-origin anchors, zero JS interception, desktop opener and PJAX cannot steal the click. Translate/Summarize accept JSON and form posts. Browser-verified end to end. Core and Desktop aligned at 0.9.8.
+
 ## Release: v0.9.7 — Navigation-free reader links
 
 - Chat article links are `<button class="reader-open">` with `data-reader-url`: zero navigation exists, so desktop opener/PJAX cannot steal the click. Reader panel adds history Back, «В контекст», and explicit «Открыть в браузере» native exit via a real link click. Article body uses full markdown render with junk filtering. Verified in browser: click stays on page, panel renders. Core and Desktop aligned at 0.9.7.
