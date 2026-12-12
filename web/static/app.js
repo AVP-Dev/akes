@@ -1876,6 +1876,7 @@
       el.innerHTML = renderSafeMarkdown(el.textContent || "");
       el.dataset.mdReady = "1";
     });
+    try { markExternalReaderLinks(root); } catch (_) {}
 
     var list = root.querySelector ? (root.id === "akes-messages" ? root : root.querySelector("#akes-messages")) : document.getElementById("akes-messages");
     if (!list) return;
@@ -7842,6 +7843,24 @@
       window.__akesUIFocus = payload;
     } catch (_) {}
   }
+  function markExternalReaderLinks(scope) {
+    var root = scope || document;
+    var links = root.querySelectorAll ? root.querySelectorAll("#akes-messages .msg-body a[data-reader-link]") : [];
+    Array.prototype.forEach.call(links, function (a) {
+      var url = a.getAttribute("href") || "";
+      if (url && isExternalReaderUrl(url)) {
+        if (!a.querySelector(".reader-ext")) {
+          var s = document.createElement("span");
+          s.className = "reader-ext";
+          s.setAttribute("aria-hidden", "true");
+          s.textContent = " ↗";
+          a.appendChild(s);
+        }
+        var ru = typeof isRU === "function" && isRU();
+        a.setAttribute("title", ru ? "Откроется во внешнем браузере" : "Opens in external browser");
+      }
+    });
+  }
   function collectDigestLinks() {
     var out = [];
     var seen = Object.create(null);
@@ -7924,6 +7943,8 @@
     }).catch(function () { window.open(url, "_blank", "noopener"); });
   }
   function initArticleReader() {
+    if (document.documentElement.dataset.readerBound) return;
+    document.documentElement.dataset.readerBound = "1";
     var ru = typeof isRU === "function" && isRU();
     document.addEventListener("click", function (evt) {
       var actBtn = evt.target.closest("[data-reader-act]");
@@ -7997,8 +8018,9 @@
       var url = link.getAttribute("href") || "";
       if (!url) return;
       evt.preventDefault();
+      if (evt.stopImmediatePropagation) evt.stopImmediatePropagation();
       openArticleInReader(url, (link.textContent || "").trim());
-    });
+    }, true);
   }
 
   function initPageModules() {
