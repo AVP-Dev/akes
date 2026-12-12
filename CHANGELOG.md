@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.0] - 2026-12-12
+
+### Fixed
+- Reject malformed MCP and tool JSON Schemas that explicitly set supported schema constraints to `null`, preventing invalid schemas from reaching LLM providers.
+- Add regression tests for null `enum`, `properties`, `items`, and `additionalProperties` values.
+
+### Versioning
+- Align the core and Desktop application versions at 0.9.0.
+
 ## [0.8.3] - 2026-12-11
 
 ### Fixed

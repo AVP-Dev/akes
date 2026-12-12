@@ -1,6 +1,10 @@
 # State Ledger — AKES
 
-## Release Candidate: v0.8.3 — Mobile PWA and Adaptive Agent Loop
+## Release Candidate: v0.9.0 — JSON Schema Validation and MCP Compatibility
+
+- Reject explicit null values in JSON Schema constraints before provider submission; regression coverage includes `enum`, `properties`, `items`, and `additionalProperties`. Core and Desktop version metadata is aligned at 0.9.0. Full acceptance gate and release workflow are pending.
+
+## Previous Release Candidate: v0.8.3 — Mobile PWA and Adaptive Agent Loop
 
 - Use an opaque theme background for the shared workspace header instead of backdrop blur to avoid suspected initial-paint WebKit compositing artifacts. Keep other overlays unchanged and advance the PWA static cache. Added a frontend source regression assertion. Native iOS visual reproduction remains unverified.
 
