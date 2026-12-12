@@ -42,6 +42,8 @@ function buildSandbox() {
     isRU: function () { return true; },
     escapeHTML: null,
     escapeAttr: null,
+    externalReaderHosts: null,
+    isExternalReaderUrl: null,
     tryRenderAdaptiveComponent: null,
     renderMarkdownSegment: null,
     handleDesktopExternalLinkClick: null
@@ -52,6 +54,11 @@ function buildSandbox() {
 
   const escapeAttrMatch = appJsSource.match(/function escapeAttr\(str\)\s*\{[\s\S]*?\n  \}/);
   assert(escapeAttrMatch, "Must find escapeAttr in app.js");
+
+  const extHostsMatch = appJsSource.match(/var externalReaderHosts = \[[^\]]*\];/);
+  assert(extHostsMatch, "Must find externalReaderHosts in app.js");
+  const isExtMatch = appJsSource.match(/function isExternalReaderUrl\(url\)\s*\{[\s\S]*?\n  \}/);
+  assert(isExtMatch, "Must find isExternalReaderUrl in app.js");
 
   const adaptiveMatch = appJsSource.match(/function tryRenderAdaptiveComponent\(lang, raw\)\s*\{[\s\S]*?\n  \}/);
   assert(adaptiveMatch, "Must find tryRenderAdaptiveComponent in app.js");
@@ -66,6 +73,8 @@ function buildSandbox() {
     var ICON_CHECK = '<svg></svg>';
     ${escapeMatch[0]}
     ${escapeAttrMatch[0]}
+    ${extHostsMatch[0]}
+    ${isExtMatch[0]}
     ${adaptiveMatch[0]}
     ${mdMatch[0]}
     ${externalLinkMatch[0]}
@@ -76,7 +85,7 @@ function buildSandbox() {
   return sandbox;
 }
 
-const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDesktopExternalLinkClick } = buildSandbox();
+const { escapeHTML, escapeAttr, externalReaderHosts, isExternalReaderUrl, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDesktopExternalLinkClick } = buildSandbox();
 
 // TEST 1: XSS sanitization in escapeHTML
 (function testEscapeHTML() {
@@ -1148,8 +1157,8 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
     "Article reader section must exist in the chat inspector"
   );
   assert(
-    appJsSource.includes('class="reader-open"') &&
-      appJsSource.includes('data-reader-url') &&
+    appJsSource.includes('/reader?url=') &&
+      appJsSource.includes('data-reader-open') &&
       appJsSource.includes('function initArticleReader') &&
       appJsSource.includes('/api/reader/fetch') &&
       appJsSource.includes('/api/reader/translate') &&
@@ -1158,7 +1167,7 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
       appJsSource.includes('data-reader-act="back"') &&
       appJsSource.includes('data-reader-act="focus"') &&
       appJsSource.includes('data-reader-act="external"'),
-    "Article links must be navigation-free buttons opening the reader panel with history/focus/external actions"
+    "Article links must be same-origin reader links with history/focus/external actions"
   );
   assert(
     appJsSource.includes('ui_focus') &&

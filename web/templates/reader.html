@@ -1,0 +1,91 @@
+{{define "reader.html"}}
+<!DOCTYPE html>
+<html lang="{{.Lang}}" data-app-version="{{.Version}}" data-theme="{{if eq .Theme "light"}}light{{else}}dark{{end}}" data-theme-mode="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="{{if eq .Theme "light"}}#F9F9FC{{else}}#111416{{end}}">
+  <meta name="csrf-token" content="{{.CSRFToken}}">
+  <title>{{if .Data.Title}}{{.Data.Title}} — {{end}}{{.AppName}}</title>
+  <link rel="stylesheet" href="/static/tokens.css?v={{.Version}}">
+  <link rel="stylesheet" href="/static/app.css?v={{.Version}}">
+</head>
+<body>
+{{template "icon_sprite"}}
+{{$d := .Data}}
+{{$ru := eq .Lang "ru"}}
+<div class="reader-page">
+  <header class="reader-topbar">
+    <a class="btn btn-sm" href="{{if $d.ConvID}}/?conv={{$d.ConvID}}{{else}}/{{end}}">← {{if $ru}}В чат{{else}}Back to chat{{end}}</a>
+    <span class="reader-topbar-src mono truncate">{{if $d.Title}}{{$d.Title}}{{else}}{{$d.URL}}{{end}}</span>
+    <a class="btn btn-sm" href="{{$d.URL}}">{{if $ru}}Открыть в браузере ↗{{else}}Open in browser ↗{{end}}</a>
+  </header>
+  <main class="reader-page-body">
+    {{if $d.Error}}
+      <div class="alert alert-error">{{$d.Error}}</div>
+      <p><a class="btn btn-sm" href="{{$d.URL}}">{{if $ru}}Открыть оригинал в браузере{{else}}Open original in browser{{end}}</a></p>
+    {{else}}
+      <h1 class="reader-page-title">{{if $d.Title}}{{$d.Title}}{{else}}{{$d.URL}}{{end}}</h1>
+      {{if $d.Description}}<p class="reader-page-desc muted">{{$d.Description}}</p>{{end}}
+      {{if $d.PublishedAt}}<p class="reader-meta mono">{{$d.PublishedAt}}</p>{{end}}
+      {{if $d.Truncated}}<p class="meta-chip">{{if $ru}}Текст обрезан (лимит сервера){{else}}Text truncated (server limit){{end}}</p>{{end}}
+      <div class="reader-actions">
+        <form method="post" action="/api/reader/translate" class="form-inline" data-reader-form>
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="url" value="{{$d.URL}}">
+          <input type="hidden" name="conversation_id" value="{{$d.ConvID}}">
+          <input type="hidden" name="title" value="{{$d.Title}}">
+          <input type="hidden" name="target_lang" value="{{if $ru}}Russian{{else}}English{{end}}">
+          <button type="submit" class="btn btn-sm">{{if $ru}}Перевести{{else}}Translate{{end}}</button>
+        </form>
+        <form method="post" action="/api/reader/summarize" class="form-inline" data-reader-form>
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="url" value="{{$d.URL}}">
+          <input type="hidden" name="conversation_id" value="{{$d.ConvID}}">
+          <input type="hidden" name="title" value="{{$d.Title}}">
+          <input type="hidden" name="detail" value="short">
+          <button type="submit" class="btn btn-sm">{{if $ru}}Саммари{{else}}Summarize{{end}}</button>
+        </form>
+      </div>
+      <div class="reader-result" data-reader-result hidden></div>
+      <article class="reader-page-text msg-body">{{readerBody $d.Text}}</article>
+    {{end}}
+  </main>
+</div>
+<script>
+(function () {
+  "use strict";
+  document.addEventListener("submit", function (evt) {
+    var form = evt.target;
+    if (!form || !form.matches || !form.matches("form[data-reader-form]")) return;
+    evt.preventDefault();
+    var box = document.querySelector("[data-reader-result]");
+    if (box) {
+      box.hidden = false;
+      box.innerHTML = '<p class="inspector-empty">…</p>';
+    }
+    var fd = new FormData(form);
+    var csrf = document.querySelector('meta[name="csrf-token"]');
+    fetch(form.action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Accept": "application/json", "X-CSRF-Token": csrf ? csrf.getAttribute("content") : "" },
+      body: new URLSearchParams(fd)
+    }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+      if (!box) return;
+      var text = "";
+      if (res.data) text = res.data.translation || res.data.summary || res.data.error || "";
+      box.innerHTML = '<div class="reader-result-body"></div>';
+      box.querySelector(".reader-result-body").textContent = text || "error";
+    }).catch(function (e) {
+      if (!box) return;
+      box.innerHTML = '<div class="reader-result-body"></div>';
+      box.querySelector(".reader-result-body").textContent = String((e && e.message) || e);
+    });
+  });
+})();
+</script>
+</body>
+</html>
+{{end}}

@@ -3901,13 +3901,16 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
 .reader-result-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px; }
 .reader-result-body { font-size: 12px; line-height: 1.6; color: var(--text-primary); white-space: normal; }
 .reader-text { font-size: 12px; line-height: 1.65; color: var(--text-secondary); border-top: 1px solid var(--border-subtle); padding-top: 8px; }
-.reader-open {
-  background: none; border: 0; padding: 0; margin: 0; font: inherit;
-  color: var(--accent, #6ea8fe); text-decoration: underline; text-underline-offset: 2px;
-  cursor: pointer; text-align: left;
-}
-.reader-open:hover { opacity: 0.85; }
 .reader-ext { font-size: 0.9em; opacity: 0.7; }
+.reader-page { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
+.reader-topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.reader-topbar-src { flex: 1; min-width: 0; font-size: 11px; color: var(--text-muted); }
+.reader-page-body { display: flex; flex-direction: column; gap: 10px; }
+.reader-page-title { font-size: 22px; line-height: 1.3; margin: 0; letter-spacing: -0.01em; }
+.reader-page-desc { font-size: 13px; line-height: 1.6; margin: 0; }
+.reader-page-text { font-size: 14px; line-height: 1.75; display: flex; flex-direction: column; gap: 12px; }
+.reader-page-text p { margin: 0; }
+.reader-page-text a { color: var(--accent, #6ea8fe); }
 .diff-view { margin: 0; padding: 8px 0; font-family: var(--font-mono); font-size: 10.5px; line-height: 1.55; }
 .diff-line { display: flex; padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-secondary); }
 .diff-line-no { flex: 0 0 34px; color: var(--text-dim); user-select: none; text-align: right; padding-right: 8px; font-variant-numeric: tabular-nums; }

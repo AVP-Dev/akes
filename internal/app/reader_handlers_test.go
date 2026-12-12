@@ -69,6 +69,48 @@ func TestHandleReaderTranslateRequiresText(t *testing.T) {
 	}
 }
 
+func postReaderForm(t *testing.T, app *Application, path string, vals map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	var sb strings.Builder
+	first := true
+	for k, v := range vals {
+		if !first {
+			sb.WriteString("&")
+		}
+		first = false
+		sb.WriteString(k + "=" + v)
+	}
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(sb.String()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		existing, gErr := app.Users.GetByUsername(context.Background(), "admin")
+		if gErr != nil {
+			t.Fatalf("setup admin: %v %v", err, gErr)
+		}
+		u = existing
+	}
+	req = req.WithContext(domain.WithUser(req.Context(), u))
+	rr := httptest.NewRecorder()
+	switch path {
+	case "/api/reader/translate":
+		app.handleReaderTranslate(rr, req)
+	case "/api/reader/summarize":
+		app.handleReaderSummarize(rr, req)
+	default:
+		t.Fatalf("unknown path %s", path)
+	}
+	return rr
+}
+
+func TestHandleReaderTranslateAcceptsForm(t *testing.T) {
+	app := newTestApp(t)
+	rr := postReaderForm(t, app, "/api/reader/translate", map[string]string{"text": "hello", "target_lang": "Russian"})
+	if rr.Code == http.StatusBadRequest {
+		t.Fatalf("form-encoded translate must not 400, got: %s", rr.Body.String())
+	}
+}
+
 func TestHandleReaderSummarizeRequiresText(t *testing.T) {
 	app := newTestApp(t)
 	rr := postReaderJSON(t, app, "/api/reader/summarize", `{"text":""}`)

@@ -1152,6 +1152,18 @@
     return escapeHTML(String(str == null ? "" : str));
   }
 
+  // Hosts that never render in the reader: video, social, messengers.
+  // Used both by the old in-panel code and the link renderer below, so it
+  // lives at IIFE level.
+  var externalReaderHosts = ["youtube.com", "youtu.be", "tiktok.com", "instagram.com",
+    "t.me", "telegram.me", "x.com", "twitter.com", "facebook.com", "vk.com", "dzen.ru"];
+  function isExternalReaderUrl(url) {
+    try {
+      var host = new URL(url, window.location.origin).hostname.toLowerCase();
+      return externalReaderHosts.some(function (h) { return host === h || host.endsWith("." + h); });
+    } catch (_) { return false; }
+  }
+
   var ICON_COPY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
   var ICON_CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   var ICON_EDIT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
@@ -1514,7 +1526,12 @@
       });
       s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, function (_, label, url) {
         var idx = codeSlots.length;
-        codeSlots.push('<button type="button" class="reader-open" data-reader-url="' + escapeAttr(url) + '">' + label + "</button>");
+        var conv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : "";
+        if (isExternalReaderUrl(url)) {
+          codeSlots.push('<a href="' + escapeAttr(url) + '" target="_blank" rel="noopener noreferrer">' + label + '<span class="reader-ext" aria-hidden="true"> ↗</span></a>');
+        } else {
+          codeSlots.push('<a href="/reader?url=' + encodeURIComponent(url) + (conv ? '&conv=' + encodeURIComponent(conv) : '') + '" data-reader-open>' + label + "</a>");
+        }
         return "\x00ICODE" + idx + "\x00";
       });
       s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>");
@@ -1524,7 +1541,11 @@
       s = s.replace(/(^|[\s(>])(https?:\/\/[^\s<)]+)/g, function (all, pre, url) {
         var cleanUrl = url.replace(/[.,;:!?]+$/, "");
         var trail = url.slice(cleanUrl.length);
-        return pre + '<button type="button" class="reader-open" data-reader-url="' + escapeAttr(cleanUrl) + '">' + cleanUrl + "</button>" + trail;
+        var conv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : "";
+        if (isExternalReaderUrl(cleanUrl)) {
+          return pre + '<a href="' + escapeAttr(cleanUrl) + '" target="_blank" rel="noopener noreferrer">' + cleanUrl + '<span class="reader-ext" aria-hidden="true"> ↗</span></a>' + trail;
+        }
+        return pre + '<a href="/reader?url=' + encodeURIComponent(cleanUrl) + (conv ? '&conv=' + encodeURIComponent(conv) : '') + '" data-reader-open>' + cleanUrl + "</a>" + trail;
       });
       s = s.replace(/\x00ICODE(\d+)\x00/g, function (_, idx) {
         return codeSlots[Number(idx)] || "";
@@ -7811,15 +7832,7 @@
 
   // Article reader panel: click a chat link -> JS fetch -> render in inspector.
   // External hosts (video/social/messengers) open in the system browser.
-  var externalReaderHosts = ["youtube.com", "youtu.be", "tiktok.com", "instagram.com",
-    "t.me", "telegram.me", "x.com", "twitter.com", "facebook.com", "vk.com", "dzen.ru"];
   var currentArticle = null;
-  function isExternalReaderUrl(url) {
-    try {
-      var host = new URL(url, window.location.origin).hostname.toLowerCase();
-      return externalReaderHosts.some(function (h) { return host === h || host.endsWith("." + h); });
-    } catch (_) { return false; }
-  }
   function readerView() { return document.querySelector("[data-reader-view]"); }
   function readerSourceEl() { return document.querySelector("[data-reader-source]"); }
   function escHtml(s) {
@@ -7868,11 +7881,13 @@
   function collectDigestLinks() {
     var out = [];
     var seen = Object.create(null);
-    document.querySelectorAll("#akes-messages .msg-body .reader-open[data-reader-url]").forEach(function (b) {
-      var url = b.getAttribute("data-reader-url") || "";
+    document.querySelectorAll("#akes-messages .msg-body a[href^=\"/reader?url=\"]").forEach(function (a) {
+      var raw = "";
+      try { raw = decodeURIComponent((a.getAttribute("href") || "").split("url=")[1] || ""); } catch (_) { raw = ""; }
+      var url = raw.split("&")[0];
       if (!url || seen[url]) return;
       seen[url] = true;
-      out.push({ url: url, title: (b.textContent || "").trim().slice(0, 120) });
+      out.push({ url: url, title: (a.textContent || "").trim().slice(0, 120) });
     });
     return out;
   }
@@ -8101,13 +8116,9 @@
         else if (input) { try { form.requestSubmit(); } catch (_) {} }
         return;
       }
-      // Article links are <button>, not <a>: no navigation exists at all,
-      // so neither PJAX nor the desktop opener can steal the click.
-      var openBtn = evt.target.closest && evt.target.closest("button.reader-open[data-reader-url]");
-      if (!openBtn) return;
-      var url = openBtn.getAttribute("data-reader-url") || "";
-      if (!url) return;
-      openArticleInReader(url, (openBtn.textContent || "").trim());
+      // Article links are plain same-origin anchors (/reader?url=…):
+      // same-origin navigation is allowed everywhere (web, desktop
+      // WebView, PJAX), so no click interception is needed at all.
     });
   }
 

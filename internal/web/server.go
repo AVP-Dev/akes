@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"html/template"
 	"io/fs"
 	"net"
@@ -67,6 +68,36 @@ type Server struct {
 	hasPassword atomic.Bool
 }
 
+// linkifyReaderHTML wraps bare http(s) URLs in an escaped paragraph with links.
+func linkifyReaderHTML(escaped string) string {
+	var out strings.Builder
+	rest := escaped
+	for {
+		i := strings.Index(rest, "http://")
+		j := strings.Index(rest, "https://")
+		idx := -1
+		if i >= 0 && (j < 0 || i < j) {
+			idx = i
+		} else if j >= 0 {
+			idx = j
+		}
+		if idx < 0 {
+			out.WriteString(rest)
+			break
+		}
+		out.WriteString(rest[:idx])
+		end := idx
+		for end < len(rest) && rest[end] != ' ' && rest[end] != '\n' && rest[end] != '<' {
+			end++
+		}
+		linkURL := strings.TrimRight(rest[idx:end], ".,;:!?")
+		trail := rest[idx:end][len(linkURL):]
+		out.WriteString(`<a href="` + linkURL + `">` + linkURL + `</a>` + trail)
+		rest = rest[end:]
+	}
+	return out.String()
+}
+
 // NewServer creates the AKES HTTP server.
 func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger *observability.Logger) (*Server, error) {
 	sessions, err := NewSessionStore(store.DB(), cfg.Auth.SessionSecret, cfg.Server.SessionTTL)
@@ -104,6 +135,19 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 			return m
 		},
 		"add": func(a, b int) int { return a + b },
+		"readerBody": func(text string) any {
+			var sb strings.Builder
+			for _, para := range strings.Split(text, "\n\n") {
+				para = strings.TrimSpace(para)
+				if para == "" {
+					continue
+				}
+				sb.WriteString("<p>")
+				sb.WriteString(linkifyReaderHTML(html.EscapeString(para)))
+				sb.WriteString("</p>")
+			}
+			return template.HTML(sb.String())
+		},
 		"convGroup": func(pinned bool, updatedAt string) string {
 			if pinned {
 				return "pinned"
@@ -258,6 +302,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /ui/lang", s.requireAuth(s.handleLang))
 
 	mux.HandleFunc("GET /", s.requireAuth(s.handleChat))
+	mux.HandleFunc("GET /reader", s.requireAuth(s.handleReaderPage))
 	mux.HandleFunc("GET /projects", s.requireAuth(s.handleProjects))
 	mux.HandleFunc("GET /tasks", s.requireAuth(s.handleTasks))
 	mux.HandleFunc("GET /automations", s.requireAuth(s.handleAutomations))

@@ -64,6 +64,26 @@ func (a *Application) handleReaderFetch(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+func decodeReaderReq(r *http.Request, dst any) error {
+	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		return json.NewDecoder(r.Body).Decode(dst)
+	}
+	if err := r.ParseForm(); err != nil {
+		return err
+	}
+	m := map[string]string{}
+	for k, v := range r.Form {
+		if len(v) > 0 {
+			m[k] = v[0]
+		}
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, dst)
+}
+
 // POST /api/reader/translate {text|url, target_lang, conversation_id?, title?}
 func (a *Application) handleReaderTranslate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -73,8 +93,8 @@ func (a *Application) handleReaderTranslate(w http.ResponseWriter, r *http.Reque
 		TargetLang     string `json:"target_lang"`
 		ConversationID string `json:"conversation_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeReaderJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
+	if err := decodeReaderReq(r, &req); err != nil {
+		writeReaderJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request body"})
 		return
 	}
 	ctx := r.Context()
@@ -116,8 +136,8 @@ func (a *Application) handleReaderSummarize(w http.ResponseWriter, r *http.Reque
 		Detail         string `json:"detail"`
 		ConversationID string `json:"conversation_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeReaderJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
+	if err := decodeReaderReq(r, &req); err != nil {
+		writeReaderJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request body"})
 		return
 	}
 	ctx := r.Context()
