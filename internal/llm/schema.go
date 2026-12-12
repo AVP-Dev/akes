@@ -19,6 +19,10 @@ func ValidateToolSchema(def ToolDefinition) error {
 	if params == nil {
 		params = map[string]any{"type": "object", "properties": map[string]any{}}
 	}
+	rootType, ok := params["type"].(string)
+	if !ok || rootType != "object" {
+		return fmt.Errorf("tool %q: parameters.type must be \"object\"", name)
+	}
 	return validateSchemaValue(name, "parameters", params)
 }
 
@@ -48,8 +52,6 @@ func validateSchemaValue(toolName, path string, value any) error {
 		default:
 			return fmt.Errorf("tool %q: %s.type %q is not supported", toolName, path, typeName)
 		}
-	} else {
-		return fmt.Errorf("tool %q: %s.type is required", toolName, path)
 	}
 
 	// Keywords whose values are schemas or maps of schemas. Traverse all of them,
