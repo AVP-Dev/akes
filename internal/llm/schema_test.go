@@ -256,7 +256,6 @@ func TestValidateToolSchema_AcceptsValidNestedSchemas(t *testing.T) {
 	}
 }
 
-
 func TestSanitizeToolSchema_NormalizesTypedNilArrayKeywords(t *testing.T) {
 	var nilAny []any
 	var nilStrings []string
