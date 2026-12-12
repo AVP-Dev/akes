@@ -16,14 +16,14 @@
 {{$ru := eq .Lang "ru"}}
 <div class="reader-page">
   <header class="reader-topbar">
-    <a class="btn btn-sm" href="{{if $d.ConvID}}/?conv={{$d.ConvID}}{{else}}/{{end}}">← {{if $ru}}В чат{{else}}Back to chat{{end}}</a>
+    <button type="button" class="btn btn-sm" data-reader-back>← {{if $ru}}В чат{{else}}Back to chat{{end}}</button>
     <span class="reader-topbar-src mono truncate">{{if $d.Title}}{{$d.Title}}{{else}}{{$d.URL}}{{end}}</span>
-    <a class="btn btn-sm" href="{{$d.URL}}">{{if $ru}}Открыть в браузере ↗{{else}}Open in browser ↗{{end}}</a>
+    <a class="btn btn-sm" href="{{$d.URL}}" target="_blank" rel="noopener noreferrer">{{if $ru}}Открыть в браузере ↗{{else}}Open in browser ↗{{end}}</a>
   </header>
   <main class="reader-page-body">
     {{if $d.Error}}
       <div class="alert alert-error">{{$d.Error}}</div>
-      <p><a class="btn btn-sm" href="{{$d.URL}}">{{if $ru}}Открыть оригинал в браузере{{else}}Open original in browser{{end}}</a></p>
+      <p><a class="btn btn-sm" href="{{$d.URL}}" target="_blank" rel="noopener noreferrer">{{if $ru}}Открыть оригинал в браузере{{else}}Open original in browser{{end}}</a></p>
     {{else}}
       <h1 class="reader-page-title">{{if $d.Title}}{{$d.Title}}{{else}}{{$d.URL}}{{end}}</h1>
       {{if $d.Description}}<p class="reader-page-desc muted">{{$d.Description}}</p>{{end}}
@@ -55,6 +55,22 @@
 <script>
 (function () {
   "use strict";
+  var fallbackChat = "{{if $d.ConvID}}/?conv={{$d.ConvID}}{{else}}/{{end}}";
+  document.addEventListener("click", function (evt) {
+    var back = evt.target && evt.target.closest ? evt.target.closest("[data-reader-back]") : null;
+    if (!back) return;
+    evt.preventDefault();
+    if (window.history.length > 1) {
+      window.history.back();
+      // If back() leaves us on the same reader (direct open, no chat in history),
+      // fall back to the conversation after a beat.
+      setTimeout(function () {
+        if (window.location.pathname === "/reader") window.location.href = fallbackChat;
+      }, 600);
+    } else {
+      window.location.href = fallbackChat;
+    }
+  });
   document.addEventListener("submit", function (evt) {
     var form = evt.target;
     if (!form || !form.matches || !form.matches("form[data-reader-form]")) return;
