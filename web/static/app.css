@@ -559,7 +559,7 @@ textarea {
   padding: 0.45rem; box-shadow: var(--shadow-popover);
   display: flex; flex-direction: column; gap: 0.25rem;
 }
-.model-popover { left: auto; right: 0; width: min(330px, calc(100vw - 2rem)); padding: 0.55rem; gap: 0.45rem; }
+.model-popover { left: auto; right: 0; width: min(330px, calc(100vw - 2rem)); max-width: min(330px, calc(100vw - 1rem)); padding: 0.55rem; gap: 0.45rem; }
 .popover-item {
   display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
   width: 100%; padding: 0.5rem 0.6rem; border-radius: 10px;
@@ -609,7 +609,7 @@ textarea {
 }
 .model-opt {
   display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-  width: 100%; padding: 0.45rem 0.6rem; border-radius: 8px;
+  width: 100%; max-width: 100%; padding: 0.45rem 0.6rem; border-radius: 8px;
   border: none; background: transparent; color: var(--foreground);
   font-size: 0.83rem; text-align: left; cursor: pointer;
   overflow: hidden;
@@ -2566,6 +2566,13 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
   bottom: auto;
   left: 0;
   right: auto;
+  max-width: min(330px, calc(100vw - 1rem));
+}
+/* Topbar pickers sit near the right edge: keep the popover inside the viewport
+   instead of overflowing past the right edge. */
+.topbar-model-picker .model-popover-top {
+  left: auto;
+  right: 0;
 }
 .project-popover-top {
   width: min(260px, calc(100vw - 2rem));

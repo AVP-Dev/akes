@@ -4278,6 +4278,7 @@
       pop.hidden = true;
       pop.style.top = "";
       pop.style.maxHeight = "";
+      pop.style.marginLeft = "";
       restorePopoverPortal(pop);
       var wrap = pop.closest(".popover-wrap");
       var trig = pop._portalTrigger || (wrap ? wrap.querySelector("[aria-expanded]") : null);
@@ -4311,6 +4312,17 @@
       restorePopoverPortal(pop);
       pop.style.top = "";
       pop.style.maxHeight = "";
+      pop.style.marginLeft = "";
+      // Clamp to viewport: anchored popovers near the right edge (model
+      // picker) would otherwise overflow past the screen.
+      try {
+        var r = pop.getBoundingClientRect();
+        if (r.right > window.innerWidth - 8) {
+          pop.style.marginLeft = (window.innerWidth - 8 - r.right) + "px";
+        } else if (r.left < 8) {
+          pop.style.marginLeft = (8 - r.left) + "px";
+        }
+      } catch (_) {}
     }
   }
 
