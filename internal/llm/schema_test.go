@@ -60,3 +60,34 @@ func TestValidateToolSchema_ValidEmptyObject(t *testing.T) {
 		t.Fatalf("valid empty object schema rejected: %v", err)
 	}
 }
+
+func TestValidateToolSchema_RejectsNullSchemaFields(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema map[string]any
+	}{
+		{name: "enum", schema: map[string]any{"type": "string", "enum": nil}},
+		{name: "properties", schema: map[string]any{"type": "object", "properties": nil}},
+		{name: "items", schema: map[string]any{"type": "array", "items": nil}},
+		{name: "additionalProperties", schema: map[string]any{"type": "object", "additionalProperties": nil}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			def := ToolDefinition{
+				Type: "function",
+				Function: FunctionSchema{
+					Name: "mcp.example." + tt.name,
+					Parameters: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"value": tt.schema,
+						},
+					},
+				},
+			}
+			if err := ValidateToolSchema(def); err == nil {
+				t.Fatal("expected null schema field to be rejected")
+			}
+		})
+	}
+}
