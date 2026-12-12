@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.1] - 2026-12-12
+
+### Fixed
+- Validate nested JSON Schema structures recursively before forwarding MCP and tool definitions to LLM providers.
+- Add regression coverage for nested schema validation.
+
+### Release
+- Include the recursive tool-schema validation fix merged in `4e307be`.
+
 ## [0.9.0] - 2026-12-12
 
 ### Fixed
