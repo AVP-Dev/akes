@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"encoding/json"
 	"testing"
 )
 
@@ -253,4 +254,28 @@ func TestValidateToolSchema_AcceptsValidNestedSchemas(t *testing.T) {
 	if err := ValidateToolSchema(def); err != nil {
 		t.Fatalf("valid nested schema rejected: %v", err)
 	}
+}
+
+
+func TestSanitizeToolSchema_NormalizesTypedNilArrayKeywords(t *testing.T) {
+	var nilAny []any
+	var nilStrings []string
+	def := ToolDefinition{Type: "function", Function: FunctionSchema{Name: "typed-nil-arrays", Parameters: map[string]any{
+		"type": "object", "required": nilAny,
+		"properties": map[string]any{
+			"status": map[string]any{"type": "string", "enum": nilStrings},
+			"nested": map[string]any{"type": "object", "anyOf": nilAny},
+		},
+	}}}
+	sanitized, issues := SanitizeToolSchema(def)
+	if len(issues) != 0 { t.Fatalf("typed nil arrays must normalize without issues: %+v", issues) }
+	if err := validateSchemaValue(def.Function.Name, "parameters", sanitized.Function.Parameters); err != nil { t.Fatalf("sanitized schema must validate: %v", err) }
+	encoded, err := json.Marshal(sanitized.Function.Parameters)
+	if err != nil { t.Fatalf("marshal sanitized parameters: %v", err) }
+	var got map[string]any
+	if err := json.Unmarshal(encoded, &got); err != nil { t.Fatalf("unmarshal sanitized parameters: %v", err) }
+	if got["required"] == nil { t.Fatalf("required must serialize as [], got %s", encoded) }
+	props := got["properties"].(map[string]any)
+	if props["status"].(map[string]any)["enum"] == nil { t.Fatalf("enum must serialize as [], got %s", encoded) }
+	if props["nested"].(map[string]any)["anyOf"] == nil { t.Fatalf("anyOf must serialize as [], got %s", encoded) }
 }
