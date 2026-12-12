@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// ValidateToolSchema validates an OpenAI-compatible function tool schema before it is sent to a provider.
+// ValidateToolSchema validates the complete JSON Schema structure used by a function tool.
+// The parameters root must be an object schema; nested schemas follow JSON Schema semantics.
 func ValidateToolSchema(def ToolDefinition) error {
 	if strings.TrimSpace(def.Function.Name) == "" {
 		return errors.New("tool schema is missing function name")
@@ -16,12 +17,15 @@ func ValidateToolSchema(def ToolDefinition) error {
 	}
 	params := def.Function.Parameters
 	if params == nil {
-		params = map[string]any{"type": "object", "properties": map[string]any{}}
+		return nil
 	}
-	return validateSchemaValue(def.Function.Name, "parameters", params)
+	if err := validateSchemaValue(def.Function.Name, "parameters", params, true); err != nil {
+		return err
+	}
+	return nil
 }
 
-// ValidateToolDefinitions validates all tool schemas and returns the first error.
+// ValidateToolDefinitions validates every tool schema before the request is serialized.
 func ValidateToolDefinitions(defs []ToolDefinition) error {
 	for _, def := range defs {
 		if err := ValidateToolSchema(def); err != nil {
@@ -31,120 +35,204 @@ func ValidateToolDefinitions(defs []ToolDefinition) error {
 	return nil
 }
 
-func validateSchemaValue(toolName, path string, value any) error {
+func validateSchemaValue(toolName, path string, value any, root bool) error {
 	obj, ok := value.(map[string]any)
 	if !ok {
 		return fmt.Errorf("tool %q: %s must be a JSON object schema, got %T", toolName, path, value)
 	}
 
-	if rawType, ok := obj["type"]; ok {
-		typeName, ok := rawType.(string)
-		if !ok {
-			return fmt.Errorf("tool %q: %s.type must be a string, got %T", toolName, path, rawType)
+	rawType, hasType := obj["type"]
+	if root {
+		if !hasType {
+			return fmt.Errorf("tool %q: %s.type is required", toolName, path)
 		}
-		switch typeName {
-		case "object", "array", "string", "boolean", "integer", "number", "null":
-		default:
-			return fmt.Errorf("tool %q: %s.type %q is not supported", toolName, path, typeName)
+		if typeName, ok := rawType.(string); !ok || typeName != "object" {
+			return fmt.Errorf("tool %q: %s.type must be \"object\" for function parameters", toolName, path)
 		}
-	} else {
-		return fmt.Errorf("tool %q: %s.type is required", toolName, path)
-	}
-
-	if rawProps, ok := obj["properties"]; ok {
-		if rawProps == nil {
-			return fmt.Errorf("tool %q: %s.properties must not be null", toolName, path)
-		}
-		props, ok := rawProps.(map[string]any)
-		if !ok {
-			return fmt.Errorf("tool %q: %s.properties must be an object, got %T", toolName, path, rawProps)
-		}
-		for key, prop := range props {
-			if err := validateSchemaValue(toolName, path+".properties."+key, prop); err != nil {
-				return err
+	} else if hasType {
+		switch t := rawType.(type) {
+		case string:
+			if !validSchemaType(t) {
+				return fmt.Errorf("tool %q: %s.type %q is not supported", toolName, path, t)
 			}
-		}
-	}
-
-	if rawRequired, ok := obj["required"]; ok {
-		if rawRequired == nil {
-			return fmt.Errorf("tool %q: %s.required must not be null", toolName, path)
-		}
-		items, ok := toStringSliceAny(rawRequired)
-		if !ok {
-			return fmt.Errorf("tool %q: %s.required must be an array of strings, got %T", toolName, path, rawRequired)
-		}
-		for i, item := range items {
-			name, ok := item.(string)
-			if !ok || strings.TrimSpace(name) == "" {
-				return fmt.Errorf("tool %q: %s.required[%d] must be a non-empty string", toolName, path, i)
+		case []string:
+			if len(t) == 0 {
+				return fmt.Errorf("tool %q: %s.type must not be an empty array", toolName, path)
 			}
-		}
-	}
-
-	if rawEnum, ok := obj["enum"]; ok {
-		if rawEnum == nil {
-			return fmt.Errorf("tool %q: %s.enum must be an array, got null", toolName, path)
-		}
-		if _, ok := rawEnum.([]any); !ok {
-			if _, ok := rawEnum.([]string); !ok {
-				return fmt.Errorf("tool %q: %s.enum must be an array, got %T", toolName, path, rawEnum)
-			}
-		}
-	}
-
-	if rawItems, ok := obj["items"]; ok {
-		if rawItems == nil {
-			return fmt.Errorf("tool %q: %s.items must be a schema or array of schemas, got null", toolName, path)
-		}
-		switch items := rawItems.(type) {
-		case map[string]any:
-			if err := validateSchemaValue(toolName, path+".items", items); err != nil {
-				return err
+			for i, item := range t {
+				if !validSchemaType(item) {
+					return fmt.Errorf("tool %q: %s.type[%d] %q is not supported", toolName, path, i, item)
+				}
 			}
 		case []any:
-			for i, item := range items {
-				child, ok := item.(map[string]any)
-				if !ok {
-					return fmt.Errorf("tool %q: %s.items[%d] must be an object schema, got %T", toolName, path, i, item)
+			if len(t) == 0 {
+				return fmt.Errorf("tool %q: %s.type must not be an empty array", toolName, path)
+			}
+			for i, item := range t {
+				name, ok := item.(string)
+				if !ok || !validSchemaType(name) {
+					return fmt.Errorf("tool %q: %s.type[%d] must be a supported type string", toolName, path, i)
 				}
-				if err := validateSchemaValue(toolName, fmt.Sprintf("%s.items[%d]", path, i), child); err != nil {
+			}
+		default:
+			return fmt.Errorf("tool %q: %s.type must be a string or array of strings, got %T", toolName, path, rawType)
+		}
+	}
+
+	// Array-valued keywords. Validate them at every nesting level, including
+	// schemas under composition, definitions, and conditional keywords.
+	for _, key := range []string{"required", "enum", "allOf", "anyOf", "oneOf", "prefixItems", "examples"} {
+		raw, exists := obj[key]
+		if !exists {
+			continue
+		}
+		if raw == nil {
+			return fmt.Errorf("tool %q: %s.%s must be an array, got null", toolName, path, key)
+		}
+		arr, ok := asAnySlice(raw)
+		if !ok {
+			return fmt.Errorf("tool %q: %s.%s must be an array, got %T", toolName, path, key, raw)
+		}
+		if key == "required" {
+			for i, item := range arr {
+				name, ok := item.(string)
+				if !ok || strings.TrimSpace(name) == "" {
+					return fmt.Errorf("tool %q: %s.required[%d] must be a non-empty string", toolName, path, i)
+				}
+			}
+		}
+		if key == "allOf" || key == "anyOf" || key == "oneOf" || key == "prefixItems" {
+			for i, item := range arr {
+				if err := validateSchemaValue(toolName, fmt.Sprintf("%s.%s[%d]", path, key, i), item, false); err != nil {
 					return err
 				}
 			}
-		default:
-			return fmt.Errorf("tool %q: %s.items must be a schema or array of schemas, got %T", toolName, path, rawItems)
 		}
 	}
 
-	if rawAdditional, ok := obj["additionalProperties"]; ok {
-		if rawAdditional == nil {
-			return fmt.Errorf("tool %q: %s.additionalProperties must be a boolean or schema, got null", toolName, path)
+	// Single-schema keywords.
+	for _, key := range []string{"items", "contains", "not", "if", "then", "else", "propertyNames", "unevaluatedProperties", "unevaluatedItems", "contentSchema"} {
+		raw, exists := obj[key]
+		if !exists {
+			continue
 		}
-		switch additional := rawAdditional.(type) {
-		case bool:
-		case map[string]any:
-			if err := validateSchemaValue(toolName, path+".additionalProperties", additional); err != nil {
+		if raw == nil {
+			return fmt.Errorf("tool %q: %s.%s must be a schema, got null", toolName, path, key)
+		}
+		if key == "items" {
+			if arr, ok := asAnySlice(raw); ok {
+				for i, item := range arr {
+					if err := validateSchemaValue(toolName, fmt.Sprintf("%s.items[%d]", path, i), item, false); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+		}
+		if key == "unevaluatedProperties" || key == "unevaluatedItems" {
+			if b, ok := raw.(bool); ok {
+				_ = b
+				continue
+			}
+		}
+		if err := validateSchemaValue(toolName, path+"."+key, raw, false); err != nil {
+			return err
+		}
+	}
+
+	// Object-valued maps whose values are schemas.
+	for _, key := range []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"} {
+		raw, exists := obj[key]
+		if !exists {
+			continue
+		}
+		if raw == nil {
+			return fmt.Errorf("tool %q: %s.%s must be an object, got null", toolName, path, key)
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("tool %q: %s.%s must be an object, got %T", toolName, path, key, raw)
+		}
+		for name, child := range m {
+			if err := validateSchemaValue(toolName, path+"."+key+"."+name, child, false); err != nil {
 				return err
 			}
-		default:
-			return fmt.Errorf("tool %q: %s.additionalProperties must be a boolean or schema, got %T", toolName, path, rawAdditional)
+		}
+	}
+
+	// additionalProperties may be either a boolean or a schema.
+	if raw, exists := obj["additionalProperties"]; exists {
+		if raw == nil {
+			return fmt.Errorf("tool %q: %s.additionalProperties must be a boolean or schema, got null", toolName, path)
+		}
+		if schema, ok := raw.(map[string]any); ok {
+			if err := validateSchemaValue(toolName, path+".additionalProperties", schema, false); err != nil {
+				return err
+			}
+		} else if _, ok := raw.(bool); !ok {
+			return fmt.Errorf("tool %q: %s.additionalProperties must be a boolean or schema, got %T", toolName, path, raw)
+		}
+	}
+
+	// dependentRequired and legacy dependencies contain arrays of property names.
+	for _, key := range []string{"dependentRequired", "dependencies"} {
+		raw, exists := obj[key]
+		if !exists {
+			continue
+		}
+		if raw == nil {
+			return fmt.Errorf("tool %q: %s.%s must be an object, got null", toolName, path, key)
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("tool %q: %s.%s must be an object, got %T", toolName, path, key, raw)
+		}
+		for name, child := range m {
+			if child == nil {
+				return fmt.Errorf("tool %q: %s.%s.%s must not be null", toolName, path, key, name)
+			}
+			if key == "dependencies" {
+				if schema, ok := child.(map[string]any); ok {
+					if err := validateSchemaValue(toolName, path+"."+key+"."+name, schema, false); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+			arr, ok := asAnySlice(child)
+			if !ok {
+				return fmt.Errorf("tool %q: %s.%s.%s must be an array of strings", toolName, path, key, name)
+			}
+			for i, item := range arr {
+				if s, ok := item.(string); !ok || strings.TrimSpace(s) == "" {
+					return fmt.Errorf("tool %q: %s.%s.%s[%d] must be a non-empty string", toolName, path, key, name, i)
+				}
+			}
 		}
 	}
 
 	return nil
 }
 
-func toStringSliceAny(value any) ([]any, bool) {
+func validSchemaType(value string) bool {
+	switch value {
+	case "object", "array", "string", "boolean", "integer", "number", "null":
+		return true
+	default:
+		return false
+	}
+}
+
+func asAnySlice(value any) ([]any, bool) {
 	switch v := value.(type) {
-	case []string:
-		out := make([]any, len(v))
-		for i, s := range v {
-			out[i] = s
-		}
-		return out, true
 	case []any:
 		return v, true
+	case []string:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = item
+		}
+		return out, true
 	default:
 		return nil, false
 	}
