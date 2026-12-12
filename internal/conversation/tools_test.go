@@ -210,9 +210,7 @@ func TestRunTurnAutomaticallyInjectsPriorHistoryWithoutTools(t *testing.T) {
 	logger, _ := observability.NewLogger("", 0, 0, security.NewRedactor())
 	var system string
 	mock := &mockLLM{profile: config.Default().LLM.Chat, handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
-		if len(req.Messages) > 0 {
-			system = req.Messages[0].Content
-		}
+		system = systemPromptText(req.Messages)
 		return llm.ChatResponse{Model: "mock", Content: "recalled"}, nil
 	}}
 	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())

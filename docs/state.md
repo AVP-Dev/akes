@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.10 — Prompt cache hygiene
+
+- Stable prompt core ships as its own system message (byte-identical across steps), volatile per-turn context (summary, task, memory, history, skills, todo, UI focus, hints, evidence, date) as a second one: prefix caching keeps hitting the stable core. Stale tool outputs pruned unconditionally (2 newest batches intact, older head+tail with explicit marker). Skills index sorted by name for deterministic order. Core and Desktop aligned at 0.9.10.
+
 ## Release: v0.9.9 — Popover clamp, reader back button
 
 - Model picker popover anchored right + JS-clamped to viewport. Reader back via history with fallback. Core and Desktop aligned at 0.9.9.

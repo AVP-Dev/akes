@@ -104,7 +104,13 @@ func Build(in BuildInput) BuildResult {
 			}
 		}
 	}
-	// Tier 1: Stable prefix (maximizes provider prefix/KV cache hits).
+	// Tier 1: Byte-stable prompt core (maximizes provider prefix/KV cache hits).
+	// This content must be identical across all steps of a session unless
+	// the underlying configuration changes: base instructions, security
+	// preamble, user rules and project identity only. Everything dynamic
+	// (summary, task, memory, history, skills, todo, UI focus, hints,
+	// evidence, date) is assembled separately below and sent as a second
+	// system message so prefix caching keeps hitting the stable core.
 	var sysBuf strings.Builder
 	if strings.TrimSpace(in.SystemInstructions) != "" {
 		sysBuf.WriteString(strings.TrimSpace(in.SystemInstructions))
@@ -215,11 +221,12 @@ func Build(in BuildInput) BuildResult {
 	}
 
 	optional := sysBuf.String()
-	sysMsg := llm.Message{Role: "system", Content: stable + dateSuffix}
-	prunedTools := 0
-	if totalGroupTokens(groups)+estimateMessageTokens(sysMsg)+EstimateTokens(optional) > budget {
-		groups, prunedTools = pruneOldToolOutputs(groups, 2, 600, 240)
-	}
+	stableMsg := llm.Message{Role: "system", Content: stable}
+	// Always bound stale tool outputs: the newest batches stay intact for
+	// the current step, older ones keep head+tail with an explicit marker.
+	// Unconditional (not only over budget) so multi-step agent loops cannot
+	// re-send full historic tool dumps on every turn.
+	groups, prunedTools := pruneOldToolOutputs(groups, 2, 500, 200)
 	// If the current tool batch alone is too large, retain call IDs and
 	// arguments but bound the untrusted result text in the request copy.
 	mandatoryTokens := func() int {
@@ -231,25 +238,25 @@ func Build(in BuildInput) BuildResult {
 		}
 		return total
 	}
-	if estimateMessageTokens(sysMsg)+mandatoryTokens() > budget {
+	if estimateMessageTokens(stableMsg)+mandatoryTokens() > budget {
 		for i := range groups {
 			if !mandatory[i] {
 				continue
 			}
 			cloned := append([]llm.Message(nil), groups[i]...)
 			for j, m := range cloned {
-				if m.Role == "tool" && utf8.RuneCountInString(m.Content) > 240 {
-					runes := []rune(m.Content)
-					cloned[j].Content = fmt.Sprintf("%s\n[... pruned tool output: %d chars total ...]", string(runes[:240]), len(runes))
+				if m.Role == "tool" && utf8.RuneCountInString(m.Content) > 400 {
+					cloned[j].Content = pruneToolContent(m.Content, 200)
 					prunedTools++
 				}
 			}
 			groups[i] = cloned
 		}
 	}
-	// Limit optional context to complete lines, rather than truncating the
+	// Limit volatile context to complete lines, rather than truncating the
 	// mandatory prompt or the current user message. Leave room for history.
-	remaining := budget - estimateMessageTokens(sysMsg) - mandatoryTokens()
+	volatileMsg := llm.Message{Role: "system"}
+	remaining := budget - estimateMessageTokens(stableMsg) - mandatoryTokens()
 	if remaining > 0 {
 		optionalBudget := remaining / 2
 		if len(groups) <= 1 {
@@ -262,9 +269,13 @@ func Build(in BuildInput) BuildResult {
 			}
 			selected.WriteString(line)
 		}
-		sysMsg.Content = stable + selected.String() + dateSuffix
+		volatileMsg.Content = selected.String() + dateSuffix
 	}
-	used := estimateMessageTokens(sysMsg) + mandatoryTokens()
+	used := estimateMessageTokens(stableMsg) + mandatoryTokens()
+	withVolatile := strings.TrimSpace(volatileMsg.Content) != ""
+	if withVolatile {
+		used += estimateMessageTokens(volatileMsg)
+	}
 
 	// Fit recent messages newest-first, keeping tool groups atomic.
 
@@ -286,9 +297,15 @@ func Build(in BuildInput) BuildResult {
 		}
 	}
 
-	// Reverse keptGroups back into chronological order
-	out := make([]llm.Message, 0, 1+len(in.RecentMessages))
-	out = append(out, sysMsg)
+	// Reverse keptGroups back into chronological order.
+	// Position is fixed: [stable system][volatile system][history].
+	// The stable core never shifts when per-turn context changes, so
+	// provider prefix caching keeps hitting it across steps.
+	out := make([]llm.Message, 0, 2+len(in.RecentMessages))
+	out = append(out, stableMsg)
+	if withVolatile {
+		out = append(out, volatileMsg)
+	}
 	for i := len(keptGroups) - 1; i >= 0; i-- {
 		out = append(out, keptGroups[i]...)
 	}
@@ -314,6 +331,8 @@ func totalGroupTokens(groups [][]llm.Message) int {
 }
 
 // pruneOldToolOutputs trims oversized historical tool responses while keeping the most recent groups intact.
+// The marker keeps head+tail so the model still sees the outcome/status at
+// the end of the output instead of mistaking a truncated result for empty.
 func pruneOldToolOutputs(groups [][]llm.Message, keepLastGroups, maxChars, previewChars int) ([][]llm.Message, int) {
 	if len(groups) <= keepLastGroups {
 		return groups, 0
@@ -330,14 +349,59 @@ func pruneOldToolOutputs(groups [][]llm.Message, keepLastGroups, maxChars, previ
 		copy(cloned, grp)
 		for j, m := range cloned {
 			if m.Role == "tool" && utf8.RuneCountInString(m.Content) > maxChars {
-				runes := []rune(m.Content)
-				cloned[j].Content = fmt.Sprintf("%s\n[... pruned tool output: %d chars total ...]", string(runes[:previewChars]), len(runes))
+				cloned[j].Content = pruneToolContent(m.Content, previewChars)
 				pruned++
 			}
 		}
 		out[i] = cloned
 	}
 	return out, pruned
+}
+
+// pruneToolContent keeps the head and the tail of a stale tool result around
+// an explicit marker. The tail matters: command outputs usually report
+// status, totals, or errors at the end (health checks, test runs, builds).
+func pruneToolContent(content string, previewChars int) string {
+	runes := []rune(content)
+	if len(runes) <= previewChars {
+		return content
+	}
+	headText := strings.TrimSpace(string(runes[:previewChars]))
+	tailText := cappedTail(string(runes[previewChars:]), previewChars, 4)
+	return fmt.Sprintf("%s\n[... pruned tool output: %d chars total, tail kept below ...]\n%s", headText, len(runes), tailText)
+}
+
+// cappedTail returns up to n trailing lines of s bounded by maxRunes.
+// Single giant lines without breaks fall back to a hard tail cut so the
+// pruned middle is actually dropped instead of leaking through the tail.
+func cappedTail(s string, maxRunes, n int) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	var kept []string
+	used := 0
+	for i := len(lines) - 1; i >= 0 && len(kept) < n; i-- {
+		lr := utf8.RuneCountInString(lines[i]) + 1
+		if len(kept) > 0 && used+lr > maxRunes {
+			break
+		}
+		kept = append([]string{lines[i]}, kept...)
+		used += lr
+		if used >= maxRunes {
+			break
+		}
+	}
+	out := strings.TrimSpace(strings.Join(kept, "\n"))
+	if out == "" || utf8.RuneCountInString(out) > maxRunes {
+		r := []rune(s)
+		if len(r) > maxRunes {
+			r = r[len(r)-maxRunes:]
+		}
+		out = strings.TrimSpace(string(r))
+	}
+	return out
 }
 
 // groupMessages keeps an assistant message with tool_calls together with its subsequent tool response messages.

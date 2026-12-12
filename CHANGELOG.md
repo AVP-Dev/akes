@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.10] - 2026-12-13
+
+### Fixed
+- Prompt prefix-cache hygiene: byte-stable prompt core (instructions, security preamble, user rules, project identity) is now a standalone system message, identical across agent-loop steps; all volatile per-turn context (summary, task, memory, retrieved history, skills, todo, UI focus, decision hints, web evidence, current date) ships as a second system message, so provider prefix caching keeps hitting the stable core instead of breaking at ~3.3K tokens.
+- Stale tool outputs are now pruned on every turn, not only under budget pressure: the 2 newest tool batches stay intact, older results keep head + tail (status/error lines survive) around an explicit marker — multi-step loops no longer re-send full historic `host.diagnostics` dumps on each step.
+- Skills index (`FormatIndexForPrompt`) sorted by name: deterministic ordering within a session, no cache invalidation from recency-based shuffling.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.10.
+
 ## [0.9.9] - 2026-12-13
 
 ### Fixed

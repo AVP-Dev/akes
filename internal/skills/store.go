@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -266,11 +267,20 @@ func (s *Store) ListRevisions(ctx context.Context, skillID string) ([]Revision, 
 }
 
 // FormatIndexForPrompt builds a compact index of available skills for the system prompt.
+// The index is sorted by name: the block is part of the byte-stable prompt
+// core, so its ordering must not depend on update recency or query timing,
+// otherwise provider prefix caching breaks on every step.
 func (s *Store) FormatIndexForPrompt(ctx context.Context, projectID string, limit int) (string, error) {
 	list, err := s.List(ctx, projectID, limit)
 	if err != nil || len(list) == 0 {
 		return "", err
 	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Name != list[j].Name {
+			return list[i].Name < list[j].Name
+		}
+		return list[i].Version < list[j].Version
+	})
 	var sb strings.Builder
 	for _, sk := range list {
 		fmt.Fprintf(&sb, "- %s (v%d): %s\n", sk.Name, sk.Version, sk.Description)

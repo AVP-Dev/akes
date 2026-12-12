@@ -29,6 +29,20 @@ type mockLLM struct {
 	calls   atomic.Int32
 }
 
+// systemPromptText concatenates all system messages. The prompt builder
+// emits a byte-stable core plus a volatile per-turn block as two separate
+// system messages; tests asserting on prompt content must see both.
+func systemPromptText(msgs []llm.Message) string {
+	var sb strings.Builder
+	for _, m := range msgs {
+		if m.Role == "system" {
+			sb.WriteString(m.Content)
+			sb.WriteString("\n")
+		}
+	}
+	return sb.String()
+}
+
 func TestFileTaskEndToEndConversationPipelineUsesExplicitTaskGrant(t *testing.T) {
 	dir := t.TempDir()
 	store, err := storage.Open(filepath.Join(dir, "akes.db"))
@@ -430,7 +444,7 @@ func TestAgentLoopAppliesToolResultDecisionToNextIteration(t *testing.T) {
 		if step == 1 {
 			return llm.ChatResponse{Model: "mock", ToolCalls: []llm.ToolCall{{ID: "tc_stage", Type: "function", Function: llm.FunctionCall{Name: "project.ping", Arguments: `{"msg":"hi"}`}}}}, nil
 		}
-		secondPrompt = req.Messages[0].Content
+		secondPrompt = systemPromptText(req.Messages)
 		return llm.ChatResponse{Model: "mock", Content: "Done"}, nil
 	}}
 	mgr := llm.NewManager(config.Default().LLM, security.NewRedactor())
@@ -905,11 +919,7 @@ func TestScriptOrFileRequestRetainsToolsDespiteToolRequiredFalse(t *testing.T) {
 		profile: prof,
 		handler: func(req llm.ChatRequest, step int) (llm.ChatResponse, error) {
 			seenToolCount = len(req.Tools)
-			for _, m := range req.Messages {
-				if m.Role == "system" {
-					seenSystem = m.Content
-				}
-			}
+			seenSystem = systemPromptText(req.Messages)
 			return llm.ChatResponse{Model: "mock", Content: "Checked."}, nil
 		},
 	}
@@ -1318,7 +1328,7 @@ func TestEmptyStreamingResponseRetriesAndReturnsAnswer(t *testing.T) {
 		if step == 1 {
 			return llm.ChatResponse{Model: "mock"}, nil
 		}
-		if step != 2 || len(req.Messages) == 0 || !strings.Contains(req.Messages[0].Content, "previous generation completed without a user-facing answer") {
+		if step != 2 || len(req.Messages) == 0 || !strings.Contains(systemPromptText(req.Messages), "previous generation completed without a user-facing answer") {
 			t.Fatalf("expected one instructed non-stream retry, step=%d messages=%+v", step, req.Messages)
 		}
 		return llm.ChatResponse{Model: "mock", Content: "Локальную модель можно подключить через раздел «Модели и провайдеры»."}, nil
@@ -1376,7 +1386,7 @@ func TestWeatherRequestRunsEnabledWebSearchForModelWithoutToolCalling(t *testing
 		if len(req.Tools) != 0 {
 			t.Fatalf("model without tool support unexpectedly received tools: %+v", req.Tools)
 		}
-		if strings.Contains(req.Messages[0].Content, "Сейчас 18 °C") && strings.Contains(req.Messages[0].Content, "weather.example/osipovichi") {
+		if combinedSystem := systemPromptText(req.Messages); strings.Contains(combinedSystem, "Сейчас 18 °C") && strings.Contains(combinedSystem, "weather.example/osipovichi") {
 			return llm.ChatResponse{Model: "mock", Content: "По результатам поиска сейчас в Осиповичах 18 °C (https://weather.example/osipovichi)."}, nil
 		}
 		return llm.ChatResponse{Model: "mock", Content: "Не удалось получить данные о погоде."}, nil
@@ -1441,9 +1451,7 @@ func TestRecallPromptRetainsRecallToolsAndStripsToolRequiredFalse(t *testing.T) 
 		profile: profile,
 		handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 			gotTools = req.Tools
-			if len(req.Messages) > 0 {
-				gotSystem = req.Messages[0].Content
-			}
+			gotSystem = systemPromptText(req.Messages)
 			return llm.ChatResponse{Model: "mock", Content: "found"}, nil
 		},
 	}
