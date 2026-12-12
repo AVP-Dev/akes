@@ -3901,6 +3901,13 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
 .reader-result-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px; }
 .reader-result-body { font-size: 12px; line-height: 1.6; color: var(--text-primary); white-space: normal; }
 .reader-text { font-size: 12px; line-height: 1.65; color: var(--text-secondary); border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+.reader-open {
+  background: none; border: 0; padding: 0; margin: 0; font: inherit;
+  color: var(--accent, #6ea8fe); text-decoration: underline; text-underline-offset: 2px;
+  cursor: pointer; text-align: left;
+}
+.reader-open:hover { opacity: 0.85; }
+.reader-ext { font-size: 0.9em; opacity: 0.7; }
 .diff-view { margin: 0; padding: 8px 0; font-family: var(--font-mono); font-size: 10.5px; line-height: 1.55; }
 .diff-line { display: flex; padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-secondary); }
 .diff-line-no { flex: 0 0 34px; color: var(--text-dim); user-select: none; text-align: right; padding-right: 8px; font-variant-numeric: tabular-nums; }

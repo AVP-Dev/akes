@@ -41,6 +41,7 @@ function buildSandbox() {
     JSON: JSON,
     isRU: function () { return true; },
     escapeHTML: null,
+    escapeAttr: null,
     tryRenderAdaptiveComponent: null,
     renderMarkdownSegment: null,
     handleDesktopExternalLinkClick: null
@@ -48,6 +49,9 @@ function buildSandbox() {
 
   const escapeMatch = appJsSource.match(/function escapeHTML\(str\)\s*\{[\s\S]*?\n  \}/);
   assert(escapeMatch, "Must find escapeHTML in app.js");
+
+  const escapeAttrMatch = appJsSource.match(/function escapeAttr\(str\)\s*\{[\s\S]*?\n  \}/);
+  assert(escapeAttrMatch, "Must find escapeAttr in app.js");
 
   const adaptiveMatch = appJsSource.match(/function tryRenderAdaptiveComponent\(lang, raw\)\s*\{[\s\S]*?\n  \}/);
   assert(adaptiveMatch, "Must find tryRenderAdaptiveComponent in app.js");
@@ -61,6 +65,7 @@ function buildSandbox() {
     var ICON_COPY = '<svg></svg>';
     var ICON_CHECK = '<svg></svg>';
     ${escapeMatch[0]}
+    ${escapeAttrMatch[0]}
     ${adaptiveMatch[0]}
     ${mdMatch[0]}
     ${externalLinkMatch[0]}
@@ -71,7 +76,7 @@ function buildSandbox() {
   return sandbox;
 }
 
-const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDesktopExternalLinkClick } = buildSandbox();
+const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDesktopExternalLinkClick } = buildSandbox();
 
 // TEST 1: XSS sanitization in escapeHTML
 (function testEscapeHTML() {
@@ -1143,13 +1148,17 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
     "Article reader section must exist in the chat inspector"
   );
   assert(
-    appJsSource.includes('data-reader-link') &&
+    appJsSource.includes('class="reader-open"') &&
+      appJsSource.includes('data-reader-url') &&
       appJsSource.includes('function initArticleReader') &&
       appJsSource.includes('/api/reader/fetch') &&
       appJsSource.includes('/api/reader/translate') &&
       appJsSource.includes('/api/reader/summarize') &&
-      appJsSource.includes('__akesUIFocus'),
-    "Chat links must open the reader panel with fetch/translate/summarize and UI focus wiring"
+      appJsSource.includes('__akesUIFocus') &&
+      appJsSource.includes('data-reader-act="back"') &&
+      appJsSource.includes('data-reader-act="focus"') &&
+      appJsSource.includes('data-reader-act="external"'),
+    "Article links must be navigation-free buttons opening the reader panel with history/focus/external actions"
   );
   assert(
     appJsSource.includes('ui_focus') &&

@@ -1148,6 +1148,10 @@
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
+  function escapeAttr(str) {
+    return escapeHTML(String(str == null ? "" : str));
+  }
+
   var ICON_COPY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
   var ICON_CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   var ICON_EDIT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
@@ -1510,7 +1514,7 @@
       });
       s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, function (_, label, url) {
         var idx = codeSlots.length;
-        codeSlots.push('<a href="' + url + '" data-reader-link="' + url + '">' + label + "</a>");
+        codeSlots.push('<button type="button" class="reader-open" data-reader-url="' + escapeAttr(url) + '">' + label + "</button>");
         return "\x00ICODE" + idx + "\x00";
       });
       s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>");
@@ -1520,7 +1524,7 @@
       s = s.replace(/(^|[\s(>])(https?:\/\/[^\s<)]+)/g, function (all, pre, url) {
         var cleanUrl = url.replace(/[.,;:!?]+$/, "");
         var trail = url.slice(cleanUrl.length);
-        return pre + '<a href="' + cleanUrl + '" data-reader-link="' + cleanUrl + '">' + cleanUrl + "</a>" + trail;
+        return pre + '<button type="button" class="reader-open" data-reader-url="' + escapeAttr(cleanUrl) + '">' + cleanUrl + "</button>" + trail;
       });
       s = s.replace(/\x00ICODE(\d+)\x00/g, function (_, idx) {
         return codeSlots[Number(idx)] || "";
@@ -7845,30 +7849,30 @@
   }
   function markExternalReaderLinks(scope) {
     var root = scope || document;
-    var links = root.querySelectorAll ? root.querySelectorAll("#akes-messages .msg-body a[data-reader-link]") : [];
-    Array.prototype.forEach.call(links, function (a) {
-      var url = a.getAttribute("href") || "";
+    var links = root.querySelectorAll ? root.querySelectorAll("#akes-messages .msg-body .reader-open[data-reader-url]") : [];
+    Array.prototype.forEach.call(links, function (b) {
+      var url = b.getAttribute("data-reader-url") || "";
       if (url && isExternalReaderUrl(url)) {
-        if (!a.querySelector(".reader-ext")) {
+        if (!b.querySelector(".reader-ext")) {
           var s = document.createElement("span");
           s.className = "reader-ext";
           s.setAttribute("aria-hidden", "true");
           s.textContent = " ↗";
-          a.appendChild(s);
+          b.appendChild(s);
         }
         var ru = typeof isRU === "function" && isRU();
-        a.setAttribute("title", ru ? "Откроется во внешнем браузере" : "Opens in external browser");
+        b.setAttribute("title", ru ? "Откроется во внешнем браузере" : "Opens in external browser");
       }
     });
   }
   function collectDigestLinks() {
     var out = [];
     var seen = Object.create(null);
-    document.querySelectorAll("#akes-messages .msg-body a[data-reader-link]").forEach(function (a) {
-      var url = a.getAttribute("href") || "";
+    document.querySelectorAll("#akes-messages .msg-body .reader-open[data-reader-url]").forEach(function (b) {
+      var url = b.getAttribute("data-reader-url") || "";
       if (!url || seen[url]) return;
       seen[url] = true;
-      out.push({ url: url, title: (a.textContent || "").trim().slice(0, 120) });
+      out.push({ url: url, title: (b.textContent || "").trim().slice(0, 120) });
     });
     return out;
   }
@@ -7879,30 +7883,67 @@
       return (i + 1) + ". " + (d.title || d.url) + " — " + d.url;
     }).join("\n");
   }
+  var readerHistory = [];
+  function readerNavState() {
+    return { canBack: readerHistory.length > 0, depth: readerHistory.length + (currentArticle ? 1 : 0) };
+  }
   function renderReaderArticle(art, opts) {
     opts = opts || {};
     var view = readerView();
     if (!view) return;
+    if (opts.push !== false && currentArticle && currentArticle.url !== art.url) {
+      readerHistory.push(currentArticle);
+      if (readerHistory.length > 20) readerHistory.shift();
+    }
     var src = readerSourceEl();
     if (src) src.textContent = (art.title || art.url || "").slice(0, 80);
     var ru = typeof isRU === "function" && isRU();
-    var textHtml = escHtml(art.text || "").replace(/\n{2,}/g, "\n\n").replace(/\n/g, "<br>");
+    var nav = readerNavState();
+    // Article body: full markdown render like chat messages (headings, lists,
+    // quotes, code). The backend already strips nav/menus/ads; here we only
+    // drop known junk lines (cookie banners, share widgets, "read also" intros).
+    var cleanText = String(art.text || "").split("\n").filter(function (ln) {
+      var t = ln.trim();
+      if (!t) return true;
+      return !/^(cookie|cookies|subscribe|newsletter|sign up|share this|follow us|read also|advertisement|sponsored)/i.test(t);
+    }).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    var textHtml = renderSafeMarkdown(cleanText) || (ru ? "Текст не извлечён." : "No text extracted.");
     view.innerHTML =
       '<div class="reader-article">' +
         '<div class="reader-title">' + escHtml(art.title || art.url) + "</div>" +
         (art.description ? '<div class="reader-desc muted">' + escHtml(art.description) + "</div>" : "") +
         (art.published_at ? '<div class="reader-meta mono">' + escHtml(art.published_at) + "</div>" : "") +
         '<div class="reader-actions">' +
+          (nav.canBack ? '<button type="button" class="btn btn-sm" data-reader-act="back">← ' + (ru ? "Назад" : "Back") + "</button>" : "") +
           '<button type="button" class="btn btn-sm" data-reader-act="translate">' + (ru ? "Перевести" : "Translate") + "</button>" +
           '<button type="button" class="btn btn-sm" data-reader-act="summary">' + (ru ? "Саммари" : "Summarize") + "</button>" +
-          '<a class="btn btn-sm" href="' + escHtml(art.url) + '" target="_blank" rel="noopener noreferrer">' + (ru ? "Открыть оригинал" : "Open original") + "</a>" +
+          '<button type="button" class="btn btn-sm" data-reader-act="focus">' + (ru ? "В контекст" : "To context") + "</button>" +
+          '<button type="button" class="btn btn-sm" data-reader-act="external" data-reader-url="' + escapeAttr(art.url) + '">' + (ru ? "Открыть в браузере ↗" : "Open in browser ↗") + "</button>" +
           '<button type="button" class="btn btn-sm" data-reader-act="close">×</button>' +
         "</div>" +
         '<div class="reader-result" data-reader-result hidden></div>' +
-        '<div class="reader-text">' + (textHtml || (ru ? "Текст не извлечён." : "No text extracted.")) + "</div>" +
+        '<div class="reader-text msg-body" data-md="1" data-md-ready="1">' + textHtml + "</div>" +
       "</div>";
     currentArticle = art;
     setReaderFocus(true);
+  }
+  function renderReaderExternal(url) {
+    var view = readerView();
+    if (!view) return;
+    var ru = typeof isRU === "function" && isRU();
+    var src = readerSourceEl();
+    if (src) src.textContent = url.slice(0, 80);
+    view.innerHTML =
+      '<div class="reader-article">' +
+        '<div class="reader-title">' + escHtml(url) + "</div>" +
+        '<p class="inspector-empty">' + escHtml(ru ? "Видео и соцсети открываются только во внешнем браузере." : "Video and social pages open only in the external browser.") + "</p>" +
+        '<div class="reader-actions">' +
+          '<button type="button" class="btn btn-sm" data-reader-act="external" data-reader-url="' + escapeAttr(url) + '">' + (ru ? "Открыть в браузере ↗" : "Open in browser ↗") + "</button>" +
+          '<button type="button" class="btn btn-sm" data-reader-act="close">×</button>' +
+        "</div>" +
+      "</div>";
+    currentArticle = null;
+    setReaderFocus(false);
   }
   function renderReaderStatus(msg) {
     var view = readerView();
@@ -7926,13 +7967,20 @@
     var view = readerView();
     var ru = typeof isRU === "function" && isRU();
     var conv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : refreshCurrentConvId();
-    if (!view) { window.open(url, "_blank", "noopener"); return; }
-    if (isExternalReaderUrl(url)) { window.open(url, "_blank", "noopener"); return; }
+    if (!view) return;
+    // External hosts never render in-panel: say so honestly with an explicit exit button.
+    if (isExternalReaderUrl(url)) {
+      renderReaderExternal(url);
+      return;
+    }
     view.innerHTML = '<p class="inspector-empty">' + (ru ? "Загружаю статью…" : "Loading article…") + "</p>";
     readerPost("/api/reader/fetch", { url: url, conversation_id: conv }).then(function (res) {
-      if (!res.ok || !res.data || res.data.external) { window.open(url, "_blank", "noopener"); return; }
+      if (!res.ok || !res.data || res.data.external) {
+        renderReaderStatus((ru ? "Открывается только во внешнем браузере: " : "Opens only in the external browser: ") + url);
+        return;
+      }
       if (!res.data.text) {
-        renderReaderStatus(ru ? "Текст не извлечён — откройте оригинал." : "No text extracted — open the original.");
+        renderReaderStatus(ru ? "Текст не извлечён — страница требует входа или это не статья." : "No text extracted — login wall or not an article.");
         return;
       }
       renderReaderArticle({ url: res.data.url || url, title: res.data.title || label || url, description: res.data.description || "", published_at: res.data.published_at || "", text: res.data.text, truncated: !!res.data.truncated }, {});
@@ -7940,7 +7988,9 @@
       if (insp && typeof insp.scrollTo === "function") { try { insp.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) {} }
       var sec = document.querySelector("[data-reader-section]");
       if (sec && typeof sec.scrollIntoView === "function") { try { sec.scrollIntoView({ block: "start" }); } catch (_) {} }
-    }).catch(function () { window.open(url, "_blank", "noopener"); });
+    }).catch(function () {
+      renderReaderStatus(ru ? "Не удалось загрузить статью." : "Failed to load the article.");
+    });
   }
   function initArticleReader() {
     if (document.documentElement.dataset.readerBound) return;
@@ -7953,12 +8003,52 @@
         var resultEl = document.querySelector("[data-reader-result]");
         if (act === "close") {
           currentArticle = null;
+          readerHistory = [];
           setReaderFocus(false);
           if (resultEl) { resultEl.hidden = true; resultEl.innerHTML = ""; }
           var view = readerView();
           if (view) view.innerHTML = '<p class="inspector-empty">' + (ru ? "Нажмите на ссылку в чате, чтобы прочитать статью здесь." : "Click a link in chat to read the article here.") + "</p>";
           var src = readerSourceEl();
           if (src) src.textContent = "";
+          return;
+        }
+        if (act === "back") {
+          var prev = readerHistory.pop();
+          if (prev) renderReaderArticle(prev, { push: false });
+          return;
+        }
+        if (act === "external") {
+          var extUrl = actBtn.getAttribute("data-reader-url") || (currentArticle && currentArticle.url) || "";
+          if (extUrl) {
+            // Honest native exit: real link click. In desktop WebView the
+            // opener plugin takes it to the system browser; in web it is a
+            // normal new-tab navigation.
+            var tmp = document.createElement("a");
+            tmp.href = extUrl;
+            tmp.target = "_blank";
+            tmp.rel = "noopener noreferrer";
+            document.body.appendChild(tmp);
+            tmp.click();
+            tmp.remove();
+          }
+          return;
+        }
+        if (act === "focus") {
+          if (!currentArticle) return;
+          var focusText = "Open article in reader panel:\n" + (currentArticle.title || currentArticle.url) + "\nURL: " + currentArticle.url + "\nText (truncated):\n" + String(currentArticle.text || "").slice(0, 1500);
+          try {
+            window.__akesUIFocus = focusText;
+            var ff = document.getElementById("akes-chat-form");
+            var fh = ff && ff.querySelector('input[name="ui_focus"]');
+            if (ff) {
+              if (!fh) { fh = document.createElement("input"); fh.type = "hidden"; fh.name = "ui_focus"; ff.appendChild(fh); }
+              fh.value = focusText.slice(0, 2048);
+            }
+            if (resultEl) {
+              resultEl.hidden = false;
+              resultEl.innerHTML = readerResultHtml(ru ? "В контексте" : "In context", ru ? "Статья добавлена в контекст: теперь можно просить саммари, перевод и разбор." : "Article added to context: you can now ask for summary, translation, analysis.");
+            }
+          } catch (_) {}
           return;
         }
         if (!currentArticle) return;
@@ -8011,16 +8101,14 @@
         else if (input) { try { form.requestSubmit(); } catch (_) {} }
         return;
       }
-      var link = evt.target.closest && evt.target.closest("a[data-reader-link]");
-      if (!link) return;
-      // Plain click (no modifiers): open in reader panel. Ctrl/Cmd/middle-click: new tab as usual.
-      if (evt.button === 1 || evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey) return;
-      var url = link.getAttribute("href") || "";
+      // Article links are <button>, not <a>: no navigation exists at all,
+      // so neither PJAX nor the desktop opener can steal the click.
+      var openBtn = evt.target.closest && evt.target.closest("button.reader-open[data-reader-url]");
+      if (!openBtn) return;
+      var url = openBtn.getAttribute("data-reader-url") || "";
       if (!url) return;
-      evt.preventDefault();
-      if (evt.stopImmediatePropagation) evt.stopImmediatePropagation();
-      openArticleInReader(url, (link.textContent || "").trim());
-    }, true);
+      openArticleInReader(url, (openBtn.textContent || "").trim());
+    });
   }
 
   function initPageModules() {
