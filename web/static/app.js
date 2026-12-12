@@ -1510,7 +1510,7 @@
       });
       s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, function (_, label, url) {
         var idx = codeSlots.length;
-        codeSlots.push('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + "</a>");
+        codeSlots.push('<a href="' + url + '" data-reader-link="' + url + '">' + label + "</a>");
         return "\x00ICODE" + idx + "\x00";
       });
       s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>");
@@ -1520,7 +1520,7 @@
       s = s.replace(/(^|[\s(>])(https?:\/\/[^\s<)]+)/g, function (all, pre, url) {
         var cleanUrl = url.replace(/[.,;:!?]+$/, "");
         var trail = url.slice(cleanUrl.length);
-        return pre + '<a href="' + cleanUrl + '" target="_blank" rel="noopener noreferrer">' + cleanUrl + "</a>" + trail;
+        return pre + '<a href="' + cleanUrl + '" data-reader-link="' + cleanUrl + '">' + cleanUrl + "</a>" + trail;
       });
       s = s.replace(/\x00ICODE(\d+)\x00/g, function (_, idx) {
         return codeSlots[Number(idx)] || "";
@@ -4943,6 +4943,7 @@
       if (attHidden && attHidden.value) initBody.set("attachment_ids", attHidden.value);
       initBody.set("async", "1");
       initBody.set("csrf_token", csrfToken());
+      if (typeof window.__akesUIFocus === "string" && window.__akesUIFocus) initBody.set("ui_focus", window.__akesUIFocus.slice(0, 2048));
 
       var draftText = msgInput ? msgInput.value : "";
       if (msgInput) {
@@ -5112,6 +5113,7 @@
     body.set("async", "1");
     body.set("csrf_token", csrfToken());
     if (new URLSearchParams(window.location.search).get("diagnostics") === "1") body.set("diagnostics", "1");
+    if (typeof window.__akesUIFocus === "string" && window.__akesUIFocus) body.set("ui_focus", window.__akesUIFocus.slice(0, 2048));
     var reqStartedAt = Date.now();
     if (activePostAbort) activePostAbort.abort();
     activePostAbort = new AbortController();
@@ -7802,10 +7804,208 @@
     };
   }
 
+  // Article reader panel: click a chat link -> JS fetch -> render in inspector.
+  // External hosts (video/social/messengers) open in the system browser.
+  var externalReaderHosts = ["youtube.com", "youtu.be", "tiktok.com", "instagram.com",
+    "t.me", "telegram.me", "x.com", "twitter.com", "facebook.com", "vk.com", "dzen.ru"];
+  var currentArticle = null;
+  function isExternalReaderUrl(url) {
+    try {
+      var host = new URL(url, window.location.origin).hostname.toLowerCase();
+      return externalReaderHosts.some(function (h) { return host === h || host.endsWith("." + h); });
+    } catch (_) { return false; }
+  }
+  function readerView() { return document.querySelector("[data-reader-view]"); }
+  function readerSourceEl() { return document.querySelector("[data-reader-source]"); }
+  function escHtml(s) {
+    var d = document.createElement("div");
+    d.textContent = s == null ? "" : String(s);
+    return d.innerHTML;
+  }
+  function setReaderFocus(open) {
+    try {
+      var payload = "";
+      if (open && currentArticle) {
+        var lines = [];
+        lines.push("Open article: " + (currentArticle.title || currentArticle.url));
+        lines.push("URL: " + currentArticle.url);
+        if (currentArticle.text) lines.push("Text (truncated): " + currentArticle.text.slice(0, 1500));
+        var digest = collectDigestLinks();
+        if (digest.length) {
+          lines.push("Last digest links:");
+          digest.slice(0, 12).forEach(function (d, i) {
+            lines.push((i + 1) + ". " + (d.title || d.url) + " — " + d.url);
+          });
+        }
+        payload = lines.join("\n");
+      }
+      window.__akesUIFocus = payload;
+    } catch (_) {}
+  }
+  function collectDigestLinks() {
+    var out = [];
+    var seen = Object.create(null);
+    document.querySelectorAll("#akes-messages .msg-body a[data-reader-link]").forEach(function (a) {
+      var url = a.getAttribute("href") || "";
+      if (!url || seen[url]) return;
+      seen[url] = true;
+      out.push({ url: url, title: (a.textContent || "").trim().slice(0, 120) });
+    });
+    return out;
+  }
+  function collectDigestLinksPayload() {
+    var digest = collectDigestLinks();
+    if (!digest.length) return "";
+    return digest.slice(0, 12).map(function (d, i) {
+      return (i + 1) + ". " + (d.title || d.url) + " — " + d.url;
+    }).join("\n");
+  }
+  function renderReaderArticle(art, opts) {
+    opts = opts || {};
+    var view = readerView();
+    if (!view) return;
+    var src = readerSourceEl();
+    if (src) src.textContent = (art.title || art.url || "").slice(0, 80);
+    var ru = typeof isRU === "function" && isRU();
+    var textHtml = escHtml(art.text || "").replace(/\n{2,}/g, "\n\n").replace(/\n/g, "<br>");
+    view.innerHTML =
+      '<div class="reader-article">' +
+        '<div class="reader-title">' + escHtml(art.title || art.url) + "</div>" +
+        (art.description ? '<div class="reader-desc muted">' + escHtml(art.description) + "</div>" : "") +
+        (art.published_at ? '<div class="reader-meta mono">' + escHtml(art.published_at) + "</div>" : "") +
+        '<div class="reader-actions">' +
+          '<button type="button" class="btn btn-sm" data-reader-act="translate">' + (ru ? "Перевести" : "Translate") + "</button>" +
+          '<button type="button" class="btn btn-sm" data-reader-act="summary">' + (ru ? "Саммари" : "Summarize") + "</button>" +
+          '<a class="btn btn-sm" href="' + escHtml(art.url) + '" target="_blank" rel="noopener noreferrer">' + (ru ? "Открыть оригинал" : "Open original") + "</a>" +
+          '<button type="button" class="btn btn-sm" data-reader-act="close">×</button>' +
+        "</div>" +
+        '<div class="reader-result" data-reader-result hidden></div>' +
+        '<div class="reader-text">' + (textHtml || (ru ? "Текст не извлечён." : "No text extracted.")) + "</div>" +
+      "</div>";
+    currentArticle = art;
+    setReaderFocus(true);
+  }
+  function renderReaderStatus(msg) {
+    var view = readerView();
+    if (!view) return;
+    view.innerHTML = '<p class="inspector-empty">' + escHtml(msg) + "</p>";
+    currentArticle = null;
+    setReaderFocus(false);
+  }
+  function readerPost(path, body) {
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    var csrf = (typeof csrfToken === "function") ? csrfToken() : "";
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+    return fetch(path, { method: "POST", credentials: "same-origin", headers: headers, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); });
+  }
+  function readerResultHtml(title, text) {
+    return '<div class="reader-result-title">' + escHtml(title) + "</div>" +
+      '<div class="reader-result-body">' + escHtml(text).replace(/\n/g, "<br>") + "</div>";
+  }
+  function openArticleInReader(url, label) {
+    var view = readerView();
+    var ru = typeof isRU === "function" && isRU();
+    var conv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : refreshCurrentConvId();
+    if (!view) { window.open(url, "_blank", "noopener"); return; }
+    if (isExternalReaderUrl(url)) { window.open(url, "_blank", "noopener"); return; }
+    view.innerHTML = '<p class="inspector-empty">' + (ru ? "Загружаю статью…" : "Loading article…") + "</p>";
+    readerPost("/api/reader/fetch", { url: url, conversation_id: conv }).then(function (res) {
+      if (!res.ok || !res.data || res.data.external) { window.open(url, "_blank", "noopener"); return; }
+      if (!res.data.text) {
+        renderReaderStatus(ru ? "Текст не извлечён — откройте оригинал." : "No text extracted — open the original.");
+        return;
+      }
+      renderReaderArticle({ url: res.data.url || url, title: res.data.title || label || url, description: res.data.description || "", published_at: res.data.published_at || "", text: res.data.text, truncated: !!res.data.truncated }, {});
+      var insp = document.querySelector("[data-inspector-body]");
+      if (insp && typeof insp.scrollTo === "function") { try { insp.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) {} }
+      var sec = document.querySelector("[data-reader-section]");
+      if (sec && typeof sec.scrollIntoView === "function") { try { sec.scrollIntoView({ block: "start" }); } catch (_) {} }
+    }).catch(function () { window.open(url, "_blank", "noopener"); });
+  }
+  function initArticleReader() {
+    var ru = typeof isRU === "function" && isRU();
+    document.addEventListener("click", function (evt) {
+      var actBtn = evt.target.closest("[data-reader-act]");
+      if (actBtn) {
+        var act = actBtn.getAttribute("data-reader-act");
+        var resultEl = document.querySelector("[data-reader-result]");
+        if (act === "close") {
+          currentArticle = null;
+          setReaderFocus(false);
+          if (resultEl) { resultEl.hidden = true; resultEl.innerHTML = ""; }
+          var view = readerView();
+          if (view) view.innerHTML = '<p class="inspector-empty">' + (ru ? "Нажмите на ссылку в чате, чтобы прочитать статью здесь." : "Click a link in chat to read the article here.") + "</p>";
+          var src = readerSourceEl();
+          if (src) src.textContent = "";
+          return;
+        }
+        if (!currentArticle) return;
+        var conv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : refreshCurrentConvId();
+        if (resultEl) {
+          resultEl.hidden = false;
+          resultEl.innerHTML = '<p class="inspector-empty">' + (ru ? "Думаю…" : "Working…") + "</p>";
+        }
+        if (act === "translate") {
+          readerPost("/api/reader/translate", { text: currentArticle.text, title: currentArticle.title, conversation_id: conv, target_lang: ru ? "Russian" : "English" }).then(function (res) {
+            if (resultEl) {
+              if (res.ok && res.data && res.data.translation) resultEl.innerHTML = readerResultHtml(ru ? "Перевод" : "Translation", res.data.translation);
+              else resultEl.innerHTML = '<p class="inspector-empty">' + escHtml((res.data && res.data.error) || "error") + "</p>";
+            }
+          });
+        } else if (act === "summary") {
+          readerPost("/api/reader/summarize", { text: currentArticle.text, title: currentArticle.title, conversation_id: conv, detail: "short" }).then(function (res) {
+            if (resultEl) {
+              if (res.ok && res.data && res.data.summary) resultEl.innerHTML = readerResultHtml(ru ? "Саммари" : "Summary", res.data.summary);
+              else resultEl.innerHTML = '<p class="inspector-empty">' + escHtml((res.data && res.data.error) || "error") + "</p>";
+            }
+          });
+        }
+        return;
+      }
+      // Digest actions: agent drops buttons like [data-digest-act="summary" data-digest-url="..."].
+      var digBtn = evt.target.closest("[data-digest-act]");
+      if (digBtn) {
+        evt.preventDefault();
+        var dact = digBtn.getAttribute("data-digest-act");
+        var durl = digBtn.getAttribute("data-digest-url") || "";
+        var dtitle = digBtn.getAttribute("data-digest-title") || "";
+        var dconv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : refreshCurrentConvId();
+        var form = document.getElementById("akes-chat-form");
+        if (!form) return;
+        var input = document.getElementById("akes-chat-input");
+        var payload = "";
+        if (dact === "summary-all") payload = ru ? "Дай саммари по всем новостям из последней сводки." : "Summarize all news from the last digest.";
+        else if (durl) payload = (ru ? "Дай саммари по статье: " : "Summarize the article: ") + (dtitle ? dtitle + " — " : "") + durl;
+        else return;
+        if (input) { input.value = payload; try { input.focus(); } catch (_) {} }
+        try {
+          var uiFocus = "Digest request from panel button.\n" + collectDigestLinksPayload();
+          if (durl) uiFocus = "Requested article: " + (dtitle || durl) + "\nURL: " + durl + "\n" + collectDigestLinksPayload();
+          var hf = form.querySelector('input[name="ui_focus"]');
+          if (!hf) { hf = document.createElement("input"); hf.type = "hidden"; hf.name = "ui_focus"; form.appendChild(hf); }
+          hf.value = uiFocus.slice(0, 2048);
+        } catch (_) {}
+        if (typeof window.akesSubmitChat === "function") window.akesSubmitChat();
+        else if (input) { try { form.requestSubmit(); } catch (_) {} }
+        return;
+      }
+      var link = evt.target.closest && evt.target.closest("a[data-reader-link]");
+      if (!link) return;
+      // Plain click (no modifiers): open in reader panel. Ctrl/Cmd/middle-click: new tab as usual.
+      if (evt.button === 1 || evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey) return;
+      var url = link.getAttribute("href") || "";
+      if (!url) return;
+      evt.preventDefault();
+      openArticleInReader(url, (link.textContent || "").trim());
+    });
+  }
+
   function initPageModules() {
     groupHistoryTools();
     initSettingsTabs();
     initHistoryModal();
+    initArticleReader();
     initProviderSettingsHelpers();
     initProjectDirBrowser();
     initChatSection();

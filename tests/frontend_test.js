@@ -21,6 +21,7 @@ const appCssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css
 const tokensCssSource = fs.readFileSync(path.join(__dirname, "../web/static/tokens.css"), "utf-8");
 const serviceWorkerSource = fs.readFileSync(path.join(__dirname, "../web/static/sw.js"), "utf-8");
 const layoutSource = fs.readFileSync(path.join(__dirname, "../web/templates/layout.html"), "utf-8");
+const routesSource = fs.readFileSync(path.join(__dirname, "../internal/app/routes.go"), "utf-8");
 const desktopUiSource = fs.readFileSync(path.join(__dirname, "../desktop/ui/index.html"), "utf-8");
 const desktopTokensSource = fs.readFileSync(path.join(__dirname, "../desktop/ui/tokens.css"), "utf-8");
 const tokensSource = fs.readFileSync(path.join(__dirname, "../web/static/tokens.css"), "utf-8");
@@ -1134,6 +1135,30 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
   console.log("✔ Test 43: Chat-first automation and lifecycle controls passed");
 })();
 
+(function testArticleReaderPanel() {
+  assert(
+    layoutSource.includes('data-reader-view') &&
+      layoutSource.includes('data-reader-section') &&
+      layoutSource.includes('data-reader-source'),
+    "Article reader section must exist in the chat inspector"
+  );
+  assert(
+    appJsSource.includes('data-reader-link') &&
+      appJsSource.includes('function initArticleReader') &&
+      appJsSource.includes('/api/reader/fetch') &&
+      appJsSource.includes('/api/reader/translate') &&
+      appJsSource.includes('/api/reader/summarize') &&
+      appJsSource.includes('__akesUIFocus'),
+    "Chat links must open the reader panel with fetch/translate/summarize and UI focus wiring"
+  );
+  assert(
+    appJsSource.includes('ui_focus') &&
+      routesSource.includes('ui_focus'),
+    "Reader UI focus must travel from the chat form to the agent turn context"
+  );
+  console.log("✔ Test 44: Article reader panel passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 43 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 44 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

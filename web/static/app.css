@@ -3890,6 +3890,17 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
   background: var(--code-card-bg);
 }
 .inspector-diff-view .inspector-empty { border: 0; }
+.inspector-reader-view { max-height: 52vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.inspector-reader-view .inspector-empty { border: 0; }
+.reader-article { display: flex; flex-direction: column; gap: 8px; }
+.reader-title { font-size: 13px; font-weight: 650; line-height: 1.4; color: var(--text-primary); }
+.reader-desc { font-size: 11.5px; line-height: 1.5; }
+.reader-meta { font-size: 10.5px; color: var(--text-dim); }
+.reader-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.reader-result { border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 8px 10px; background: var(--code-card-bg); }
+.reader-result-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px; }
+.reader-result-body { font-size: 12px; line-height: 1.6; color: var(--text-primary); white-space: normal; }
+.reader-text { font-size: 12px; line-height: 1.65; color: var(--text-secondary); border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .diff-view { margin: 0; padding: 8px 0; font-family: var(--font-mono); font-size: 10.5px; line-height: 1.55; }
 .diff-line { display: flex; padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-secondary); }
 .diff-line-no { flex: 0 0 34px; color: var(--text-dim); user-select: none; text-align: right; padding-right: 8px; font-variant-numeric: tabular-nums; }

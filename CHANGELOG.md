@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.5] - 2026-12-12
+
+### Added
+- Article reader panel in the chat inspector: click any link in chat to read the cleaned article text beside the conversation, with title, source, date, and action buttons: Translate, Summarize, Open original, close.
+- One-click Translate (target language follows UI) and fixed-format Summarize (Essence → Key facts → Conclusion, short/detailed) via the current conversation LLM provider.
+- External hosts (video, socials, messengers) open directly in the system browser instead of the reader.
+- Agent context: the open article and last digest link list travel with every message (`ui_focus`), so «дай саммари», «о чём третья», «переведи эту» resolve without re-pasting links. Digest buttons (`summary-all`, per-article) fill and send the chat input.
+- New read-only API: `POST /api/reader/fetch|translate|summarize` (SSRF-safe, capped, per-user).
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.5.
+
 ## [0.9.4] - 2026-12-12
 
 ### Improved

@@ -421,6 +421,15 @@
         </div>
       </section>
       {{end}}
+      <section class="inspector-section inspector-reader-section" data-reader-section>
+        <div class="inspector-section-head">
+          <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Статья{{else}}Article{{end}}</h3>
+          <span class="inspector-diff-file mono" data-reader-source></span>
+        </div>
+        <div class="inspector-reader-view" data-reader-view>
+          <p class="inspector-empty">{{if eq .Lang "ru"}}Нажмите на ссылку в чате, чтобы прочитать статью здесь.{{else}}Click a link in chat to read the article here.{{end}}</p>
+        </div>
+      </section>
       <section class="inspector-section inspector-diff-section">
         <div class="inspector-section-head">
           <h3 class="inspector-section-title">{{if eq .Lang "ru"}}Дифф{{else}}Diff{{end}}</h3>

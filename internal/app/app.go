@@ -37,6 +37,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/projects"
 	"github.com/AVP-Dev/akes/internal/providerhttp"
 	"github.com/AVP-Dev/akes/internal/providers"
+	"github.com/AVP-Dev/akes/internal/reader"
 	"github.com/AVP-Dev/akes/internal/review"
 	"github.com/AVP-Dev/akes/internal/scheduler"
 	"github.com/AVP-Dev/akes/internal/security"
@@ -88,6 +89,7 @@ type Application struct {
 	Attachments        *attachments.Store
 	ASR                *speech.OpenAIASR
 	Conversation       *conversation.Service
+	Reader             *reader.Service
 	Scheduler          *scheduler.Scheduler
 	Telegram           *gateway.TelegramGateway
 	TerminalActions    *terminal.ActionStore
@@ -503,6 +505,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	}
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
+	readerSvc := reader.New(llmMgr)
 	convSvc.SetExecRuntimeHook(execSvc)
 	{
 		convSvc.SetDecisionContextHook(func(ctx context.Context, in conversation.DecisionContext) conversation.DecisionHints {
@@ -1061,6 +1064,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		Attachments:        attStore,
 		ASR:                asrProv,
 		Conversation:       convSvc,
+		Reader:             readerSvc,
 		Web:                webSrv,
 		authStop:           make(chan struct{}),
 		authDone:           make(chan struct{}),

@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.5 — Article reader panel
+
+- Click a chat link → cleaned article text in the inspector panel (title, source, date, Translate/Summarize/Open-original/close). Server-side fetch reuses `webtools` SSRF guards + caps; empty/paywalled pages fall back to external open. Translate/Summarize are one-off provider calls on the conversation role; fixed digest format (Essence → Key facts → Conclusion). Agent sees the open article + last digest links via `ui_focus` (domain context → `UIFocusContext` prompt section), so free-form requests («дай саммари», «третья», «переведи эту») resolve by priority: explicit → open article → last digest. API: `POST /api/reader/*` (auth, per-user). Acceptance gate 8/8, 44/44 frontend, browser-verified (panel render, fetch, translate/summarize error path).
+
 ## Release: v0.9.4 — Chat UX, quieter logs, Playwright pin
 
 - Sidebar flags background conversations with new replies (unread dot + highlight + Chats tab counter with aria-label), cleared on open; one desktop notification per reply when the tab is hidden. Seen-state is client-side (`akes-seen-conv-updated`, UTC-safe `updated_at` comparison, pruned on delete); the open history modal refreshes live on sync. New read-only `GET /api/conversations` (limit default 200, max 500) feeds the «Вся история» modal with title search; sidebar keeps recent 30. «Очистить историю чатов» moved to Settings → assistant → Data. Acceptance gate passed 8/8 with 0 warnings; browser-verified (modal list, navigation, unread set/clear, settings move).

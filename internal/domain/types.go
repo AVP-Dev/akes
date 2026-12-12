@@ -15,6 +15,7 @@ const (
 	convContextKey   ctxKey = "conversation_id"
 	taskContextKey   ctxKey = "task_id"
 	execScopeKey     ctxKey = "execution_scope_id"
+	uiFocusKey       ctxKey = "ui_focus"
 )
 
 // UserRole defines the two human account roles in AKES.
@@ -136,6 +137,25 @@ func ExecutionScopeID(ctx context.Context) string {
 	}
 	id, _ := ctx.Value(execScopeKey).(string)
 	return id
+}
+
+// WithUIFocus attaches the user-visible UI focus (open article, digest list)
+// to a context so the agent loop can resolve references like "this article".
+// The value is display metadata (titles, URLs, short text) — never secrets.
+func WithUIFocus(ctx context.Context, focus string) context.Context {
+	if focus == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, uiFocusKey, focus)
+}
+
+// UIFocus extracts the UI focus payload from context or returns empty string.
+func UIFocus(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	s, _ := ctx.Value(uiFocusKey).(string)
+	return s
 }
 
 // CorrelationID extracts the correlation ID from context or returns empty string.

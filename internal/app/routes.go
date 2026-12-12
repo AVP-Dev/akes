@@ -60,6 +60,9 @@ func (a *Application) mountWebRoutes() {
 		mux.HandleFunc("POST /api/conversations/{id}/stop", authWrap(a.handleStopConversation))
 		mux.HandleFunc("POST /api/conversations/{id}/steer", authWrap(a.handleSteerConversation))
 		mux.HandleFunc("GET /api/sync", authWrap(a.handleSyncState))
+		mux.HandleFunc("POST /api/reader/fetch", authWrap(a.handleReaderFetch))
+		mux.HandleFunc("POST /api/reader/translate", authWrap(a.handleReaderTranslate))
+		mux.HandleFunc("POST /api/reader/summarize", authWrap(a.handleReaderSummarize))
 		mux.HandleFunc("GET /api/conversations/{id}/export", authWrap(a.handleExportConversation))
 		mux.HandleFunc("POST /api/tools/toggle", authWrap(a.handleToggleToolGroup))
 		mux.HandleFunc("POST /api/terminal/actions/{id}/approve", authWrap(a.handleApproveTerminalAction))
@@ -915,6 +918,12 @@ func (a *Application) handlePostMessage(w http.ResponseWriter, r *http.Request) 
 	turnCtx := r.Context()
 	if r.FormValue("diagnostics") == "1" {
 		turnCtx = conversation.WithPromptDiagnostics(turnCtx)
+	}
+	if focus := strings.TrimSpace(r.FormValue("ui_focus")); focus != "" {
+		if len(focus) > 2048 {
+			focus = focus[:2048]
+		}
+		turnCtx = domain.WithUIFocus(turnCtx, focus)
 	}
 	if async {
 		if a.Conversation.IsRunning(convID) {
