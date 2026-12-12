@@ -51,7 +51,10 @@ func validateSchemaValue(toolName, path string, value any) error {
 		return fmt.Errorf("tool %q: %s.type is required", toolName, path)
 	}
 
-	if rawProps, ok := obj["properties"]; ok && rawProps != nil {
+	if rawProps, ok := obj["properties"]; ok {
+		if rawProps == nil {
+			return fmt.Errorf("tool %q: %s.properties must not be null", toolName, path)
+		}
 		props, ok := rawProps.(map[string]any)
 		if !ok {
 			return fmt.Errorf("tool %q: %s.properties must be an object, got %T", toolName, path, rawProps)
@@ -79,7 +82,10 @@ func validateSchemaValue(toolName, path string, value any) error {
 		}
 	}
 
-	if rawEnum, ok := obj["enum"]; ok && rawEnum != nil {
+	if rawEnum, ok := obj["enum"]; ok {
+		if rawEnum == nil {
+			return fmt.Errorf("tool %q: %s.enum must be an array, got null", toolName, path)
+		}
 		if _, ok := rawEnum.([]any); !ok {
 			if _, ok := rawEnum.([]string); !ok {
 				return fmt.Errorf("tool %q: %s.enum must be an array, got %T", toolName, path, rawEnum)
@@ -87,7 +93,10 @@ func validateSchemaValue(toolName, path string, value any) error {
 		}
 	}
 
-	if rawItems, ok := obj["items"]; ok && rawItems != nil {
+	if rawItems, ok := obj["items"]; ok {
+		if rawItems == nil {
+			return fmt.Errorf("tool %q: %s.items must be a schema or array of schemas, got null", toolName, path)
+		}
 		switch items := rawItems.(type) {
 		case map[string]any:
 			if err := validateSchemaValue(toolName, path+".items", items); err != nil {
@@ -108,7 +117,10 @@ func validateSchemaValue(toolName, path string, value any) error {
 		}
 	}
 
-	if rawAdditional, ok := obj["additionalProperties"]; ok && rawAdditional != nil {
+	if rawAdditional, ok := obj["additionalProperties"]; ok {
+		if rawAdditional == nil {
+			return fmt.Errorf("tool %q: %s.additionalProperties must be a boolean or schema, got null", toolName, path)
+		}
 		switch additional := rawAdditional.(type) {
 		case bool:
 		case map[string]any:
