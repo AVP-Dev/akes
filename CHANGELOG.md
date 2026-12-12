@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.6] - 2026-12-12
+
+### Fixed
+- Article links always open the in-panel reader on plain click: capture-phase interception with stopImmediatePropagation, so the desktop external-link handler can no longer steal the click into the system browser. Modifiers (Ctrl/Cmd/Shift/middle-click) still open a new tab.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.6.
+
 ## [0.9.5] - 2026-12-12
 
 ### Added

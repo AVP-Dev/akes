@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.6 — Reader click capture fix
+
+- Article reader links intercept clicks in the capture phase (`stopImmediatePropagation`), so the desktop external-link handler no longer steals plain clicks into the system browser. Verified: click stays on page, article renders in panel. Core and Desktop aligned at 0.9.6.
+
 ## Release: v0.9.5 — Article reader panel
 
 - Click a chat link → cleaned article text in the inspector panel (title, source, date, Translate/Summarize/Open-original/close). Server-side fetch reuses `webtools` SSRF guards + caps; empty/paywalled pages fall back to external open. Translate/Summarize are one-off provider calls on the conversation role; fixed digest format (Essence → Key facts → Conclusion). Agent sees the open article + last digest links via `ui_focus` (domain context → `UIFocusContext` prompt section), so free-form requests («дай саммари», «третья», «переведи эту») resolve by priority: explicit → open article → last digest. API: `POST /api/reader/*` (auth, per-user). Acceptance gate 8/8, 44/44 frontend, browser-verified (panel render, fetch, translate/summarize error path).
