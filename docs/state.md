@@ -1,9 +1,9 @@
 # State Ledger — AKES
 
-## Unreleased — Chat UX: unread badges, full history modal, clear-history in settings
+## Release: v0.9.4 — Chat UX, quieter logs, Playwright pin
 
 - Sidebar flags background conversations with new replies (unread dot + highlight + Chats tab counter with aria-label), cleared on open; one desktop notification per reply when the tab is hidden. Seen-state is client-side (`akes-seen-conv-updated`, UTC-safe `updated_at` comparison, pruned on delete); the open history modal refreshes live on sync. New read-only `GET /api/conversations` (limit default 200, max 500) feeds the «Вся история» modal with title search; sidebar keeps recent 30. «Очистить историю чатов» moved to Settings → assistant → Data. Acceptance gate passed 8/8 with 0 warnings; browser-verified (modal list, navigation, unread set/clear, settings move).
-- Logging: `tool schema dump` moved to debug (`AKES_LOG_LEVEL=debug`, new `Logger.Debug` + level env), template render buffers output so client disconnects log as warnings instead of page-killing errors, user-cancelled retrieval logs at info. Sidebar/header templates tolerate missing conversation data; `newPageData` defaults `Data` to an empty map. Playwright MCP pinned to `0.0.34` in prod config (schema gait from `@latest` broke discovery).
+- Logging: `tool schema dump` moved to debug (`AKES_LOG_LEVEL=debug`, new `Logger.Debug` + level env), template render buffers output so client disconnects log as warnings instead of page-killing errors, user-cancelled retrieval logs at info. Sidebar/header templates tolerate missing conversation data; `newPageData` defaults `Data` to an empty map. Playwright MCP pinned to `0.0.34` in prod config (schema gait from `@latest` broke discovery). Core and Desktop versions aligned at 0.9.4.
 
 ## Release: v0.9.3 — Typed Nil Array Normalization in Tool Schemas
 

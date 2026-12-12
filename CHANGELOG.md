@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.4] - 2026-12-12
 
 ### Improved
 - Sidebar chat list flags background conversations with new replies: unread dot, highlighted row, and a counter badge on the Chats tab; opening the conversation clears it. A desktop notification fires once per reply when the tab is hidden. Seen-state prunes removed conversations; the open history modal refreshes live.
@@ -11,6 +11,9 @@
 - Template rendering no longer aborts the whole page when the client disconnects mid-render: buffer first, log disconnects as warnings. Sidebar and header tolerate missing conversation data.
 - Tool schema dump moved to debug level (`AKES_LOG_LEVEL=debug` enables it); default logs keep only `tool + sha256 + bytes`.
 - User-cancelled memory retrieval no longer logs as an error.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.4.
 
 ## [0.9.3] - 2026-12-12
 
