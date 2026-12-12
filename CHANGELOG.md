@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.7] - 2026-12-12
+
+### Fixed
+- Article links are navigation-free buttons: no `<a href>` in chat output, so the desktop WebView opener and PJAX can no longer hijack the click into an external browser.
+- Reader panel header gains history stack (Back), «В контекст» action, and an honest «Открыть в браузере» native exit.
+- Article body renders full markdown (headings, lists, quotes, code) with junk-line filtering; external hosts show an explicit panel with an exit button instead of a silent redirect.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.7.
+
 ## [0.9.6] - 2026-12-12
 
 ### Fixed

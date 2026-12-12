@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.7 — Navigation-free reader links
+
+- Chat article links are `<button class="reader-open">` with `data-reader-url`: zero navigation exists, so desktop opener/PJAX cannot steal the click. Reader panel adds history Back, «В контекст», and explicit «Открыть в браузере» native exit via a real link click. Article body uses full markdown render with junk filtering. Verified in browser: click stays on page, panel renders. Core and Desktop aligned at 0.9.7.
+
 ## Release: v0.9.6 — Reader click capture fix
 
 - Article reader links intercept clicks in the capture phase (`stopImmediatePropagation`), so the desktop external-link handler no longer steals plain clicks into the system browser. Verified: click stays on page, article renders in panel. Core and Desktop aligned at 0.9.6.
