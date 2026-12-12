@@ -174,3 +174,47 @@ func TestValidateToolSchema_AcceptsValidNestedSchemas(t *testing.T) {
 		t.Fatalf("valid nested schema rejected: %v", err)
 	}
 }
+
+func TestValidateToolSchema_AcceptsNestedSchemasWithoutType(t *testing.T) {
+	def := ToolDefinition{
+		Type: "function",
+		Function: FunctionSchema{
+			Name: "mcp.server.optional-type",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"filter": map[string]any{
+						"properties": map[string]any{
+							"minimum": map[string]any{"minimum": 1},
+						},
+					},
+					"constraints": map[string]any{
+						"allOf": []any{
+							map[string]any{"minimum": 1},
+							map[string]any{"maximum": 10},
+						},
+					},
+				},
+			},
+		},
+	}
+	if err := ValidateToolSchema(def); err != nil {
+		t.Fatalf("valid nested JSON Schema without type was rejected: %v", err)
+	}
+}
+
+func TestValidateToolSchema_RequiresObjectRootParameters(t *testing.T) {
+	for _, schema := range []map[string]any{
+		{"properties": map[string]any{}},
+		{"type": "string"},
+		{"type": nil},
+	} {
+		def := ToolDefinition{
+			Type: "function",
+			Function: FunctionSchema{Name: "mcp.server.invalid-root", Parameters: schema},
+		}
+		if err := ValidateToolSchema(def); err == nil {
+			t.Fatalf("expected invalid root parameters to be rejected: %#v", schema)
+		}
+	}
+}
