@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.3 — Typed Nil Array Normalization in Tool Schemas
+
+- Normalize typed nil array values (`[]any(nil)`, `[]string(nil)`) in tool schemas so JSON Schema keywords serialize as arrays instead of `null` (PR #12, merged as `d113580`). Regression coverage at schema and JSON serialization level. Core and Desktop versions aligned at 0.9.3.
+
 ## Release: v0.9.2 — Provider-Bound Tool Schema Sanitization
 
 - Sanitize tool schemas before provider submission instead of failing the agent turn: null JSON Schema constraints from MCP servers are dropped or replaced with permissive defaults; only unrepairable definitions fail fast. MCP discovery no longer aborts on missing or null `inputSchema`. Regression coverage spans schema, payload, registry, and MCP discovery. Core and Desktop versions aligned at 0.9.2. Acceptance gate passed 8/8 with 0 warnings.

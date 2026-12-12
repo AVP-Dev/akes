@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.3] - 2026-12-12
+
+### Fixed
+- Normalize typed nil array values in tool schemas so JSON Schema keywords (`required`, `enum`, `anyOf`) serialize as arrays instead of `null` (PR #12).
+- Add regression coverage for typed nil schema arrays at schema and JSON serialization level.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.3.
+
 ## [0.9.2] - 2026-12-12
 
 ### Fixed
