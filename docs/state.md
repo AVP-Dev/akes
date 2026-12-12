@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.9 — Popover clamp, reader back button
+
+- Model picker popover anchored right + JS-clamped to viewport. Reader back via history with fallback. Core and Desktop aligned at 0.9.9.
+
 ## Release: v0.9.8 — Server-rendered reader page
 
 - Reader is `GET /reader?url=` server-rendered page: chat links are plain same-origin anchors, zero JS interception, desktop opener and PJAX cannot steal the click. Translate/Summarize accept JSON and form posts. Browser-verified end to end. Core and Desktop aligned at 0.9.8.

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.9] - 2026-12-13
+
+### Fixed
+- Topbar popovers (model picker) no longer overflow past the right edge: right-anchored CSS plus JS viewport clamp on open.
+- Reader «В чат» returns via history with conversation fallback; external links explicitly open in a new tab.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.9.
+
 ## [0.9.8] - 2026-12-13
 
 ### Fixed
