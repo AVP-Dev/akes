@@ -191,7 +191,10 @@ func sanitizeValue(path string, value any, issues *[]ToolSchemaIssue) (any, bool
 				}
 				out[key] = next
 			} else {
-				out[key] = raw
+				// Use the normalized slice returned by schemaArray. A typed nil
+				// slice is not equal to nil as an interface value, but encoding/json
+				// serializes it as null rather than [].
+				out[key] = items
 			}
 		case key == "items":
 			if tuple, ok := schemaArray(raw); ok {
@@ -452,6 +455,9 @@ func validateSchemaValue(toolName, path string, value any) error {
 func schemaArray(value any) ([]any, bool) {
 	switch items := value.(type) {
 	case []any:
+		if items == nil {
+			return []any{}, true
+		}
 		return items, true
 	case []string:
 		out := make([]any, len(items))
