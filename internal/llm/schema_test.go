@@ -91,3 +91,86 @@ func TestValidateToolSchema_RejectsNullSchemaFields(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateToolSchema_RecursesThroughCompositionAndDefinitions(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema map[string]any
+	}{
+		{
+			name: "anyOf enum null",
+			schema: map[string]any{"type": "object", "anyOf": []any{
+				map[string]any{"type": "string", "enum": nil},
+			}},
+		},
+		{
+			name: "oneOf required null",
+			schema: map[string]any{"type": "object", "oneOf": []any{
+				map[string]any{"type": "object", "required": nil},
+			}},
+		},
+		{
+			name: "allOf properties null",
+			schema: map[string]any{"type": "object", "allOf": []any{
+				map[string]any{"type": "object", "properties": nil},
+			}},
+		},
+		{
+			name: "definitions nested array items null",
+			schema: map[string]any{"type": "object", "definitions": map[string]any{
+				"entry": map[string]any{"type": "array", "items": nil},
+			}},
+		},
+		{
+			name: "dependentSchemas nested schema null",
+			schema: map[string]any{"type": "object", "dependentSchemas": map[string]any{
+				"flag": map[string]any{"type": "string", "enum": nil},
+			}},
+		},
+		{
+			name:   "prefixItems null",
+			schema: map[string]any{"type": "array", "prefixItems": nil},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			def := ToolDefinition{
+				Type: "function",
+				Function: FunctionSchema{
+					Name:       "mcp.server.tool",
+					Parameters: tt.schema,
+				},
+			}
+			if err := ValidateToolSchema(def); err == nil {
+				t.Fatal("expected nested invalid schema to be rejected")
+			}
+		})
+	}
+}
+
+func TestValidateToolSchema_AcceptsValidNestedSchemas(t *testing.T) {
+	def := ToolDefinition{
+		Type: "function",
+		Function: FunctionSchema{
+			Name: "mcp.server.valid",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"mode": map[string]any{"type": "string", "enum": []any{"fast", "safe"}},
+				},
+				"anyOf": []any{
+					map[string]any{"type": "object", "properties": map[string]any{
+						"count": map[string]any{"type": "integer"},
+					}},
+					map[string]any{"type": "null"},
+				},
+				"$defs": map[string]any{
+					"label": map[string]any{"type": "string"},
+				},
+			},
+		},
+	}
+	if err := ValidateToolSchema(def); err != nil {
+		t.Fatalf("valid nested schema rejected: %v", err)
+	}
+}
