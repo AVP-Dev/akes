@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -528,6 +529,9 @@ func (s *Server) newPageData(r *http.Request, activeNav, titleKey string) pageDa
 		sidebarConvs = s.pageDataLoader(r.Context(), "sidebar_convs", r)
 		sidebarTasks = s.pageDataLoader(r.Context(), "sidebar_tasks", r)
 	}
+	if data == nil {
+		data = map[string]any{"ActiveConv": map[string]any{}}
+	}
 	s.bootstrapMu.Lock()
 	bootPath := s.bootstrapPath
 	s.bootstrapMu.Unlock()
@@ -962,12 +966,17 @@ func (s *Server) handleRevokeOwnSessions(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) renderTemplate(w http.ResponseWriter, name string, data any) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.templates.ExecuteTemplate(w, name, data); err != nil {
+	var buf bytes.Buffer
+	if err := s.templates.ExecuteTemplate(&buf, name, data); err != nil {
 		if s.logger != nil {
 			s.logger.Error(context.Background(), "template render error", "template", name, "err", err)
 		}
 		http.Error(w, "internal render error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if _, err := w.Write(buf.Bytes()); err != nil && s.logger != nil {
+		s.logger.Warn(context.Background(), "template write failed (client gone)", "template", name, "err", err)
 	}
 }
 

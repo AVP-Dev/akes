@@ -131,6 +131,45 @@ a:hover { text-decoration: underline; }
 }
 .history-row:hover { background: var(--surface-high); }
 .history-row.active { background: var(--surface-high); color: var(--foreground); }
+.history-row.has-unread { box-shadow: inset 2px 0 0 var(--primary); }
+.history-row.has-unread .history-item { color: var(--foreground); font-weight: 600; }
+.unread-dot {
+  flex-shrink: 0;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--primary);
+  margin-left: 0.5rem;
+}
+.akes-history-row .unread-dot { margin-left: 0; }
+#sidebar-chats-tab { position: relative; }
+.chats-tab-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--primary); color: #fff;
+  font-size: 0.7rem; font-weight: 700; line-height: 1;
+  margin-left: 0.35rem;
+}
+.panel-history-btn {
+  background: none; border: none; cursor: pointer; width: 100%;
+  font: inherit; text-align: left;
+}
+.akes-history-card { max-width: 560px; max-height: min(80vh, 640px); display: flex; flex-direction: column; }
+.akes-history-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.6rem; }
+.akes-history-head .akes-modal-title { margin: 0; }
+.akes-history-search { width: 100%; margin-bottom: 0.6rem; }
+.akes-history-list { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; min-height: 120px; }
+.akes-history-row {
+  display: flex; align-items: center; gap: 0.55rem;
+  padding: 0.45rem 0.6rem; border-radius: var(--radius);
+  color: var(--muted-foreground); text-decoration: none;
+}
+.akes-history-row:hover { background: var(--surface-high); color: var(--foreground); text-decoration: none; }
+.akes-history-row.active { background: var(--surface-high); color: var(--foreground); }
+.akes-history-row.has-unread { box-shadow: inset 2px 0 0 var(--primary); }
+.akes-history-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.akes-history-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.88rem; }
+.akes-history-row.has-unread .akes-history-title { color: var(--foreground); font-weight: 600; }
+.akes-history-meta { font-size: 0.72rem; color: var(--muted-foreground); }
+.akes-history-status { margin-top: 0.6rem; }
 .history-item {
   flex: 1;
   min-width: 0;

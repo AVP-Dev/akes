@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Improved
+- Sidebar chat list flags background conversations with new replies: unread dot, highlighted row, and a counter badge on the Chats tab; opening the conversation clears it. A desktop notification fires once per reply when the tab is hidden. Seen-state prunes removed conversations; the open history modal refreshes live.
+- Full conversation history moved into a «Вся история» modal with title search; the sidebar keeps recent chats.
+- «Очистить историю чатов» moved from the chat sidebar to Settings → assistant → Data (same action and confirm text).
+
+### Fixed
+- Template rendering no longer aborts the whole page when the client disconnects mid-render: buffer first, log disconnects as warnings. Sidebar and header tolerate missing conversation data.
+- Tool schema dump moved to debug level (`AKES_LOG_LEVEL=debug` enables it); default logs keep only `tool + sha256 + bytes`.
+- User-cancelled memory retrieval no longer logs as an error.
+
 ## [0.9.3] - 2026-12-12
 
 ### Fixed

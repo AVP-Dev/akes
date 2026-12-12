@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -125,7 +126,7 @@ func NewLogger(logFilePath string, maxBytes int64, keep int, redactor *security.
 	}
 	mw := io.MultiWriter(writers...)
 	handler := slog.NewJSONHandler(mw, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
+		Level: logLevelFromEnv(),
 		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 			if a.Value.Kind() == slog.KindString {
 				a.Value = slog.StringValue(redactor.Redact(a.Value.String()))
@@ -144,12 +145,44 @@ func NewLogger(logFilePath string, maxBytes int64, keep int, redactor *security.
 	}, nil
 }
 
+// logLevelFromEnv resolves the slog level from AKES_LOG_LEVEL
+// (debug/info/warn/error, default info). Debug stays off unless asked.
+func logLevelFromEnv() slog.Level {
+	switch logLevelName() {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}
+
+func logLevelName() string {
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("AKES_LOG_LEVEL"))); v {
+	case "debug", "info", "warn", "warning", "error":
+		if v == "warning" {
+			return "warn"
+		}
+		return v
+	default:
+		return "info"
+	}
+}
+
 // WithContext attaches correlation_id from ctx if present.
 func (l *Logger) WithContext(ctx context.Context) *slog.Logger {
 	if cid := domain.CorrelationID(ctx); cid != "" {
 		return l.base.With("correlation_id", cid)
 	}
 	return l.base
+}
+
+// Debug logs a debug event. Disabled by default; set AKES_LOG_LEVEL=debug.
+func (l *Logger) Debug(ctx context.Context, msg string, args ...any) {
+	l.WithContext(ctx).Debug(l.redactor.Redact(msg), args...)
 }
 
 // Info logs an info event.

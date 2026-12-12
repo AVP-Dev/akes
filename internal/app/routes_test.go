@@ -61,6 +61,52 @@ func TestChatPageDataIncludesOwnedAttachmentMetadata(t *testing.T) {
 	}
 }
 
+func TestHandleListConversationsReturnsOwnedSidebarList(t *testing.T) {
+	app := newTestApp(t)
+	u, err := app.Users.CreateFirstAdmin(context.Background(), "admin", "hash", "ru", "dark")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), u)
+	conv, err := app.Conversation.CreateConversation(ctx, "", "History one", "ru")
+	if err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	if _, err := app.Conversation.AppendMessage(ctx, conversation.StoredMessage{
+		Conversation: conv.ID,
+		Role:         "user",
+		Content:      "hello",
+	}); err != nil {
+		t.Fatalf("append message: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/conversations?limit=500", nil)
+	req = req.WithContext(ctx)
+	rr := httptest.NewRecorder()
+	app.handleListConversations(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("list conversations status = %d, want 200", rr.Code)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	list, ok := got["conversations"].([]any)
+	if !ok || len(list) != 1 {
+		t.Fatalf("expected 1 conversation, got %+v", got)
+	}
+	item, ok := list[0].(map[string]any)
+	if !ok || item["id"] != conv.ID || item["title"] != "History one" {
+		t.Fatalf("unexpected conversation payload: %+v", item)
+	}
+	if _, ok := item["updated_at"]; !ok {
+		t.Fatalf("conversation payload must include updated_at for unread tracking: %+v", item)
+	}
+	if _, hasMessages := item["messages"]; hasMessages {
+		t.Fatalf("list endpoint must not expose message content: %+v", item)
+	}
+}
+
 func TestFilterTasksForQuickSearch(t *testing.T) {
 	items := []tasks.Task{
 		{ID: "tsk-1", Title: "Improve Sidebar", Description: "Keyboard navigation"},

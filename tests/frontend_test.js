@@ -1114,6 +1114,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
   const automationHtml = fs.readFileSync(path.join(__dirname, "../web/templates/automations.html"), "utf-8");
   const memoryHtml = fs.readFileSync(path.join(__dirname, "../web/templates/memory.html"), "utf-8");
   const tasksHtml = fs.readFileSync(path.join(__dirname, "../web/templates/tasks.html"), "utf-8");
+  const settingsHtml = fs.readFileSync(path.join(__dirname, "../web/templates/settings.html"), "utf-8");
   assert(
     layoutSource.includes('href="/automations"') &&
       layoutSource.includes('{{template "automations_body" .}}') &&
@@ -1127,7 +1128,7 @@ const { escapeHTML, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDes
     tasksHtml.includes('href="/"') && tasksHtml.includes("Create task in chat") &&
       memoryHtml.includes('action="/memory/archive-all"') &&
       memoryHtml.includes("Archive all active memory") &&
-      layoutSource.includes('action="/conversations/clear"'),
+      settingsHtml.includes('action="/conversations/clear"'),
     "Chat must be primary for task entry and history/memory lifecycle actions must be explicit"
   );
   console.log("✔ Test 43: Chat-first automation and lifecycle controls passed");

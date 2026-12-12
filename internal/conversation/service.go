@@ -1289,7 +1289,11 @@ func (s *Service) logRetrieval(ctx context.Context, source string, count int, te
 	args := []any{"source", source, "results", count, "duration_ms", time.Since(started).Milliseconds(), "estimated_tokens", tokens}
 	if err != nil {
 		args = append(args, "error", s.redactor.Redact(err.Error()))
-		s.logger.Error(ctx, "retrieval", args...)
+		if errors.Is(err, context.Canceled) {
+			s.logger.Info(ctx, "retrieval", args...)
+		} else {
+			s.logger.Error(ctx, "retrieval", args...)
+		}
 		return
 	}
 	s.logger.Info(ctx, "retrieval", args...)
@@ -2294,9 +2298,9 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				if b, mErr := json.Marshal(params); mErr == nil {
 					sum := sha256.Sum256(b)
 					if os.Getenv("AKES_DEBUG_TOOL_SCHEMAS") == "1" {
-						s.logger.Info(stepCtx, "tool schema dump", "tool", td.Function.Name, "schema_sha256", hex.EncodeToString(sum[:]), "schema_bytes", len(b), "parameters", string(b))
+						s.logger.Debug(stepCtx, "tool schema dump", "tool", td.Function.Name, "schema_sha256", hex.EncodeToString(sum[:]), "schema_bytes", len(b), "parameters", string(b))
 					} else {
-						s.logger.Info(stepCtx, "tool schema dump", "tool", td.Function.Name, "schema_sha256", hex.EncodeToString(sum[:]), "schema_bytes", len(b))
+						s.logger.Debug(stepCtx, "tool schema dump", "tool", td.Function.Name, "schema_sha256", hex.EncodeToString(sum[:]), "schema_bytes", len(b))
 					}
 				}
 			}

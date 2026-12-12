@@ -3,7 +3,8 @@
 {{$activeID := .ActiveID}}
 {{$csrf := .CSRFToken}}
 {{$lang := .Lang}}
-<div class="history-row {{if eq $c.ID $activeID}}active{{end}} {{if $c.Pinned}}pinned{{end}}" data-conv-row="{{$c.ID}}">
+<div class="history-row {{if eq $c.ID $activeID}}active{{end}} {{if $c.Pinned}}pinned{{end}}" data-conv-row="{{$c.ID}}" data-conv-updated="{{$c.UpdatedAt}}">
+  <span class="unread-dot" aria-hidden="true" hidden></span>
   <a class="history-item" href="/?conv={{$c.ID}}" title="{{$c.Title}}">
     {{if $c.Pinned}}<svg class="ico ico-xs history-pin-ico" aria-hidden="true"><use href="#ico-pin"/></svg>{{end}}
     <span class="history-item-title">{{$c.Title}}</span>
@@ -207,10 +208,10 @@
     </button>
   </div>
   {{template "sidebar_list_switch" (dict "Convs" .SidebarConvs "Tasks" .SidebarTasks "ActiveID" .Data.ActiveConv.ID "CSRFToken" .CSRFToken "Lang" .Lang)}}
-  <form method="post" action="/conversations/clear" class="panel-add" onsubmit="return confirm('{{if eq .Lang "ru"}}Безвозвратно удалить все диалоги и сообщения этого аккаунта? Память и проекты не затрагиваются.{{else}}Permanently delete all conversations and messages for this account? Memory and projects are not affected.{{end}}')">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <button class="btn btn-sm btn-danger" type="submit">{{if eq .Lang "ru"}}Очистить историю чатов{{else}}Clear chat history{{end}}</button>
-  </form>
+  <button type="button" class="panel-add panel-history-btn" data-history-open>
+    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-history"/></svg>
+    <span>{{if eq .Lang "ru"}}Вся история{{else}}All history{{end}}</span>
+  </button>
 {{else if eq .ActiveNav "projects"}}
   {{$d := .Data}}
   <form method="get" action="/projects" class="panel-search-form">
@@ -777,6 +778,17 @@
       <button type="button" id="akes-modal-cancel" class="btn btn-sm"></button>
       <button type="button" id="akes-modal-ok" class="btn btn-primary btn-sm"></button>
     </div>
+  </div>
+</div>
+<div id="akes-history-modal" class="akes-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="akes-history-title">
+  <div class="akes-modal-card akes-history-card">
+    <div class="akes-history-head">
+      <h3 id="akes-history-title" class="akes-modal-title">{{if eq .Lang "ru"}}Вся история{{else}}All history{{end}}</h3>
+      <button type="button" class="icon-btn" data-history-close aria-label="{{if eq .Lang "ru"}}Закрыть{{else}}Close{{end}}">×</button>
+    </div>
+    <input id="akes-history-search" class="input akes-history-search" type="search" placeholder="{{if eq .Lang "ru"}}Поиск по названиям…{{else}}Search titles…{{end}}" aria-label="{{if eq .Lang "ru"}}Поиск по названиям{{else}}Search titles{{end}}">
+    <div id="akes-history-list" class="akes-history-list" role="list"></div>
+    <div id="akes-history-status" class="muted text-sm akes-history-status"></div>
   </div>
 </div>
 </body>

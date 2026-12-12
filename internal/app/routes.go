@@ -44,6 +44,7 @@ func (a *Application) mountWebRoutes() {
 		a.registerGitHubRoutes(mux, authWrap)
 		// Conversations & Agent Loop
 		mux.HandleFunc("POST /conversations", authWrap(a.handleCreateConversation))
+		mux.HandleFunc("GET /api/conversations", authWrap(a.handleListConversations))
 		mux.HandleFunc("POST /conversations/{id}/delete", authWrap(a.handleDeleteConversation))
 		mux.HandleFunc("POST /conversations/clear", authWrap(a.handleClearConversationHistory))
 		mux.HandleFunc("POST /conversations/{id}/rename", authWrap(a.handleRenameConversation))
@@ -663,6 +664,34 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 		}
 	}
 	return nil
+}
+
+func (a *Application) handleListConversations(w http.ResponseWriter, r *http.Request) {
+	limit := 200
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	convs, err := a.Conversation.ListSidebarConversations(r.Context(), limit)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	out := make([]map[string]any, 0, len(convs))
+	for _, c := range convs {
+		out = append(out, map[string]any{
+			"id":         c.ID,
+			"title":      c.Title,
+			"updated_at": c.UpdatedAt,
+			"pinned":     c.Pinned,
+		})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"conversations": out})
 }
 
 func (a *Application) handleCreateConversation(w http.ResponseWriter, r *http.Request) {

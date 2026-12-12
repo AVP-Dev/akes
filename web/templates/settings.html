@@ -401,6 +401,19 @@
         </form>
       </details>
     </div>
+
+    <div class="card">
+      <div class="row-between row-wrap gap-xs mb-xs">
+        <div>
+          <h2 class="card-title m-0">{{if $ru}}Данные{{else}}Data{{end}}</h2>
+          <p class="muted text-sm mt-xs">{{if $ru}}Безвозвратно удалить все диалоги и сообщения этого аккаунта. Память и проекты не затрагиваются.{{else}}Permanently delete all conversations and messages for this account. Memory and projects are not affected.{{end}}</p>
+        </div>
+      </div>
+      <form method="post" action="/conversations/clear" onsubmit="return confirm('{{if $ru}}Безвозвратно удалить все диалоги и сообщения этого аккаунта? Память и проекты не затрагиваются.{{else}}Permanently delete all conversations and messages for this account? Memory and projects are not affected.{{end}}')">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button class="btn btn-sm btn-danger" type="submit">{{if $ru}}Очистить историю чатов{{else}}Clear chat history{{end}}</button>
+      </form>
+    </div>
   </section>
 
   <section class="settings-panel" data-settings-panel="interface" hidden>

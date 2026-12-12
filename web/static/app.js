@@ -10,6 +10,16 @@
     return document.documentElement.lang === "ru";
   }
 
+  // Current conversation id shared by sync, unread tracking, and history modal.
+  // initChatSection owns the chat form; this mirror stays in sync with it.
+  var currentConvId = "";
+  function refreshCurrentConvId() {
+    var f = document.getElementById("akes-chat-form");
+    currentConvId = (f && f.getAttribute("data-conv-id")) || "";
+    return currentConvId;
+  }
+  refreshCurrentConvId();
+
   function emptyAssistantCompletionText(isRussian) {
     return isRussian
       ? "Модель завершила ответ без текста. Запрос сохранён — попробуйте повторить его."
@@ -5152,14 +5162,16 @@
   });
 
   // Cross-device / multi-tab real-time sync (sidebar conversations + active chat state & messages).
+  // (Unread helpers live at outer-IIFE level, above the navigation shell.)
   var syncBusy = false;
   function syncCrossDevice() {
     if (syncBusy || document.visibilityState === "hidden" || navigator.onLine === false) return;
+    refreshCurrentConvId();
     var liveStream = !!((streamSource && streamSource.readyState !== 2) || activePostAbort);
     syncBusy = true;
     // Always fetch conversation metadata so the sidebar updates during active streams/posting.
     // Skip message reconciliation while a live SSE stream or in-flight POST owns the current conversation.
-    var url = "/api/sync" + (convId ? ("?conv=" + encodeURIComponent(convId)) : "");
+    var url = "/api/sync" + (currentConvId ? ("?conv=" + encodeURIComponent(currentConvId)) : "");
     fetch(url, { headers: { "Accept": "application/json" }, credentials: "same-origin", cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
@@ -5174,14 +5186,43 @@
             var rid = rowEl.getAttribute("data-conv-row");
             if (rid && !validConvIds[rid]) rowEl.remove();
           });
+          pruneSeenConvUpdated(validConvIds);
           for (var i = data.conversations.length - 1; i >= 0; i--) {
             var c = data.conversations[i];
             if (!c || !c.id) continue;
+            // Unread tracking: a background conv whose updated_at advanced is unread.
+            loadSeenConvUpdated();
+            if (c.id === currentConvId) {
+              if (c.updated_at) { seenConvUpdated[c.id] = c.updated_at; }
+              clearConvUnread(c.id);
+            } else if (c.updated_at) {
+              var prevSeen = seenConvUpdated[c.id] || "";
+              if (!prevSeen) {
+                // First sight: baseline, don't flag pre-existing convs as unread.
+                seenConvUpdated[c.id] = c.updated_at;
+              } else if (isConvNewer(c.updated_at, prevSeen)) {
+                seenConvUpdated[c.id] = c.updated_at;
+                saveSeenConvUpdated();
+                var newRow = sidebar.querySelector('[data-conv-row="' + CSS.escape(c.id) + '"]');
+                if (newRow && !newRow.classList.contains("has-unread")) {
+                  notifyBackgroundReply(c.id, c.title);
+                } else if (!newRow) {
+                  // Row will be created below; flag it after insertion.
+                  seenConvUpdated["__pending:" + c.id] = c.updated_at;
+                }
+              }
+            }
             var existingRow = sidebar.querySelector('[data-conv-row="' + CSS.escape(c.id) + '"]');
             if (!existingRow) {
               var row = document.createElement("div");
-              row.className = "history-row" + (c.id === convId ? " active" : "") + (c.pinned ? " pinned" : "");
+              row.className = "history-row" + (c.id === currentConvId ? " active" : "") + (c.pinned ? " pinned" : "");
               row.setAttribute("data-conv-row", c.id);
+              if (c.updated_at) row.setAttribute("data-conv-updated", c.updated_at);
+              var dotEl = document.createElement("span");
+              dotEl.className = "unread-dot";
+              dotEl.setAttribute("aria-hidden", "true");
+              dotEl.hidden = true;
+              row.appendChild(dotEl);
               var lnk = document.createElement("a");
               lnk.className = "history-item";
               lnk.href = "/?conv=" + encodeURIComponent(c.id);
@@ -5196,6 +5237,18 @@
                 lnk.appendChild(tSpan);
               }
               row.appendChild(lnk);
+              if (c.id !== currentConvId && seenConvUpdated["__pending:" + c.id]) {
+                delete seenConvUpdated["__pending:" + c.id];
+                row.classList.add("has-unread");
+                dotEl.hidden = false;
+                updateChatsTabBadge();
+                var ruP = typeof isRU === "function" && isRU();
+                sendDesktopNotification(
+                  ruP ? "AKES · новый ответ" : "AKES · new reply",
+                  c.title || (ruP ? "В другом диалоге пришёл ответ." : "A reply arrived in another conversation."),
+                  "akes-reply-" + c.id
+                );
+              }
               var firstNonPinned = sidebar.querySelector(".history-row:not(.pinned)");
               if (c.pinned || !firstNonPinned) {
                 sidebar.insertBefore(row, sidebar.firstChild);
@@ -5204,7 +5257,13 @@
               }
             } else {
               existingRow.classList.toggle("pinned", Boolean(c.pinned));
-              existingRow.classList.toggle("active", c.id === convId);
+              existingRow.classList.toggle("active", c.id === currentConvId);
+              if (c.updated_at) existingRow.setAttribute("data-conv-updated", c.updated_at);
+              if (c.id === currentConvId) {
+                existingRow.classList.remove("has-unread");
+                var selfDot = existingRow.querySelector(".unread-dot");
+                if (selfDot) selfDot.hidden = true;
+              }
               var linkEl = existingRow.querySelector(".history-item");
               if (linkEl && c.title) {
                 linkEl.title = c.title;
@@ -5216,6 +5275,9 @@
                 }
               }
             }
+          }
+          if (typeof window.akesRefreshHistoryModal === "function") {
+            window.akesRefreshHistoryModal(data.conversations);
           }
         }
         if (convId && data.conversation) {
@@ -6478,6 +6540,117 @@
 
   // Cross-platform theme engine (dark / light / auto) + background PJAX single-window navigation
   var syncThemeUI = function () {};
+
+  // Unread tracking for background conversations: last seen updated_at per conv,
+  // persisted in localStorage. Shared by sync, sidebar, and the history modal.
+  // (Level: outer IIFE — used both inside and outside the navigation shell below.)
+  // updated_at arrives in mixed formats ("...T...Z" and SQLite "YYYY-MM-DD HH:MM:SS"),
+  // so compare by parsed time, never by raw string.
+  function parseConvTime(s) {
+    if (!s) return 0;
+    // SQLite "YYYY-MM-DD HH:MM:SS" is UTC — parse it as UTC explicitly.
+    // A generic Date.parse would treat it as local time and shift it by the TZ offset.
+    if (typeof s === "string" && s.length === 19 && s.charAt(10) === " ") {
+      var u = Date.parse(s.replace(" ", "T") + "Z");
+      if (!isNaN(u)) return u;
+      return 0;
+    }
+    var t = Date.parse(s);
+    return isNaN(t) ? 0 : t;
+  }
+  function isConvNewer(a, b) {
+    return parseConvTime(a) > parseConvTime(b);
+  }
+  var seenConvUpdated = Object.create(null);
+  var seenConvLoaded = false;
+  function loadSeenConvUpdated() {
+    if (seenConvLoaded) return seenConvUpdated;
+    seenConvLoaded = true;
+    try {
+      var raw = window.localStorage.getItem("akes-seen-conv-updated");
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") seenConvUpdated = parsed;
+      }
+    } catch (_) {}
+    return seenConvUpdated;
+  }
+  function saveSeenConvUpdated() {
+    try { window.localStorage.setItem("akes-seen-conv-updated", JSON.stringify(seenConvUpdated)); } catch (_) {}
+  }
+  function clearConvUnread(id) {
+    var row = id && document.querySelector('.sidebar-history [data-conv-row="' + CSS.escape(id) + '"]');
+    if (row) {
+      row.classList.remove("has-unread");
+      var dot = row.querySelector(".unread-dot");
+      if (dot) dot.hidden = true;
+    }
+    updateChatsTabBadge();
+  }
+  function setRowUnread(id, unread) {
+    var row = id && document.querySelector('.sidebar-history [data-conv-row="' + CSS.escape(id) + '"]');
+    if (!row) return;
+    row.classList.toggle("has-unread", Boolean(unread));
+    var dot = row.querySelector(".unread-dot");
+    if (dot) dot.hidden = !unread;
+  }
+  function notifyBackgroundReply(id, title) {
+    refreshCurrentConvId();
+    if (!id || id === currentConvId) return;
+    setRowUnread(id, true);
+    updateChatsTabBadge();
+    var ru = typeof isRU === "function" && isRU();
+    sendDesktopNotification(
+      ru ? "AKES · новый ответ" : "AKES · new reply",
+      title || (ru ? "В другом диалоге пришёл ответ." : "A reply arrived in another conversation."),
+      "akes-reply-" + id
+    );
+  }
+  function updateChatsTabBadge() {
+    var tab = document.getElementById("sidebar-chats-tab");
+    if (!tab) return;
+    var n = document.querySelectorAll(".sidebar-history .history-row.has-unread").length;
+    var badge = tab.querySelector(".chats-tab-badge");
+    if (n > 0) {
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "chats-tab-badge";
+        tab.appendChild(badge);
+      }
+      var label = n > 9 ? "9+" : String(n);
+      badge.textContent = label;
+      var ru = typeof isRU === "function" && isRU();
+      tab.setAttribute("aria-label", (ru ? "Чаты, непрочитанных: " : "Chats, unread: ") + label);
+      tab.classList.add("has-unread-count");
+    } else {
+      if (badge) badge.remove();
+      tab.removeAttribute("aria-label");
+      tab.classList.remove("has-unread-count");
+    }
+  }
+  function pruneSeenConvUpdated(validIds) {
+    loadSeenConvUpdated();
+    var changed = false;
+    Object.keys(seenConvUpdated).forEach(function (key) {
+      if (key.indexOf("__pending:") === 0) return;
+      if (!validIds[key]) { delete seenConvUpdated[key]; changed = true; }
+    });
+    if (changed) saveSeenConvUpdated();
+  }
+  function reapplyUnreadFromSeen() {
+    loadSeenConvUpdated();
+    refreshCurrentConvId();
+    document.querySelectorAll(".sidebar-history .history-row[data-conv-row]").forEach(function (row) {
+      var rid = row.getAttribute("data-conv-row");
+      var upd = row.getAttribute("data-conv-updated") || "";
+      var seen = (rid && seenConvUpdated[rid]) || "";
+      var unread = Boolean(rid && rid !== currentConvId && upd && seen && isConvNewer(upd, seen));
+      row.classList.toggle("has-unread", unread);
+      var dot = row.querySelector(".unread-dot");
+      if (dot) dot.hidden = !unread;
+    });
+    updateChatsTabBadge();
+  }
   (function initThemeAndNavigationShell() {
     var mediaQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
     var root = document.documentElement;
@@ -6628,7 +6801,17 @@
       document.querySelectorAll(".sidebar-history .history-row").forEach(function (row) {
         var rid = row.getAttribute("data-conv-row") || "";
         row.classList.toggle("active", path === "/" && !!convParam && rid === convParam);
+        if (path === "/" && !!convParam && rid === convParam) {
+          // Opening a conversation marks it seen.
+          var upd = row.getAttribute("data-conv-updated") || "";
+          loadSeenConvUpdated();
+          if (upd) { seenConvUpdated[rid] = upd; saveSeenConvUpdated(); }
+          row.classList.remove("has-unread");
+          var d = row.querySelector(".unread-dot");
+          if (d) d.hidden = true;
+        }
       });
+      updateChatsTabBadge();
     }
 
     function syncSidebarRowsFromDoc(doc, targetUrl) {
@@ -6660,6 +6843,7 @@
         curBox.scrollTop = savedScroll;
       }
       updateSidebarActiveState(targetUrl);
+      reapplyUnreadFromSeen();
     }
 
     function navigateTo(url, opts) {
@@ -6736,6 +6920,7 @@
           } else {
             updateSidebarActiveState(finalWithHash);
           }
+          refreshCurrentConvId();
 
           if (doc.documentElement.lang) root.lang = doc.documentElement.lang;
           initPageModules();
@@ -7498,9 +7683,129 @@
     }
   }
 
+  // Full conversation history modal ("Вся история" button in chat sidebar).
+  function initHistoryModal() {
+    var modal = document.getElementById("akes-history-modal");
+    if (!modal || modal.dataset.bound) return;
+    modal.dataset.bound = "1";
+    var listEl = document.getElementById("akes-history-list");
+    var searchEl = document.getElementById("akes-history-search");
+    var statusEl = document.getElementById("akes-history-status");
+    var allConvs = [];
+    var lastFocus = null;
+
+    function fmtDate(iso) {
+      if (!iso) return "";
+      var d = new Date(iso.length === 19 && iso[10] === " " ? iso.replace(" ", "T") + "Z" : iso);
+      if (isNaN(d.getTime())) return String(iso).slice(0, 10);
+      return d.toLocaleString(typeof isRU === "function" && isRU() ? "ru-RU" : undefined,
+        { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    }
+    function closeModal() {
+      modal.hidden = true;
+      modal.setAttribute("aria-hidden", "true");
+      if (lastFocus && document.contains(lastFocus)) { try { lastFocus.focus(); } catch (_) {} }
+      lastFocus = null;
+    }
+    function render(filter) {
+      if (!listEl) return;
+      listEl.innerHTML = "";
+      var q = (filter || "").trim().toLowerCase();
+      var shown = 0;
+      allConvs.forEach(function (c) {
+        var title = c.title || "";
+        if (q && title.toLowerCase().indexOf(q) === -1) return;
+        shown++;
+        var a = document.createElement("a");
+        a.className = "akes-history-row" + (c.id === refreshCurrentConvId() ? " active" : "");
+        a.href = "/?conv=" + encodeURIComponent(c.id);
+        a.setAttribute("role", "listitem");
+        var dot = document.createElement("span");
+        dot.className = "unread-dot";
+        dot.setAttribute("aria-hidden", "true");
+        dot.hidden = true;
+        a.appendChild(dot);
+        var body = document.createElement("span");
+        body.className = "akes-history-body";
+        var t = document.createElement("span");
+        t.className = "akes-history-title";
+        t.textContent = title || (typeof isRU === "function" && isRU() ? "Новый диалог" : "New chat");
+        var meta = document.createElement("span");
+        meta.className = "akes-history-meta mono";
+        meta.textContent = fmtDate(c.updated_at);
+        body.appendChild(t);
+        body.appendChild(meta);
+        a.appendChild(body);
+        a.addEventListener("click", function (evt) {
+          evt.preventDefault();
+          closeModal();
+          loadSeenConvUpdated();
+          if (c.updated_at) { seenConvUpdated[c.id] = c.updated_at; saveSeenConvUpdated(); }
+          clearConvUnread(c.id);
+          if (typeof window.akesNavigate === "function") window.akesNavigate(a.href);
+          else window.location.href = a.href;
+        });
+        listEl.appendChild(a);
+      });
+      if (statusEl) {
+        var ru = typeof isRU === "function" && isRU();
+        statusEl.textContent = shown === 0
+          ? (ru ? "Ничего не найдено." : "Nothing found.")
+          : (ru ? ("Диалогов: " + shown) : ("Conversations: " + shown));
+      }
+      // Reflect unread state from sidebar/seen map.
+      loadSeenConvUpdated();
+      Array.prototype.forEach.call(listEl.children, function (rowEl) {
+        var href = rowEl.getAttribute("href") || "";
+        var m = href.match(/[?&]conv=([^&]+)/);
+        var id = m ? decodeURIComponent(m[1]) : "";
+        var sideRow = id && document.querySelector('.sidebar-history [data-conv-row="' + CSS.escape(id) + '"]');
+        var unread = Boolean(sideRow && sideRow.classList.contains("has-unread"));
+        rowEl.classList.toggle("has-unread", unread);
+        var d = rowEl.querySelector(".unread-dot");
+        if (d) d.hidden = !unread;
+      });
+    }
+    function openModal() {
+      lastFocus = document.activeElement;
+      modal.hidden = false;
+      modal.setAttribute("aria-hidden", "false");
+      if (searchEl) searchEl.value = "";
+      if (statusEl) statusEl.textContent = typeof isRU === "function" && isRU() ? "Загрузка…" : "Loading…";
+      if (listEl) listEl.innerHTML = "";
+      fetch("/api/conversations?limit=500", { headers: { "Accept": "application/json" }, credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          allConvs = (data && Array.isArray(data.conversations)) ? data.conversations : [];
+          render("");
+        })
+        .catch(function () {
+          allConvs = [];
+          render("");
+        });
+      if (searchEl) setTimeout(function () { try { searchEl.focus(); } catch (_) {} }, 50);
+    }
+    document.addEventListener("click", function (evt) {
+      if (evt.target.closest("[data-history-open]")) { evt.preventDefault(); openModal(); return; }
+      if (evt.target.closest("[data-history-close]") || evt.target === modal) closeModal();
+    });
+    if (searchEl) searchEl.addEventListener("input", function () { render(searchEl.value); });
+    document.addEventListener("keydown", function (evt) {
+      if (evt.key === "Escape" && !modal.hidden) closeModal();
+    });
+    // Live-refresh hook: syncCrossDevice calls it so an open modal picks up
+    // new/renamed conversations without reopening.
+    window.akesRefreshHistoryModal = function (convs) {
+      if (modal.hidden || !Array.isArray(convs)) return;
+      allConvs = convs;
+      render(searchEl ? searchEl.value : "");
+    };
+  }
+
   function initPageModules() {
     groupHistoryTools();
     initSettingsTabs();
+    initHistoryModal();
     initProviderSettingsHelpers();
     initProjectDirBrowser();
     initChatSection();
@@ -7513,6 +7818,7 @@
   }
 
   initPageModules();
+  reapplyUnreadFromSeen();
   setInterval(function () { fetchVersionCheck(false, null, true); }, 15 * 60 * 1000);
   window.addEventListener("focus", function () {
     if (Date.now() - lastVersionCheckAt > 45 * 1000) fetchVersionCheck(false, null, true);
