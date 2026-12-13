@@ -26,6 +26,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/terminal"
+	akestimezone "github.com/AVP-Dev/akes/internal/timezone"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
 
@@ -288,6 +289,7 @@ type Service struct {
 	decisionStage    DecisionStageHook
 	responseVerifier ResponseVerificationHook
 	userRulesHook    func(context.Context) (string, bool)
+	resolver         akestimezone.Resolver
 
 	mu                    sync.Mutex
 	activeRuns            map[string]context.CancelFunc
@@ -351,6 +353,38 @@ func NewService(
 		baseCtx:               baseCtx,
 		cancelAll:             cancelAll,
 	}
+}
+
+// SetTimezoneResolver sets the effective-zone resolver used for the prompt
+// date (ADR-039). Configure it before serving turns.
+func (s *Service) SetTimezoneResolver(resolver akestimezone.Resolver) {
+	if resolver != nil {
+		s.resolver = resolver
+	}
+}
+
+// currentDateLine renders the volatile prompt date: local wall time with the
+// IANA zone and offset, next to the full UTC date/time (ADR-039). A single
+// instant is formatted in both zones so the pair can never straddle a second.
+func (s *Service) currentDateLine(ctx context.Context) string {
+	now := time.Now()
+	loc := time.Local
+	zoneName := loc.String()
+	if s.resolver != nil {
+		res := s.resolver.LocationForUser(ctx, domain.UserIDFromContext(ctx))
+		if res.Location != nil {
+			loc = res.Location
+			zoneName = res.IANAName
+		}
+		if zoneName == "" {
+			zoneName = loc.String()
+		}
+	}
+	local := now.In(loc).Format("2006-01-02 15:04 MST (-07:00)")
+	if zoneName != "" && strings.Contains(zoneName, "/") {
+		local += " " + zoneName
+	}
+	return local + " | UTC: " + now.UTC().Format("2006-01-02 15:04")
 }
 
 // SetLoopTimeout updates the agent loop timeout used for subsequent turns.
@@ -2255,7 +2289,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			UIFocusContext:     domain.UIFocus(stepCtx),
 			DecisionHints:      hintsText,
 			ExternalEvidence:   webEvidence,
-			CurrentDate:        time.Now().Format("2006-01-02 15:04 MST (-07:00)") + " | UTC: " + time.Now().UTC().Format("15:04"),
+			CurrentDate:        s.currentDateLine(stepCtx),
 			RecentMessages:     llmMsgs,
 			Tools:              stepTools,
 			ContextLimit:       provider.Profile().ContextLimit,

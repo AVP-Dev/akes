@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.13] - 2026-12-13
+
+### Added
+- Configurable timezone layer (ADR-039): stored timestamps remain UTC instants, while wall-clock schedules (`HH:MM`, `@daily` midnight, `@hourly` boundary), UI dates, the LLM prompt date, and chat "Today" grouping interpret in the effective zone — `ui.timezone` (YAML / `AKES_TIMEZONE` / Settings override), else the host zone. Explicit zone typos fail hard at startup; browser-detected zones are only offered as a one-click hint, never silently applied. Changing the zone recalculates future wall-clock schedules without duplicate runs (DST: spring gap → first valid instant, fall fold → first occurrence). Per-user `users.timezone` is reserved for migration 027.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.13.
+
 ## [0.9.12] - 2026-12-13
 
 ### Fixed

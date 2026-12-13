@@ -186,6 +186,48 @@ func TestHandleUpdateSettingsRejectsInvalidConfigAndPreservesRunningState(t *tes
 	}
 }
 
+func TestHandleUpdateSettingsTimezonePartialPostPreservesCheckboxes(t *testing.T) {
+	app := newTestApp(t)
+	// Seed checkbox-backed settings as the full settings form would when on.
+	allow := true
+	app.Config.LLM.Chat.SupportsTools = true
+	app.Config.LLM.Chat.SupportsVision = true
+	app.Config.ASR.Enabled = true
+	app.Config.Policy.AllowUnrestricted = &allow
+	app.Config.Execution.AllowUnisolated = true
+	app.Config.Execution.AllowNetworkInSandbox = true
+
+	// Standalone timezone form posts only the timezone field (ADR-039).
+	rr := postSettingsForm(app, url.Values{"timezone": {"Europe/Moscow"}})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("expected redirect after timezone save, got %d body=%q", rr.Code, rr.Body.String())
+	}
+	if app.Config.UI.Timezone != "Europe/Moscow" {
+		t.Fatalf("timezone not applied: %q", app.Config.UI.Timezone)
+	}
+	if !app.Config.LLM.Chat.SupportsTools || !app.Config.LLM.Chat.SupportsVision {
+		t.Fatal("partial timezone post cleared LLM support checkboxes")
+	}
+	if !app.Config.ASR.Enabled {
+		t.Fatal("partial timezone post cleared ASR enabled")
+	}
+	if app.Config.Policy.AllowUnrestricted == nil || !*app.Config.Policy.AllowUnrestricted {
+		t.Fatal("partial timezone post cleared policy allow-unrestricted")
+	}
+	if !app.Config.Execution.AllowUnisolated || !app.Config.Execution.AllowNetworkInSandbox {
+		t.Fatal("partial timezone post cleared execution checkboxes")
+	}
+
+	// Invalid timezone must be rejected before anything applies.
+	rr = postSettingsForm(app, url.Values{"timezone": {"Mars/Olympus"}})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid timezone, got %d", rr.Code)
+	}
+	if app.Config.UI.Timezone != "Europe/Moscow" {
+		t.Fatalf("invalid timezone mutated running config: %q", app.Config.UI.Timezone)
+	}
+}
+
 func TestHandleUpdateSettingsSaveErrorPreservesRunningState(t *testing.T) {
 	app := newTestApp(t)
 	origModel := app.Config.LLM.Chat.ModelID

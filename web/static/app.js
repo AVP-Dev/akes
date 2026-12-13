@@ -8242,3 +8242,37 @@
   var ghBrowser = document.getElementById("akes-gh-browser");
   if (ghBrowser && !ghBrowser.hidden) window.akesGitHubLoadRepos(1);
 })();
+
+// Timezone hint (ADR-039): the browser zone is advisory only. It is offered as
+// a one-click apply; a configured zone is never silently overwritten (travel,
+// VPN, or a second device must not move schedules without explicit consent).
+(function () {
+  var input = document.getElementById("akes-timezone-input");
+  if (!input) return;
+  var hint = document.querySelector("[data-timezone-browser-hint]");
+  if (!hint) return;
+  var browserZone = "";
+  try {
+    browserZone = (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || "";
+  } catch (e) { /* Intl unavailable: no hint */ }
+  if (!browserZone) return;
+  var configured = input.getAttribute("data-timezone-set") === "1";
+  var effective = input.getAttribute("data-timezone-effective") || "";
+  var current = input.getAttribute("data-timezone-current") || "";
+  var differs = configured ? (browserZone !== current) : (browserZone !== effective);
+  if (!differs) return;
+  var isRu = typeof ru === "function" ? ru() : (document.documentElement.lang || "").indexOf("ru") === 0;
+  hint.hidden = false;
+  hint.textContent = configured
+    ? (isRu ? "Похоже, браузер в поясе " + browserZone + ", а в настройках — " + current + ". " : "Your browser reports " + browserZone + " but settings use " + current + ". ")
+    : (isRu ? "Браузер определил пояс: " + browserZone + ". " : "Browser detected timezone: " + browserZone + ". ");
+  var btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "btn btn-sm";
+  btn.textContent = isRu ? "Использовать " + browserZone : "Use " + browserZone;
+  btn.addEventListener("click", function () {
+    input.value = browserZone;
+    input.focus();
+  });
+  hint.appendChild(btn);
+})();

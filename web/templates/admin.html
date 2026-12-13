@@ -418,7 +418,7 @@
               <span class="status-pill {{if eq .Status "active"}}status-success{{else}}status-danger{{end}}"><span class="status-dot" aria-hidden="true"></span>{{.Status}}</span>
             </div>
             <div class="muted text-xs mono tabular-nums">
-              {{call $.T "admin.created_at"}}: {{.CreatedAt}} · {{call $.T "admin.last_login"}}: {{if .LastLoginAt}}{{.LastLoginAt}}{{else}}—{{end}}
+              {{call $.T "admin.created_at"}}: <time datetime="{{.CreatedAt}}">{{fmtTime .CreatedAt}}</time> · {{call $.T "admin.last_login"}}: {{if .LastLoginAt}}<time datetime="{{.LastLoginAt}}">{{fmtTime .LastLoginAt}}</time>{{else}}—{{end}}
             </div>
           </div>
 

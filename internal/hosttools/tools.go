@@ -15,6 +15,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/domain"
 	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/security"
+	akestimezone "github.com/AVP-Dev/akes/internal/timezone"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
 
@@ -35,11 +36,8 @@ func effectiveRoots(repoDir string, rootsFn RootsProvider, pol *policy.Service) 
 }
 
 // RegisterTools registers host.info and host.browse as read-only tools in reg.
-func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider, policyFn ...PolicyResolver) error {
-	var getPolicy PolicyResolver
-	if len(policyFn) > 0 {
-		getPolicy = policyFn[0]
-	}
+// tzResolver may be nil; host.info then reports the host local zone (ADR-039).
+func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider, getPolicy PolicyResolver, tzResolver akestimezone.Resolver) error {
 	if reg == nil {
 		return errors.New("tool registry is required")
 	}
@@ -57,6 +55,16 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider, p
 				roots = rootsFn()
 			}
 			now := time.Now()
+			effective := akestimezone.Resolution{Location: time.Local, IANAName: time.Local.String(), Source: akestimezone.SourceHost}
+			if tzResolver != nil {
+				res := tzResolver.LocationForUser(context.Background(), "")
+				if res.Location != nil {
+					effective = res
+					if effective.IANAName == "" {
+						effective.IANAName = effective.Location.String()
+					}
+				}
+			}
 			return map[string]any{
 				"hostname":              hn,
 				"os":                    runtime.GOOS,
@@ -65,6 +73,9 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider, p
 				"home_dir":              home,
 				"now_local":             now.Format(time.RFC3339),
 				"now_utc":               now.UTC().Format(time.RFC3339),
+				"now_effective":         now.In(effective.Location).Format(time.RFC3339),
+				"timezone":              effective.IANAName,
+				"timezone_source":       string(effective.Source),
 				"allowed_project_roots": roots,
 			}, nil
 		},

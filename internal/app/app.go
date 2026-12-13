@@ -46,6 +46,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/storage"
 	"github.com/AVP-Dev/akes/internal/tasks"
 	"github.com/AVP-Dev/akes/internal/terminal"
+	akestimezone "github.com/AVP-Dev/akes/internal/timezone"
 	"github.com/AVP-Dev/akes/internal/tools"
 	"github.com/AVP-Dev/akes/internal/usage"
 	"github.com/AVP-Dev/akes/internal/users"
@@ -505,6 +506,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 	}
 	asrProv := speech.NewOpenAIASR(cfg.ASR, redactor)
 	convSvc := conversation.NewService(store, llmMgr, reg, logger, redactor, cfg.Execution.MaxAgentLoopIterations, cfg.Execution.LoopTimeoutSeconds)
+	convSvc.SetTimezoneResolver(akestimezone.NewConfigResolver(func() string { return cfg.UI.Timezone }))
 	readerSvc := reader.New(llmMgr)
 	convSvc.SetExecRuntimeHook(execSvc)
 	{
@@ -786,6 +788,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		msg, err := convSvc.RunTurn(ctx, conv.ID, job.Prompt, nil)
 		return scheduler.Result{ID: conv.ID, Kind: job.Kind, Summary: msg.Content}, err
 	})
+	sched.SetTimezoneResolver(akestimezone.NewConfigResolver(func() string { return cfg.UI.Timezone }))
 	sched.SetErrorRedactor(redactor.Redact)
 	sched.SetErrorReporter(func(ctx context.Context, err error) {
 		logger.Error(ctx, "automation worker failed", "error", err.Error())
@@ -833,7 +836,12 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				return appRef.Policy
 			}
 			return policySvc
-		}),
+		}, akestimezone.NewConfigResolver(func() string {
+			if appRef != nil {
+				return appRef.currentConfig().UI.Timezone
+			}
+			return cfg.UI.Timezone
+		})),
 		hosttools.RegisterDiagnostics(reg, store, cfg.Storage.DataDir, filepath.Join(cfg.Storage.LogsDir, "akes.log"), cfg.Server.ListenAddr),
 		hosttools.RegisterVolumes(reg),
 		hostfs.RegisterTools(reg, func() *policy.Service {
@@ -1027,6 +1035,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		_ = logger.Close()
 		return nil, err
 	}
+	webSrv.SetTimezoneResolver(akestimezone.NewConfigResolver(func() string { return cfg.UI.Timezone }))
 	webSrv.ConfigureDesktopHandoff(cfg.Server.RuntimeMode, cfg.Server.DesktopHandoffToken)
 	cfg.Server.DesktopHandoffToken = ""
 
@@ -1483,6 +1492,27 @@ func (a *Application) refreshProviderCatalogs(onlyStale bool) {
 		}
 		cancel()
 	}
+}
+
+// timezoneResolver returns the shared effective-zone resolver (ADR-039). It
+// reads the live config so settings updates apply without a restart.
+func (a *Application) timezoneResolver() akestimezone.Resolver {
+	if a == nil || a.Config == nil {
+		return akestimezone.UTCResolver()
+	}
+	return akestimezone.NewConfigResolver(func() string {
+		return a.currentConfig().UI.Timezone
+	})
+}
+
+// timezoneResolution resolves the effective zone and reports resolver errors
+// through the application error path instead of silently degrading.
+func (a *Application) timezoneResolution(ctx context.Context) akestimezone.Resolution {
+	res := a.timezoneResolver().LocationForUser(ctx, domain.UserIDFromContext(ctx))
+	if res.Err != nil && a.Logger != nil {
+		a.Logger.Error(ctx, "timezone resolution failed", "error", res.Err.Error())
+	}
+	return res
 }
 
 func (a *Application) currentConfig() config.Config {

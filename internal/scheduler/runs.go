@@ -150,18 +150,18 @@ func (s *Scheduler) enqueueDue(ctx context.Context, now time.Time) error {
 	defer tx.Rollback()
 	nowStr := now.Format(time.RFC3339)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT j.id, j.schedule_expr, j.next_run_at FROM scheduled_jobs j
+		SELECT j.id, j.user_id, j.schedule_expr, j.next_run_at FROM scheduled_jobs j
 		WHERE j.enabled=1 AND j.next_run_at<=?
 		AND NOT EXISTS (SELECT 1 FROM scheduled_job_runs r WHERE r.job_id=j.id AND r.state IN ('queued','running'))
 		ORDER BY j.next_run_at, j.id LIMIT 20`, nowStr)
 	if err != nil {
 		return err
 	}
-	type due struct{ id, expr, at string }
+	type due struct{ id, userID, expr, at string }
 	var jobs []due
 	for rows.Next() {
 		var job due
-		if err := rows.Scan(&job.id, &job.expr, &job.at); err != nil {
+		if err := rows.Scan(&job.id, &job.userID, &job.expr, &job.at); err != nil {
 			rows.Close()
 			return err
 		}
@@ -173,7 +173,7 @@ func (s *Scheduler) enqueueDue(ctx context.Context, now time.Time) error {
 		return err
 	}
 	for _, job := range jobs {
-		next, err := ParseNextRun(job.expr, now)
+		next, err := ParseNextRunIn(job.expr, now, s.locationFor(ctx, job.userID))
 		if err != nil {
 			next = now.Add(24 * time.Hour)
 		}

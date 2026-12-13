@@ -64,7 +64,7 @@
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="grid-2">
         <div class="field"><label>{{if $ru}}Название{{else}}Name{{end}}</label><input class="input" name="name" required maxlength="120"></div>
-        <div class="field"><label>{{if $ru}}Расписание (UTC){{else}}Schedule (UTC){{end}}</label><input class="input mono" name="schedule_expr" placeholder="@daily, @hourly, @every 1h, 09:30" required><small class="muted">{{if $ru}}Минимум для @every: 1 минута. Время — UTC.{{else}}@every minimum: 1 minute. Clock times are UTC.{{end}}</small></div>
+        <div class="field"><label>{{if $ru}}Расписание{{else}}Schedule{{end}}</label><input class="input mono" name="schedule_expr" placeholder="@daily, @hourly, @every 1h, 09:30" required><small class="muted">{{if $ru}}Минимум для @every: 1 минута. Часы — по вашему времени ({{tzName}}).{{else}}@every minimum: 1 minute. Clock times use your timezone ({{tzName}}).{{end}}</small></div>
       </div>
       <div class="grid-2">
         <div class="field"><label>{{if $ru}}Проект (необязательно){{else}}Project (optional){{end}}</label><select class="select" name="project_id"><option value="">{{if $ru}}Без проекта{{else}}No project{{end}}</option>{{range $d.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
@@ -80,7 +80,7 @@
       <article class="card mb-0">
         <div class="row-between gap-sm row-wrap">
           <div class="min-w-0">
-            <div class="row-wrap gap-xs"><strong>{{.Name}}</strong><span class="status-pill {{if .Enabled}}status-clean{{else}}status-info{{end}}">{{if .Enabled}}{{if $ru}}Включена{{else}}Enabled{{end}}{{else}}{{if $ru}}Приостановлена{{else}}Paused{{end}}{{end}}</span><span class="meta-chip mono">{{.ScheduleExpr}} UTC</span><span class="meta-chip">{{.Kind}}</span></div>
+            <div class="row-wrap gap-xs"><strong>{{.Name}}</strong><span class="status-pill {{if .Enabled}}status-clean{{else}}status-info{{end}}">{{if .Enabled}}{{if $ru}}Включена{{else}}Enabled{{end}}{{else}}{{if $ru}}Приостановлена{{else}}Paused{{end}}{{end}}</span><span class="meta-chip mono">{{.ScheduleExpr}} · {{tzName}}</span><span class="meta-chip">{{.Kind}}</span></div>
             <p class="muted text-xs mt-xs mb-0">{{.Prompt}}</p>
             {{if .ProjectID}}<p class="muted text-xs mt-xs mb-0">Project: {{.ProjectID}}</p>{{end}}
           </div>
@@ -93,13 +93,13 @@
           <summary class="muted text-xs cursor-pointer">{{if $ru}}Изменить автоматизацию{{else}}Edit automation{{end}}</summary>
           <form method="post" action="/automations/{{.ID}}" class="stack-sm mt-sm">
             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-            <div class="grid-2"><div class="field"><label>{{if $ru}}Название{{else}}Name{{end}}</label><input class="input" name="name" value="{{.Name}}" required></div><div class="field"><label>{{if $ru}}Расписание (UTC){{else}}Schedule (UTC){{end}}</label><input class="input mono" name="schedule_expr" value="{{.ScheduleExpr}}" required></div></div>
+            <div class="grid-2"><div class="field"><label>{{if $ru}}Название{{else}}Name{{end}}</label><input class="input" name="name" value="{{.Name}}" required></div><div class="field"><label>{{if $ru}}Расписание{{else}}Schedule{{end}}</label><input class="input mono" name="schedule_expr" value="{{.ScheduleExpr}}" required></div></div>
             <div class="grid-2"><div class="field"><label>{{if $ru}}Проект{{else}}Project{{end}}</label><select class="select" name="project_id"><option value="">{{if $ru}}Без проекта{{else}}No project{{end}}</option>{{range $d.Projects}}<option value="{{.ID}}" {{if eq .ID $job.ProjectID}}selected{{end}}>{{.Name}}</option>{{end}}</select></div><div class="field"><label>{{if $ru}}Тип результата{{else}}Output type{{end}}</label><select class="select" name="kind"><option value="conversation" {{if eq $job.Kind "conversation"}}selected{{end}}>conversation</option><option value="task_draft" {{if eq $job.Kind "task_draft"}}selected{{end}}>task_draft</option></select></div></div>
             <div class="field"><label>Prompt</label><textarea class="textarea" name="prompt" rows="3" required>{{.Prompt}}</textarea></div>
             <button type="submit" class="btn btn-sm">{{if $ru}}Сохранить изменения{{else}}Save changes{{end}}</button>
           </form>
         </details>
-        <div class="muted text-xs mt-sm">{{if $ru}}Следующий запуск{{else}}Next run{{end}}: <span class="mono">{{.NextRunAt}}</span>{{if .LastRunAt}} · {{if $ru}}Последний{{else}}Last{{end}}: <span class="mono">{{.LastRunAt}}</span> · <strong>{{.LastStatus}}</strong>{{end}}</div>
+        <div class="muted text-xs mt-sm">{{if $ru}}Следующий запуск{{else}}Next run{{end}}: <span class="mono"><time datetime="{{.NextRunAt}}">{{fmtTime .NextRunAt}}</time></span>{{if .LastRunAt}} · {{if $ru}}Последний{{else}}Last{{end}}: <span class="mono"><time datetime="{{.LastRunAt}}">{{fmtTime .LastRunAt}}</time></span> · <strong>{{.LastStatus}}</strong>{{end}}</div>
         {{if .LastError}}<div class="alert alert-error mt-xs">{{.LastError}}</div>{{end}}
         <form method="post" action="/automations/{{.ID}}/notifications" class="toolbar-row gap-xs mt-sm">
           <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -122,7 +122,7 @@
     <ul class="list-stack">
       {{range $d.Runs}}
         <li>
-          <strong>{{.JobName}}</strong> · <time datetime="{{.ScheduledAt}}">{{.ScheduledAt}}</time> · {{.State}}
+          <strong>{{.JobName}}</strong> · <time datetime="{{.ScheduledAt}}">{{fmtTime .ScheduledAt}}</time> · {{.State}}
           {{if .Delivery}} · Telegram: {{.Delivery}}{{end}}
           {{if and .ResultID (eq .ResultKind "conversation")}} · <a href="/?conv={{.ResultID}}">{{if $ru}}Открыть результат{{else}}Open result{{end}}</a>{{end}}
           {{if and .ResultID (eq .ResultKind "task_draft")}} · <a href="/tasks?q={{.ResultID}}">{{if $ru}}Открыть черновик{{else}}Open draft{{end}}</a>{{end}}

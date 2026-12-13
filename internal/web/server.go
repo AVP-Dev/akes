@@ -29,6 +29,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/observability"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
+	akestimezone "github.com/AVP-Dev/akes/internal/timezone"
 	"github.com/AVP-Dev/akes/internal/users"
 	webassets "github.com/AVP-Dev/akes/web"
 )
@@ -61,10 +62,63 @@ type Server struct {
 	bootstrapExpires   time.Time
 	bootstrapPath      string
 
+	resolver akestimezone.Resolver
+
 	streamMu    sync.Mutex
 	userStreams map[string]map[chan struct{}]struct{}
 
 	hasPassword atomic.Bool
+}
+
+// SetTimezoneResolver sets the effective-zone resolver for date display (ADR-039).
+func (s *Server) SetTimezoneResolver(resolver akestimezone.Resolver) {
+	if resolver != nil {
+		s.resolver = resolver
+	}
+}
+
+// tzResolution resolves the effective location for a request user, falling
+// back to the pre-resolver behaviour (host local) when no resolver is set.
+func (s *Server) tzResolution(ctx context.Context) akestimezone.Resolution {
+	if s.resolver != nil {
+		return s.resolver.LocationForUser(ctx, domain.UserIDFromContext(ctx))
+	}
+	loc := time.Local
+	if loc == nil {
+		loc = time.UTC
+	}
+	return akestimezone.Resolution{Location: loc, IANAName: loc.String(), Source: akestimezone.SourceHost}
+}
+
+func (s *Server) tzLocation(ctx context.Context) *time.Location {
+	res := s.tzResolution(ctx)
+	if res.Err != nil && s.logger != nil {
+		s.logger.Error(ctx, "timezone resolution failed", "error", res.Err.Error())
+	}
+	if res.Location == nil {
+		return time.UTC
+	}
+	return res.Location
+}
+
+// formatDate renders a stored UTC instant string in the effective zone.
+// Unparseable values are returned unchanged.
+func formatDateIn(value string, loc *time.Location) string {
+	value = strings.TrimSpace(value)
+	if value == "" || loc == nil {
+		return value
+	}
+	t, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		t, err = time.Parse(time.RFC3339, value)
+	}
+	if err != nil {
+		t, err = time.Parse("2006-01-02 15:04:05", value)
+	}
+	if err != nil {
+		return value
+	}
+	return t.In(loc).Format("2006-01-02 15:04 MST")
 }
 
 // NewServer creates the AKES HTTP server.
@@ -73,7 +127,24 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 	if err != nil {
 		return nil, err
 	}
+	// Effective-zone resolver (ADR-039): reads the live config so settings
+	// updates apply without restart; templates use fmtTime/tzName/convGroup.
+	resolver := akestimezone.NewConfigResolver(func() string {
+		if cfg == nil {
+			return ""
+		}
+		return cfg.UI.Timezone
+	})
+	convLoc := func() *time.Location {
+		res := resolver.LocationForUser(context.Background(), "")
+		if res.Location == nil {
+			return time.UTC
+		}
+		return res.Location
+	}
 	tmpl, err := template.New("").Funcs(template.FuncMap{
+		"fmtTime": func(value string) string { return formatDateIn(value, convLoc()) },
+		"tzName":  func() string { return resolver.LocationForUser(context.Background(), "").IANAName },
 		"bytesToMB": func(b int64) int64 {
 			if b <= 0 {
 				return 0
@@ -115,9 +186,10 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 			if err != nil {
 				return "week"
 			}
-			now := time.Now()
+			loc := convLoc()
+			now := time.Now().In(loc)
 			y1, m1, d1 := now.Date()
-			y2, m2, d2 := t.In(now.Location()).Date()
+			y2, m2, d2 := t.In(loc).Date()
 			if y1 == y2 && m1 == m2 && d1 == d2 {
 				return "today"
 			}
@@ -146,6 +218,7 @@ func NewServer(cfg *config.Config, cfgPath string, store *storage.Store, logger 
 		cfg:         cfg,
 		cfgPath:     cfgPath,
 		store:       store,
+		resolver:    resolver,
 		users:       users.NewStore(store),
 		sessions:    sessions,
 		limiter:     security.NewLoginLimiter(cfg.Auth.MaxLoginTries, cfg.Auth.LockoutSeconds),

@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.13 — Configured timezone interpretation (ADR-039)
+
+- UTC remains the only storage/comparison format; `internal/timezone` resolves the effective zone (`ui.timezone` / `AKES_TIMEZONE` / runtime override → host local → UTC) with explicit source + error reporting, hard startup validation of configured zones, and embedded tzdata. Scheduler `HH:MM`/`@daily`/`@hourly` now interpret in that zone (DST gap → first valid instant, fold → first occurrence, bounded day scan); zone changes recalculate only future wall-clock jobs without touching due/queued occurrences. LLM prompt date carries local time + IANA zone + offset next to full UTC; web dates and chat grouping use the effective zone; `host.info` reports `now_effective`/`timezone`/`timezone_source`. Browser-detected zone is an advisory one-click hint only. Per-user `users.timezone` (migration 027) is reserved in ADR-039, not implemented. Behavior change: on a desktop with no explicit zone, `HH:MM` now means host-local wall-clock instead of UTC.
+
 ## Release: v0.9.12 — Disabled web-search guard
 
 - When `web.search` is unavailable for a turn, conversation prompts now always include a server-side instruction not to present weather/news/prices or other current external facts as verified and not to invent values, sources, or timestamps. The guard is independent of Julia decision hints and provider/model choice. Core and Desktop aligned at 0.9.12.

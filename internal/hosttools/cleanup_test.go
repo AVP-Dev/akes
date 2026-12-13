@@ -27,7 +27,7 @@ func TestHostDiskUsageAndCleanupPlan(t *testing.T) {
 	}
 
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
-	if err := RegisterTools(reg, "", func() []string { return []string{root} }); err != nil {
+	if err := RegisterTools(reg, "", func() []string { return []string{root} }, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 

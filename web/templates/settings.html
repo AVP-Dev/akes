@@ -441,6 +441,17 @@
           </form>
         </div>
       </div>
+      <form method="post" action="/settings" class="stack-sm mt-md pt-sm border-top">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="next" value="/settings?notice=saved#interface">
+        <div class="field">
+          <label for="akes-timezone-input">{{if $ru}}Часовой пояс{{else}}Timezone{{end}}</label>
+          <input class="input mono" id="akes-timezone-input" name="timezone" value="{{$d.UI.Timezone}}" placeholder="Europe/Moscow" data-timezone-current="{{$d.UI.Timezone}}" data-timezone-effective="{{$d.TimezoneName}}" data-timezone-set="{{if $d.TimezoneConfigured}}1{{else}}0{{end}}">
+          <small class="muted">{{if $ru}}IANA-имя, например Europe/Moscow, Asia/Almaty или UTC. Расписания вида 09:30 и даты в интерфейсе будут интерпретироваться в этой зоне; хранимые метки остаются в UTC. Пусто — зона хоста.{{else}}IANA name such as Europe/Moscow, Asia/Almaty, or UTC. Schedules like 09:30 and UI dates use this zone; stored timestamps stay UTC. Empty inherits the host zone.{{end}}</small>
+          <div class="muted text-xs mt-xs" data-timezone-browser-hint hidden></div>
+        </div>
+        <div><button type="submit" class="btn btn-sm btn-primary">{{if $ru}}Сохранить часовой пояс{{else}}Save timezone{{end}}</button></div>
+      </form>
       <div class="row-between row-wrap gap-sm mt-md pt-sm border-top">
         <div>
           <div class="font-medium text-sm">{{if $ru}}Уведомления рабочего стола (macOS / браузер){{else}}Desktop Notifications (OS / Browser){{end}}</div>

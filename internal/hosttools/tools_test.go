@@ -25,7 +25,7 @@ func TestHostInfoAndBrowseRespectsAllowedRoots(t *testing.T) {
 	}
 
 	reg := tools.NewRegistry(65536, nil, nil, nil)
-	if err := RegisterTools(reg, "", func() []string { return []string{workDir} }); err != nil {
+	if err := RegisterTools(reg, "", func() []string { return []string{workDir} }, nil, nil); err != nil {
 		t.Fatalf("RegisterTools: %v", err)
 	}
 

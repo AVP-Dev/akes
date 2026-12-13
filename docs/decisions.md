@@ -21,6 +21,38 @@ MCP servers advertise JSON Schemas with explicit `null` constraint values (`requ
 - One malformed MCP schema no longer disables unrelated tools or the agent loop. Sanitization is semantics-preserving for valid schemas: valid definitions pass through unchanged.
 - Over-permissive repairs are bounded: null keywords impose no constraint by definition, so dropping them cannot widen accepted arguments beyond what the schema actually constrains.
 
+## ADR-039: UTC Instants with Configured Timezone Interpretation
+
+**Date:** 2026-12-13
+
+**Status:** Accepted
+
+### Context
+
+Stored timestamps are already correct UTC instants (TEXT RFC3339/RFC3339Nano with `Z` in SQLite, written via `.UTC()`), so migration of existing time columns is neither needed nor desirable. The problems are interpretation: `HH:MM` schedules mean UTC wall-clock (`scheduler.ParseNextRun`), `@daily` means "+24h from creation", the LLM prompt shows the server OS local time, chat grouping ("Today") uses the server calendar date, and several templates print raw UTC strings. A timezone must therefore be a presentation/schedule-interpretation layer over UTC instants, never a storage change.
+
+### Decision
+
+1. **UTC stays the storage and comparison truth.** All existing time columns keep their formats; lexical SQL comparisons stay valid because each column is written in a single format. No migration in this step.
+2. **One effective-zone resolver** (`internal/timezone`), returning `Resolution{Location, IANAName, Source, Err}` so callers can distinguish "explicitly configured" from "inherited". Priority: (future per-user `users.timezone`, migration `027`) → `ui.timezone` (config YAML / `AKES_TIMEZONE` env / runtime override) → host `time.Local` → UTC. The resolver interface is `LocationForUser(ctx, userID) (Resolution)`; the MVP implementation ignores `userID` and reads the live config, so adding the column later changes only the implementation. Explicitly configured zones are validated hard at startup (`LoadLocation` failure is a fatal config error, never a silent fallback); resolver errors are logged, not swallowed.
+3. **Schedule interpretation in the effective zone.** `ParseNextRunIn`: `HH:MM` is wall-clock in the zone, `@daily` is the next local midnight, `@hourly` aligns to the next hour boundary, `@every` stays relative. All calendar arithmetic happens in `loc`; instants convert to UTC only at the end. DST policy is deterministic: nonexistent wall times (spring gap) resolve to the first valid instant after the gap, ambiguous times (fall fold) to the first occurrence; the day-scan search is bounded (max 5 days ahead, then error) so exotic zones cannot loop forever. Stored `next_run_at` remains a UTC instant.
+4. **Zone changes recalculate future wall-clock schedules without duplicates.** On a timezone change, only enabled jobs whose `next_run_at` is strictly in the future and with no queued/running occurrence are recomputed from base `max(now, last queued/running scheduled_at)`; already-due jobs run once as-is and captured run records are never rewritten.
+5. **Browser timezone is advisory only.** If no zone is explicitly configured, the browser-detected zone may be offered as a one-click suggestion. If a zone is set and the browser disagrees (travel/VPN/second device), AKES shows a soft prompt and never silently overwrites the setting.
+6. **Behaves as documented upgrade:** on a desktop with no explicit zone, `HH:MM` changes from UTC wall-clock to host-local wall-clock once this lands. On a UTC server (VPS/container) nothing changes. The embedded tzdata (`import _ "time/tzdata"`) guarantees zone lookup in minimal containers without system zoneinfo.
+
+### Reserved future step (migration 027)
+
+When real multi-user deployment needs it: add `users.timezone TEXT NOT NULL DEFAULT ''` (empty = inherit), a profile selector, and per-user resolution in the same resolver interface. No scheduler or prompt call-site changes are expected.
+
+### Invariants
+
+Sessions, grants, TTLs, retention and all instant/duration logic are untouched — they are zone-independent. The LLM is never the authority for time; the prompt date string is advisory context only.
+
+### Consequences
+
+(+) "Every day at 09:00" means 09:00 where the owner lives, across DST; the LLM sees local date+time+zone next to full UTC and stops erring at day boundaries; no data migration, no storage format change.
+(-) Until migration 027, all users share the single configured zone. Zone changes require posting a settings update (no process restart).
+
 ## ADR-037: Durable Automation Runs and Telegram Notifications
 
 **Date:** 2026-12-10

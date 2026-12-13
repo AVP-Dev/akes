@@ -34,6 +34,7 @@ import (
 	"github.com/AVP-Dev/akes/internal/speech"
 	"github.com/AVP-Dev/akes/internal/tasks"
 	"github.com/AVP-Dev/akes/internal/terminal"
+	akestimezone "github.com/AVP-Dev/akes/internal/timezone"
 	"github.com/AVP-Dev/akes/internal/usage"
 	"github.com/AVP-Dev/akes/internal/web"
 )
@@ -630,21 +631,26 @@ func (a *Application) loadPageData(ctx context.Context, section string, r *http.
 			rawNotice = r.URL.Query().Get("notice")
 			rawError = strings.TrimSpace(r.URL.Query().Get("error"))
 		}
+		tzRes := a.timezoneResolution(ctx)
 		return map[string]any{
-			"Config":            &cfgSnap,
-			"Connections":       conns,
-			"ActiveModelConnID": activeConnID,
-			"ActiveModelID":     activeModelID,
-			"Presets":           providers.BuiltinPresets,
-			"Subscriptions":     providers.BuiltinSubscriptions,
-			"RoleProfiles":      roles,
-			"Pipeline":          a.capabilitySettingsView(ctx, conns),
-			"UsageSummary":      usageSum,
-			"UserBudget":        userBudget,
-			"UserRules":         userRules,
-			"Quotas":            quotas,
-			"Notice":            web.TranslateNotice(lang, rawNotice),
-			"Error":             rawError,
+			"Config":             &cfgSnap,
+			"UI":                 cfgSnap.UI,
+			"TimezoneName":       tzRes.IANAName,
+			"TimezoneSource":     string(tzRes.Source),
+			"TimezoneConfigured": cfgSnap.UI.TimezoneSet || strings.TrimSpace(cfgSnap.UI.Timezone) != "",
+			"Connections":        conns,
+			"ActiveModelConnID":  activeConnID,
+			"ActiveModelID":      activeModelID,
+			"Presets":            providers.BuiltinPresets,
+			"Subscriptions":      providers.BuiltinSubscriptions,
+			"RoleProfiles":       roles,
+			"Pipeline":           a.capabilitySettingsView(ctx, conns),
+			"UsageSummary":       usageSum,
+			"UserBudget":         userBudget,
+			"UserRules":          userRules,
+			"Quotas":             quotas,
+			"Notice":             web.TranslateNotice(lang, rawNotice),
+			"Error":              rawError,
 		}
 
 	case "onboarding":
@@ -2088,6 +2094,10 @@ func (a *Application) handleRevokeAgentAuth(w http.ResponseWriter, r *http.Reque
 }
 
 func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	a.cfgMu.Lock()
 	defer a.cfgMu.Unlock()
 	candidate := *a.Config
@@ -2098,6 +2108,22 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	if a.Config.LLM.Memory != nil {
 		cp := *a.Config.LLM.Memory
 		candidate.LLM.Memory = &cp
+	}
+
+	// Timezone (ADR-039): validate before applying anything; empty clears the
+	// explicit setting and inherits the host zone. A separate settings form
+	// posts only this field — detect it via r.Form so partial posts don't
+	// reset unrelated checkbox-backed settings.
+	if r.Form.Has("timezone") {
+		tzValue := strings.TrimSpace(r.FormValue("timezone"))
+		if tzValue != "" {
+			if _, err := akestimezone.LoadLocation(tzValue); err != nil {
+				http.Error(w, "invalid timezone: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		candidate.UI.Timezone = tzValue
+		candidate.UI.TimezoneSet = tzValue != ""
 	}
 
 	if v := strings.TrimSpace(r.FormValue("llm_base_url")); v != "" {
@@ -2125,11 +2151,29 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 		}
 		candidate.LLM.Chat.MaxOutputTokens = v
 	}
-	candidate.LLM.Chat.SupportsTools = r.FormValue("llm_supports_tools") == "on"
-	candidate.LLM.Chat.SupportsVision = r.FormValue("llm_supports_vision") == "on"
-	candidate.LLM.Chat.SupportsStream = r.FormValue("llm_supports_streaming") == "on"
+	// Partial posts (e.g. the standalone timezone form below this handler's
+	// main form) must not clear checkbox-backed settings they never sent:
+	// an unchecked checkbox is indistinguishable from an absent field, so
+	// only apply a checkbox group when at least one of its fields is present.
+	hasAny := func(names ...string) bool {
+		for _, n := range names {
+			if r.Form.Has(n) {
+				return true
+			}
+		}
+		return false
+	}
+	if hasAny("llm_supports_tools", "llm_supports_vision", "llm_supports_streaming") {
+		candidate.LLM.Chat.SupportsTools = r.FormValue("llm_supports_tools") == "on"
+		candidate.LLM.Chat.SupportsVision = r.FormValue("llm_supports_vision") == "on"
+		candidate.LLM.Chat.SupportsStream = r.FormValue("llm_supports_streaming") == "on"
+	}
 
-	candidate.ASR.Enabled = r.FormValue("asr_enabled") == "on"
+	if r.Form.Has("asr_enabled") {
+		candidate.ASR.Enabled = true
+	} else if hasAny("asr_base_url", "asr_model_id", "asr_api_key_env") {
+		candidate.ASR.Enabled = false
+	}
 	if v := strings.TrimSpace(r.FormValue("asr_base_url")); v != "" {
 		candidate.ASR.BaseURL = v
 	}
@@ -2178,10 +2222,20 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	if r.Form.Has("policy_denied_roots") {
 		candidate.Policy.DeniedRoots = splitComma(r.FormValue("policy_denied_roots"))
 	}
-	allowUnrestricted := r.FormValue("policy_allow_unrestricted") == "on"
-	candidate.Policy.AllowUnrestricted = &allowUnrestricted
-	candidate.Execution.AllowUnisolated = r.FormValue("allow_unisolated") == "on"
-	candidate.Execution.AllowNetworkInSandbox = r.FormValue("allow_network_in_sandbox") == "on"
+	if hasAny("policy_allow_unrestricted", "policy_mode", "policy_trusted_roots", "policy_denied_roots") {
+		allowUnrestricted := r.FormValue("policy_allow_unrestricted") == "on"
+		candidate.Policy.AllowUnrestricted = &allowUnrestricted
+	}
+	if r.Form.Has("allow_unisolated") {
+		candidate.Execution.AllowUnisolated = true
+	} else if hasAny("llm_base_url", "sandbox_mode", "default_executor", "allowed_project_roots") {
+		candidate.Execution.AllowUnisolated = false
+	}
+	if r.Form.Has("allow_network_in_sandbox") {
+		candidate.Execution.AllowNetworkInSandbox = true
+	} else if hasAny("llm_base_url", "sandbox_mode", "default_executor", "allowed_project_roots") {
+		candidate.Execution.AllowNetworkInSandbox = false
+	}
 	if userCnt, uErr := a.Users.Count(r.Context()); uErr == nil && userCnt > 1 {
 		if candidate.Execution.AllowUnisolated || strings.EqualFold(candidate.Execution.SandboxMode, "none") {
 			http.Error(w, "disabling execution sandbox via web UI is forbidden in multi-user mode", http.StatusForbidden)
@@ -2240,7 +2294,20 @@ func (a *Application) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	previousTimezone := ""
+	if a.Config != nil {
+		previousTimezone = a.Config.UI.Timezone
+	}
 	*a.Config = candidate
+	if a.Scheduler != nil && r.Form.Has("timezone") && candidate.UI.Timezone != previousTimezone {
+		if loc, lErr := akestimezone.LoadLocation(candidate.UI.Timezone); lErr == nil {
+			if _, recErr := a.Scheduler.RecalculateNextRuns(r.Context(), loc); recErr != nil && a.Logger != nil {
+				a.Logger.Error(r.Context(), "recalculate schedules after timezone change", "error", recErr.Error())
+			}
+		} else if a.Logger != nil {
+			a.Logger.Error(r.Context(), "load timezone after settings save", "error", lErr.Error())
+		}
+	}
 	a.Projects.SetAllowedRoots(a.Config.Execution.AllowedProjectRoots)
 	if a.Policy != nil {
 		a.Policy = policy.NewService(policy.Config{

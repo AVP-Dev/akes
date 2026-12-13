@@ -7,9 +7,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+
+	_ "time/tzdata"
 
 	"gopkg.in/yaml.v3"
 )
+
+// loadLocation loads an IANA zone using the embedded tzdata (ADR-039).
+func loadLocation(name string) (*time.Location, error) {
+	return time.LoadLocation(name)
+}
 
 // Config holds the full AKES runtime configuration loaded from YAML and env vars.
 type Config struct {
@@ -277,6 +285,11 @@ type UIConfig struct {
 	AppName         string `yaml:"app_name"`
 	DefaultLanguage string `yaml:"default_language"` // "ru" or "en"
 	DefaultTheme    string `yaml:"default_theme"`    // "dark" or "light"
+	// Timezone is an IANA name (e.g. "Europe/Moscow") used to interpret
+	// wall-clock schedules and display dates (ADR-039). Empty inherits the
+	// host local zone; stored timestamps always remain UTC instants.
+	Timezone    string `yaml:"timezone,omitempty"`
+	TimezoneSet bool   `yaml:"-"` // runtime-only: ui.timezone was explicitly provided (YAML/env/runtime override)
 }
 
 // Default returns a safe, ready-to-customize configuration.
@@ -392,6 +405,9 @@ func Load(path string) (*Config, error) {
 	if v := strings.TrimSpace(os.Getenv("AKES_DATA_DIR")); v != "" {
 		cfg.Storage.DataDir = v
 	}
+	if strings.TrimSpace(cfg.UI.Timezone) != "" {
+		cfg.UI.TimezoneSet = true
+	}
 	cfg.ResolveStoragePaths()
 	cfg.loadRuntimeOverrides()
 	cfg.applyEnvOverrides()
@@ -438,6 +454,8 @@ type RuntimeOverrides struct {
 	AllowUnisolated       *bool                    `yaml:"allow_unisolated,omitempty"`
 	AllowNetworkInSandbox *bool                    `yaml:"allow_network_in_sandbox,omitempty"`
 	LoopTimeoutSeconds    int                      `yaml:"loop_timeout_seconds,omitempty"`
+	Timezone              string                   `yaml:"timezone,omitempty"`
+	TimezoneSet           bool                     `yaml:"timezone_set,omitempty"`
 	Policy                *RuntimePolicyOverrides  `yaml:"policy,omitempty"`
 }
 
@@ -566,6 +584,10 @@ func (c *Config) loadRuntimeOverrides() {
 	if rt.LoopTimeoutSeconds > 0 {
 		c.Execution.LoopTimeoutSeconds = rt.LoopTimeoutSeconds
 	}
+	if rt.TimezoneSet || strings.TrimSpace(rt.Timezone) != "" {
+		c.UI.Timezone = strings.TrimSpace(rt.Timezone)
+		c.UI.TimezoneSet = true
+	}
 	if rt.Policy != nil {
 		if strings.TrimSpace(rt.Policy.Mode) != "" {
 			c.Policy.Mode = rt.Policy.Mode
@@ -624,6 +646,8 @@ func (c *Config) SaveRuntimeOverrides() error {
 		AllowUnisolated:       boolPtr(c.Execution.AllowUnisolated),
 		AllowNetworkInSandbox: boolPtr(c.Execution.AllowNetworkInSandbox),
 		LoopTimeoutSeconds:    c.Execution.LoopTimeoutSeconds,
+		Timezone:              c.UI.Timezone,
+		TimezoneSet:           c.UI.TimezoneSet,
 		Policy: &RuntimePolicyOverrides{
 			Mode:              c.Policy.EffectiveMode(),
 			TrustedRoots:      append([]string(nil), c.Policy.TrustedRoots...),
@@ -648,6 +672,10 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := strings.TrimSpace(os.Getenv("AKES_BASE_URL")); v != "" {
 		c.Server.BaseURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AKES_TIMEZONE")); v != "" {
+		c.UI.Timezone = v
+		c.UI.TimezoneSet = true
 	}
 	if v := strings.TrimSpace(os.Getenv("AKES_DATA_DIR")); v != "" {
 		c.Storage.DataDir = v
@@ -871,6 +899,27 @@ func (c *Config) Validate() error {
 	case "dark", "light":
 	default:
 		c.UI.DefaultTheme = "dark"
+	}
+	c.UI.Timezone = strings.TrimSpace(c.UI.Timezone)
+	if err := tzvalidate(c.UI.Timezone); err != nil {
+		return err
+	}
+	return nil
+}
+
+// tzvalidate hard-fails on an explicitly configured but unloadable timezone
+// (ADR-039): a typo in AKES_TIMEZONE/ui.timezone must surface at startup, not
+// silently degrade every schedule to the host zone.
+func tzvalidate(name string) error {
+	if name == "" {
+		return nil
+	}
+	switch name {
+	case "UTC", "Etc/UTC", "Local":
+		return nil
+	}
+	if _, err := loadLocation(name); err != nil {
+		return fmt.Errorf("invalid ui.timezone %q: %w", name, err)
 	}
 	return nil
 }

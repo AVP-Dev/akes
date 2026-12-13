@@ -103,3 +103,6 @@ ui:
   app_name: "AKES"
   default_language: "ru"
   default_theme: "dark"
+  # IANA timezone for wall-clock schedules (HH:MM, @daily) and date display.
+  # Stored timestamps always remain UTC instants (ADR-039). Empty = host zone.
+  # timezone: "Europe/Moscow"
