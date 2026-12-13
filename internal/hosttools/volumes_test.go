@@ -22,7 +22,7 @@ func TestHostVolumesIsReadOnlyAuthenticatedAndBounded(t *testing.T) {
 	if unauthenticated.OK {
 		t.Fatal("unauthenticated volume discovery succeeded")
 	}
-	ctx := domain.WithUser(context.Background(), &domain.User{ID: "volume-user", Role: domain.RoleUser})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "volume-user", Role: domain.RoleAdmin})
 	result := reg.Execute(ctx, "host.volumes", `{}`)
 	if !result.OK {
 		t.Fatalf("authenticated volume discovery failed: %s", result.Error)

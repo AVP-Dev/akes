@@ -145,6 +145,7 @@ func TestProjectSyncDirtyProtectionAndFSTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	ctx = domain.WithUser(ctx, &domain.User{ID: domain.UserIDFromContext(ctx), Role: domain.RoleAdmin})
 	// Reading main.go succeeds with line numbers
 	res := reg.Execute(ctx, "fs.read", `{"project_id":"`+p.ID+`","path":"main.go"}`)
 	if !res.OK || !strings.Contains(res.Output, "1: package main") {
@@ -159,6 +160,16 @@ func TestProjectSyncDirtyProtectionAndFSTools(t *testing.T) {
 	travRes := reg.Execute(ctx, "fs.read", `{"project_id":"`+p.ID+`","path":"../secret.txt"}`)
 	if travRes.OK {
 		t.Fatalf("expected path traversal to fail, got %+v", travRes)
+	}
+
+	// project.fs_list lists the project tree recursively and hides sensitive entries.
+	listRes := reg.Execute(ctx, "project.fs_list", `{"project_id":"`+p.ID+`"}`)
+	if !listRes.OK || !strings.Contains(listRes.Output, "main.go") || strings.Contains(listRes.Output, ".env") {
+		t.Fatalf("expected project.fs_list to list main.go without .env, got %+v", listRes)
+	}
+	// Host-style fs.list schema (path) must not be accepted by the project tool.
+	if badRes := reg.Execute(ctx, "project.fs_list", `{"path":"`+repoDir+`"}`); badRes.OK {
+		t.Fatalf("project.fs_list must require project_id, got %+v", badRes)
 	}
 
 	// Internal symlink pointing to .env must also be blocked by fs.read and fs.metadata

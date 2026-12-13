@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -21,32 +21,24 @@ func TestImportActivationLeasesAndSafeRemoval(t *testing.T) {
 	}
 	defer store.Close()
 	manager, err := New(store.DB(), filepath.Join(root, "models"), func(_ context.Context, m Model) error {
-		for _, p := range []string{m.ModelPath, m.RuntimePath, m.TokenizerPath} {
+		for _, p := range []string{m.ModelPath, m.TokenizerPath} {
 			if _, err := os.Stat(p); err != nil {
 				return err
 			}
+		}
+		if m.RuntimePath == "" {
+			return errors.New("runtime path is required")
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtimeDir := filepath.Join(root, "models", "runtimes", "1.23.2", runtimePlatform())
-	if err := os.MkdirAll(runtimeDir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	runtimePath := filepath.Join(runtimeDir, "libonnxruntime.so.1.23.2")
-	if err := os.WriteFile(runtimePath, []byte("managed runtime"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.DB().Exec(`INSERT INTO local_model_runtimes(version,platform,source,path,sha256,size_bytes,installed_at) VALUES('1.23.2',?,'test',?,'test',14,'now')`, runtimePlatform(), runtimePath); err != nil {
-		t.Fatal(err)
-	}
 	src := filepath.Join(root, "bundle")
 	if err := os.Mkdir(src, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	names := []string{"model.onnx", "tokenizer.json"}
+	names := []string{"model.safetensors", "tokenizer.json"}
 	artifacts := make([]Artifact, 0, len(names))
 	for _, name := range names {
 		content := []byte("test artifact: " + name)
@@ -56,7 +48,7 @@ func TestImportActivationLeasesAndSafeRemoval(t *testing.T) {
 		sum := sha256.Sum256(content)
 		artifacts = append(artifacts, Artifact{Name: name, SHA256: hex.EncodeToString(sum[:])})
 	}
-	spec := Spec{ID: "local/test", Name: "Test Julia", Version: "1", Revision: "r1", Source: "local", Purpose: "decision", Runtime: "onnxruntime", Adapter: "julia15", Format: "onnx-int8", Artifacts: artifacts}
+	spec := Spec{ID: "local/test", Name: "Test Julia", Version: "1", Revision: "r1", Source: "local", Purpose: "decision", Runtime: "managed-python", Adapter: "julia2", Format: "safetensors-int8", Artifacts: artifacts}
 	model, err := manager.Import(context.Background(), spec, src)
 	if err != nil {
 		t.Fatal(err)
@@ -95,8 +87,6 @@ func TestImportActivationLeasesAndSafeRemoval(t *testing.T) {
 		t.Fatalf("expected model deleted, got %d records", len(items))
 	}
 }
-
-func runtimePlatform() string { return runtime.GOOS + "-" + runtime.GOARCH }
 
 func TestValidateSpecRejectsTraversalAndRequiresArtifacts(t *testing.T) {
 	if validateSpec(Spec{ID: "../outside", Version: "v1", Artifacts: []Artifact{{Name: "model.onnx"}}}) == nil {

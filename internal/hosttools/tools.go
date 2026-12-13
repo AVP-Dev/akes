@@ -336,25 +336,12 @@ func resolveAllowedPath(ctx context.Context, rawPath, repoDir string, rootsFn Ro
 		}
 		return dec.CanonicalPath, roots, nil
 	}
-	// Legacy fallback (no policy service configured).
-	absTarget, err := filepath.Abs(rawPath)
-	if err != nil {
-		return "", roots, err
-	}
-	if realTarget, err := filepath.EvalSymlinks(absTarget); err == nil {
-		absTarget = realTarget
-	} else {
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", roots, err
-		}
-		if realParent, pErr := filepath.EvalSymlinks(filepath.Dir(absTarget)); pErr == nil {
-			absTarget = filepath.Join(realParent, filepath.Base(absTarget))
-		}
-	}
-	if !isInsideAnyRoot(absTarget, roots) {
-		return "", roots, fmt.Errorf("ACCESS_DENIED: path is outside allowed_project_roots. mode=legacy impact=%s path=%q rule=roots.legacy.allowed_project_roots. What to do: add the parent directory in Settings -> allowed_project_roots or configure policy.trusted_roots.", impact, absTarget)
-	}
-	return absTarget, roots, nil
+	// Fail-closed: no policy service configured.
+	return "", roots, policy.DeniedError(policy.Decision{
+		Allowed: false, Code: policy.CodeDeniedInvalidPath, Impact: impact, Path: rawPath,
+		Rule: "policy.unconfigured", Reason: "policy service is not configured",
+		RequiredAction: "configure policy service before using host tools",
+	})
 }
 
 func expandRoots(roots []string) []string {

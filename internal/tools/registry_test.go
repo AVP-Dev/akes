@@ -14,7 +14,7 @@ func TestRegistryValidationPermissionsTruncationTimeoutAndRedaction(t *testing.T
 	reg := NewRegistry(32, nil, security.NewRedactor("top-secret-xyz"), nil)
 
 	err := reg.Register(Tool{
-		Name:        "fs.read",
+		Name:        "my.read",
 		Description: "read file",
 		AccessLevel: domain.AccessRead,
 		Timeout:     50 * time.Millisecond,
@@ -51,25 +51,25 @@ func TestRegistryValidationPermissionsTruncationTimeoutAndRedaction(t *testing.T
 	})
 
 	// Missing required param -> failed validation
-	res := reg.Execute(context.Background(), "fs.read", `{}`)
+	res := reg.Execute(domain.WithUser(context.Background(), &domain.User{ID: "a", Role: domain.RoleAdmin}), "my.read", `{}`)
 	if res.OK || !strings.Contains(res.Error, "missing required field") {
 		t.Fatalf("expected missing required error, got %+v", res)
 	}
 
 	// Unexpected param -> rejected
-	res = reg.Execute(context.Background(), "fs.read", `{"path":"a.go","extra":1}`)
+	res = reg.Execute(domain.WithUser(context.Background(), &domain.User{ID: "a", Role: domain.RoleAdmin}), "my.read", `{"path":"a.go","extra":1}`)
 	if res.OK || !strings.Contains(res.Error, "unexpected parameter") {
 		t.Fatalf("expected unexpected parameter error, got %+v", res)
 	}
 
 	// Valid READ call -> redacted & truncated
-	res = reg.Execute(context.Background(), "fs.read", `{"path":"a.go"}`)
+	res = reg.Execute(domain.WithUser(context.Background(), &domain.User{ID: "a", Role: domain.RoleAdmin}), "my.read", `{"path":"a.go"}`)
 	if !res.OK || !res.Truncated || strings.Contains(res.Output, "top-secret-xyz") {
 		t.Fatalf("expected truncated redacted output, got %+v", res)
 	}
 
 	// Timeout enforcement
-	res = reg.Execute(context.Background(), "fs.read", `{"path":"a.go","slow":true}`)
+	res = reg.Execute(domain.WithUser(context.Background(), &domain.User{ID: "a", Role: domain.RoleAdmin}), "my.read", `{"path":"a.go","slow":true}`)
 	if res.OK || !strings.Contains(res.Error, "deadline exceeded") {
 		t.Fatalf("expected timeout error, got %+v", res)
 	}

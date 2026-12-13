@@ -142,7 +142,7 @@ func TestFileTaskEndToEndConversationPipelineUsesExplicitTaskGrant(t *testing.T)
 		stageCalls.Add(1)
 		return DecisionHints{}
 	})
-	userCtx := domain.WithUser(context.Background(), &domain.User{ID: "e2e-user", Role: domain.RoleUser})
+	userCtx := domain.WithUser(context.Background(), &domain.User{ID: "e2e-user", Username: "file-e2e", Role: domain.RoleAdmin})
 	userCtx = WithPromptDiagnostics(userCtx)
 	conv, err := svc.CreateConversation(userCtx, "", "File pipeline e2e", "en")
 	if err != nil {
@@ -261,7 +261,7 @@ func TestDecisionApprovalStrategyBlocksFileMutationWithoutScope(t *testing.T) {
 	svc.SetDecisionContextHook(func(context.Context, DecisionContext) DecisionHints {
 		return DecisionHints{ExecutionStrategy: "request_approval"}
 	})
-	ctx := domain.WithUser(context.Background(), &domain.User{ID: "strategy-user", Role: domain.RoleUser})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "strategy-user", Username: "strategy", Role: domain.RoleAdmin})
 	conv, err := svc.CreateConversation(ctx, "", "Strategy guard", "en")
 	if err != nil {
 		t.Fatal(err)
@@ -842,7 +842,8 @@ func TestApprovalEventOrderingAndDecisionDiagnostics(t *testing.T) {
 		}
 	})
 
-	conv, err := svc.CreateConversation(context.Background(), "", "Order test", "en")
+	actx := domain.WithUser(context.Background(), &domain.User{ID: "order-admin", Role: domain.RoleAdmin})
+	conv, err := svc.CreateConversation(actx, "", "Order test", "en")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -850,7 +851,7 @@ func TestApprovalEventOrderingAndDecisionDiagnostics(t *testing.T) {
 	_, ch, unsub := svc.SubscribeWithReplay(conv.ID)
 	defer unsub()
 
-	if _, err := svc.RunTurn(context.Background(), conv.ID, "Stop old-web", nil); err != nil {
+	if _, err := svc.RunTurn(actx, conv.ID, "Stop old-web", nil); err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
 

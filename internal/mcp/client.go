@@ -367,7 +367,9 @@ func RegisterTools(ctx context.Context, reg *tools.Registry, client *Client) (in
 		if params == nil {
 			params = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
-		if err := reg.Register(tools.Tool{
+		// MCP discovery is dynamic: a duplicate name must not crash the process.
+		// RegisterDynamic rejects it and keeps the already-registered tool.
+		if err := reg.RegisterDynamic(tools.Tool{
 			Name:        toolName,
 			Description: rt.Description,
 			AccessLevel: level,
@@ -377,6 +379,10 @@ func RegisterTools(ctx context.Context, reg *tools.Registry, client *Client) (in
 				return client.CallTool(ctx, remoteName, args)
 			},
 		}); err != nil {
+			if errors.Is(err, tools.ErrDuplicateTool) {
+				fmt.Fprintf(os.Stderr, "mcp tool discovery: duplicate tool %q rejected: %v\n", toolName, err)
+				continue
+			}
 			return count, err
 		}
 		count++

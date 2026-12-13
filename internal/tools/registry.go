@@ -19,6 +19,7 @@ var (
 	ErrUnknownTool      = errors.New("unknown tool")
 	ErrInvalidArguments = errors.New("invalid tool arguments")
 	ErrPermissionDenied = errors.New("tool execution denied by server permission policy")
+	ErrDuplicateTool    = errors.New("duplicate tool registration")
 )
 
 // Tool defines an executable capability exposed to the Agent Loop.
@@ -103,6 +104,43 @@ func (DefaultPolicy) AuthorizeTool(_ context.Context, toolName string, level dom
 	}
 }
 
+// HostToolAdminGate is a PermissionPolicy decorator that restricts host tools
+// (fs.*, host.*, terminal_*, file.*) to users with the admin role. It wraps the
+// registry's base policy so level checks still apply after the role check.
+type HostToolAdminGate struct {
+	Next PermissionPolicy
+}
+
+func (g HostToolAdminGate) AuthorizeTool(ctx context.Context, toolName string, level domain.AccessLevel, args map[string]any) error {
+	if IsHostTool(toolName) {
+		u := domain.UserFromContext(ctx)
+		if u == nil || u.Role != domain.RoleAdmin {
+			return fmt.Errorf("%w: host tool %s requires admin role", ErrPermissionDenied, toolName)
+		}
+	}
+	next := g.Next
+	if next == nil {
+		next = DefaultPolicy{}
+	}
+	return next.AuthorizeTool(ctx, toolName, level, args)
+}
+
+// IsHostTool reports whether a tool name belongs to the trusted-operator host tool surface.
+func IsHostTool(toolName string) bool {
+	switch {
+	case strings.HasPrefix(toolName, "fs."):
+		return true
+	case strings.HasPrefix(toolName, "host."):
+		return true
+	case strings.HasPrefix(toolName, "terminal_"):
+		return true
+	case strings.HasPrefix(toolName, "file."):
+		return true
+	default:
+		return false
+	}
+}
+
 // Registry validates, authorizes, executes, truncates, redacts, and audits tool invocations.
 type Registry struct {
 	mu        sync.RWMutex
@@ -134,7 +172,8 @@ func NewRegistry(maxOutputBytes int, policy PermissionPolicy, redactor *security
 	}
 }
 
-// Register adds or replaces a tool definition.
+// Register adds a tool definition. Registering a duplicate name panics (fail-fast at startup):
+// a silent overwrite would hide which tool actually serves a name after a merge.
 func (r *Registry) Register(t Tool) error {
 	if strings.TrimSpace(t.Name) == "" {
 		return errors.New("tool name is required")
@@ -142,6 +181,45 @@ func (r *Registry) Register(t Tool) error {
 	if t.Handler == nil {
 		return fmt.Errorf("tool %s requires a handler", t.Name)
 	}
+	normalized, err := r.normalizeTool(t)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.tools[normalized.Name]; exists {
+		panic(fmt.Sprintf("%v: %s", ErrDuplicateTool, normalized.Name))
+	}
+	r.order = append(r.order, normalized.Name)
+	r.tools[normalized.Name] = normalized
+	return nil
+}
+
+// RegisterDynamic adds a tool definition discovered at runtime (e.g. MCP server tools).
+// A duplicate name is rejected with ErrDuplicateTool instead of panicking, so the caller
+// can log the collision and keep the already-registered tool.
+func (r *Registry) RegisterDynamic(t Tool) error {
+	if strings.TrimSpace(t.Name) == "" {
+		return errors.New("tool name is required")
+	}
+	if t.Handler == nil {
+		return fmt.Errorf("tool %s requires a handler", t.Name)
+	}
+	normalized, err := r.normalizeTool(t)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.tools[normalized.Name]; exists {
+		return fmt.Errorf("%w: %s", ErrDuplicateTool, normalized.Name)
+	}
+	r.order = append(r.order, normalized.Name)
+	r.tools[normalized.Name] = normalized
+	return nil
+}
+
+func (r *Registry) normalizeTool(t Tool) (Tool, error) {
 	if t.Timeout <= 0 {
 		t.Timeout = 30 * time.Second
 	}
@@ -163,17 +241,11 @@ func (r *Registry) Register(t Tool) error {
 				Parameters: sanitized.Function.Parameters,
 			},
 		}); err != nil {
-			return err
+			return Tool{}, err
 		}
 		t.Parameters = sanitized.Function.Parameters
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.tools[t.Name]; !exists {
-		r.order = append(r.order, t.Name)
-	}
-	r.tools[t.Name] = t
-	return nil
+	return t, nil
 }
 
 // Definitions returns OpenAI-compatible tool definitions in registration order.

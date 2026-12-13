@@ -295,7 +295,7 @@ func RegisterTools(reg *tools.Registry, svc *Service, gitClient *git.Client, ghC
 			},
 		},
 		{
-			Name:        "fs.list",
+			Name:        "project.fs_list",
 			Description: "List files and directories inside a project (excludes .git and sensitive secret files).",
 			AccessLevel: domain.AccessRead,
 			Parameters: map[string]any{

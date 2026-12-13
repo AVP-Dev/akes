@@ -226,6 +226,65 @@ func TestCopyPairPartialDenialDoesNotPanic(t *testing.T) {
 	}
 }
 
+func TestFsListAndStat(t *testing.T) {
+	root := realTemp(t)
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	polSvc, ctx := newPolicyService(t, []string{root})
+	reg := tools.NewRegistry(0, nil, nil, nil)
+	if err := RegisterTools(reg, func() *policy.Service { return polSvc }, nil); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	res := invoke(t, reg, ctx, "fs.list", map[string]any{"path": root})
+	if !res.OK {
+		t.Fatalf("fs.list failed: %s", res.Error)
+	}
+	var payload struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Entries []struct {
+				Name  string `json:"name"`
+				IsDir bool   `json:"is_dir"`
+			} `json:"entries"`
+			Count int `json:"count"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(res.Output), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.OK || payload.Result.Count != 2 {
+		t.Fatalf("expected 2 entries, got %+v", payload)
+	}
+	statRes := invoke(t, reg, ctx, "fs.stat", map[string]any{"path": filepath.Join(root, "a.txt")})
+	if !statRes.OK {
+		t.Fatalf("fs.stat failed: %s", statRes.Error)
+	}
+}
+
+func TestFsListWithoutPolicyFailsClosed(t *testing.T) {
+	root := realTemp(t)
+	reg := tools.NewRegistry(0, nil, nil, nil)
+	if err := RegisterTools(reg, nil, nil); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleAdmin})
+	res := invoke(t, reg, ctx, "fs.list", map[string]any{"path": root})
+	if res.OK {
+		t.Fatalf("fs.list without policy must fail closed, got: %s", res.Output)
+	}
+	mutRes := invoke(t, reg, ctx, "fs.mkdir", map[string]any{"path": filepath.Join(root, "x")})
+	if mutRes.OK {
+		t.Fatalf("fs.mkdir without policy must fail closed, got: %s", mutRes.Output)
+	}
+	if _, err := os.Stat(filepath.Join(root, "x")); !os.IsNotExist(err) {
+		t.Fatalf("fail-closed mkdir must not create directory, stat err=%v", err)
+	}
+}
+
 func realTemp(t *testing.T) string {
 	t.Helper()
 	d := t.TempDir()

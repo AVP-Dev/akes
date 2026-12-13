@@ -16,9 +16,19 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
+
+func testPolicyService(roots ...string) *policy.Service {
+	return policy.NewService(policy.Config{Mode: policy.ModeSafe, TrustedRoots: roots}, nil)
+}
+
+func withTestPolicy(s *ActionStore, roots ...string) *ActionStore {
+	s.SetPolicyResolver(func() *policy.Service { return testPolicyService(roots...) })
+	return s
+}
 
 func TestClassifyCommandRisk(t *testing.T) {
 	if r := ClassifyCommandRisk("ls", []string{"-la", "/tmp"}); r.Level != "safe" {
@@ -58,12 +68,12 @@ func TestTerminalRequestDirectMkdirUsesExactOneShotAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := NewActionStore(db, base)
+	store := withTestPolicy(NewActionStore(db, base), base)
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
 	if err := RegisterActionTool(reg, store, "read-only"); err != nil {
 		t.Fatal(err)
 	}
-	ctx := domain.WithUser(context.Background(), &domain.User{ID: "direct-user", Role: domain.RoleUser})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "direct-user", Role: domain.RoleAdmin})
 	ctx = domain.WithConversationID(ctx, "direct-conv")
 	ctx = domain.WithExecutionScopeID(ctx, "direct-scope")
 	ctx = tools.WithDirectUserIntent(ctx, true)
@@ -195,14 +205,14 @@ func TestTerminalRequest_SafeRunsAndRiskyAwaitsApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := NewActionStore(db, dir)
+	store := withTestPolicy(NewActionStore(db, dir), dir)
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
 	if err := RegisterActionTool(reg, store, "read-only"); err != nil {
 		t.Fatal(err)
 	}
 
-	ctxU1 := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleUser})
-	ctxU2 := domain.WithUser(context.Background(), &domain.User{ID: "u2", Role: domain.RoleUser})
+	ctxU1 := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleAdmin})
+	ctxU2 := domain.WithUser(context.Background(), &domain.User{ID: "u2", Role: domain.RoleAdmin})
 
 	// Safe command executes immediately.
 	safeRes := reg.Execute(ctxU1, "terminal_request", `{"command":"uname","args":["-a"],"reason":"check os"}`)
@@ -253,9 +263,9 @@ func TestPendingActionPersistenceAndConversationLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store1 := NewActionStore(db1, dir)
+	store1 := withTestPolicy(NewActionStore(db1, dir), dir)
 
-	ctxU1 := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleUser})
+	ctxU1 := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleAdmin})
 	risk := RiskAssessment{Level: "high", Risks: "test risk"}
 	act := store1.Create("u1", "conv_abc", "docker", []string{"run", "alpine"}, "run container", risk)
 	if act.ID == "" || act.Status != "pending" {
@@ -274,7 +284,7 @@ func TestPendingActionPersistenceAndConversationLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db2.Close()
-	store2 := NewActionStore(db2, dir)
+	store2 := withTestPolicy(NewActionStore(db2, dir), dir)
 	pending2 := store2.GetPendingForConversation("u1", "conv_abc")
 	if len(pending2) != 1 || pending2[0].ID != act.ID {
 		t.Fatalf("expected 1 restored pending action after reload, got %d", len(pending2))
@@ -299,12 +309,12 @@ func TestTerminalRequestNormalizesSingleStringCommandAndSurfacesExecErrors(t *te
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := NewActionStore(db, dir)
+	store := withTestPolicy(NewActionStore(db, dir), dir)
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
 	if err := RegisterActionTool(reg, store, "read-only"); err != nil {
 		t.Fatal(err)
 	}
-	ctxU1 := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleUser})
+	ctxU1 := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleAdmin})
 
 	// Safe command passed as a single string without args executes cleanly.
 	safeRes := reg.Execute(ctxU1, "terminal_request", `{"command":"uname -a","reason":"check kernel"}`)
@@ -361,7 +371,7 @@ func TestDockerCleanupScopedGrantWithExclusions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := NewActionStore(db, dir)
+	store := withTestPolicy(NewActionStore(db, dir), dir)
 	var executed []string
 	store.SetCommandRunner(func(_ context.Context, _ string, cmd string, args []string) (string, int, error) {
 		line := cmd + " " + strings.Join(args, " ")
@@ -374,7 +384,7 @@ func TestDockerCleanupScopedGrantWithExclusions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleUser})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleAdmin})
 	ctx = domain.WithConversationID(ctx, "conv_docker_1")
 
 	// 1. First container stop requires explicit approval.
@@ -458,8 +468,8 @@ func TestTaskGrantBindsToExecutionScopeAndExpiresOnClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := NewActionStore(nil, root)
-	ctx := domain.WithUser(context.Background(), &domain.User{ID: "scope-user", Role: domain.RoleUser})
+	store := withTestPolicy(NewActionStore(nil, root), root)
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "scope-user", Role: domain.RoleAdmin})
 	ctx = domain.WithConversationID(ctx, "scope-conv")
 	ctx = domain.WithExecutionScopeID(ctx, "scope-one")
 	once := store.CreateInScope("scope-user", "scope-conv", "scope-one", "", "touch", []string{filepath.Join(root, "once.txt")}, "one-time file", RiskAssessment{Level: "medium"}, nil)
@@ -541,7 +551,7 @@ func TestTaskGrantBindsToExecutionScopeAndExpiresOnClose(t *testing.T) {
 }
 
 func TestConversationFileToolsUseOneReviewedExecutionScopeWithoutPreauthorization(t *testing.T) {
-	store := NewActionStore(nil, t.TempDir())
+	store := withTestPolicy(NewActionStore(nil, t.TempDir()))
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
 	guardCalls := 0
 	if err := RegisterConversationFileTools(reg, store, func(_ context.Context, state string) (FileScopeDecision, error) {
@@ -553,7 +563,7 @@ func TestConversationFileToolsUseOneReviewedExecutionScopeWithoutPreauthorizatio
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleAdmin})
 	ctx = domain.WithConversationID(ctx, "file-conv")
 	ctx = domain.WithExecutionScopeID(ctx, "file-scope-1")
 	ctx = tools.WithDirectUserIntent(ctx, true)
@@ -617,14 +627,14 @@ func TestConversationFileToolsUseOneReviewedExecutionScopeWithoutPreauthorizatio
 }
 
 func TestConversationFileToolsAutoGrantExplicitBoundedPermission(t *testing.T) {
-	store := NewActionStore(nil, t.TempDir())
+	store := withTestPolicy(NewActionStore(nil, t.TempDir()))
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
 	if err := RegisterConversationFileTools(reg, store, func(_ context.Context, _ string) (FileScopeDecision, error) {
 		return FileScopeDecision{Status: "uncertain", Choice: "require_approval", Confidence: .39, Threshold: .95}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleAdmin})
 	ctx = domain.WithConversationID(ctx, "file-conv")
 	ctx = domain.WithExecutionScopeID(ctx, "file-scope-auto")
 	ctx = tools.WithDirectUserIntent(ctx, true)
@@ -761,14 +771,14 @@ func TestDirectFileIntentRequiresCompleteAffirmativeBoundedTask(t *testing.T) {
 }
 
 func TestDecisionServiceDenyCannotRevokeDirectUserFileIntent(t *testing.T) {
-	store := NewActionStore(nil, t.TempDir())
+	store := withTestPolicy(NewActionStore(nil, t.TempDir()))
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
 	if err := RegisterConversationFileTools(reg, store, func(context.Context, string) (FileScopeDecision, error) {
 		return FileScopeDecision{Status: "ok", Choice: "deny", Confidence: .99, Threshold: .95}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleUser})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "file-user", Role: domain.RoleAdmin})
 	ctx = domain.WithConversationID(ctx, "file-conv")
 	ctx = domain.WithExecutionScopeID(ctx, "file-scope-2")
 	ctx = tools.WithDirectUserIntent(ctx, true)
@@ -780,7 +790,7 @@ func TestDecisionServiceDenyCannotRevokeDirectUserFileIntent(t *testing.T) {
 }
 
 func TestPendingActionsAreNotDeduplicatedAcrossExecutionScopes(t *testing.T) {
-	store := NewActionStore(nil, t.TempDir())
+	store := withTestPolicy(NewActionStore(nil, t.TempDir()))
 	risk := RiskAssessment{Level: "medium"}
 	a := store.CreateInScope("user", "conversation", "scope-a", "", "touch", []string{"file"}, "first", risk, nil)
 	b := store.CreateInScope("user", "conversation", "scope-b", "", "touch", []string{"file"}, "second", risk, nil)

@@ -273,15 +273,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				ModelVersion: cfg.Decision.ModelVersion,
 			})
 		} else {
-			adapter, decisionErr = decision.NewJuliaAdapter(decision.JuliaConfig{
-				RuntimePath:       cfg.Decision.RuntimePath,
-				ModelPath:         cfg.Decision.ModelPath,
-				TokenizerPath:     cfg.Decision.TokenizerPath,
-				RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion,
-				CPUThreads:        cfg.Decision.CPUThreads,
-				ModelID:           cfg.Decision.ModelID,
-				ModelVersion:      cfg.Decision.ModelVersion,
-			})
+			decisionErr = fmt.Errorf("unsupported local decision model %q: only Julia 2 is supported", cfg.Decision.ModelID)
 		}
 		if decisionErr != nil {
 			logger.Warn(context.Background(), "local decision service unavailable; continuing without decision hints", "error", decisionErr.Error())
@@ -312,15 +304,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 			}
 			return adapter.Close()
 		}
-		runtimePath := model.RuntimePath
-		if runtimePath == "" {
-			runtimePath = cfg.Decision.RuntimePath
-		}
-		adapter, err := decision.NewJuliaAdapter(decision.JuliaConfig{RuntimePath: runtimePath, ModelPath: model.ModelPath, TokenizerPath: model.TokenizerPath, RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion, CPUThreads: cfg.Decision.CPUThreads, ModelID: model.ID, ModelVersion: model.Version})
-		if err != nil {
-			return err
-		}
-		return adapter.Close()
+		return fmt.Errorf("unsupported local decision model adapter %q: only julia2 is supported", model.Adapter)
 	})
 	if modelManagerErr != nil {
 		_ = store.Close()
@@ -344,19 +328,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 				ModelVersion: model.Version,
 			})
 		} else {
-			runtimePath := model.RuntimePath
-			if runtimePath == "" {
-				runtimePath = cfg.Decision.RuntimePath
-			}
-			provider, err = decision.NewJuliaAdapter(decision.JuliaConfig{
-				RuntimePath:       runtimePath,
-				ModelPath:         model.ModelPath,
-				TokenizerPath:     model.TokenizerPath,
-				RuntimeAPIVersion: cfg.Decision.RuntimeAPIVersion,
-				CPUThreads:        cfg.Decision.CPUThreads,
-				ModelID:           model.ID,
-				ModelVersion:      model.Version,
-			})
+			return fmt.Errorf("unsupported local decision model adapter %q: only julia2 is supported", model.Adapter)
 		}
 		if err != nil {
 			return err
@@ -425,7 +397,7 @@ func New(cfg *config.Config, cfgPath string) (*Application, error) {
 		}
 		return nil
 	})
-	reg := tools.NewRegistry(cfg.Storage.MaxToolOutputBytes, nil, redactor, store)
+	reg := tools.NewRegistry(cfg.Storage.MaxToolOutputBytes, tools.HostToolAdminGate{Next: tools.DefaultPolicy{}}, redactor, store)
 	memStore := memory.NewStore(store, llmMgr)
 	memStore.SetDecisionService(decisionService)
 	gitCli := git.NewClient()

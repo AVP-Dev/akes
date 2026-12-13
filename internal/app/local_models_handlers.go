@@ -35,11 +35,6 @@ func (a *Application) handleLocalModelList(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "model list unavailable", http.StatusInternalServerError)
 		return
 	}
-	runtimes, err := a.LocalModels.Runtimes(r.Context())
-	if err != nil {
-		http.Error(w, "runtime list unavailable", http.StatusInternalServerError)
-		return
-	}
 	downloads := a.LocalModels.ActiveDownloads()
 	for i := range downloads {
 		if downloads[i].Error != "" && a.Redactor != nil {
@@ -49,36 +44,12 @@ func (a *Application) handleLocalModelList(w http.ResponseWriter, r *http.Reques
 	cfg := a.currentConfig()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"models":           models,
-		"runtimes":         runtimes,
 		"catalog":          a.LocalModels.Catalog(),
 		"downloads":        downloads,
 		"decision_enabled": a.Decision != nil && a.Decision.Enabled(),
 		"cpu_threads":      cfg.Decision.CPUThreads,
 		"timeout_ms":       cfg.Decision.TimeoutMillis,
 	})
-}
-func (a *Application) handleLocalRuntimeList(w http.ResponseWriter, r *http.Request) {
-	runtimes, err := a.LocalModels.Runtimes(r.Context())
-	if err != nil {
-		http.Error(w, "runtime list unavailable", http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"runtimes": runtimes})
-}
-func (a *Application) handleLocalRuntimeDelete(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Version  string `json:"version"`
-		Platform string `json:"platform"`
-	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	if err := a.LocalModels.RemoveRuntime(r.Context(), in.Version, in.Platform); err != nil {
-		http.Error(w, "runtime is in use or could not be removed", http.StatusConflict)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 func (a *Application) handleLocalModelProgress(w http.ResponseWriter, r *http.Request) {
 	p := a.LocalModels.DownloadStatus(r.URL.Query().Get("id"), r.URL.Query().Get("version"))

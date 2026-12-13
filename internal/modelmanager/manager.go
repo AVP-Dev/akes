@@ -2,7 +2,6 @@
 package modelmanager
 
 import (
-	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -15,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -112,22 +110,6 @@ type Runtime struct {
 	SHA256      string `json:"sha256"`
 	SizeBytes   int64  `json:"size_bytes"`
 	InstalledAt string `json:"installed_at"`
-}
-
-type runtimePackage struct {
-	url, sha, mainLib string
-	size              int64
-}
-
-func pinnedRuntimePackage() (runtimePackage, error) {
-	switch runtime.GOOS + "/" + runtime.GOARCH {
-	case "linux/amd64":
-		return runtimePackage{"https://files.pythonhosted.org/packages/f2/2b/b57c8a2466a3126dbe0a792f56ad7290949b02f47b86216cd47d857e4b77/onnxruntime-1.23.2-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", "8bace4e0d46480fbeeb7bbe1ffe1f080e6663a42d1086ff95c1551f2d39e7872", "libonnxruntime.so.1.23.2", 17382518}, nil
-	case "linux/arm64":
-		return runtimePackage{"https://files.pythonhosted.org/packages/1c/a1/428ee29c6eaf09a6f6be56f836213f104618fb35ac6cc586ff0f477263eb/onnxruntime-1.23.2-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", "45d127d6e1e9b99d1ebeae9bcd8f98617a812f53f46699eafeb976275744826b", "libonnxruntime.so.1.23.2", 15226898}, nil
-	default:
-		return runtimePackage{}, fmt.Errorf("managed ONNX Runtime is not packaged for %s/%s", runtime.GOOS, runtime.GOARCH)
-	}
 }
 
 func New(db *sql.DB, root string, validate func(context.Context, Model) error) (*Manager, error) {
@@ -228,24 +210,6 @@ func (m *Manager) Catalog() []Spec {
 				{Name: "runtime/julia2/kernels.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/kernels.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "3c0aa293dec9854556caf9fc4292cf46e33959a3d77f14bfcbf7035f1eef79a7", Size: 4283},
 				{Name: "runtime/julia2/vision.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/vision.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "d085e5db7ae76b3a9a2fdb7e388cafb24efbe901f996a3a6913374733160a4bc", Size: 7912},
 				{Name: "runtime/julia2/audio.py", URL: "https://huggingface.co/SupersonicLabs/Julia-2/resolve/b3e610b47d140cc4fcbd00d7b58b86184a13bcff/runtime/julia2/audio.py", Revision: "b3e610b47d140cc4fcbd00d7b58b86184a13bcff", SHA256: "219125d01d781cb7c052e5bb576b1210d4dde98ae6eacd9658b3781570aca4af", Size: 15391},
-			},
-		},
-		{
-			ID:            "supersoniclabs/julia-1.5",
-			Name:          "Julia 1.5 (Legacy)",
-			Version:       "onnx-int8-f895ef8",
-			Revision:      "onnx:f895ef8bd1f4d090cf2f8fbcb83f8385c3b20808;tokenizer:2b15c0ad9829a21d3bef81e349e17baa0c4471e8",
-			Source:        "huggingface",
-			Purpose:       "legacy-decision",
-			Runtime:       "onnxruntime",
-			Adapter:       "julia15",
-			Format:        "onnx-int8",
-			License:       "Apache-2.0",
-			ContextWindow: 1024,
-			Capabilities:  []string{"choice", "score", "noul"},
-			Artifacts: []Artifact{
-				{Name: "model.onnx", URL: "https://huggingface.co/DungxND/Julia-1.5-ONNX/resolve/f895ef8bd1f4d090cf2f8fbcb83f8385c3b20808/model.onnx", Revision: "f895ef8bd1f4d090cf2f8fbcb83f8385c3b20808", SHA256: "fd04616db5ffe62ab60046177866693e425aa55b5dcc99b8cdfcbd768df1e24a", Size: 160827846},
-				{Name: "tokenizer.json", URL: "https://huggingface.co/SupersonicLabs/Julia-1.5/resolve/2b15c0ad9829a21d3bef81e349e17baa0c4471e8/tokenizer/tokenizer.json", Revision: "2b15c0ad9829a21d3bef81e349e17baa0c4471e8", SHA256: "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f", Size: 34363188},
 			},
 		},
 	}
@@ -463,13 +427,10 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 		return Model{}, err
 	}
 	model = Model{Spec: spec, Path: final, SizeBytes: installedSize, Checksums: checks, InstallStatus: "installed", CompatibilityStatus: "unchecked", InstalledAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	model.RuntimePath = filepath.Join(final, "libonnxruntime.so")
+	model.RuntimePath = pyPath
 	model.TokenizerPath = filepath.Join(final, "tokenizer.json")
 	for _, a := range spec.Artifacts {
 		lower := strings.ToLower(a.Name)
-		if strings.HasSuffix(lower, ".onnx") {
-			model.ModelPath = filepath.Join(final, filepath.FromSlash(a.Name))
-		}
 		if strings.HasSuffix(lower, ".safetensors") {
 			model.ModelPath = filepath.Join(final, filepath.FromSlash(a.Name))
 		}
@@ -477,16 +438,11 @@ func (m *Manager) Install(ctx context.Context, spec Spec, progress func(name str
 			model.TokenizerPath = filepath.Join(final, filepath.FromSlash(a.Name))
 		}
 	}
-	if strings.EqualFold(spec.Adapter, "julia2") {
-		model.RuntimePath = pyPath
-	} else if _, err := os.Stat(model.RuntimePath); err != nil {
-		runtimePath, runtimeErr := m.ensureRuntime(ctx)
-		if runtimeErr != nil {
-			_ = os.RemoveAll(final)
-			return Model{}, fmt.Errorf("install compatible ONNX Runtime: %w", runtimeErr)
-		}
-		model.RuntimePath = runtimePath
+	if !strings.EqualFold(spec.Adapter, "julia2") {
+		_ = os.RemoveAll(final)
+		return Model{}, fmt.Errorf("unsupported model adapter %q: only julia2 is supported", spec.Adapter)
 	}
+	model.RuntimePath = pyPath
 	if m.validate != nil {
 		if err := m.validate(ctx, model); err != nil {
 			_ = os.RemoveAll(final)
@@ -574,53 +530,6 @@ func (m *Manager) setProgress(key, status string, err error) {
 	m.progress[key] = p
 }
 
-func (m *Manager) Runtimes(ctx context.Context) ([]Runtime, error) {
-	rows, err := m.db.QueryContext(ctx, `SELECT version,platform,source,path,sha256,size_bytes,installed_at FROM local_model_runtimes ORDER BY installed_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Runtime
-	for rows.Next() {
-		var x Runtime
-		if err := rows.Scan(&x.Version, &x.Platform, &x.Source, &x.Path, &x.SHA256, &x.SizeBytes, &x.InstalledAt); err != nil {
-			return nil, err
-		}
-		out = append(out, x)
-	}
-	return out, rows.Err()
-}
-
-func (m *Manager) RemoveRuntime(ctx context.Context, version, platform string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.activeRequests > 0 {
-		return errors.New("cannot remove runtime while inference is active")
-	}
-	var path string
-	if err := m.db.QueryRowContext(ctx, `SELECT path FROM local_model_runtimes WHERE version=? AND platform=?`, version, platform).Scan(&path); err != nil {
-		return err
-	}
-	var using int
-	if err := m.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM local_models WHERE runtime_path=?`, path).Scan(&using); err != nil {
-		return err
-	}
-	if using > 0 {
-		return errors.New("runtime is still referenced by an installed model")
-	}
-	root, _ := filepath.Abs(filepath.Join(m.root, "runtimes"))
-	abs, _ := filepath.Abs(path)
-	rel, err := filepath.Rel(root, abs)
-	if err != nil || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return errors.New("runtime path is outside managed directory")
-	}
-	if err := os.RemoveAll(filepath.Dir(abs)); err != nil {
-		return err
-	}
-	_, err = m.db.ExecContext(ctx, `DELETE FROM local_model_runtimes WHERE version=? AND platform=?`, version, platform)
-	return err
-}
-
 func (m *Manager) Updates(ctx context.Context) ([]Spec, error) {
 	installed, err := m.List(ctx)
 	if err != nil {
@@ -641,139 +550,6 @@ func (m *Manager) Updates(ctx context.Context) ([]Spec, error) {
 		}
 	}
 	return updates, nil
-}
-
-func (m *Manager) ensureRuntime(ctx context.Context) (string, error) {
-	const version = "1.23.2"
-	platform := runtime.GOOS + "-" + runtime.GOARCH
-	var path string
-	if err := m.db.QueryRowContext(ctx, `SELECT path FROM local_model_runtimes WHERE version=? AND platform=?`, version, platform).Scan(&path); err == nil {
-		if st, e := os.Stat(path); e == nil && st.Mode().IsRegular() {
-			return path, nil
-		}
-	}
-	pkg, err := pinnedRuntimePackage()
-	if err != nil {
-		return "", err
-	}
-	free, err := availableBytes(m.root)
-	if err != nil {
-		return "", err
-	}
-	if free < pkg.size*2 {
-		return "", errors.New("insufficient disk space for ONNX Runtime")
-	}
-	tmp, err := os.CreateTemp(m.root, ".ort-*.whl")
-	if err != nil {
-		return "", err
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pkg.url, nil)
-	if err != nil {
-		tmp.Close()
-		return "", err
-	}
-	resp, err := m.client.Do(req)
-	if err != nil {
-		tmp.Close()
-		return "", err
-	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		tmp.Close()
-		return "", fmt.Errorf("runtime download returned HTTP %d", resp.StatusCode)
-	}
-	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, pkg.size+1))
-	resp.Body.Close()
-	closeErr := tmp.Close()
-	if copyErr != nil {
-		return "", copyErr
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	sum := hex.EncodeToString(h.Sum(nil))
-	if n != pkg.size || sum != pkg.sha {
-		return "", errors.New("ONNX Runtime package size or checksum mismatch")
-	}
-	archive, err := zip.OpenReader(tmpPath)
-	if err != nil {
-		return "", err
-	}
-	defer archive.Close()
-	stage, err := os.MkdirTemp(filepath.Join(m.root), ".ort-extract-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(stage)
-	mainPath := ""
-	var extracted int64
-	for _, f := range archive.File {
-		if !strings.HasPrefix(f.Name, "onnxruntime/capi/") || !strings.HasSuffix(f.Name, ".so") && !strings.Contains(f.Name, ".so.") {
-			continue
-		}
-		name := filepath.Base(f.Name)
-		if !safeName.MatchString(name) {
-			return "", errors.New("unsafe shared library path in ONNX Runtime package")
-		}
-		if f.FileInfo().Mode()&os.ModeSymlink != 0 || f.FileInfo().IsDir() {
-			return "", errors.New("unexpected link or directory in ONNX Runtime package")
-		}
-		if f.UncompressedSize64 > 100<<20 || extracted+int64(f.UncompressedSize64) > 500<<20 {
-			return "", errors.New("ONNX Runtime package exceeds extraction limits")
-		}
-		src, e := f.Open()
-		if e != nil {
-			return "", e
-		}
-		dst, e := os.OpenFile(filepath.Join(stage, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if e != nil {
-			src.Close()
-			return "", e
-		}
-		written, e := io.Copy(dst, io.LimitReader(src, 100<<20+1))
-		src.Close()
-		dst.Close()
-		if e != nil || written != int64(f.UncompressedSize64) {
-			return "", errors.New("failed to extract ONNX Runtime shared library")
-		}
-		extracted += written
-		if name == pkg.mainLib {
-			mainPath = name
-		}
-	}
-	if mainPath == "" {
-		return "", errors.New("ONNX Runtime shared library is missing from verified package")
-	}
-	// The pinned wheel contains the versioned ELF object. Give the loader the
-	// SONAME aliases it expects without trusting or following archive symlinks.
-	for _, alias := range []string{"libonnxruntime.so", "libonnxruntime.so.1"} {
-		if alias == mainPath {
-			continue
-		}
-		if err := os.Link(filepath.Join(stage, mainPath), filepath.Join(stage, alias)); err != nil {
-			return "", fmt.Errorf("create ONNX Runtime loader alias: %w", err)
-		}
-	}
-	finalDir := filepath.Join(m.root, "runtimes", version, platform)
-	if err := os.MkdirAll(filepath.Dir(finalDir), 0o750); err != nil {
-		return "", err
-	}
-	if _, err := os.Stat(finalDir); err == nil {
-		return "", errors.New("runtime directory exists but is not registered")
-	}
-	if err := os.Rename(stage, finalDir); err != nil {
-		return "", err
-	}
-	path = filepath.Join(finalDir, mainPath)
-	_, err = m.db.ExecContext(ctx, `INSERT OR REPLACE INTO local_model_runtimes(version,platform,source,path,sha256,size_bytes,installed_at) VALUES(?,?,?,?,?,?,?)`, version, platform, "pypi:onnxruntime", path, sum, extracted, time.Now().UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		_ = os.RemoveAll(finalDir)
-		return "", err
-	}
-	return path, nil
 }
 
 func (m *Manager) Import(ctx context.Context, spec Spec, dir string) (Model, error) {
@@ -841,9 +617,6 @@ func (m *Manager) Import(ctx context.Context, spec Spec, dir string) (Model, err
 	x := Model{Spec: spec, Path: final, SizeBytes: size, Checksums: checks, InstallStatus: "installed", CompatibilityStatus: "unchecked", InstalledAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	for _, a := range spec.Artifacts {
 		lower := strings.ToLower(a.Name)
-		if strings.HasSuffix(lower, ".onnx") {
-			x.ModelPath = filepath.Join(final, filepath.FromSlash(a.Name))
-		}
 		if strings.HasSuffix(lower, ".safetensors") {
 			x.ModelPath = filepath.Join(final, filepath.FromSlash(a.Name))
 		}
@@ -851,20 +624,15 @@ func (m *Manager) Import(ctx context.Context, spec Spec, dir string) (Model, err
 			x.TokenizerPath = filepath.Join(final, filepath.FromSlash(a.Name))
 		}
 	}
-	if strings.EqualFold(spec.Adapter, "julia2") {
-		pyExe, _ := decision.FindPythonExecutable("")
-		if pyExe == "" {
-			pyExe = "python3"
-		}
-		x.RuntimePath = pyExe
-	} else if _, err := os.Stat(x.RuntimePath); err != nil {
-		runtimePath, runtimeErr := m.ensureRuntime(ctx)
-		if runtimeErr != nil {
-			_ = os.RemoveAll(final)
-			return Model{}, fmt.Errorf("install compatible ONNX Runtime: %w", runtimeErr)
-		}
-		x.RuntimePath = runtimePath
+	if !strings.EqualFold(spec.Adapter, "julia2") {
+		_ = os.RemoveAll(final)
+		return Model{}, fmt.Errorf("unsupported model adapter %q: only julia2 is supported", spec.Adapter)
 	}
+	pyExe, _ := decision.FindPythonExecutable("")
+	if pyExe == "" {
+		pyExe = "python3"
+	}
+	x.RuntimePath = pyExe
 	if m.validate != nil {
 		if err := m.validate(ctx, x); err != nil {
 			_ = os.RemoveAll(final)
@@ -1001,7 +769,7 @@ func validateSpec(s Spec) error {
 	}
 	adapter := strings.ToLower(s.Adapter)
 	if adapter == "" {
-		adapter = "julia15"
+		adapter = "julia2"
 	}
 	hasModel, hasTokenizer := false, false
 	for _, a := range s.Artifacts {
@@ -1015,7 +783,7 @@ func validateSpec(s Spec) error {
 		if strings.HasSuffix(name, ".py") && (adapter != "julia2" || !strings.HasPrefix(filepath.ToSlash(name), "runtime/")) {
 			return errors.New("executable scripts are not model artifacts")
 		}
-		if strings.HasSuffix(name, ".onnx") || strings.HasSuffix(name, ".safetensors") {
+		if strings.HasSuffix(name, ".safetensors") {
 			hasModel = true
 		}
 		if strings.Contains(name, "tokenizer") {

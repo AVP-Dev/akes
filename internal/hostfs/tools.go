@@ -364,8 +364,8 @@ func (s mutationSpec) kindFor(i int) policy.PathKind {
 	return s.pathKind
 }
 
-// authorize canonicalizes the path and evaluates policy. dec is nil when no policy service is
-// configured (legacy allow).
+// authorize canonicalizes the path and evaluates policy. Fail-closed: when no
+// policy service is configured the operation is denied.
 func authorize(ctx context.Context, pol *policy.Service, operation string, impact policy.Impact, rawPath string, kind policy.PathKind) (string, *policy.Decision, error) {
 	canonical, err := policy.CanonicalizePath(rawPath, kind)
 	if err != nil {
@@ -373,7 +373,8 @@ func authorize(ctx context.Context, pol *policy.Service, operation string, impac
 		return strings.TrimSpace(rawPath), &d, nil
 	}
 	if pol == nil {
-		return canonical, nil, nil
+		d := policy.Decision{Allowed: false, Code: policy.CodeDeniedInvalidPath, Impact: impact, Path: rawPath, CanonicalPath: canonical, Rule: "policy.unconfigured", Reason: "policy service is not configured", RequiredAction: "configure policy service before using host filesystem tools"}
+		return canonical, &d, nil
 	}
 	dec := pol.EvaluatePath(ctx, policy.Request{
 		Impact:         impact,

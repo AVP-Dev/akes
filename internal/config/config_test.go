@@ -63,9 +63,9 @@ func TestDecisionModelRuntimeOverridesSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Decision = DecisionConfig{
-		Enabled: true, ModelID: "supersoniclabs/julia-1.5", ModelVersion: "onnx-int8-f895ef8",
-		RuntimePath: "/data/models/ort/libonnxruntime.so.1.23.2", ModelPath: "/data/models/julia/model.onnx",
-		TokenizerPath: "/data/models/julia/tokenizer.json", RuntimeAPIVersion: 23, CPUThreads: 6, TimeoutMillis: 4500,
+		Enabled: true, ModelID: "supersoniclabs/julia-2-int8", ModelVersion: "int8-b3e610b",
+		RuntimePath: "/data/models/julia2-venv/bin/python3", ModelPath: "/data/models/julia2/int8/model.safetensors",
+		TokenizerPath: "/data/models/julia2/tokenizer/tokenizer.json", RuntimeAPIVersion: 23, CPUThreads: 6, TimeoutMillis: 4500,
 	}
 	if err := cfg.SaveRuntimeOverrides(); err != nil {
 		t.Fatal(err)

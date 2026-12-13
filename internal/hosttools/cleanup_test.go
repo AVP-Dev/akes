@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
@@ -27,11 +28,13 @@ func TestHostDiskUsageAndCleanupPlan(t *testing.T) {
 	}
 
 	reg := tools.NewRegistry(4096, nil, security.NewRedactor(), nil)
-	if err := RegisterTools(reg, "", func() []string { return []string{root} }, nil, nil); err != nil {
+	if err := RegisterTools(reg, "", func() []string { return []string{root} }, func() *policy.Service {
+		return policy.NewService(policy.Config{Mode: policy.ModeAutonomous, TrustedRoots: []string{root}}, nil)
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	ctx := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleUser})
+	ctx := domain.WithUser(context.Background(), &domain.User{ID: "u1", Role: domain.RoleAdmin})
 	res := reg.Execute(ctx, "host.disk_usage", `{"path":"`+filepath.ToSlash(root)+`"}`)
 	if !res.OK {
 		t.Fatalf("host.disk_usage failed: %s", res.Error)

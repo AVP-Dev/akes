@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/policy"
 	"github.com/AVP-Dev/akes/internal/tools"
 )
 
@@ -25,7 +26,9 @@ func TestHostInfoAndBrowseRespectsAllowedRoots(t *testing.T) {
 	}
 
 	reg := tools.NewRegistry(65536, nil, nil, nil)
-	if err := RegisterTools(reg, "", func() []string { return []string{workDir} }, nil, nil); err != nil {
+	if err := RegisterTools(reg, "", func() []string { return []string{workDir} }, func() *policy.Service {
+		return policy.NewService(policy.Config{Mode: policy.ModeAutonomous, TrustedRoots: []string{workDir}}, nil)
+	}, nil); err != nil {
 		t.Fatalf("RegisterTools: %v", err)
 	}
 

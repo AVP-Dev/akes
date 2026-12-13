@@ -790,6 +790,16 @@ func (s *ActionStore) approveAndRun(ctx context.Context, id string, scopedRoots 
 		return nil, errors.New("action approval request has expired (> 15 minutes)")
 	}
 
+	// Revalidation (TOCTOU): policy/config may have changed since the pending
+	// action was created. Re-run the deterministic checks immediately before
+	// execution; on refusal do not execute, reject the pending action and audit.
+	cmdName0, argv0 := normalizeCommandArgs(act.Command, act.Args)
+	if reason := s.revalidateBeforeExec(ctx, act, cmdName0, argv0, scopedRoots); reason != "" {
+		s.recordAudit(ctx, "terminal_action_revalidation_denied", act, reason)
+		s.rejectPending(ctx, act, "revalidation denied: "+reason)
+		return nil, fmt.Errorf("revalidation denied: %s", reason)
+	}
+
 	if s.db != nil {
 		// Atomic transition to 'executing' prevents double execution and races
 		res, err := s.db.ExecContext(ctx, `UPDATE terminal_pending_actions
@@ -879,6 +889,112 @@ func (s *ActionStore) approveAndRun(ctx context.Context, id string, scopedRoots 
 		s.mu.Unlock()
 	}
 	return act, nil
+}
+
+// revalidateBeforeExec re-runs deterministic checks immediately before execution.
+// It returns "" when execution may proceed, or a refusal reason otherwise.
+// File-scoped approvals already passed grant/root containment at approval time and
+// keep the legacy behaviour unless a policy service is configured (then paths are
+// re-checked against hard denies); non-file commands require a policy service.
+func (s *ActionStore) revalidateBeforeExec(ctx context.Context, act *PendingAction, cmdName string, argv []string, scopedRoots []string) string {
+	isScopedFile := len(scopedRoots) > 0 && scopedFileCommands[cmdName]
+	if err := security.InspectExecCommand(cmdName, argv); err != nil {
+		return err.Error()
+	}
+	pol := s.policyService()
+	if pol == nil {
+		if isScopedFile {
+			return ""
+		}
+		return "policy service is not configured"
+	}
+	impact, _ := policy.ClassifyShellCommand(cmdName, argv)
+	var paths []string
+	if scopedFileCommands[cmdName] {
+		if p, err := extractResourcePaths(cmdName, argv); err == nil {
+			paths = p
+		}
+	} else {
+		paths = policy.ExtractShellPaths(cmdName, argv, s.workDir)
+	}
+	var workspaceRoots []string
+	if s.workDir != "" {
+		workspaceRoots = []string{s.workDir}
+	}
+	checkPath := func(p string) string {
+		rp := p
+		if !filepath.IsAbs(rp) && !strings.HasPrefix(rp, "~") && s.workDir != "" {
+			rp = filepath.Join(s.workDir, rp)
+		}
+		dec := pol.EvaluatePath(ctx, policy.Request{
+			Impact: impact, Operation: filepath.Base(cmdName), Path: rp, PathKind: policy.PathMayCreate,
+			WorkspaceRoots: workspaceRoots, UserID: act.UserID, ConversationID: act.ConversationID,
+			ExecutionScope: act.ExecutionScopeID, TaskID: act.TaskID,
+		})
+		if dec.Code == policy.CodeDeniedHard || dec.Code == policy.CodeDeniedInvalidPath {
+			return policyDenialReason(dec)
+		}
+		if isScopedFile {
+			return ""
+		}
+		// The user already approved this exact pending action; mode/outside-root
+		// denials are superseded by that approval. Only hard denies (handled
+		// above) and invalid paths block re-execution.
+		_ = dec
+		return ""
+	}
+	for _, p := range paths {
+		if reason := checkPath(p); reason != "" {
+			return reason
+		}
+	}
+	if len(paths) == 0 && !isScopedFile {
+		if reason := checkPath(s.workDir); reason != "" {
+			return reason
+		}
+	}
+	// Grant activity: an exclusion in an active grant blocks even after approval.
+	if !isScopedFile {
+		if blocked, _, blockReason := s.EvaluatePolicyAndGrants(act.UserID, act.ConversationID, cmdName, argv, act.TaskID, act.ExecutionScopeID); blocked {
+			return "blocked by exclusion policy: " + blockReason
+		}
+	}
+	return ""
+}
+
+func policyDenialReason(d policy.Decision) string {
+	if d.Reason != "" {
+		return d.Reason
+	}
+	return string(d.Code)
+}
+
+func (s *ActionStore) recordAudit(ctx context.Context, action string, act *PendingAction, reason string) {
+	if s.db == nil || act == nil {
+		return
+	}
+	details, _ := json.Marshal(map[string]any{
+		"pending_action_id": act.ID, "command": act.Command, "args": act.Args, "reason": reason,
+		"conversation_id": act.ConversationID, "execution_scope_id": act.ExecutionScopeID, "task_id": act.TaskID,
+	})
+	_, _ = s.db.ExecContext(ctx, `INSERT INTO audit_events(id, correlation_id, category, action, actor, user_id, target_type, target_id, outcome, details_json, created_at)
+		VALUES (?, ?, 'terminal', ?, ?, ?, 'pending_action', ?, 'denied', ?, ?)`,
+		domain.NewID("aud"), domain.CorrelationID(ctx), action, act.UserID, act.UserID, act.ID, string(details), time.Now().UTC().Format(time.RFC3339Nano))
+}
+
+func (s *ActionStore) rejectPending(ctx context.Context, act *PendingAction, reason string) {
+	if act == nil {
+		return
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	if s.db != nil {
+		_, _ = s.db.ExecContext(ctx, `UPDATE terminal_pending_actions SET status='rejected', output=?, resolved_at=? WHERE id=? AND status='pending'`, reason, nowStr, act.ID)
+		return
+	}
+	s.mu.Lock()
+	act.Status = "rejected"
+	act.Output = reason
+	s.mu.Unlock()
 }
 
 func (s *ActionStore) execHostCommand(ctx context.Context, cmdName string, argv []string) (string, int, error) {
@@ -1836,7 +1952,9 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 			if pol != nil && !policyAllowed {
 				policyMsg = policy.FormatDenial(policyDenied)
 				policyCode = string(policyDenied.Code)
-				reason = strings.TrimSpace(reason + "\n" + policyMsg)
+				if !directMkdir {
+					reason = strings.TrimSpace(reason + "\n" + policyMsg)
+				}
 			}
 
 			act, createErr := store.CreateInScopeChecked(userID, convID, domain.ExecutionScopeID(ctx), domain.TaskID(ctx), cmdName, argv, reason, risk, nil)
@@ -1844,6 +1962,17 @@ func RegisterActionTool(reg *tools.Registry, store *ActionStore, mode string, ad
 				return nil, createErr
 			}
 
+			if directMkdir {
+				approved, runErr := store.approveAndRunDirectMkdir(ctx, act.ID, directMkdirTarget)
+				if runErr != nil {
+					return nil, fmt.Errorf("execute directly requested directory creation: %w", runErr)
+				}
+				return map[string]any{
+					"status": "completed", "authorization_source": "direct_user_request", "action_id": approved.ID,
+					"risk": risk.Level, "command": cmdName + " " + strings.Join(argv, " "),
+					"exit_code": approved.ExitCode, "output": approved.Output,
+				}, nil
+			}
 			if pol != nil && !policyAllowed {
 				// Return a structured denial/approval-needed response (no silent "no access").
 				return map[string]any{
