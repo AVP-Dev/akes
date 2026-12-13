@@ -1994,15 +1994,33 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			hasAttachments := len(attachmentIDs) > 0 || (pipeline != nil && len(pipeline.Allowed) > 0)
 			hasActiveFileScope := s.termActions != nil && s.termActions.HasActiveFileScope(runCtx)
 			explicitToolRoute := decisionHints.RoutedTool != "" || (decisionHints.Intent != "" && decisionHints.Intent != "discuss")
+			// Production failure (2026-12-13): Decision classified real
+			// action turns ("измени/проверь/сделай автоматизацию,
+			// продолжи") as intent=discuss + tool_required=false with
+			// HIGH confidence, so all schemas were stripped and the
+			// model could only narrate intent. A confident discuss
+			// label on an imperative/action request must not hide
+			// already-authorized tools. Preserve them when: intent is
+			// uncertain in diagnostics, the user text carries action
+			// markers, or this conversation already used tools.
+			intentUncertain := false
+			if decisionHints.Diagnostics != nil {
+				for _, p := range decisionHints.Diagnostics.Profiles {
+					if p.Profile == "request_intent" && (p.Status == "uncertain" || p.Confidence < 0.6) {
+						intentUncertain = true
+					}
+				}
+			}
+			preserveForAction := explicitToolRoute || intentUncertain || looksLikeActionRequest(queryText) || len(priorToolUseInConversation(prior)) > 0
 			if decisionHints.WebSearchRequired != nil && *decisionHints.WebSearchRequired && webSearchAvailable {
 				toolDefs = retainAllowedTools(toolDefs, allowedTools, "web.search", "web.fetch")
 			} else if isRecallTurn {
 				toolDefs = retainAllowedTools(toolDefs, allowedTools, "memory.search", "conversation.search", "conversation.list", "conversation.read")
-			} else if simpleFileWorkflow || hasAttachments || hasActiveFileScope || explicitToolRoute {
+			} else if simpleFileWorkflow || hasAttachments || hasActiveFileScope || preserveForAction {
 				// Preserve the already-authorized registry for structured action/file routes.
 			} else {
-				// No explicit route needs a tool. Omitting all schemas bounds prompt
-				// cost; a positive web or action route above restores relevant tools.
+				// Confident pure discussion with no action markers and no
+				// tool history: omitting schemas bounds prompt cost.
 				toolDefs = nil
 			}
 		}
@@ -2934,6 +2952,42 @@ func looksLikePromiseOnly(content string) bool {
 		return false
 	}
 	return true
+}
+
+// looksLikeActionRequest detects imperative/action phrasing in RU/EN that
+// plausibly needs tools (check/change/create/run/continue/fix...). Used
+// only to avoid stripping authorized tools on misclassified turns.
+func looksLikeActionRequest(text string) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if lower == "" {
+		return false
+	}
+	markers := []string{
+		"измени", "изменить", "проверь", "проверить", "сделай", "сделать",
+		"создай", "создать", "удали", "удалить", "запусти", "запустить",
+		"продолжай", "продолжить", "исправь", "исправить", "обнови",
+		"обновить", "настрой", "поставь", "включи", "выключи", "найди",
+		"покажи", "посмотри", "прочитай", "загрузи", "скачай",
+		"автоматизац", "расписани", "schedule", "задач",
+		"change ", "update ", "create ", "delete ", "run ", "check ",
+		"fix ", "continue", "make ", "set up", "show me",
+	}
+	for _, m := range markers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func priorToolUseInConversation(prior []StoredMessage) []StoredMessage {
+	var out []StoredMessage
+	for _, m := range prior {
+		if m.Role == "tool" || len(m.ToolCalls) > 0 {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func (s *Service) savePromptDiagnostic(convID string, profile config.LLMProfile, built contextbuilder.BuildResult, tools []llm.ToolDefinition) {
