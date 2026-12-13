@@ -157,6 +157,21 @@ func extractCSRF(t *testing.T, html string) string {
 func TestLiveDesktopLifecycleAndDataPreservation(t *testing.T) {
 	homeDir := t.TempDir()
 	emptyCwd := t.TempDir()
+	// On Windows the child process runs with cwd=emptyCwd; its exit via stdin
+	// EOF shutdown can lag the parent's Wait() (stdout pipe / handle release),
+	// leaving the directory locked and failing t.TempDir's RemoveAll cleanup.
+	// Hold cleanup until the directory is actually removable.
+	if runtime.GOOS == "windows" {
+		t.Cleanup(func() {
+			deadline := time.Now().Add(15 * time.Second)
+			for time.Now().Before(deadline) {
+				if err := os.Remove(emptyCwd); err == nil {
+					return
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		})
+	}
 	xdgData := filepath.Join(homeDir, ".local", "share")
 	xdgCfg := filepath.Join(homeDir, ".config")
 	localAppData := filepath.Join(homeDir, "AppData", "Local")

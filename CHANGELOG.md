@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.15] - 2026-12-13
+
+### Added
+- Live assistant content streaming (ADR-040): provider deltas are forwarded to the web UI immediately through an incremental special-token filter with tail holdback — known `<|...|>` markers are stripped, unknown markers abort the stream with a client buffer reset, and nothing rejected is persisted. The 256 KiB cap is enforced on the fly; terminal `done` remains the authoritative sanitized text.
+- Chat polish: auto-opening readable turn-progress pill (wrapped status text, scrollable step list), message timestamps/durations in the header, styled stream-error cards instead of muted text, typing overlay over arrived content, deterministic markdown code-block ids (no `Math.random`), rAF paint deduplication, touch-visible message actions, user actions outside the message bubble, and a wide message editor.
+
+### Fixed
+- Windows CI: `host.cleanup_plan` now requires targets strictly inside allowed roots — on Windows a unix-style `/etc/passwd` canonicalizes under the cwd volume and previously slipped past the outside-root check (this broke `verify-windows` for v0.9.14, so its release never published; v0.9.15 supersedes it with the fix included).
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.15.
+
 ## [0.9.14] - 2026-12-13
 
 ### Fixed

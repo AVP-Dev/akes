@@ -253,10 +253,27 @@ func RegisterTools(reg *tools.Registry, repoDir string, rootsFn RootsProvider, g
 				if getPolicy != nil {
 					pol = getPolicy()
 				}
-				// cleanup_plan is a prepare/analysis action but touches target path metadata; treat as inspect.
-				absP, _, err := resolveAllowedPath(ctx, p, repoDir, rootsFn, pol, policy.ImpactInspect, "host.cleanup_plan")
+				// cleanup_plan only *describes* destructive actions, so it is
+				// evaluated as inspect for the metadata read. However, unlike a
+				// plain read, a cleanup proposal must never target paths
+				// outside trusted/workspace roots: ImpactInspect allows
+				// outside paths by design, and on Windows a unix-style
+				// "/etc/passwd" canonicalizes under the cwd volume, which
+				// previously slipped past the hard-deny list. Require the
+				// canonical path to be inside an allowed root explicitly.
+				absP, roots, err := resolveAllowedPath(ctx, p, repoDir, rootsFn, pol, policy.ImpactInspect, "host.cleanup_plan")
 				if err != nil || absP == "" {
 					return nil, fmt.Errorf("invalid or disallowed path %q: %v", p, err)
+				}
+				insideAllowedRoot := false
+				for _, root := range roots {
+					if policy.IsWithin(root, absP) {
+						insideAllowedRoot = true
+						break
+					}
+				}
+				if !insideAllowedRoot {
+					return nil, fmt.Errorf("invalid or disallowed path %q: cleanup plan targets must be inside allowed_project_roots/trusted roots", p)
 				}
 				if isSensitiveName(filepath.Base(absP)) || security.IsSensitivePath(absP) {
 					return nil, fmt.Errorf("refusing cleanup plan on sensitive path %q", absP)
