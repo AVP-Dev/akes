@@ -1,0 +1,79 @@
+name: Bug report
+description: Report a reproducible bug in AKES
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please fill in the details below — the more precise the reproduction, the faster the fix.
+        For security vulnerabilities, do **not** open a public issue; follow `SECURITY.md` instead.
+
+  - type: input
+    id: version
+    attributes:
+      label: AKES version
+      description: Version from the sidebar footer / release tag (e.g. v0.9.15), or commit SHA for dev builds.
+      placeholder: "v0.9.15"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / architecture
+      options:
+        - Linux amd64
+        - Linux arm64
+        - macOS Apple Silicon (arm64)
+        - macOS Intel (amd64)
+        - Windows amd64
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: go-version
+    attributes:
+      label: Go version (if built from source)
+      placeholder: "go1.27.5"
+
+  - type: textarea
+    id: provider
+    attributes:
+      label: LLM / provider setup
+      description: Active provider preset, model ID, and whether streaming/tools are enabled. Redact API keys and tokens.
+      placeholder: "OpenAI-compatible, model gpt-..., streaming on, tools on"
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, including the chat message or tool call if relevant.
+      placeholder: |
+        1. Start AKES with `akes serve --config akes.yaml`
+        2. Open a chat and send "..."
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / screenshots
+      description: Relevant server logs (redact tokens, passwords, and personal data). Attach screenshots if useful.
+    render: text

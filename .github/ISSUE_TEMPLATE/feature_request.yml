@@ -1,0 +1,37 @@
+name: Feature request
+description: Propose a new feature or improvement for AKES
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Keep it focused on one capability so it can be scoped and reviewed independently.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What are you trying to do today, and what is missing or painful?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you want, including UI/UX if it is user-facing.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you already use, or other approaches you considered.
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Config, provider setup, sandbox/backend, or related issues/PRs. Redact secrets.
