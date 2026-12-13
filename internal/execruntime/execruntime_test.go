@@ -580,7 +580,7 @@ func TestReservedExecutionFilenamePrefixRejected(t *testing.T) {
 		if execErr != nil {
 			t.Fatal(execErr)
 		}
-		if res.Status != ExecFailed || !strings.Contains(res.Error, "reserved execution filename") {
+		if res.Status != ExecFailed || !strings.Contains(res.Error, "reserved path segment") {
 			t.Fatalf("expected reserved filename error for %q, got %+v", reserved, res)
 		}
 	}

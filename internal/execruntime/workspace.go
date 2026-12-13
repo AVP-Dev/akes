@@ -320,11 +320,11 @@ func (m *WorkspaceManager) ReadFile(ctx context.Context, wsID, relPath string, o
 	if err != nil {
 		return ReadResult{}, err
 	}
-	cleanRel, err := validateWorkspaceRelPath(ws.RootPath, relPath)
+	cleanRel, err := security.ValidateWorkspaceRelPath(ws.RootPath, relPath, security.WorkspacePathOptions{ReservedPrefixes: []string{"akes_exec_", ".akes_exec_"}})
 	if err != nil {
 		return ReadResult{}, err
 	}
-	root, err := openRootNoFollow(ws.RootPath)
+	root, err := security.OpenRootNoFollow(ws.RootPath)
 	if err != nil {
 		return ReadResult{}, err
 	}
@@ -412,7 +412,7 @@ func (m *WorkspaceManager) WriteFile(ctx context.Context, wsID, relPath, content
 	if err != nil {
 		return WriteResult{}, err
 	}
-	cleanRel, err := validateWorkspaceRelPath(ws.RootPath, relPath)
+	cleanRel, err := security.ValidateWorkspaceRelPath(ws.RootPath, relPath, security.WorkspacePathOptions{ReservedPrefixes: []string{"akes_exec_", ".akes_exec_"}})
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -440,7 +440,7 @@ func (m *WorkspaceManager) WriteFile(ctx context.Context, wsID, relPath, content
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	root, err := openRootNoFollow(ws.RootPath)
+	root, err := security.OpenRootNoFollow(ws.RootPath)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -510,13 +510,13 @@ func (m *WorkspaceManager) ListFiles(ctx context.Context, wsID, relPath string, 
 	cleanRel := "."
 	trimmed := strings.TrimSpace(relPath)
 	if trimmed != "" && trimmed != "." {
-		cleanRel, err = validateWorkspaceRelPath(ws.RootPath, trimmed)
+		cleanRel, err = security.ValidateWorkspaceRelPath(ws.RootPath, trimmed, security.WorkspacePathOptions{ReservedPrefixes: []string{"akes_exec_", ".akes_exec_"}})
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	root, err := openRootNoFollow(ws.RootPath)
+	root, err := security.OpenRootNoFollow(ws.RootPath)
 	if err != nil {
 		return nil, err
 	}
@@ -754,7 +754,7 @@ func (m *WorkspaceManager) stageConversationAttachmentsLocked(ctx context.Contex
 	if len(attIDs) == 0 {
 		return nil, nil
 	}
-	root, err := openRootNoFollow(ws.RootPath)
+	root, err := security.OpenRootNoFollow(ws.RootPath)
 	if err != nil {
 		return nil, err
 	}
@@ -851,32 +851,6 @@ func (m *WorkspaceManager) isWithinManagedDir(p string, wsType WorkspaceType) bo
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func validateWorkspaceRelPath(wsRoot, relPath string) (string, error) {
-	relPath = strings.TrimSpace(relPath)
-	if relPath == "" || strings.ContainsRune(relPath, 0) {
-		return "", errors.New("file path is required")
-	}
-	if filepath.IsAbs(relPath) || strings.HasPrefix(relPath, "/") || strings.HasPrefix(relPath, `\`) {
-		return "", security.ErrPathTraversal
-	}
-	cleaned := filepath.Clean(filepath.FromSlash(relPath))
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-		return "", security.ErrPathTraversal
-	}
-	if security.IsSensitivePath(cleaned) {
-		return "", ErrSensitiveAccess
-	}
-	for _, seg := range strings.Split(filepath.ToSlash(cleaned), "/") {
-		if strings.HasPrefix(seg, "akes_exec_") || strings.HasPrefix(seg, ".akes_exec_") {
-			return "", errors.New("reserved execution filename prefix: akes_exec_")
-		}
-	}
-	if _, err := security.SafeJoin(wsRoot, cleaned); err != nil {
-		return "", err
-	}
-	return cleaned, nil
-}
-
 func sanitizePathSegment(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -890,37 +864,4 @@ func sanitizePathSegment(s string) string {
 		return "user"
 	}
 	return b.String()
-}
-
-func openRootNoFollow(abs string) (*os.Root, error) {
-	if !filepath.IsAbs(abs) {
-		return nil, errors.New("root path is not absolute")
-	}
-	volume := filepath.VolumeName(abs)
-	base := volume + string(os.PathSeparator)
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return nil, err
-	}
-	current := base
-	rest := strings.TrimPrefix(filepath.Clean(abs), base)
-	for _, component := range strings.Split(rest, string(os.PathSeparator)) {
-		if component == "" || component == "." {
-			continue
-		}
-		next, openErr := root.OpenRoot(component)
-		_ = root.Close()
-		if openErr != nil {
-			return nil, openErr
-		}
-		current = filepath.Join(current, component)
-		pathInfo, pathErr := os.Lstat(current)
-		rootInfo, rootErr := next.Stat(".")
-		if pathErr != nil || rootErr != nil || pathInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(pathInfo, rootInfo) {
-			_ = next.Close()
-			return nil, errors.New("workspace root contains a symlink or changed while opening")
-		}
-		root = next
-	}
-	return root, nil
 }

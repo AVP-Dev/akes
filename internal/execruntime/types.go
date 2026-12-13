@@ -1,6 +1,10 @@
 package execruntime
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/AVP-Dev/akes/internal/security"
+)
 
 // WorkspaceType defines the lifecycle and ownership scope of an execution workspace.
 type WorkspaceType string
@@ -53,7 +57,7 @@ var (
 	ErrUnsupportedLanguage  = errors.New("unsupported execution language")
 	ErrRuntimeUnavailable   = errors.New("requested language runtime is not available on this host")
 	ErrSandboxBlocked       = errors.New("sandbox isolation is required but unavailable on this host")
-	ErrSensitiveAccess      = errors.New("access to sensitive path is denied")
+	ErrSensitiveAccess      = security.ErrSensitiveFile
 	ErrInvalidWorkspaceType = errors.New("invalid workspace type")
 )
 

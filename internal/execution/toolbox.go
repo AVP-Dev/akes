@@ -39,8 +39,8 @@ const (
 )
 
 var (
-	ErrOutOfAllowedScope = errors.New("path is outside task allowed_scope")
-	ErrGitMetadataAccess = errors.New("modifying or reading .git internals directly is forbidden")
+	ErrOutOfAllowedScope = security.ErrOutOfScope
+	ErrGitMetadataAccess = security.ErrGitMetadata
 	ErrHashMismatch      = errors.New("file content hash does not match expected_sha256")
 )
 
@@ -179,7 +179,7 @@ func (m *WorkspaceExecManager) run(ctx context.Context, toolName string, args []
 
 	workDir := m.wsDir
 	if wd := strings.TrimSpace(workingDir); wd != "" && wd != "." {
-		resolved, err := validateWorkspaceRelPath(m.wsDir, wd, nil, false)
+		resolved, err := security.ValidateWorkspaceRelPath(m.wsDir, wd, security.WorkspacePathOptions{ForbidGit: true})
 		if err != nil {
 			return nil, fmt.Errorf("invalid working_dir: %w", err)
 		}
@@ -445,7 +445,7 @@ func NewWorkspaceToolbox(
 				sub, _ := args["subpath"].(string)
 				target := realWS
 				if sub != "" && sub != "." {
-					norm, pErr := validateWorkspaceRelPath(realWS, sub, nil, false)
+					norm, pErr := security.ValidateWorkspaceRelPath(realWS, sub, security.WorkspacePathOptions{ForbidGit: true})
 					if pErr != nil {
 						return nil, pErr
 					}
@@ -506,7 +506,7 @@ func NewWorkspaceToolbox(
 				"required": []string{"path"},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
-				norm, err := validateWorkspaceRelPath(realWS, args["path"].(string), nil, false)
+				norm, err := security.ValidateWorkspaceRelPath(realWS, args["path"].(string), security.WorkspacePathOptions{ForbidGit: true})
 				if err != nil {
 					return nil, err
 				}
@@ -571,7 +571,7 @@ func NewWorkspaceToolbox(
 				}
 				target := realWS
 				if sub, _ := args["subpath"].(string); sub != "" && sub != "." {
-					norm, pErr := validateWorkspaceRelPath(realWS, sub, nil, false)
+					norm, pErr := security.ValidateWorkspaceRelPath(realWS, sub, security.WorkspacePathOptions{ForbidGit: true})
 					if pErr != nil {
 						return nil, pErr
 					}
@@ -637,7 +637,7 @@ func NewWorkspaceToolbox(
 				"required":   []string{"path"},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
-				norm, err := validateWorkspaceRelPath(realWS, args["path"].(string), nil, false)
+				norm, err := security.ValidateWorkspaceRelPath(realWS, args["path"].(string), security.WorkspacePathOptions{ForbidGit: true})
 				if err != nil {
 					return nil, err
 				}
@@ -727,7 +727,7 @@ func NewWorkspaceToolbox(
 				"required": []string{"path", "content"},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
-				norm, err := validateWorkspaceRelPath(realWS, args["path"].(string), t.AllowedScope, true)
+				norm, err := security.ValidateWorkspaceRelPath(realWS, args["path"].(string), security.WorkspacePathOptions{ForbidGit: true, AllowedScope: t.AllowedScope, CheckScope: true})
 				if err != nil {
 					return nil, err
 				}
@@ -776,7 +776,7 @@ func NewWorkspaceToolbox(
 				"required": []string{"path", "content"},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
-				norm, err := validateWorkspaceRelPath(realWS, args["path"].(string), t.AllowedScope, true)
+				norm, err := security.ValidateWorkspaceRelPath(realWS, args["path"].(string), security.WorkspacePathOptions{ForbidGit: true, AllowedScope: t.AllowedScope, CheckScope: true})
 				if err != nil {
 					return nil, err
 				}
@@ -829,7 +829,7 @@ func NewWorkspaceToolbox(
 				"required": []string{"path", "edits"},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
-				norm, err := validateWorkspaceRelPath(realWS, args["path"].(string), t.AllowedScope, true)
+				norm, err := security.ValidateWorkspaceRelPath(realWS, args["path"].(string), security.WorkspacePathOptions{ForbidGit: true, AllowedScope: t.AllowedScope, CheckScope: true})
 				if err != nil {
 					return nil, err
 				}
@@ -898,7 +898,7 @@ func NewWorkspaceToolbox(
 				"required":   []string{"path"},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
-				norm, err := validateWorkspaceRelPath(realWS, args["path"].(string), t.AllowedScope, true)
+				norm, err := security.ValidateWorkspaceRelPath(realWS, args["path"].(string), security.WorkspacePathOptions{ForbidGit: true, AllowedScope: t.AllowedScope, CheckScope: true})
 				if err != nil {
 					return nil, err
 				}
@@ -926,11 +926,11 @@ func NewWorkspaceToolbox(
 				"required": []string{"from_path", "to_path"},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
-				fromNorm, err := validateWorkspaceRelPath(realWS, args["from_path"].(string), t.AllowedScope, true)
+				fromNorm, err := security.ValidateWorkspaceRelPath(realWS, args["from_path"].(string), security.WorkspacePathOptions{ForbidGit: true, AllowedScope: t.AllowedScope, CheckScope: true})
 				if err != nil {
 					return nil, err
 				}
-				toNorm, err := validateWorkspaceRelPath(realWS, args["to_path"].(string), t.AllowedScope, true)
+				toNorm, err := security.ValidateWorkspaceRelPath(realWS, args["to_path"].(string), security.WorkspacePathOptions{ForbidGit: true, AllowedScope: t.AllowedScope, CheckScope: true})
 				if err != nil {
 					return nil, err
 				}
@@ -963,7 +963,7 @@ func NewWorkspaceToolbox(
 				"required": []string{"path"},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
-				norm, err := validateWorkspaceRelPath(realWS, args["path"].(string), t.AllowedScope, true)
+				norm, err := security.ValidateWorkspaceRelPath(realWS, args["path"].(string), security.WorkspacePathOptions{ForbidGit: true, AllowedScope: t.AllowedScope, CheckScope: true})
 				if err != nil {
 					return nil, err
 				}
@@ -1070,45 +1070,4 @@ func NewWorkspaceToolbox(
 func isGitPath(rel string) bool {
 	s := filepath.ToSlash(filepath.Clean(rel))
 	return s == ".git" || strings.HasPrefix(s, ".git/")
-}
-
-func validateWorkspaceRelPath(realWS, raw string, allowedScope []string, checkScope bool) (string, error) {
-	p := strings.TrimSpace(raw)
-	if p == "" || p == "." {
-		return "", security.ErrPathTraversal
-	}
-	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
-		return "", security.ErrPathTraversal
-	}
-	norm := filepath.ToSlash(filepath.Clean(p))
-	if norm == "." || norm == ".." || strings.HasPrefix(norm, "../") {
-		return "", security.ErrPathTraversal
-	}
-	if isGitPath(norm) {
-		return "", ErrGitMetadataAccess
-	}
-	if security.IsSensitivePath(norm) {
-		return "", security.ErrSensitiveFile
-	}
-	if checkScope && len(allowedScope) > 0 && !matchesScope(norm, allowedScope) {
-		return "", fmt.Errorf("%w: %s not in %v", ErrOutOfAllowedScope, norm, allowedScope)
-	}
-	// Resolve any existing symlink target inside workspace path and block escapes or symlinked .git/sensitive targets.
-	full, err := security.SafeJoin(realWS, norm)
-	if err != nil {
-		return "", err
-	}
-	if realTarget, err := filepath.EvalSymlinks(full); err == nil {
-		realRel, relErr := filepath.Rel(realWS, realTarget)
-		if relErr != nil || realRel == ".." || strings.HasPrefix(filepath.ToSlash(realRel), "../") {
-			return "", security.ErrPathTraversal
-		}
-		if isGitPath(realRel) {
-			return "", ErrGitMetadataAccess
-		}
-		if security.IsSensitivePath(realRel) {
-			return "", security.ErrSensitiveFile
-		}
-	}
-	return norm, nil
 }

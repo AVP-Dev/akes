@@ -69,7 +69,7 @@ func NewArtifactManager(store *storage.Store, artifactsDir string, maxArtifactBy
 // SnapshotWorkspace captures existing regular files inside wsRoot prior to code execution.
 func (am *ArtifactManager) SnapshotWorkspace(wsRoot string) (map[string]fileSnapshot, error) {
 	snaps := make(map[string]fileSnapshot)
-	root, err := openRootNoFollow(wsRoot)
+	root, err := security.OpenRootNoFollow(wsRoot)
 	if err != nil {
 		return snaps, err
 	}
@@ -113,7 +113,7 @@ func (am *ArtifactManager) SnapshotWorkspace(wsRoot string) (map[string]fileSnap
 // RegisterGeneratedArtifacts detects newly created or updated files in ws after execution,
 // copies them into persistent user-isolated artifact storage, and persists metadata in SQLite.
 func (am *ArtifactManager) RegisterGeneratedArtifacts(ctx context.Context, ws Workspace, execID string, before map[string]fileSnapshot) ([]Artifact, error) {
-	root, err := openRootNoFollow(ws.RootPath)
+	root, err := security.OpenRootNoFollow(ws.RootPath)
 	if err != nil {
 		return nil, err
 	}

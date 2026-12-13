@@ -1527,7 +1527,7 @@ func createApprovedTempRoot(rootPath string) error {
 	if !filepath.IsAbs(rootPath) || filepath.Dir(rootPath) != parent || security.IsSensitivePath(rootPath) {
 		return errors.New("temporary file root failed policy validation")
 	}
-	parentRoot, err := openRootNoFollow(parent)
+	parentRoot, err := security.OpenRootNoFollow(parent)
 	if err != nil {
 		return fmt.Errorf("open temporary directory safely: %w", err)
 	}

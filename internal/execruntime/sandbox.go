@@ -150,7 +150,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 	// Materialize temporary entrypoint script if inline code was passed, or validate existing script_path.
 	var tempFiles []string
 	cleanupTemp := func() {
-		root, err := openRootNoFollow(ws.RootPath)
+		root, err := security.OpenRootNoFollow(ws.RootPath)
 		if err != nil {
 			return
 		}
@@ -171,7 +171,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 			ext = ".go"
 		}
 		scriptRel = "akes_exec_" + execID + ext
-		root, err := openRootNoFollow(ws.RootPath)
+		root, err := security.OpenRootNoFollow(ws.RootPath)
 		if err != nil {
 			return runOutcome{Status: ExecFailed, ExitCode: -1, SandboxBackend: caps.SandboxBackend, Error: err.Error()}
 		}
@@ -188,11 +188,11 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 		}
 		tempFiles = append(tempFiles, scriptRel)
 	} else {
-		cleanRel, err := validateWorkspaceRelPath(ws.RootPath, req.ScriptPath)
+		cleanRel, err := security.ValidateWorkspaceRelPath(ws.RootPath, req.ScriptPath, security.WorkspacePathOptions{ReservedPrefixes: []string{"akes_exec_", ".akes_exec_"}})
 		if err != nil {
 			return runOutcome{Status: ExecFailed, ExitCode: -1, SandboxBackend: caps.SandboxBackend, Error: err.Error()}
 		}
-		root, err := openRootNoFollow(ws.RootPath)
+		root, err := security.OpenRootNoFollow(ws.RootPath)
 		if err != nil {
 			return runOutcome{Status: ExecFailed, ExitCode: -1, SandboxBackend: caps.SandboxBackend, Error: err.Error()}
 		}

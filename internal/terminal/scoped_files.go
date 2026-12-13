@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/AVP-Dev/akes/internal/security"
 	"io"
 	"os"
 	"path/filepath"
@@ -127,7 +128,7 @@ func openScopedTarget(raw, cmd string, roots []string, workDir string) (*os.Root
 		if err != nil {
 			continue
 		}
-		root, openErr := openRootNoFollow(approvedRoot)
+		root, openErr := security.OpenRootNoFollow(approvedRoot)
 		if openErr == nil {
 			if rel == "." && cmd != "mkdir" && cmd != "touch" {
 				_ = root.Close()
@@ -137,7 +138,7 @@ func openScopedTarget(raw, cmd string, roots []string, workDir string) (*os.Root
 		}
 		// A mkdir grant may authorize creation of its not-yet-existing exact root.
 		if cmd == "mkdir" && rel == "." && errors.Is(openErr, os.ErrNotExist) {
-			parent, parentErr := openRootNoFollow(filepath.Dir(approvedRoot))
+			parent, parentErr := security.OpenRootNoFollow(filepath.Dir(approvedRoot))
 			if parentErr == nil {
 				return parent, filepath.Base(approvedRoot), nil
 			}
@@ -145,39 +146,6 @@ func openScopedTarget(raw, cmd string, roots []string, workDir string) (*os.Root
 		return nil, "", openErr
 	}
 	return nil, "", errors.New("path is outside the approved resource roots")
-}
-
-func openRootNoFollow(abs string) (*os.Root, error) {
-	if !filepath.IsAbs(abs) {
-		return nil, errors.New("root path is not absolute")
-	}
-	volume := filepath.VolumeName(abs)
-	base := volume + string(os.PathSeparator)
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return nil, err
-	}
-	current := base
-	rest := strings.TrimPrefix(filepath.Clean(abs), base)
-	for _, component := range strings.Split(rest, string(os.PathSeparator)) {
-		if component == "" || component == "." {
-			continue
-		}
-		next, openErr := root.OpenRoot(component)
-		_ = root.Close()
-		if openErr != nil {
-			return nil, openErr
-		}
-		current = filepath.Join(current, component)
-		pathInfo, pathErr := os.Lstat(current)
-		rootInfo, rootErr := next.Stat(".")
-		if pathErr != nil || rootErr != nil || pathInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(pathInfo, rootInfo) {
-			_ = next.Close()
-			return nil, errors.New("resource root changed or contains a symlink while opening")
-		}
-		root = next
-	}
-	return root, nil
 }
 
 func executeScopedPair(ctx context.Context, cmd string, paths, roots []string, workDir string) (string, int, error) {

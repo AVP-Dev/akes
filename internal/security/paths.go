@@ -9,8 +9,13 @@ import (
 )
 
 var (
-	ErrPathTraversal = errors.New("path escapes allowed root")
-	ErrSensitiveFile = errors.New("access to sensitive file is denied")
+	ErrPathTraversal       = errors.New("path escapes allowed root")
+	ErrSensitiveFile       = errors.New("access to sensitive file is denied")
+	ErrGitMetadata         = errors.New("modifying or reading .git internals directly is forbidden")
+	ErrOutOfScope          = errors.New("path is outside allowed scope")
+	ErrReservedPath        = errors.New("reserved path segment")
+	ErrPathRequired        = errors.New("file path is required")
+	ErrRootContainsSymlink = errors.New("root contains a symlink or changed while opening")
 )
 
 var sensitiveBasenames = map[string]bool{
@@ -111,6 +116,134 @@ func isWithin(base, target string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// WorkspacePathOptions controls optional ValidateWorkspaceRelPath checks.
+type WorkspacePathOptions struct {
+	// ForbidGit rejects .git paths (and symlink targets resolving into .git).
+	ForbidGit bool
+	// AllowedScope, when CheckScope is true and non-empty, restricts paths to the listed prefixes.
+	AllowedScope []string
+	CheckScope   bool
+	// ReservedPrefixes rejects any path segment starting with one of these prefixes.
+	ReservedPrefixes []string
+	// CheckSymlinkTarget resolves an existing target (or nearest existing ancestor
+	// handling is left to SafeJoin) and rejects escapes/sensitive/git targets.
+	// Enabled by default semantics for both former consumers; set
+	// DisableSymlinkTargetCheck to skip (not used by current callers).
+	DisableSymlinkTargetCheck bool
+}
+
+func isGitRelPath(rel string) bool {
+	s := filepath.ToSlash(filepath.Clean(rel))
+	return s == ".git" || strings.HasPrefix(s, ".git/")
+}
+
+func matchesScopePrefixes(norm string, allowed []string) bool {
+	for _, prefix := range allowed {
+		p := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(prefix)), "/")
+		if p == "." || p == "*" || norm == p || strings.HasPrefix(norm, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateWorkspaceRelPath validates a relative path inside root and returns the
+// cleaned slash-normalized relative path. It rejects empty/absolute/traversal
+// paths, paths escaping root via symlinks (SafeJoin + existing-target check),
+// and sensitive files. Optional checks (.git, allowed scope, reserved segment
+// prefixes) are enabled via WorkspacePathOptions.
+func ValidateWorkspaceRelPath(root, rel string, opts WorkspacePathOptions) (string, error) {
+	p := strings.TrimSpace(rel)
+	if p == "" {
+		return "", ErrPathRequired
+	}
+	if strings.ContainsRune(p, 0) {
+		return "", ErrPathTraversal
+	}
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return "", ErrPathTraversal
+	}
+	norm := filepath.ToSlash(filepath.Clean(filepath.FromSlash(p)))
+	if norm == "." || norm == ".." || strings.HasPrefix(norm, "../") {
+		return "", ErrPathTraversal
+	}
+	if opts.ForbidGit && isGitRelPath(norm) {
+		return "", ErrGitMetadata
+	}
+	if IsSensitivePath(norm) {
+		return "", ErrSensitiveFile
+	}
+	for _, seg := range strings.Split(norm, "/") {
+		for _, prefix := range opts.ReservedPrefixes {
+			if prefix != "" && strings.HasPrefix(seg, prefix) {
+				return "", fmt.Errorf("%w: %s", ErrReservedPath, prefix)
+			}
+		}
+	}
+	if opts.CheckScope && len(opts.AllowedScope) > 0 && !matchesScopePrefixes(norm, opts.AllowedScope) {
+		return "", fmt.Errorf("%w: %s not in %v", ErrOutOfScope, norm, opts.AllowedScope)
+	}
+	full, err := SafeJoin(root, norm)
+	if err != nil {
+		return "", err
+	}
+	if !opts.DisableSymlinkTargetCheck {
+		if realTarget, err := filepath.EvalSymlinks(full); err == nil {
+			realBase := root
+			if resolved, rErr := filepath.EvalSymlinks(root); rErr == nil {
+				realBase = resolved
+			}
+			realRel, relErr := filepath.Rel(realBase, realTarget)
+			if relErr != nil || realRel == ".." || strings.HasPrefix(filepath.ToSlash(realRel), "../") {
+				return "", ErrPathTraversal
+			}
+			if opts.ForbidGit && isGitRelPath(realRel) {
+				return "", ErrGitMetadata
+			}
+			if IsSensitivePath(realRel) {
+				return "", ErrSensitiveFile
+			}
+		}
+	}
+	return norm, nil
+}
+
+// OpenRootNoFollow opens abs as an os.Root by descending component-by-component
+// from the filesystem root, rejecting any symlinked component or a root that
+// changes during opening (TOCTOU guard).
+func OpenRootNoFollow(abs string) (*os.Root, error) {
+	if !filepath.IsAbs(abs) {
+		return nil, errors.New("root path is not absolute")
+	}
+	volume := filepath.VolumeName(abs)
+	base := volume + string(os.PathSeparator)
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	current := base
+	rest := strings.TrimPrefix(filepath.Clean(abs), base)
+	for _, component := range strings.Split(rest, string(os.PathSeparator)) {
+		if component == "" || component == "." {
+			continue
+		}
+		next, openErr := root.OpenRoot(component)
+		_ = root.Close()
+		if openErr != nil {
+			return nil, openErr
+		}
+		current = filepath.Join(current, component)
+		pathInfo, pathErr := os.Lstat(current)
+		rootInfo, rootErr := next.Stat(".")
+		if pathErr != nil || rootErr != nil || pathInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(pathInfo, rootInfo) {
+			_ = next.Close()
+			return nil, ErrRootContainsSymlink
+		}
+		root = next
+	}
+	return root, nil
 }
 
 // IsSensitivePath reports whether a relative or absolute path points to secrets/private keys.
