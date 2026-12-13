@@ -1826,7 +1826,7 @@
       var afterOpen = rest.slice(sIdx + 7);
       var eIdx = afterOpen.indexOf("</think>");
       if (eIdx === -1) {
-        out += '<details class="thinking-block" open><summary>Мысли...</summary><div class="thinking-content">' + escapeHTML(afterOpen.trim()) + "</div></details>";
+        out += '<details class="thinking-block"><summary>Мысли...</summary><div class="thinking-content">' + escapeHTML(afterOpen.trim()) + "</div></details>";
         break;
       }
       var thinkBody = afterOpen.slice(0, eIdx).trim();
@@ -1845,7 +1845,8 @@
     var ru = isRU();
     if (prevActivityEl && prevActivityEl.classList.contains("agent-activity")) {
       var actList = prevActivityEl.querySelector(".activity-list") || prevActivityEl;
-      thinkBlocks.forEach(function (tb) { actList.appendChild(tb); });
+      prevActivityEl.open = false;
+      thinkBlocks.forEach(function (tb) { tb.open = false; actList.appendChild(tb); });
       var sumEl = prevActivityEl.querySelector(".activity-summary");
       if (sumEl && sumEl.textContent.indexOf(ru ? "мысл" : "thought") === -1) {
         sumEl.textContent = sumEl.textContent + (ru ? " · мысли" : " · thoughts");
@@ -1865,9 +1866,11 @@
     pill.querySelector(".turn-status-text").textContent = ru ? "Мысли модели" : "Model thoughts";
     var bodyWrap = pill.querySelector(".turn-status-body");
     thinkBlocks.forEach(function (tb) {
-      tb.open = true;
+      // History thoughts stay collapsed inside the pill by default.
+      tb.open = false;
       bodyWrap.appendChild(tb);
     });
+    pill.open = false;
     if (bodyEl.parentNode === msgEl) {
       msgEl.insertBefore(pill, bodyEl);
     } else {
@@ -1875,8 +1878,30 @@
     }
   }
 
+  function normalizeUserMessageActions(scopeRoot) {
+    // Safety net for server-rendered history (and any stale cached DOM):
+    // own-message actions must live strictly BELOW the bubble inside
+    // .msg-wrap, never inside .msg-user. Moves a trailing .msg-actions
+    // out of the bubble and wraps the pair if needed.
+    var root = scopeRoot || document;
+    root.querySelectorAll(".msg-user .msg-actions").forEach(function (bar) {
+      var bubble = bar.closest ? bar.closest(".msg-user") : null;
+      if (!bubble) return;
+      if (bubble.parentNode && bubble.parentNode.classList && bubble.parentNode.classList.contains("msg-wrap")) {
+        bubble.parentNode.appendChild(bar);
+        return;
+      }
+      var wrap = document.createElement("div");
+      wrap.className = "msg-wrap";
+      if (bubble.parentNode) bubble.parentNode.insertBefore(wrap, bubble);
+      wrap.appendChild(bubble);
+      wrap.appendChild(bar);
+    });
+  }
+
   function groupHistoryTools(scopeRoot) {
     var root = scopeRoot || document;
+    normalizeUserMessageActions(root);
     root.querySelectorAll(".msg-body[data-md='1']").forEach(function (el) {
       if (el.dataset.mdReady === "1") return;
       var msgEl = el.closest ? el.closest(".msg") : null;
@@ -2646,6 +2671,137 @@
         scrollChatToBottom(true);
       });
     }
+  }
+
+  // Quick jump rail: one tick per own (user) message on the right edge,
+  // like Gemini's conversation navigator. Hover expands ticks and shows a
+  // preview tooltip; click scrolls that message into view and flashes it.
+  var jumpRail = null;
+  var jumpRailRaf = 0;
+  function userMsgRootEl(msgEl) {
+    if (!msgEl) return null;
+    if (msgEl.classList && msgEl.classList.contains("msg-wrap")) return msgEl;
+    if (msgEl.parentNode && msgEl.parentNode.classList && msgEl.parentNode.classList.contains("msg-wrap")) {
+      return msgEl.parentNode;
+    }
+    return msgEl;
+  }
+  function collectUserJumpTargets() {
+    if (!msgList) return [];
+    var roots = [];
+    var seen = new Set();
+    msgList.querySelectorAll(".msg-user").forEach(function (el) {
+      var root = userMsgRootEl(el);
+      if (!root || seen.has(root)) return;
+      seen.add(root);
+      var body = el.querySelector(".msg-body");
+      var preview = body ? (body.textContent || "").replace(/\s+/g, " ").trim() : "";
+      if (preview.length > 90) preview = preview.slice(0, 90) + "…";
+      roots.push({ root: root, el: el, preview: preview, createdAt: el.getAttribute("data-created-at") || "" });
+    });
+    return roots;
+  }
+  function ensureJumpRail() {
+    if (jumpRail && jumpRail.isConnected) return jumpRail;
+    var host = (msgList && msgList.closest(".chat-main")) || document.querySelector(".chat-main") || document.body;
+    jumpRail = document.createElement("nav");
+    jumpRail.className = "msg-jump-rail";
+    jumpRail.setAttribute("aria-label", isRU() ? "Мои сообщения" : "Jump to my messages");
+    host.appendChild(jumpRail);
+    return jumpRail;
+  }
+  function scheduleJumpRailSync() {
+    if (jumpRailRaf) return;
+    jumpRailRaf = requestAnimationFrame(function () {
+      jumpRailRaf = 0;
+      syncJumpRail();
+    });
+  }
+  function activeJumpIndex(targets) {
+    if (!chatScroller || !targets.length) return -1;
+    var scrollerRect = chatScroller.getBoundingClientRect();
+    var anchorY = scrollerRect.top + Math.min(160, scrollerRect.height * 0.25);
+    var active = 0;
+    for (var i = 0; i < targets.length; i++) {
+      var r = targets[i].root.getBoundingClientRect();
+      if (r.top <= anchorY) active = i;
+      else break;
+    }
+    return active;
+  }
+  function syncJumpRail() {
+    if (!msgList || !convId) return;
+    var targets = collectUserJumpTargets();
+    var rail = ensureJumpRail();
+    if (!rail) return;
+    if (targets.length < 2) {
+      rail.hidden = true;
+      rail.innerHTML = "";
+      return;
+    }
+    rail.hidden = false;
+    var activeIdx = activeJumpIndex(targets);
+    var needsRebuild = rail.childElementCount !== targets.length;
+    if (!needsRebuild) {
+      for (var i = 0; i < targets.length; i++) {
+        var prev = rail.children[i] && rail.children[i].getAttribute("data-preview");
+        if (prev !== targets[i].preview) { needsRebuild = true; break; }
+      }
+    }
+    if (needsRebuild) {
+      rail.innerHTML = "";
+      targets.forEach(function (t, idx) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "msg-jump-tick";
+        btn.dataset.jumpIndex = String(idx);
+        btn.setAttribute("data-preview", t.preview);
+        btn.setAttribute("aria-label", t.preview || (isRU() ? "Моё сообщение" : "My message"));
+        var bar = document.createElement("span");
+        bar.className = "msg-jump-tick-bar";
+        btn.appendChild(bar);
+        var tip = document.createElement("span");
+        tip.className = "msg-jump-tip";
+        tip.textContent = t.preview;
+        btn.appendChild(tip);
+        btn.addEventListener("click", function () {
+          jumpToUserMessage(idx);
+        });
+        rail.appendChild(btn);
+      });
+    }
+    Array.prototype.forEach.call(rail.children, function (btn, idx) {
+      btn.classList.toggle("is-active", idx === activeIdx);
+    });
+  }
+  function jumpToUserMessage(idx) {
+    var targets = collectUserJumpTargets();
+    var t = targets[idx];
+    if (!t || !chatScroller) return;
+    var rootRect = t.root.getBoundingClientRect();
+    var scrollerRect = chatScroller.getBoundingClientRect();
+    var delta = rootRect.top - scrollerRect.top - 90;
+    userScrolledUp = true;
+    syncScrollBottomBtn();
+    chatScroller.scrollBy({ top: delta, behavior: "smooth" });
+    t.root.classList.remove("msg-jump-flash");
+    void t.root.offsetWidth;
+    t.root.classList.add("msg-jump-flash");
+    window.setTimeout(function () { t.root.classList.remove("msg-jump-flash"); }, 1600);
+  }
+  if (msgList && convId) {
+    if (chatScroller) {
+      chatScroller.addEventListener("scroll", scheduleJumpRailSync, { passive: true });
+    }
+    var jumpObs = new MutationObserver(function () { scheduleJumpRailSync(); });
+    jumpObs.observe(msgList, { childList: true, subtree: false });
+    scheduleJumpRailSync();
+    registerCleanup(function () {
+      jumpObs.disconnect();
+      if (jumpRailRaf) cancelAnimationFrame(jumpRailRaf);
+      if (jumpRail && jumpRail.parentNode) jumpRail.remove();
+      jumpRail = null;
+    });
   }
 
   function pickAudioMimeType() {
@@ -3494,6 +3650,11 @@
       statusPill.open = true;
     }
 
+    function collapseStatusPill() {
+      statusPill.open = false;
+      if (typeof thinkEl !== "undefined" && thinkEl) thinkEl.open = false;
+    }
+
     function appendHumanStep(icon, text, stateClass, toolKey, pending) {
       stepCount++;
       openStatusPill();
@@ -3533,7 +3694,10 @@
 
     var thinkEl = document.createElement("details");
     thinkEl.className = "thinking-block";
-    thinkEl.open = true;
+    // Collapsed by default: reasoning streams in the background while the
+    // status pill / answer stay readable. It auto-collapses (already
+    // collapsed) when the first answer delta arrives; see delta handler.
+    thinkEl.open = false;
     thinkEl.hidden = true;
     thinkEl.innerHTML = '<summary>' + (ru ? "Размышляет…" : "Thinking…") + '</summary><div class="thinking-content"></div>';
     var thinkSummary = thinkEl.querySelector("summary");
@@ -3710,10 +3874,16 @@
             statusPill.hidden = true;
           }
           aBody.classList.add("streaming-cursor");
-          if (hasDeltaThink && !thinkCollapsed) {
+          // Answer streaming has started: collapse the whole progress
+          // block (pill + reasoning) so it does not occupy the viewport
+          // above the streamed answer. User can re-open it via summary.
+          if (!thinkCollapsed) {
             thinkCollapsed = true;
-            var totalSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
-            thinkSummary.textContent = (ru ? "Мысли (" : "Thoughts (") + totalSecs + secUnit + ")";
+            collapseStatusPill();
+            if (hasDeltaThink) {
+              var totalSecs = Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000));
+              thinkSummary.textContent = (ru ? "Мысли (" : "Thoughts (") + totalSecs + secUnit + ")";
+            }
           }
         }
         pendingDeltaPaint = true;
@@ -3829,6 +3999,7 @@
         aBody.innerHTML = doneSplit.answer ? renderSafeMarkdown(doneSplit.answer, ev.msg_id || aDiv.dataset.scopeId || "live-done") : "";
         if (finalThink) {
           thinkEl.hidden = false;
+          thinkEl.open = false;
           thinkContent.textContent = finalThink;
         }
         if (Array.isArray(ev.artifacts) && ev.artifacts.length > 0) {
@@ -3842,12 +4013,16 @@
         var doneSecs = thinkStartedAt ? Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000)) : 1;
         if (finalThink) {
           thinkEl.hidden = false;
+          thinkEl.open = false;
           thinkSummary.textContent = (ru ? "Мысли (" : "Thoughts (") + doneSecs + secUnit + ")";
         }
         var totalDurSec = ((Date.now() - waitStartedAt) / 1000).toFixed(1);
         if (stepCount > 0 || finalThink) {
           statusPill.hidden = false;
           statusPill.classList.add("is-done");
+          // Collapsed by default on completion: summary stays visible,
+          // steps/thinking expand only on user click.
+          collapseStatusPill();
           if (stepCount > 0 && finalThink) {
             setLiveStatus(ru
               ? ("Готово · шагов: " + stepCount + " · мысли")
@@ -4172,11 +4347,48 @@
     attachStream(aDiv, aBody, false, userCard || null, Date.now());
   }
 
+  function msgRootFor(el) {
+    if (!el) return null;
+    var direct = el.closest ? el.closest(".msg") : null;
+    if (direct) {
+      if (direct.parentNode && direct.parentNode.classList && direct.parentNode.classList.contains("msg-wrap")) {
+        return direct.parentNode;
+      }
+      return direct;
+    }
+    // Actions live BELOW the bubble inside .msg-wrap (outside .msg), so a
+    // detached action button has no .msg ancestor. Resolve via wrapper.
+    var wrap = el.closest ? el.closest(".msg-wrap") : null;
+    return wrap;
+  }
+
+  function msgCardFor(el) {
+    if (!el) return null;
+    var direct = el.closest ? el.closest(".msg") : null;
+    if (direct) return direct;
+    var wrap = el.closest ? el.closest(".msg-wrap") : null;
+    return wrap ? wrap.querySelector(".msg") : null;
+  }
+
+  function removeMsgActionsDeep(rootEl) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
+    var card = rootEl.classList && rootEl.classList.contains("msg") ? rootEl : rootEl.querySelector(".msg");
+    if (card) card.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
+  }
+
+  function unwrapMsgWrap(msgEl) {
+    if (!msgEl || !msgEl.parentNode || !msgEl.parentNode.classList || !msgEl.parentNode.classList.contains("msg-wrap")) return;
+    var wrap = msgEl.parentNode;
+    wrap.parentNode.insertBefore(msgEl, wrap);
+    wrap.remove();
+  }
+
   if (msgList && convId) {
     msgList.addEventListener("click", function (evt) {
       var copyBtn = evt.target.closest("[data-msg-copy]");
       if (copyBtn) {
-        var msgEl = copyBtn.closest(".msg");
+        var msgEl = msgCardFor(copyBtn);
         var bodyEl = msgEl ? msgEl.querySelector(".msg-body") : null;
         if (bodyEl) {
           var clone = bodyEl.cloneNode(true);
@@ -4203,7 +4415,7 @@
             credentials: "same-origin",
           }).then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status);
-            removeMessagesFrom(delBtn.closest(".msg"), true);
+            removeMessagesFrom(msgRootFor(delBtn), true);
             uiToast(isRU() ? "Удалено" : "Deleted", "success");
           }).catch(function (err) { uiToast((isRU() ? "Ошибка удаления: " : "Delete error: ") + err.message, "error"); });
         });
@@ -4213,7 +4425,8 @@
       var retryBtn = evt.target.closest("[data-msg-retry]");
       if (retryBtn) {
         var retryId = retryBtn.getAttribute("data-msg-retry");
-        var retryCard = retryBtn.closest(".msg");
+        var retryCard = msgCardFor(retryBtn);
+        var retryRoot = msgRootFor(retryBtn);
         retryBtn.disabled = true;
         fetch("/api/conversations/" + encodeURIComponent(convId) + "/messages/" + encodeURIComponent(retryId) + "/retry", {
           method: "POST",
@@ -4225,17 +4438,24 @@
           var targetUserCard = isAssistant ? null : retryCard;
           if (!isAssistant && retryCard) {
             retryCard.removeAttribute("data-msg-id");
-            retryCard.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
+            removeMsgActionsDeep(retryRoot);
+            unwrapMsgWrap(retryCard);
           } else if (isAssistant && retryCard) {
-            var prevUser = retryCard.previousElementSibling;
-            while (prevUser && !prevUser.classList.contains("msg-user")) prevUser = prevUser.previousElementSibling;
-            if (prevUser) {
-              prevUser.removeAttribute("data-msg-id");
-              prevUser.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
-              targetUserCard = prevUser;
+            var prevEl = retryCard.previousElementSibling;
+            while (prevEl && !prevEl.classList.contains("msg-user") && !(prevEl.classList.contains("msg-wrap") && prevEl.querySelector(".msg-user"))) {
+              prevEl = prevEl.previousElementSibling;
+            }
+            if (prevEl) {
+              var prevUser = prevEl.classList.contains("msg-user") ? prevEl : prevEl.querySelector(".msg-user");
+              if (prevUser) {
+                prevUser.removeAttribute("data-msg-id");
+                removeMsgActionsDeep(prevEl);
+                unwrapMsgWrap(prevUser);
+                targetUserCard = prevUser;
+              }
             }
           }
-          removeMessagesFrom(retryCard, isAssistant);
+          removeMessagesFrom(retryRoot || retryCard, isAssistant);
           startLiveAssistantReply(targetUserCard);
         }).catch(function (err) {
           retryBtn.disabled = false;
@@ -4247,11 +4467,12 @@
       var editBtn = evt.target.closest("[data-msg-edit]");
       if (editBtn) {
         var editId = editBtn.getAttribute("data-msg-edit");
-        var card = editBtn.closest(".msg");
+        var card = msgCardFor(editBtn);
         var bEl = card ? card.querySelector(".msg-body") : null;
         if (!card || !bEl || card.querySelector(".msg-edit-box")) return;
         var origText = bEl.textContent || "";
         bEl.hidden = true;
+        card.hidden = true;
         if (card.parentNode && card.parentNode.classList.contains("msg-wrap")) {
           card.parentNode.classList.add("is-editing");
         }
@@ -4259,7 +4480,7 @@
         box.className = "msg-edit-box";
         var ta = document.createElement("textarea");
         ta.className = "textarea";
-        ta.rows = Math.min(14, Math.max(6, origText.split("\n").length + 1));
+        ta.rows = Math.min(10, Math.max(3, origText.split("\n").length + 1));
         ta.value = origText;
         var row = document.createElement("div");
         row.className = "toolbar-row";
@@ -4275,7 +4496,11 @@
         row.appendChild(cancelBtn);
         box.appendChild(ta);
         box.appendChild(row);
-        card.appendChild(box);
+        if (card.parentNode && card.parentNode.classList && card.parentNode.classList.contains("msg-wrap")) {
+          card.parentNode.appendChild(box);
+        } else {
+          card.appendChild(box);
+        }
         ta.focus();
         cancelBtn.addEventListener("click", function () {
           box.remove();
@@ -4283,6 +4508,7 @@
             card.parentNode.classList.remove("is-editing");
           }
           bEl.hidden = false;
+          card.hidden = false;
         });
         saveBtn.addEventListener("click", function () {
           var nextText = ta.value.trim();
@@ -4304,12 +4530,12 @@
             }
             bEl.textContent = nextText;
             bEl.hidden = false;
+            card.hidden = false;
             card.removeAttribute("data-msg-id");
-            card.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
-            if (card.parentNode && card.parentNode.classList.contains("msg-wrap")) {
-              card.parentNode.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
-            }
-            removeMessagesFrom(card, false);
+            var editRoot = msgRootFor(card);
+            removeMsgActionsDeep(editRoot);
+            unwrapMsgWrap(card);
+            removeMessagesFrom(editRoot || card, false);
             startLiveAssistantReply(card);
           }).catch(function (err) {
             saveBtn.disabled = false;

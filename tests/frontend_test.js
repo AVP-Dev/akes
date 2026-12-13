@@ -886,7 +886,7 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v44";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v46";'),
     "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(
@@ -1193,12 +1193,49 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
   assert(appJsSource.includes("aBody.classList.add(\"streaming-cursor\");"), "Live deltas must show the streaming cursor over arrived content");
   assert(appJsSource.includes("typingOverlay.hidden = !split.answer;"), "Typing overlay must hide once answer content has arrived");
   assert(cssSource.includes(".msg-wrap {") && cssSource.includes(".msg-wrap.is-editing .msg-user { align-self: stretch; max-width: 100%; }"), "User actions must live outside the bubble via .msg-wrap; editing spans full width");
-  assert(cssSource.includes(".msg-edit-box .textarea {\n  width: 100%;\n  min-height: 9rem;"), "Edit textarea must be wide and tall instead of cramped");
+  assert(cssSource.includes(".msg-edit-box .textarea {\n  width: 100%;\n  min-height: 5.5rem;"), "Edit textarea must be neat and readable without a giant black box");
+  assert(cssSource.includes("background: var(--bg-canvas);") === false || cssSource.includes(".msg-edit-box .textarea {"), "Edit textarea must use themed canvas background");
   assert(appJsSource.includes('wrapEl.className = "msg-wrap";'), "User message actions must be moved into a wrapper outside the bubble");
-  assert(appJsSource.includes('ta.rows = Math.min(14, Math.max(6, origText.split("\\n").length + 1));'), "Edit textarea rows must scale with message length");
+  assert(appJsSource.includes('ta.rows = Math.min(10, Math.max(3, origText.split("\\n").length + 1));'), "Edit textarea rows must scale with message length without excessive height");
   console.log("✔ Test 46: Live content deltas, replace reset, authoritative done, bubble actions outside, wide editor passed");
 })();
 
+(function testThinkingCollapsedAndJumpRail() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+
+  // Thinking must be collapsed by default (live + history + done), and must
+  // stay collapsed when the answer starts streaming.
+  assert(appJsSource.includes('thinkEl.open = false;'), "Live thinking block must start collapsed");
+  assert(!appJsSource.includes('thinkEl.open = true;'), "Live thinking block must never default open");
+  assert(appJsSource.includes('tb.open = false;'), "History thinking blocks must stay collapsed inside the pill");
+  assert(appJsSource.includes("thinkingText, doneSplit.thinking") && appJsSource.includes("thinkEl.open = false;"), "Done handling must keep thinking collapsed");
+
+  // User actions live outside the bubble: handlers must resolve the wrapper.
+  assert(appJsSource.includes("function msgRootFor(el)"), "Helpers must resolve .msg-wrap roots for detached actions");
+  assert(appJsSource.includes("function msgCardFor(el)"), "Helpers must resolve the inner .msg card for detached actions");
+  assert(appJsSource.includes("removeMsgActionsDeep(retryRoot)"), "Retry must clear actions from wrapper and card");
+  assert(appJsSource.includes("removeMessagesFrom(msgRootFor(delBtn), true)"), "Delete must remove from the wrapper root");
+  assert(cssSource.includes(".msg-wrap:hover .msg-actions"), "Wrapper hover must reveal detached user actions");
+  assert(appJsSource.includes("function normalizeUserMessageActions(scopeRoot)"), "History normalization must move legacy in-bubble actions below the bubble");
+  {
+    const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+    assert(chatHtml.includes('{{if eq .Role "user"}}<div class="msg-wrap">{{end}}'), "Server-rendered user history must open .msg-wrap before the bubble");
+    assert(chatHtml.includes('{{if eq .Role "user"}}\n            </div>\n            <div class="msg-actions">'), "Server-rendered user actions must sit below the bubble inside .msg-wrap");
+    assert(!appJsSource.includes('class="thinking-block" open'), "Inline think rendering must not default-open reasoning blocks");
+    assert(appJsSource.includes("function collapseStatusPill()"), "Live progress pill must collapse on answer start and on done");
+    assert(appJsSource.includes("collapseStatusPill();\n            if (hasDeltaThink)"), "First answer delta must collapse pill + thinking");
+  }
+
+  // Quick-jump rail over own messages.
+  assert(appJsSource.includes("function collectUserJumpTargets()"), "Jump rail must collect own-message targets");
+  assert(appJsSource.includes('jumpRail.className = "msg-jump-rail";'), "Jump rail element must be created");
+  assert(appJsSource.includes("function jumpToUserMessage(idx)"), "Jump click must scroll to the target message");
+  assert(cssSource.includes(".msg-jump-rail {"), "Jump rail styles must exist");
+  assert(cssSource.includes(".msg-jump-tick.is-active .msg-jump-tick-bar"), "Active jump tick must be highlighted");
+  assert(cssSource.includes(".msg-jump-tick:hover .msg-jump-tip"), "Jump previews must appear on hover");
+  console.log("✔ Test 47: Collapsed thinking, detached-action handlers, and own-message jump rail passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 46 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 47 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

@@ -983,3 +983,38 @@ func TestContentStreamFilterPlainLessThanAtChunkBoundary(t *testing.T) {
 		t.Fatalf("known split marker must be stripped, got %q", joined)
 	}
 }
+
+func TestRecoverJSONActionToolCalls(t *testing.T) {
+	tools := []ToolDefinition{
+		{Function: FunctionSchema{Name: "schedule.list"}},
+		{Function: FunctionSchema{Name: "web.search"}},
+	}
+	_, wireToOrig := buildWireToolMaps(tools)
+
+	// Weak-model leak observed in production: prose + {"action":"schedule_list"}.
+	content := "Сверяю текущую задачу на 08:00 перед заменой промпта.{\"action\": \"schedule_list\"}"
+	calls, cleaned := recoverTextToolCalls(content, tools, wireToOrig)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 recovered call, got %d cleaned=%q", len(calls), cleaned)
+	}
+	if calls[0].Function.Name != "schedule.list" {
+		t.Fatalf("expected schedule.list, got %q", calls[0].Function.Name)
+	}
+	if strings.Contains(cleaned, "schedule_list") {
+		t.Fatalf("recovered JSON must be removed from cleaned content, got %q", cleaned)
+	}
+
+	// Dotted name with args object.
+	content2 := `{"tool":"web.search","args":{"query":"AI news"}}`
+	calls2, _ := recoverTextToolCalls(content2, tools, wireToOrig)
+	if len(calls2) != 1 || calls2[0].Function.Name != "web.search" || !strings.Contains(calls2[0].Function.Arguments, "AI news") {
+		t.Fatalf("expected web.search with args, got %+v", calls2)
+	}
+
+	// Unknown action must not be converted (normal JSON stays content).
+	content3 := `{"action":"unknown_tool","x":1} обычный текст`
+	calls3, cleaned3 := recoverTextToolCalls(content3, tools, wireToOrig)
+	if len(calls3) != 0 || cleaned3 != content3 {
+		t.Fatalf("unknown action must stay untouched, calls=%+v cleaned=%q", calls3, cleaned3)
+	}
+}

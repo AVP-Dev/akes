@@ -2560,6 +2560,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	}
 
 	usedTools := false
+	promiseOnlyRounds := 0
 	wrapUpReason := ""
 	softDeadline := turnStarted.Add(loopTimeout - wrapUpReserve)
 
@@ -2606,6 +2607,26 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		finalMsg = assistantMsg
 
 		if len(resp.ToolCalls) == 0 {
+			// Promise-without-action guard: with tools offered, weak models
+			// often narrate intent ("Проверяю…", "Сейчас вызову…", raw JSON
+			// action leaks) and finish without any call or real answer.
+			// Force one corrective round; if it still only promises, wrap
+			// up with an honest tool-free final answer instead of looping.
+			if len(toolDefs) > 0 && !usedTools && looksLikePromiseOnly(resp.Content) {
+				promiseOnlyRounds++
+				if promiseOnlyRounds == 1 {
+					emitRun(StreamEvent{Type: "replace", Content: ""})
+					_, _ = s.AppendMessage(runCtx, StoredMessage{
+						Conversation: convID,
+						Role:         "user",
+						Content:      "[STEERING]: Your previous reply only described intent without calling any tool or giving a final answer. Call the required tool now with a structured tool call, or give the final answer. Do not narrate, do not print JSON actions as text.",
+					})
+					continue
+				}
+				// Second promise-only round: stop promising, finish honestly.
+				wrapUpReason = "promise_guard"
+				break
+			}
 			if notes := s.drainSteer(convID); len(notes) > 0 {
 				_, _ = s.AppendMessage(runCtx, StoredMessage{
 					Conversation: convID,
@@ -2617,6 +2638,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			finishAssistantTurn(runCtx, assistantMsg, resp.Content, false, true)
 			return finalMsg, nil
 		}
+		promiseOnlyRounds = 0
 		usedTools = true
 
 		if s.registry == nil {
@@ -2812,9 +2834,12 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		}
 	}
 
-	if wrapUpReason != "" && usedTools && stopCtx.Err() == nil {
+	if wrapUpReason != "" && (usedTools || wrapUpReason == "promise_guard") && stopCtx.Err() == nil {
 		wCtx, wCancel := newWrapUpCtx(wrapUpReserve)
 		wrapInstruction := "The tool loop has ended because of a resource budget or repeated lack of progress. Do not request any more tools. Provide the best possible final answer from the results already collected, clearly noting unresolved work. Do not claim unexecuted actions succeeded."
+		if wrapUpReason == "promise_guard" {
+			wrapInstruction = "You twice described intent without calling tools or answering. Do not narrate or promise further actions. Give the best final answer you can from existing context now, clearly stating what could not be verified or executed."
+		}
 		emitRun(StreamEvent{Type: "replace", Content: ""})
 		assistantMsg, wrapResp, wrapErr, completedPartial := runModelStep(wCtx, nil, wrapInstruction)
 		wCancel()
@@ -2866,6 +2891,49 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 	}
 	emitRun(StreamEvent{Type: "done", Content: limitNote, MsgID: finalMsg.ID, Partial: true})
 	return finalMsg, nil
+}
+
+// looksLikePromiseOnly reports whether a tool-free model reply is pure
+// narration of intent ("Проверяю…", "Сейчас вызову…", raw {"action":...})
+// rather than a substantive answer. Heuristic, intentionally narrow:
+// short replies dominated by intent verbs / tool-call leaks, with no
+// substantive content lines. Used only to force one corrective round.
+func looksLikePromiseOnly(content string) bool {
+	text := strings.TrimSpace(content)
+	if text == "" {
+		return false
+	}
+	// Raw JSON action leak counts as promise-only regardless of length.
+	if strings.Contains(text, `"action"`) && strings.Contains(text, "{") {
+		return true
+	}
+	if len([]rune(text)) > 600 {
+		return false
+	}
+	lower := strings.ToLower(text)
+	promiseMarkers := []string{
+		"сейчас провер", "сейчас вызов", "сейчас выполн", "сейчас сдела",
+		"проверяю", "проверю", "вызываю инструмент", "вызов инструмента",
+		"запускаю проверку", "запускаю поиск", "ищу сейчас",
+		"сверяю", "обновляю промпт", "применяю", "выполняю проверку",
+		"отправляю запрос", "делаю запрос", "сейчас вызову",
+		"i'll check", "i will check", "let me check", "calling the tool",
+		"now calling", "checking now",
+	}
+	hits := 0
+	for _, m := range promiseMarkers {
+		if strings.Contains(lower, m) {
+			hits++
+		}
+	}
+	if hits == 0 {
+		return false
+	}
+	// Substantive answers contain structure or length beyond narration.
+	if strings.Contains(text, "```") || strings.Count(text, "\n") >= 6 {
+		return false
+	}
+	return true
 }
 
 func (s *Service) savePromptDiagnostic(convID string, profile config.LLMProfile, built contextbuilder.BuildResult, tools []llm.ToolDefinition) {

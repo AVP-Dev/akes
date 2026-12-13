@@ -36,7 +36,7 @@
             <strong>{{.ToolName}}</strong>: {{.Content}}
           </div>
         {{else}}
-          <div class="msg msg-{{.Role}}{{if .ToolCalls}} msg-intermediate{{end}}" data-msg-id="{{.ID}}" data-role="{{.Role}}"{{if .CreatedAt}} data-created-at="{{.CreatedAt}}"{{end}}{{if .ToolCalls}} data-intermediate="1" hidden{{end}}>
+          {{if eq .Role "user"}}<div class="msg-wrap">{{end}}<div class="msg msg-{{.Role}}{{if .ToolCalls}} msg-intermediate{{end}}" data-msg-id="{{.ID}}" data-role="{{.Role}}"{{if .CreatedAt}} data-created-at="{{.CreatedAt}}"{{end}}{{if .ToolCalls}} data-intermediate="1" hidden{{end}}>
             {{if ne .Role "user"}}<div class="msg-role">{{if .ModelID}}{{.ModelID}}{{else}}AKES{{end}}{{if .CreatedAt}} <span class="msg-time mono tabular-nums" data-created-at="{{.CreatedAt}}"></span>{{end}}</div>{{end}}
             {{if .AttachmentIDs}}
               <div class="msg-atts msg-attachments">
@@ -73,8 +73,9 @@
             {{range .ToolCalls}}
               <div class="meta-chip mono mt-xs">{{.Function.Name}}</div>
             {{end}}
+            {{if eq .Role "user"}}
+            </div>
             <div class="msg-actions">
-              {{if eq .Role "user"}}
                 <button type="button" class="msg-act-btn" data-msg-edit="{{.ID}}" title="Редактировать" aria-label="Редактировать">
                   <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-edit"/></svg>
                 </button>
@@ -84,22 +85,28 @@
                 <button type="button" class="msg-act-btn" data-msg-copy="{{.ID}}" title="Копировать" aria-label="Копировать">
                   <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
                 </button>
-              {{else}}
+              <button type="button" class="msg-act-btn msg-act-del" data-msg-delete="{{.ID}}" title="Откатить (удалить отсюда)" aria-label="Откатить">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-trash"/></svg>
+              </button>
+            </div>
+            </div>
+            {{else}}
+            <div class="msg-actions">
                 <button type="button" class="msg-act-btn" data-msg-retry="{{.ID}}" title="Перегенерировать ответ" aria-label="Перегенерировать ответ">
                   <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-refresh"/></svg>
                 </button>
                 <button type="button" class="msg-act-btn" data-msg-copy="{{.ID}}" title="Копировать" aria-label="Копировать">
                   <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
                 </button>
-              {{end}}
               <button type="button" class="msg-act-btn msg-act-del" data-msg-delete="{{.ID}}" title="Откатить (удалить отсюда)" aria-label="Откатить">
                 <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-trash"/></svg>
               </button>
-              {{if and (eq .Role "assistant") (gt .DurationMS 0)}}
+              {{if gt .DurationMS 0}}
                 <span class="msg-duration mono tabular-nums" data-duration-ms="{{.DurationMS}}"></span>
               {{end}}
             </div>
           </div>
+            {{end}}
         {{end}}
       {{else}}
         <p class="muted chat-empty-msg">{{call $.T "chat.empty"}}</p>

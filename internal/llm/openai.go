@@ -1335,6 +1335,169 @@ func (f *specialTokenFilter) Flush() string {
 	return out
 }
 
+// recoverJSONActionToolCalls recovers tool calls printed as JSON objects
+// with an action/tool/name field, e.g. {"action":"schedule_list"} or
+// {"tool":"schedule.list","args":{"name":"x"}}. Name resolution accepts
+// dotted (schedule.list), wire (schedule_list), and underscored forms
+// against the same allow-list as structured calls. Only objects that map
+// to an offered tool are converted; surrounding prose is preserved as
+// cleaned content so the agent loop continues with the real call.
+func recoverJSONActionToolCalls(content string, allowed, wireToOrig map[string]string) ([]ToolCall, string) {
+	if !strings.Contains(content, "{") {
+		return nil, content
+	}
+	type span struct{ start, end int }
+	var spans []span
+	for i := 0; i < len(content); i++ {
+		if content[i] != '{' {
+			continue
+		}
+		depth := 0
+		inStr := false
+		esc := false
+		end := -1
+		for j := i; j < len(content); j++ {
+			c := content[j]
+			if inStr {
+				if esc {
+					esc = false
+				} else if c == '\\' {
+					esc = true
+				} else if c == '"' {
+					inStr = false
+				}
+				continue
+			}
+			switch c {
+			case '"':
+				inStr = true
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					end = j
+				}
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			break
+		}
+		spans = append(spans, span{i, end + 1})
+		i = end
+	}
+	if len(spans) == 0 {
+		return nil, content
+	}
+	resolve := func(raw string) (string, bool) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return "", false
+		}
+		if orig, ok := resolveAllowedToolName(raw, allowed, wireToOrig); ok {
+			return orig, true
+		}
+		// schedule_list -> schedule.list style normalization.
+		underscored := strings.ReplaceAll(raw, ".", "_")
+		if orig, ok := resolveAllowedToolName(underscored, allowed, wireToOrig); ok {
+			return orig, true
+		}
+		dotted := strings.ReplaceAll(raw, "_", ".")
+		if orig, ok := resolveAllowedToolName(dotted, allowed, wireToOrig); ok {
+			return orig, true
+		}
+		if orig, ok := wireToOrig[dotted]; ok {
+			return orig, true
+		}
+		if orig, ok := wireToOrig[underscored]; ok {
+			return orig, true
+		}
+		return "", false
+	}
+	type hit struct {
+		call  ToolCall
+		start int
+		end   int
+	}
+	var hits []hit
+	for idx, sp := range spans {
+		rawObj := content[sp.start:sp.end]
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(rawObj), &obj); err != nil {
+			continue
+		}
+		var rawName string
+		for _, key := range []string{"action", "tool", "name", "function"} {
+			if v, ok := obj[key].(string); ok && strings.TrimSpace(v) != "" {
+				rawName = v
+				break
+			}
+		}
+		origName, ok := resolve(rawName)
+		if !ok {
+			continue
+		}
+		argsObj := map[string]any{}
+		if v, exists := obj["args"]; exists {
+			if m, isMap := v.(map[string]any); isMap {
+				argsObj = m
+			} else if s, isStr := v.(string); isStr && strings.TrimSpace(s) != "" {
+				var inner map[string]any
+				if err := json.Unmarshal([]byte(s), &inner); err == nil {
+					argsObj = inner
+				}
+			}
+		} else if v, exists := obj["arguments"]; exists {
+			if m, isMap := v.(map[string]any); isMap {
+				argsObj = m
+			} else if s, isStr := v.(string); isStr && strings.TrimSpace(s) != "" {
+				var inner map[string]any
+				if err := json.Unmarshal([]byte(s), &inner); err == nil {
+					argsObj = inner
+				}
+			}
+		} else {
+			for k, v := range obj {
+				switch k {
+				case "action", "tool", "name", "function":
+					continue
+				}
+				argsObj[k] = v
+			}
+		}
+		argBytes, _ := json.Marshal(argsObj)
+		hits = append(hits, hit{
+			call: ToolCall{
+				ID:   fmt.Sprintf("call_recovered_json_%d", idx),
+				Type: "function",
+				Function: FunctionCall{
+					Name:      origName,
+					Arguments: string(argBytes),
+				},
+			},
+			start: sp.start,
+			end:   sp.end,
+		})
+	}
+	if len(hits) == 0 {
+		return nil, content
+	}
+	cleaned := content
+	// Remove from back to front so indices stay valid.
+	for i := len(hits) - 1; i >= 0; i-- {
+		h := hits[i]
+		cleaned = cleaned[:h.start] + cleaned[h.end:]
+	}
+	calls := make([]ToolCall, 0, len(hits))
+	for _, h := range hits {
+		calls = append(calls, h.call)
+	}
+	return calls, strings.TrimSpace(cleaned)
+}
+
 // recoverTextToolCalls parses leaked text-format tool calls (e.g. DeepSeek DSML blocks,
 // "web_search{query:<|"|>...<|"|>}", or "web_search(query=\"...\")")
 // emitted by models when they fail to use structured OpenAI tool_calls.
@@ -1354,6 +1517,13 @@ func recoverTextToolCalls(content string, tools []ToolDefinition, wireToOrig map
 	}
 	if dsmlCalls, cleaned := recoverDSMLToolCalls(content, allowed, wireToOrig); len(dsmlCalls) > 0 {
 		return dsmlCalls, cleaned
+	}
+	// JSON-object action form leaked as plain text, e.g.
+	// {"action":"schedule_list"} / {"tool":"schedule.list","args":{...}}.
+	// Weak models often print the intended call as JSON instead of using
+	// structured tool_calls; recover it through the same allow-list.
+	if jsonCalls, cleaned := recoverJSONActionToolCalls(content, allowed, wireToOrig); len(jsonCalls) > 0 {
+		return jsonCalls, cleaned
 	}
 	matches := textToolCallRe.FindAllStringSubmatchIndex(content, 4)
 	if len(matches) == 0 {
