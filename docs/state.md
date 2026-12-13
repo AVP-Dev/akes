@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.12 — Disabled web-search guard
+
+- When `web.search` is unavailable for a turn, conversation prompts now always include a server-side instruction not to present weather/news/prices or other current external facts as verified and not to invent values, sources, or timestamps. The guard is independent of Julia decision hints and provider/model choice. Core and Desktop aligned at 0.9.12.
+
 ## Release: v0.9.11 — External article links
 
 - Removed the web article reader: chat links open directly in a new tab (`target="_blank"`), the inspector reader section and the standalone `GET /reader` page are gone. Backend reader APIs (`POST /api/reader/fetch|translate|summarize`) remain for agent/CLI use. Core and Desktop aligned at 0.9.11.

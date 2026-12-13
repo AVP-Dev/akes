@@ -228,9 +228,14 @@ func TestJulia2AKESEndToEndAB(t *testing.T) {
 				t.Fatalf("expected assistant roles, got A=%s B=%s", respA.Role, respB.Role)
 			}
 
-			// 2. Run A prompt has NO DecisionHints
-			if strings.Contains(receivedPromptA, "## Optional Local Decision Hints") {
-				t.Errorf("Run A should NOT contain DecisionHints header")
+			// 2. Run A prompt has NO DecisionHints. It may still carry the
+			// server-side disabled-web-search guard when web.search is not
+			// registered, but it must not contain router hint lines.
+			if strings.Contains(receivedPromptA, "Optional Local Decision Hints") && !strings.Contains(receivedPromptA, "Web search is disabled for this turn") {
+				t.Errorf("Run A should NOT contain router DecisionHints")
+			}
+			if strings.Contains(receivedPromptA, "- request_intent:") || strings.Contains(receivedPromptA, "- web_search_required:") {
+				t.Errorf("Run A should NOT contain decision hint lines")
 			}
 
 			// 3. Run B prompt DOES have DecisionHints with expected hints

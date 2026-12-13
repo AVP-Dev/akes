@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.12] - 2026-12-13
+
+### Fixed
+- Disabled web search no longer leaves the model free to invent current facts: when `web.search` is unavailable for the turn, the prompt now always carries a server-side guard (no Julia router or provider-specific behavior required) forbidding unverified weather/news/prices and invented sources or timestamps.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.12.
+
 ## [0.9.11] - 2026-12-13
 
 ### Removed

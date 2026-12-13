@@ -1382,11 +1382,14 @@ func TestWeatherRequestRunsEnabledWebSearchForModelWithoutToolCalling(t *testing
 	}
 	profile := config.Default().LLM.Chat
 	profile.SupportsTools = false
+	var lastSystem string
 	mock := &mockLLM{profile: profile, handler: func(req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		if len(req.Tools) != 0 {
 			t.Fatalf("model without tool support unexpectedly received tools: %+v", req.Tools)
 		}
-		if combinedSystem := systemPromptText(req.Messages); strings.Contains(combinedSystem, "Сейчас 18 °C") && strings.Contains(combinedSystem, "weather.example/osipovichi") {
+		combinedSystem := systemPromptText(req.Messages)
+		lastSystem = combinedSystem
+		if strings.Contains(combinedSystem, "Сейчас 18 °C") && strings.Contains(combinedSystem, "weather.example/osipovichi") {
 			return llm.ChatResponse{Model: "mock", Content: "По результатам поиска сейчас в Осиповичах 18 °C (https://weather.example/osipovichi)."}, nil
 		}
 		return llm.ChatResponse{Model: "mock", Content: "Не удалось получить данные о погоде."}, nil
@@ -1427,6 +1430,12 @@ func TestWeatherRequestRunsEnabledWebSearchForModelWithoutToolCalling(t *testing
 	}
 	if searches.Load() != 1 {
 		t.Fatalf("server-side search bypassed the user's disabled web setting: searches=%d", searches.Load())
+	}
+	if !strings.Contains(lastSystem, "Web search is disabled for this turn") || !strings.Contains(lastSystem, "do not invent specific values") {
+		t.Fatalf("expected disabled-web-search instruction in prompt, got: %s", lastSystem)
+	}
+	if strings.Contains(lastSystem, "Сейчас 18 °C") {
+		t.Fatalf("disabled web search must not inject weather evidence: %s", lastSystem)
 	}
 }
 

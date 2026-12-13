@@ -1997,6 +1997,9 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nweb_search_required: true, but web search is unavailable for this model or turn; do not imply that current facts were verified.")
 		}
 	}
+	if !webSearchAvailable && s.registry != nil {
+		decisionHints.Text = strings.TrimSpace(decisionHints.Text + "\nWeb search is disabled for this turn: do not present weather, news, prices, or other current external facts as verified, and do not invent specific values, sources, or timestamps for them. If the request needs current external data, say plainly that web search is disabled and you cannot verify it.")
+	}
 	var userPrefs, relMem []contextbuilder.MemorySnippet
 	if s.memHook != nil && simpleFileWorkflow {
 		s.logRetrieval(runCtx, "long_term_memory", 0, "", time.Now(), nil)
