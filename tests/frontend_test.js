@@ -886,7 +886,7 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v43";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v44";'),
     "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(
@@ -1183,6 +1183,21 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
   console.log("✔ Test 45: Stable markdown ids, readable progress, error cards, and touch actions passed");
 })();
 
+(function testLiveContentStreamingStage2() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+
+  assert(appJsSource.includes('} else if (ev.type === "delta") {\n        accumulated += ev.content || "";'), "Live content deltas must accumulate incrementally without duplication");
+  assert(appJsSource.includes('} else if (ev.type === "replace") {'), "Server replace resets must clear the accumulated client buffer");
+  assert(appJsSource.includes('var doneSource = terminalAssistantContent(ev);'), "Terminal done content must remain authoritative over streamed deltas");
+  assert(appJsSource.includes("aBody.classList.add(\"streaming-cursor\");"), "Live deltas must show the streaming cursor over arrived content");
+  assert(appJsSource.includes("typingOverlay.hidden = !split.answer;"), "Typing overlay must hide once answer content has arrived");
+  assert(cssSource.includes(".msg-wrap {") && cssSource.includes(".msg-wrap.is-editing .msg-user { align-self: stretch; max-width: 100%; }"), "User actions must live outside the bubble via .msg-wrap; editing spans full width");
+  assert(cssSource.includes(".msg-edit-box .textarea {\n  width: 100%;\n  min-height: 9rem;"), "Edit textarea must be wide and tall instead of cramped");
+  assert(appJsSource.includes('wrapEl.className = "msg-wrap";'), "User message actions must be moved into a wrapper outside the bubble");
+  assert(appJsSource.includes('ta.rows = Math.min(14, Math.max(6, origText.split("\\n").length + 1));'), "Edit textarea rows must scale with message length");
+  console.log("✔ Test 46: Live content deltas, replace reset, authoritative done, bubble actions outside, wide editor passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 45 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 46 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

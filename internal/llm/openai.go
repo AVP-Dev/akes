@@ -1205,6 +1205,73 @@ func SanitizeSpecialTokens(text string) (string, bool) {
 	return cleaned, invalid
 }
 
+// ContentStreamFilter incrementally sanitizes a streamed assistant-content
+// channel: known <|...|> markers are stripped, unknown markers flip Invalid
+// (caller aborts), and a trailing "<" is held back so a marker split across
+// chunks is never emitted. Safe prefix text is emitted immediately.
+type ContentStreamFilter struct {
+	pending string
+	invalid bool
+}
+
+func (f *ContentStreamFilter) Invalid() bool { return f.invalid }
+
+func (f *ContentStreamFilter) Feed(chunk string) string {
+	f.pending += chunk
+	var out strings.Builder
+	for len(f.pending) > 0 {
+		idx := strings.Index(f.pending, "<|")
+		if idx < 0 {
+			if strings.HasSuffix(f.pending, "<") {
+				out.WriteString(f.pending[:len(f.pending)-1])
+				f.pending = "<"
+			} else {
+				out.WriteString(f.pending)
+				f.pending = ""
+			}
+			break
+		}
+		if idx > 0 {
+			out.WriteString(f.pending[:idx])
+		}
+		rest := f.pending[idx:]
+		end := strings.Index(rest, "|>")
+		if end < 0 {
+			f.pending = rest
+			break
+		}
+		token := rest[:end+2]
+		if sub := specialTokenRe.FindStringSubmatch(token); len(sub) >= 2 {
+			if !knownSpecialTokens[sub[1]] {
+				f.invalid = true
+			}
+		} else {
+			f.invalid = true
+		}
+		f.pending = rest[end+2:]
+	}
+	return out.String()
+}
+
+func (f *ContentStreamFilter) Flush() string {
+	pending := f.pending
+	f.pending = ""
+	if strings.Contains(pending, "<|") {
+		for _, sub := range specialTokenRe.FindAllStringSubmatch(pending, -1) {
+			if len(sub) >= 2 && !knownSpecialTokens[sub[1]] {
+				f.invalid = true
+			}
+		}
+		pending = specialTokenRe.ReplaceAllString(pending, "")
+		if strings.Contains(pending, "<|") {
+			// unclosed marker at end of stream
+			f.invalid = true
+			pending = strings.ReplaceAll(pending, "<|", "")
+		}
+	}
+	return pending
+}
+
 type specialTokenFilter struct {
 	pending string
 	invalid bool

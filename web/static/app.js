@@ -3152,7 +3152,17 @@
       timeEl.textContent = formatMsgTimestamp(createdAt);
       if (timeEl.textContent) bar.appendChild(timeEl);
     }
-    msgEl.appendChild(bar);
+    if (role === "user" && msgEl.parentNode && !msgEl.parentNode.classList.contains("msg-wrap")) {
+      var wrapEl = document.createElement("div");
+      wrapEl.className = "msg-wrap";
+      msgEl.parentNode.insertBefore(wrapEl, msgEl);
+      wrapEl.appendChild(msgEl);
+    }
+    if (role === "user" && msgEl.parentNode && msgEl.parentNode.classList.contains("msg-wrap")) {
+      msgEl.parentNode.appendChild(bar);
+    } else {
+      msgEl.appendChild(bar);
+    }
   }
 
   function createApprovalCard(act) {
@@ -4242,10 +4252,14 @@
         if (!card || !bEl || card.querySelector(".msg-edit-box")) return;
         var origText = bEl.textContent || "";
         bEl.hidden = true;
+        if (card.parentNode && card.parentNode.classList.contains("msg-wrap")) {
+          card.parentNode.classList.add("is-editing");
+        }
         var box = document.createElement("div");
         box.className = "msg-edit-box";
         var ta = document.createElement("textarea");
         ta.className = "textarea";
+        ta.rows = Math.min(14, Math.max(6, origText.split("\n").length + 1));
         ta.value = origText;
         var row = document.createElement("div");
         row.className = "toolbar-row";
@@ -4265,6 +4279,9 @@
         ta.focus();
         cancelBtn.addEventListener("click", function () {
           box.remove();
+          if (card.parentNode && card.parentNode.classList.contains("msg-wrap")) {
+            card.parentNode.classList.remove("is-editing");
+          }
           bEl.hidden = false;
         });
         saveBtn.addEventListener("click", function () {
@@ -4282,10 +4299,16 @@
           }).then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status);
             box.remove();
+            if (card.parentNode && card.parentNode.classList.contains("msg-wrap")) {
+              card.parentNode.classList.remove("is-editing");
+            }
             bEl.textContent = nextText;
             bEl.hidden = false;
             card.removeAttribute("data-msg-id");
             card.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
+            if (card.parentNode && card.parentNode.classList.contains("msg-wrap")) {
+              card.parentNode.querySelectorAll(".msg-actions").forEach(function (el) { el.remove(); });
+            }
             removeMessagesFrom(card, false);
             startLiveAssistantReply(card);
           }).catch(function (err) {

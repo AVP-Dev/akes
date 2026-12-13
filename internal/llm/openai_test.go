@@ -941,3 +941,45 @@ func TestOpenAIStreamRetriesPreDeltaEOFAndRespectsTTFTTimeout(t *testing.T) {
 		t.Fatalf("unexpected result=%+v attempts=%d", res, attempts.Load())
 	}
 }
+
+func TestContentStreamFilterPlainLessThanAtChunkBoundary(t *testing.T) {
+	// Ordinary '<' (HTML/code/comparison) split across chunks must be released
+	// as soon as the next char is not '|', and a trailing '<' flushed at EOF.
+	f := &ContentStreamFilter{}
+	var out strings.Builder
+	for _, chunk := range []string{"a <", "b and <div", "> x <", "|notclosed"} {
+		out.WriteString(f.Feed(chunk))
+	}
+	if f.Invalid() {
+		t.Fatal("plain '<' text must not be invalid before EOF flush")
+	}
+	// "<|notclosed" is held as a potential marker; Flush must flag it.
+	out.WriteString(f.Flush())
+	if !f.Invalid() {
+		t.Fatal("unclosed <|... at EOF must be invalid after Flush")
+	}
+	if got := out.String(); got != "a <b and <div> x notclosed" && !strings.HasPrefix(got, "a <b and <div> x ") {
+		t.Fatalf("plain '<' must pass through intact, got %q", got)
+	}
+
+	// Trailing lone '<' at EOF: held by Feed, released verbatim by Flush.
+	g := &ContentStreamFilter{}
+	head := g.Feed("value <")
+	tail := g.Flush()
+	if g.Invalid() {
+		t.Fatal("lone trailing '<' at EOF must not be invalid")
+	}
+	if head+tail != "value <" {
+		t.Fatalf("lone trailing '<' must survive Feed+Flush, got %q+%q", head, tail)
+	}
+
+	// Known marker split across chunks is stripped, surrounding text kept.
+	h := &ContentStreamFilter{}
+	joined := h.Feed("hi <") + h.Feed("|message_model|> there") + h.Flush()
+	if h.Invalid() {
+		t.Fatal("known split marker must not be invalid")
+	}
+	if joined != "hi  there" {
+		t.Fatalf("known split marker must be stripped, got %q", joined)
+	}
+}

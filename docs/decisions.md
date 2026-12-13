@@ -1,5 +1,27 @@
 # Architecture Decision Records (ADR) — AKES
 
+## ADR-040: Incremental Content Streaming with Holdback Validation
+
+**Date:** 2026-12-13
+
+**Status:** Accepted
+
+### Context
+
+Assistant content was buffered server-side until the end of a model step (Response Guard), so the web UI showed only `thinking` live and the full answer arrived in one terminal `done`. Users saw a long blank wait on slow models.
+
+### Decision
+
+- Forward provider content deltas to the SSE client immediately, but only after the incremental `llm.ContentStreamFilter` releases a safe prefix: known `<|...|>` markers are stripped, unknown markers abort via `Invalid`, and a trailing partial marker (`<`, `<|unk...`) is held back across chunks.
+- Enforce the existing 256 KiB response cap on the raw accumulation during streaming; on overflow or an unknown marker, abort the provider stream, emit `replace{""}` to reset the client buffer, and take the terminal error path. Nothing from a rejected response is persisted.
+- Keep the final `SanitizeSpecialTokens` check and terminal `done{content}` as the authoritative reconciliation: the DB-stored sanitized text always wins over accumulated deltas.
+
+### Consequences
+
+(+) Users see the answer being written; partial-response-on-error behavior is unchanged for valid partials.
+
+(-) A response rejected late (unknown marker / oversized) may have been briefly visible before `replace` clears it; the client never renders raw protocol markers.
+
 ## ADR-038: Provider-Bound Tool Schema Sanitization
 
 **Date:** 2026-12-12

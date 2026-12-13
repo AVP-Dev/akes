@@ -2346,7 +2346,20 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		providerStarted := time.Now()
 		var firstDeltaAt time.Time
 		var firstDeltaMu sync.Mutex
-		resp, err := provider.Stream(stepCtx, chatRequest, func(d llm.StreamDelta) {
+		// Live content streaming (ADR-040): forward provider content deltas to
+		// the client immediately, but only after the incremental special-token
+		// filter has released a safe prefix. The filter withholds any trailing
+		// partial marker ("<", "<|unk...") so a marker split across chunks is
+		// never emitted raw. The 256 KiB response cap is enforced on the raw
+		// accumulation; on overflow or an unknown marker we abort the stream
+		// and fall through to the terminal error path, which resets the
+		// client buffer. Terminal done still carries the authoritative
+		// sanitized text for client reconciliation.
+		streamFilter := &llm.ContentStreamFilter{}
+		streamCancelCtx, streamCancel := context.WithCancel(stepCtx)
+		streamAborted := false
+		var streamedBytes int
+		resp, err := provider.Stream(streamCancelCtx, chatRequest, func(d llm.StreamDelta) {
 			if d.Content != "" || d.Reasoning != "" || len(d.ToolCalls) > 0 {
 				firstDeltaMu.Lock()
 				if firstDeltaAt.IsZero() {
@@ -2357,8 +2370,37 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			if d.Reasoning != "" {
 				emitRun(StreamEvent{Type: "thinking", Content: d.Reasoning})
 			}
-			// Content is buffered server-side until Response Guard succeeds.
+			if d.Content != "" && !streamAborted {
+				streamedBytes += len(d.Content)
+				if streamedBytes > 256*1024 {
+					streamAborted = true
+					emitRun(StreamEvent{Type: "replace", Content: ""})
+					streamCancel()
+					return
+				}
+				if safe := streamFilter.Feed(d.Content); safe != "" {
+					emitRun(StreamEvent{Type: "delta", Content: safe})
+				}
+				if streamFilter.Invalid() {
+					streamAborted = true
+					emitRun(StreamEvent{Type: "replace", Content: ""})
+					streamCancel()
+				}
+			}
 		})
+		streamCancel()
+		if streamAborted && err == nil {
+			err = errors.New("LLM response exceeded buffer limit")
+		}
+		if streamFilter.Invalid() && err == nil {
+			err = errors.New("LLM response contained invalid protocol marker")
+		}
+		if tail := streamFilter.Flush(); tail != "" && err == nil {
+			emitRun(StreamEvent{Type: "delta", Content: tail})
+		}
+		if streamAborted && err != nil && !errors.Is(err, context.Canceled) {
+			emitRun(StreamEvent{Type: "replace", Content: ""})
+		}
 		if s.logger != nil {
 			firstDeltaMu.Lock()
 			ttftMS := int64(0)

@@ -699,6 +699,17 @@ textarea {
   border-bottom-color: var(--primary);
 }
 .msg { position: relative; padding: 0.85rem 1.1rem; border-radius: 14px; border: 1px solid transparent; max-width: 100%; min-width: 0; }
+.msg-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 100%;
+  min-width: 0;
+}
+.msg-wrap.is-editing {
+  align-items: stretch;
+  width: 100%;
+}
 .msg-user {
   background: var(--card);
   border-color: var(--border);
@@ -707,6 +718,8 @@ textarea {
   padding: 0.7rem 1.05rem;
   border-radius: 16px 16px 4px 16px;
 }
+.msg-wrap .msg-user { align-self: flex-end; }
+.msg-wrap.is-editing .msg-user { align-self: stretch; max-width: 100%; }
 .msg-user .msg-body { white-space: pre-wrap; }
 .msg-assistant {
   background: transparent;
@@ -1031,7 +1044,26 @@ textarea {
 .md-table tbody tr:hover td { background: var(--primary-soft); }
 .md-hr { border: none; border-top: 1px solid var(--border); margin: 1.1rem 0; }
 .msg-act-del:hover { color: var(--destructive); border-color: var(--destructive); }
-.msg-edit-box { display: flex; flex-direction: column; gap: 0.45rem; margin-top: 0.35rem; min-width: 260px; }
+.msg-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.msg-edit-box .textarea {
+  width: 100%;
+  min-height: 9rem;
+  max-height: 50vh;
+  padding: 0.65rem 0.75rem;
+  font-size: 0.95rem;
+  line-height: 1.55;
+  resize: vertical;
+  box-sizing: border-box;
+}
+.msg-edit-box .toolbar-row { align-items: center; gap: 0.5rem; }
 
 .model-picker { display: inline-flex; align-items: center; gap: 0.3rem; flex-wrap: wrap; }
 
