@@ -175,6 +175,12 @@ jobs:
   desktop-macos-publish:
     needs: [verify-and-server, desktop-macos-build]
     runs-on: ubuntu-latest
+    # The repository default workflow permission is "read"; attaching
+    # bundles to the already-created release requires an explicit write
+    # grant on this job (top-level permissions do not cover it here
+    # because the release was created by an upstream job/run).
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
