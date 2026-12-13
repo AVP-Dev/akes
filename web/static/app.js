@@ -1158,7 +1158,7 @@
   var ICON_RETRY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
   var ICON_DEL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
 
-  function tryRenderAdaptiveComponent(lang, raw) {
+  function tryRenderAdaptiveComponent(lang, raw, idScope, blockIndex) {
     if (!raw) return "";
     var l = (lang || "").toLowerCase();
     var supported = {
@@ -1288,7 +1288,7 @@
       var padRight = 16;
       var plotW = svgW - padLeft - padRight;
       var plotH = svgH - padTop - padBottom;
-      var gradPrefix = "cg_" + Math.random().toString(36).slice(2, 7) + "_";
+      var gradPrefix = "cg_" + (idScope || "static") + "_" + (Number.isFinite(blockIndex) ? blockIndex : 0) + "_";
 
       var defs = "<defs>";
       series.forEach(function (s, si) {
@@ -1449,8 +1449,9 @@
     return "";
   }
 
-  function renderMarkdownSegment(text) {
+  function renderMarkdownSegment(text, idScope) {
     if (!text) return "";
+    var codeBlockSeq = 0;
 
     function highlightCode(lang, raw) {
       var l = (lang || "").toLowerCase();
@@ -1541,12 +1542,13 @@
         var langMatch = parts[i].match(/^([a-zA-Z0-9_+.-]*)\r?\n/);
         var lang = (langMatch ? langMatch[1] : "").toLowerCase();
         var block = langMatch ? parts[i].slice(langMatch[0].length) : parts[i];
-        var adaptiveHtml = tryRenderAdaptiveComponent(lang, block.trim());
+        var adaptiveHtml = tryRenderAdaptiveComponent(lang, block.trim(), idScope, codeBlockSeq);
+        codeBlockSeq++;
         if (adaptiveHtml) {
           out += adaptiveHtml;
           continue;
         }
-        var cid = "code_" + Math.random().toString(36).slice(2, 9);
+        var cid = (idScope ? "code_" + idScope + "_" : "code_") + codeBlockSeq;
         var langDisplay = lang || "text";
         out += '<div class="code-wrap"><div class="code-header"><span class="code-lang">' + escapeHTML(langDisplay) + '</span>' +
           '<button type="button" class="copy-btn" data-copy-target="' + cid + '" title="' + copyTitle + '" aria-label="' + copyTitle + '">' +
@@ -1600,7 +1602,7 @@
         // Extract unfenced adaptive blocks (e.g. metrics {"items":...} or callout {"title":...})
         seg = seg.replace(/(?:^|\n)[ \t]*(metrics|status|status_list|callout|progress|checklist|breakdown|chart|bar_chart|line_chart|diagram|sequence)\s+([{\[][\s\S]*?[}\]])(?=[ \t]*(?:\n|$))/g, function (match, kind, escapedJson) {
           var unescaped = escapedJson.replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
-          var rendered = tryRenderAdaptiveComponent(kind, unescaped.trim());
+          var rendered = tryRenderAdaptiveComponent(kind, unescaped.trim(), idScope, void 0);
           return rendered ? putBlock(rendered) : match;
         });
 
@@ -1808,18 +1810,18 @@
     return { answer: out, thinking: thinkParts.join("\n\n"), insideThink: insideThink };
   }
 
-  function renderSafeMarkdown(text) {
+  function renderSafeMarkdown(text, idScope) {
     if (!text) return "";
     var out = "";
     var rest = text;
     while (rest.length > 0) {
       var sIdx = rest.indexOf("<think>");
       if (sIdx === -1) {
-        out += renderMarkdownSegment(rest);
+        out += renderMarkdownSegment(rest, idScope);
         break;
       }
       if (sIdx > 0) {
-        out += renderMarkdownSegment(rest.slice(0, sIdx));
+        out += renderMarkdownSegment(rest.slice(0, sIdx), idScope);
       }
       var afterOpen = rest.slice(sIdx + 7);
       var eIdx = afterOpen.indexOf("</think>");
@@ -1877,7 +1879,9 @@
     var root = scopeRoot || document;
     root.querySelectorAll(".msg-body[data-md='1']").forEach(function (el) {
       if (el.dataset.mdReady === "1") return;
-      el.innerHTML = renderSafeMarkdown(el.textContent || "");
+      var msgEl = el.closest ? el.closest(".msg") : null;
+      var msgScope = (msgEl && (msgEl.getAttribute("data-msg-id") || msgEl.getAttribute("data-scope-id"))) || el.getAttribute("data-scope-id") || "";
+      el.innerHTML = renderSafeMarkdown(el.textContent || "", msgScope || void 0);
       el.dataset.mdReady = "1";
     });
 
@@ -3075,6 +3079,47 @@
     if (ms > 0) el.textContent = formatDurationCompact(ms);
   });
 
+  function formatMsgTimestamp(value) {
+    if (!value) return "";
+    var d = value instanceof Date ? value : new Date(value);
+    if (isNaN(d.getTime())) return "";
+    var today = new Date();
+    var sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+    var timePart = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (sameDay) return timePart;
+    return d.toLocaleDateString([], { day: "2-digit", month: "2-digit" }) + ", " + timePart;
+  }
+
+  document.querySelectorAll(".msg-time[data-created-at]").forEach(function (el) {
+    var label = formatMsgTimestamp(el.getAttribute("data-created-at"));
+    if (label) el.textContent = label;
+  });
+
+  function createStreamErrorCard(title, detail) {
+    var card = document.createElement("div");
+    card.className = "stream-error-card";
+    card.setAttribute("role", "alert");
+    var head = document.createElement("div");
+    head.className = "stream-error-card-head";
+    var icon = document.createElement("span");
+    icon.className = "stream-error-card-icon";
+    icon.textContent = "⚠️";
+    icon.setAttribute("aria-hidden", "true");
+    var titleEl = document.createElement("strong");
+    titleEl.className = "stream-error-card-title";
+    titleEl.textContent = title || (isRU() ? "Ошибка ответа" : "Response error");
+    head.appendChild(icon);
+    head.appendChild(titleEl);
+    card.appendChild(head);
+    if (detail) {
+      var detailEl = document.createElement("div");
+      detailEl.className = "stream-error-card-detail";
+      detailEl.textContent = detail;
+      card.appendChild(detailEl);
+    }
+    return card;
+  }
+
   function appendMsgActions(msgEl, role, msgId, durationMs) {
     if (!msgEl || !msgId || msgEl.querySelector(".msg-actions")) return;
     msgEl.setAttribute("data-msg-id", msgId);
@@ -3099,6 +3144,13 @@
         dur.textContent = formatDurationCompact(durationMs);
         bar.appendChild(dur);
       }
+    }
+    var createdAt = msgEl.getAttribute("data-created-at") || "";
+    if (createdAt) {
+      var timeEl = document.createElement("span");
+      timeEl.className = "msg-time mono tabular-nums";
+      timeEl.textContent = formatMsgTimestamp(createdAt);
+      if (timeEl.textContent) bar.appendChild(timeEl);
     }
     msgEl.appendChild(bar);
   }
@@ -3426,8 +3478,15 @@
       statusTextEl.textContent = text;
     }
 
+    function openStatusPill() {
+      if (finished) return;
+      statusPill.hidden = false;
+      statusPill.open = true;
+    }
+
     function appendHumanStep(icon, text, stateClass, toolKey, pending) {
       stepCount++;
+      openStatusPill();
       var row = document.createElement("div");
       row.className = "turn-step-item" + (stateClass ? " " + stateClass : "");
       if (toolKey) row.dataset.tool = toolKey;
@@ -3471,6 +3530,11 @@
     var thinkContent = thinkEl.querySelector(".thinking-content");
 
     aBody.textContent = "";
+    aDiv.classList.add("is-live");
+    var typingOverlay = createTypingIndicator(ru ? "Пишу ответ…" : "Writing response…");
+    typingOverlay.classList.add("typing-overlay");
+    typingOverlay.hidden = true;
+    aDiv.insertBefore(typingOverlay, aBody);
     statusPill.querySelector(".turn-status-body").insertBefore(thinkEl, techDetailsEl);
     aDiv.insertBefore(statusPill, aBody);
     scrollMsgListIfPinned();
@@ -3491,7 +3555,8 @@
       var combinedThink = [thinkingText, split.thinking].filter(Boolean).join("\n\n");
       if (pendingThinkPaint || (pendingDeltaPaint && combinedThink)) {
         pendingThinkPaint = false;
-        if (combinedThink) {
+        if (combinedThink && combinedThink !== lastPaintedThink) {
+          lastPaintedThink = combinedThink;
           thinkEl.hidden = false;
           thinkContent.textContent = combinedThink;
           if (thinkContent.scrollHeight - thinkContent.scrollTop - thinkContent.clientHeight < 60) {
@@ -3502,9 +3567,14 @@
       }
       if (pendingDeltaPaint) {
         pendingDeltaPaint = false;
-        aBody.innerHTML = split.answer ? renderSafeMarkdown(split.answer) : "";
-        if (!split.answer) aBody.classList.remove("streaming-cursor");
-        updated = true;
+        if (split.answer !== lastPaintedAnswer) {
+          lastPaintedAnswer = split.answer;
+          if (!aDiv.dataset.scopeId) aDiv.dataset.scopeId = nextStreamScope();
+          aBody.innerHTML = split.answer ? renderSafeMarkdown(split.answer, aDiv.dataset.scopeId) : "";
+          if (!split.answer) aBody.classList.remove("streaming-cursor");
+          typingOverlay.hidden = !split.answer;
+          updated = true;
+        }
       }
       if (updated) scrollMsgListIfPinned();
     }
@@ -3520,6 +3590,8 @@
       clearInterval(waitTimer);
       activeTypingCleanup = null;
       statusPill.classList.remove("is-active");
+      aDiv.classList.remove("is-live");
+      typingOverlay.hidden = true;
       aBody.classList.remove("streaming-cursor");
       sendBtn.disabled = false;
       sendBtn.hidden = false;
@@ -3534,6 +3606,14 @@
         aBody.textContent = ru ? "Остановлено пользователем." : "Stopped by user.";
       }
     };
+
+    var lastPaintedAnswer = null;
+    var lastPaintedThink = null;
+    var streamSeqCounter = 0;
+    function nextStreamScope() {
+      streamSeqCounter++;
+      return "live-" + streamSeqCounter;
+    }
 
     var reconnectAttempts = 0;
     var lastSeenSeq = 0;
@@ -3632,7 +3712,7 @@
         cancelStreamPaint();
         accumulated = ev.content || "";
         var repSplit = splitInlineThink(accumulated);
-        aBody.innerHTML = repSplit.answer ? renderSafeMarkdown(repSplit.answer) : "";
+        aBody.innerHTML = repSplit.answer ? renderSafeMarkdown(repSplit.answer, aDiv.dataset.scopeId || "live-replace") : "";
         if (!repSplit.answer) aBody.classList.remove("streaming-cursor");
       } else if (ev.type === "progress") {
         var stages = document.documentElement.lang === "ru" ? {
@@ -3736,7 +3816,7 @@
         var doneSource = terminalAssistantContent(ev);
         var doneSplit = splitInlineThink(doneSource);
         var finalThink = [thinkingText, doneSplit.thinking].filter(Boolean).join("\n\n");
-        aBody.innerHTML = doneSplit.answer ? renderSafeMarkdown(doneSplit.answer) : "";
+        aBody.innerHTML = doneSplit.answer ? renderSafeMarkdown(doneSplit.answer, ev.msg_id || aDiv.dataset.scopeId || "live-done") : "";
         if (finalThink) {
           thinkEl.hidden = false;
           thinkContent.textContent = finalThink;
@@ -3748,6 +3828,7 @@
           aBody.textContent = emptyAssistantCompletionText(ru);
           aBody.classList.add("muted");
         }
+        if (!aDiv.hasAttribute("data-created-at")) aDiv.setAttribute("data-created-at", new Date().toISOString());
         var doneSecs = thinkStartedAt ? Math.max(1, Math.round((Date.now() - thinkStartedAt) / 1000)) : 1;
         if (finalThink) {
           thinkEl.hidden = false;
@@ -3802,11 +3883,8 @@
             : "The stream connected after the request ended. Restoring the saved response…";
           var idleSplit = accumulated ? splitInlineThink(accumulated) : { answer: "" };
           if (idleSplit.answer) {
-            aBody.innerHTML = renderSafeMarkdown(idleSplit.answer);
-            var idleStatus = document.createElement("div");
-            idleStatus.className = "muted";
-            idleStatus.textContent = idleNote;
-            aBody.appendChild(idleStatus);
+            aBody.innerHTML = renderSafeMarkdown(idleSplit.answer, aDiv.dataset.scopeId || "live-idle");
+            aBody.appendChild(createStreamErrorCard(ru ? "Восстановление ответа" : "Restoring response", idleNote));
           } else {
             aBody.textContent = idleNote;
           }
@@ -3824,14 +3902,10 @@
         var errText = (ru ? "Ошибка: " : "Error: ") + (ev.error || "unknown");
         var errSplit = accumulated ? splitInlineThink(accumulated) : { answer: "" };
         if (errSplit.answer) {
-          aBody.innerHTML = renderSafeMarkdown(errSplit.answer);
-          var errBanner = document.createElement("div");
-          errBanner.className = "muted";
-          errBanner.style.marginTop = "0.5rem";
-          errBanner.textContent = errText;
-          aBody.appendChild(errBanner);
+          aBody.innerHTML = renderSafeMarkdown(errSplit.answer, aDiv.dataset.scopeId || "live-err");
+          aBody.appendChild(createStreamErrorCard(ru ? "Ошибка ответа" : "Response error", ev.error || "unknown"));
         } else {
-          aBody.textContent = errText;
+          aBody.appendChild(createStreamErrorCard(ru ? "Ошибка ответа" : "Response error", ev.error || "unknown"));
         }
         sendDesktopNotification(
           "AKES · " + (ru ? "ошибка ответа" : "response error"),
@@ -3868,13 +3942,10 @@
         : (ru ? "Поток ответа прерван. Проверяю, завершился ли запрос…" : "Response stream interrupted. Checking whether the request finished…");
       var errOnSplit = accumulated ? splitInlineThink(accumulated) : { answer: "" };
       if (errOnSplit.answer) {
-        aBody.innerHTML = renderSafeMarkdown(errOnSplit.answer);
-        var status = document.createElement("div");
-        status.className = "muted";
-        status.textContent = interruptedText;
-        aBody.appendChild(status);
+        aBody.innerHTML = renderSafeMarkdown(errOnSplit.answer, aDiv.dataset.scopeId || "live-interrupted");
+        aBody.appendChild(createStreamErrorCard(ru ? "Поток прерван" : "Stream interrupted", interruptedText));
       } else {
-        aBody.textContent = interruptedText;
+        aBody.appendChild(createStreamErrorCard(ru ? "Поток прерван" : "Stream interrupted", interruptedText));
       }
       if (navigator.onLine !== false && document.visibilityState === "visible") {
         setTimeout(syncCrossDevice, 1200);
@@ -5061,6 +5132,7 @@
     var uDiv = document.createElement("div");
     uDiv.className = "msg msg-user";
     uDiv.setAttribute("data-role", "user");
+    uDiv.setAttribute("data-created-at", new Date().toISOString());
     if (pendingAttachments.length > 0) {
       var attsDiv = document.createElement("div");
       attsDiv.className = "msg-atts";
@@ -5110,10 +5182,12 @@
     aDiv.className = "msg msg-assistant";
     aDiv.setAttribute("data-role", "assistant");
     aDiv.dataset.liveTurn = "1";
+    aDiv.setAttribute("data-created-at", new Date().toISOString());
     aDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
     aDiv.querySelector(".msg-role").textContent = activeModelLabel();
     var aBody = aDiv.querySelector(".msg-body");
     var pendingTyping = createTypingIndicator(isRU() ? "Отправка…" : "Sending…");
+    pendingTyping.classList.add("typing-overlay");
     aDiv.insertBefore(pendingTyping, aBody);
     turnFrag.appendChild(aDiv);
     msgList.appendChild(turnFrag);
@@ -5358,7 +5432,22 @@
             }
 
             // 4. If message already exists in DOM, skip
-            if (msgList.querySelector('[data-msg-id="' + CSS.escape(m.id) + '"]')) return;
+            var existingMsg = msgList.querySelector('[data-msg-id="' + CSS.escape(m.id) + '"]');
+            if (existingMsg) {
+              if (m.created_at && !existingMsg.hasAttribute("data-created-at")) {
+                existingMsg.setAttribute("data-created-at", m.created_at);
+                var roleElExisting = existingMsg.querySelector(".msg-role");
+                if (roleElExisting && !roleElExisting.querySelector(".msg-time")) {
+                  var timeSpanExisting = document.createElement("span");
+                  timeSpanExisting.className = "msg-time mono tabular-nums";
+                  timeSpanExisting.setAttribute("data-created-at", m.created_at);
+                  timeSpanExisting.textContent = formatMsgTimestamp(m.created_at);
+                  if (timeSpanExisting.textContent) roleElExisting.appendChild(document.createTextNode(" "));
+                  roleElExisting.appendChild(timeSpanExisting);
+                }
+              }
+              return;
+            }
 
             // 5. If this is an assistant message and there is an active live turn, don't create a second bubble
             if (m.role === "assistant") {
@@ -5381,10 +5470,11 @@
               roleEl.textContent = m.model_id || activeModelLabel();
               div.appendChild(roleEl);
             }
+            if (m.created_at) div.setAttribute("data-created-at", m.created_at);
             var bodyEl = document.createElement("div");
             bodyEl.className = "msg-body";
             if (m.role === "assistant") {
-              bodyEl.innerHTML = renderSafeMarkdown(m.content);
+              bodyEl.innerHTML = renderSafeMarkdown(m.content, m.id);
               bodyEl.dataset.mdReady = "1";
             } else {
               bodyEl.textContent = m.content;

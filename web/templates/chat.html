@@ -36,8 +36,8 @@
             <strong>{{.ToolName}}</strong>: {{.Content}}
           </div>
         {{else}}
-          <div class="msg msg-{{.Role}}{{if .ToolCalls}} msg-intermediate{{end}}" data-msg-id="{{.ID}}" data-role="{{.Role}}"{{if .ToolCalls}} data-intermediate="1" hidden{{end}}>
-            {{if ne .Role "user"}}<div class="msg-role">{{if .ModelID}}{{.ModelID}}{{else}}AKES{{end}}</div>{{end}}
+          <div class="msg msg-{{.Role}}{{if .ToolCalls}} msg-intermediate{{end}}" data-msg-id="{{.ID}}" data-role="{{.Role}}"{{if .CreatedAt}} data-created-at="{{.CreatedAt}}"{{end}}{{if .ToolCalls}} data-intermediate="1" hidden{{end}}>
+            {{if ne .Role "user"}}<div class="msg-role">{{if .ModelID}}{{.ModelID}}{{else}}AKES{{end}}{{if .CreatedAt}} <span class="msg-time mono tabular-nums" data-created-at="{{.CreatedAt}}"></span>{{end}}</div>{{end}}
             {{if .AttachmentIDs}}
               <div class="msg-atts msg-attachments">
                 {{range .AttachmentIDs}}

@@ -53,10 +53,10 @@ function buildSandbox() {
   const escapeAttrMatch = appJsSource.match(/function escapeAttr\(str\)\s*\{[\s\S]*?\n  \}/);
   assert(escapeAttrMatch, "Must find escapeAttr in app.js");
 
-  const adaptiveMatch = appJsSource.match(/function tryRenderAdaptiveComponent\(lang, raw\)\s*\{[\s\S]*?\n  \}/);
+  const adaptiveMatch = appJsSource.match(/function tryRenderAdaptiveComponent\(lang, raw, idScope, blockIndex\)\s*\{[\s\S]*?\n  \}/);
   assert(adaptiveMatch, "Must find tryRenderAdaptiveComponent in app.js");
 
-  const mdMatch = appJsSource.match(/function renderMarkdownSegment\(text\)\s*\{[\s\S]*?\n  \}/);
+  const mdMatch = appJsSource.match(/function renderMarkdownSegment\(text, idScope\)\s*\{[\s\S]*?\n  \}/);
   assert(mdMatch, "Must find renderMarkdownSegment in app.js");
   const externalLinkMatch = appJsSource.match(/function handleDesktopExternalLinkClick\(evt, navigate\)\s*\{[\s\S]*?\n  \}/);
   assert(externalLinkMatch, "Must find desktop external-link router in app.js");
@@ -886,7 +886,7 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v42";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v43";'),
     "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(
@@ -1162,6 +1162,27 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
   console.log("✔ Test 44: Article links open externally passed");
 })();
 
+(function testStableMarkdownIdsAndChatPolishStage1() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+  const chatHtml = fs.readFileSync(path.join(__dirname, "../web/templates/chat.html"), "utf-8");
+
+  assert(!appJsSource.includes("Math.random()"), "app.js must not use Math.random() for code-block or chart ids");
+  assert(appJsSource.includes('var cid = (idScope ? "code_" + idScope + "_" : "code_") + codeBlockSeq;'), "Code blocks must use deterministic message-scoped ids");
+  assert(appJsSource.includes('renderSafeMarkdown(doneSplit.answer, ev.msg_id || aDiv.dataset.scopeId || "live-done")'), "Terminal done render must scope code ids by message id");
+  assert(appJsSource.includes("if (split.answer !== lastPaintedAnswer)"), "Stream paint must skip unchanged answer text");
+  assert(appJsSource.includes("if (combinedThink && combinedThink !== lastPaintedThink)"), "Stream paint must skip unchanged thinking text");
+  assert(appJsSource.includes("function openStatusPill()") && appJsSource.includes("statusPill.open = true;"), "Live status pill must auto-open while steps stream in");
+  assert(appJsSource.includes("function createStreamErrorCard("), "Stream errors must render a styled error card");
+  assert(appJsSource.includes("function formatMsgTimestamp("), "Message timestamps must be formatted client-side");
+  assert(appJsSource.includes('aDiv.setAttribute("data-created-at", new Date().toISOString())'), "Live assistant bubbles must carry a creation timestamp");
+  assert(cssSource.includes(".turn-status-text {\n  color: var(--foreground);\n  overflow-wrap: anywhere;\n  white-space: normal;"), "Status text must wrap instead of single-line ellipsis");
+  assert(cssSource.includes(".stream-error-card {"), "Error card styles must exist");
+  assert(cssSource.includes(".typing-overlay {"), "Typing overlay styles must exist");
+  assert(cssSource.includes(".msg-actions { margin-top: 6px; opacity: 0;") && cssSource.includes("@media (hover: none) {\n  .msg-actions { opacity: 1; }\n}"), "Late .msg-actions rule must keep touch devices visible");
+  assert(chatHtml.includes('data-created-at="{{.CreatedAt}}"') && chatHtml.includes('class="msg-time mono tabular-nums" data-created-at="{{.CreatedAt}}"'), "History messages must expose created_at for timestamp rendering");
+  console.log("✔ Test 45: Stable markdown ids, readable progress, error cards, and touch actions passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 44 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 45 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");
