@@ -42,8 +42,6 @@ function buildSandbox() {
     isRU: function () { return true; },
     escapeHTML: null,
     escapeAttr: null,
-    externalReaderHosts: null,
-    isExternalReaderUrl: null,
     tryRenderAdaptiveComponent: null,
     renderMarkdownSegment: null,
     handleDesktopExternalLinkClick: null
@@ -54,11 +52,6 @@ function buildSandbox() {
 
   const escapeAttrMatch = appJsSource.match(/function escapeAttr\(str\)\s*\{[\s\S]*?\n  \}/);
   assert(escapeAttrMatch, "Must find escapeAttr in app.js");
-
-  const extHostsMatch = appJsSource.match(/var externalReaderHosts = \[[^\]]*\];/);
-  assert(extHostsMatch, "Must find externalReaderHosts in app.js");
-  const isExtMatch = appJsSource.match(/function isExternalReaderUrl\(url\)\s*\{[\s\S]*?\n  \}/);
-  assert(isExtMatch, "Must find isExternalReaderUrl in app.js");
 
   const adaptiveMatch = appJsSource.match(/function tryRenderAdaptiveComponent\(lang, raw\)\s*\{[\s\S]*?\n  \}/);
   assert(adaptiveMatch, "Must find tryRenderAdaptiveComponent in app.js");
@@ -73,8 +66,6 @@ function buildSandbox() {
     var ICON_CHECK = '<svg></svg>';
     ${escapeMatch[0]}
     ${escapeAttrMatch[0]}
-    ${extHostsMatch[0]}
-    ${isExtMatch[0]}
     ${adaptiveMatch[0]}
     ${mdMatch[0]}
     ${externalLinkMatch[0]}
@@ -85,7 +76,7 @@ function buildSandbox() {
   return sandbox;
 }
 
-const { escapeHTML, escapeAttr, externalReaderHosts, isExternalReaderUrl, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDesktopExternalLinkClick } = buildSandbox();
+const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegment, handleDesktopExternalLinkClick } = buildSandbox();
 
 // TEST 1: XSS sanitization in escapeHTML
 (function testEscapeHTML() {
@@ -1149,32 +1140,26 @@ const { escapeHTML, escapeAttr, externalReaderHosts, isExternalReaderUrl, tryRen
   console.log("✔ Test 43: Chat-first automation and lifecycle controls passed");
 })();
 
-(function testArticleReaderPanel() {
+(function testArticleLinksOpenExternally() {
   assert(
-    layoutSource.includes('data-reader-view') &&
-      layoutSource.includes('data-reader-section') &&
-      layoutSource.includes('data-reader-source'),
-    "Article reader section must exist in the chat inspector"
+    !layoutSource.includes('data-reader-view') &&
+      !layoutSource.includes('data-reader-section') &&
+      !layoutSource.includes('data-reader-source'),
+    "Article reader section must be gone from the chat inspector"
   );
   assert(
-    appJsSource.includes('/reader?url=') &&
-      appJsSource.includes('data-reader-open') &&
-      appJsSource.includes('function initArticleReader') &&
-      appJsSource.includes('/api/reader/fetch') &&
-      appJsSource.includes('/api/reader/translate') &&
-      appJsSource.includes('/api/reader/summarize') &&
-      appJsSource.includes('__akesUIFocus') &&
-      appJsSource.includes('data-reader-act="back"') &&
-      appJsSource.includes('data-reader-act="focus"') &&
-      appJsSource.includes('data-reader-act="external"'),
-    "Article links must be same-origin reader links with history/focus/external actions"
+    !appJsSource.includes('/reader?url=') &&
+      !appJsSource.includes('data-reader-open') &&
+      !appJsSource.includes('function initArticleReader') &&
+      !appJsSource.includes('data-reader-act=') &&
+      !appJsSource.includes('/api/reader/fetch'),
+    "Chat must not contain reader links or panel code"
   );
   assert(
-    appJsSource.includes('ui_focus') &&
-      routesSource.includes('ui_focus'),
-    "Reader UI focus must travel from the chat form to the agent turn context"
+    appJsSource.includes('target="_blank"'),
+    "Chat links must open in a new tab"
   );
-  console.log("✔ Test 44: Article reader panel passed");
+  console.log("✔ Test 44: Article links open externally passed");
 })();
 
 console.log("\n========================================================");

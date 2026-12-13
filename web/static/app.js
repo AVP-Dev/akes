@@ -1152,18 +1152,6 @@
     return escapeHTML(String(str == null ? "" : str));
   }
 
-  // Hosts that never render in the reader: video, social, messengers.
-  // Used both by the old in-panel code and the link renderer below, so it
-  // lives at IIFE level.
-  var externalReaderHosts = ["youtube.com", "youtu.be", "tiktok.com", "instagram.com",
-    "t.me", "telegram.me", "x.com", "twitter.com", "facebook.com", "vk.com", "dzen.ru"];
-  function isExternalReaderUrl(url) {
-    try {
-      var host = new URL(url, window.location.origin).hostname.toLowerCase();
-      return externalReaderHosts.some(function (h) { return host === h || host.endsWith("." + h); });
-    } catch (_) { return false; }
-  }
-
   var ICON_COPY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
   var ICON_CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   var ICON_EDIT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
@@ -1526,12 +1514,7 @@
       });
       s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, function (_, label, url) {
         var idx = codeSlots.length;
-        var conv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : "";
-        if (isExternalReaderUrl(url)) {
-          codeSlots.push('<a href="' + escapeAttr(url) + '" target="_blank" rel="noopener noreferrer">' + label + '<span class="reader-ext" aria-hidden="true"> ↗</span></a>');
-        } else {
-          codeSlots.push('<a href="/reader?url=' + encodeURIComponent(url) + (conv ? '&conv=' + encodeURIComponent(conv) : '') + '" data-reader-open>' + label + "</a>");
-        }
+        codeSlots.push('<a href="' + escapeAttr(url) + '" target="_blank" rel="noopener noreferrer">' + label + "</a>");
         return "\x00ICODE" + idx + "\x00";
       });
       s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>");
@@ -1541,11 +1524,7 @@
       s = s.replace(/(^|[\s(>])(https?:\/\/[^\s<)]+)/g, function (all, pre, url) {
         var cleanUrl = url.replace(/[.,;:!?]+$/, "");
         var trail = url.slice(cleanUrl.length);
-        var conv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : "";
-        if (isExternalReaderUrl(cleanUrl)) {
-          return pre + '<a href="' + escapeAttr(cleanUrl) + '" target="_blank" rel="noopener noreferrer">' + cleanUrl + '<span class="reader-ext" aria-hidden="true"> ↗</span></a>' + trail;
-        }
-        return pre + '<a href="/reader?url=' + encodeURIComponent(cleanUrl) + (conv ? '&conv=' + encodeURIComponent(conv) : '') + '" data-reader-open>' + cleanUrl + "</a>" + trail;
+        return pre + '<a href="' + escapeAttr(cleanUrl) + '" target="_blank" rel="noopener noreferrer">' + cleanUrl + "</a>" + trail;
       });
       s = s.replace(/\x00ICODE(\d+)\x00/g, function (_, idx) {
         return codeSlots[Number(idx)] || "";
@@ -1901,7 +1880,6 @@
       el.innerHTML = renderSafeMarkdown(el.textContent || "");
       el.dataset.mdReady = "1";
     });
-    try { markExternalReaderLinks(root); } catch (_) {}
 
     var list = root.querySelector ? (root.id === "akes-messages" ? root : root.querySelector("#akes-messages")) : document.getElementById("akes-messages");
     if (!list) return;
@@ -7842,303 +7820,10 @@
     };
   }
 
-  // Article reader panel: click a chat link -> JS fetch -> render in inspector.
-  // External hosts (video/social/messengers) open in the system browser.
-  var currentArticle = null;
-  function readerView() { return document.querySelector("[data-reader-view]"); }
-  function readerSourceEl() { return document.querySelector("[data-reader-source]"); }
-  function escHtml(s) {
-    var d = document.createElement("div");
-    d.textContent = s == null ? "" : String(s);
-    return d.innerHTML;
-  }
-  function setReaderFocus(open) {
-    try {
-      var payload = "";
-      if (open && currentArticle) {
-        var lines = [];
-        lines.push("Open article: " + (currentArticle.title || currentArticle.url));
-        lines.push("URL: " + currentArticle.url);
-        if (currentArticle.text) lines.push("Text (truncated): " + currentArticle.text.slice(0, 1500));
-        var digest = collectDigestLinks();
-        if (digest.length) {
-          lines.push("Last digest links:");
-          digest.slice(0, 12).forEach(function (d, i) {
-            lines.push((i + 1) + ". " + (d.title || d.url) + " — " + d.url);
-          });
-        }
-        payload = lines.join("\n");
-      }
-      window.__akesUIFocus = payload;
-    } catch (_) {}
-  }
-  function markExternalReaderLinks(scope) {
-    var root = scope || document;
-    var links = root.querySelectorAll ? root.querySelectorAll("#akes-messages .msg-body .reader-open[data-reader-url]") : [];
-    Array.prototype.forEach.call(links, function (b) {
-      var url = b.getAttribute("data-reader-url") || "";
-      if (url && isExternalReaderUrl(url)) {
-        if (!b.querySelector(".reader-ext")) {
-          var s = document.createElement("span");
-          s.className = "reader-ext";
-          s.setAttribute("aria-hidden", "true");
-          s.textContent = " ↗";
-          b.appendChild(s);
-        }
-        var ru = typeof isRU === "function" && isRU();
-        b.setAttribute("title", ru ? "Откроется во внешнем браузере" : "Opens in external browser");
-      }
-    });
-  }
-  function collectDigestLinks() {
-    var out = [];
-    var seen = Object.create(null);
-    document.querySelectorAll("#akes-messages .msg-body a[href^=\"/reader?url=\"]").forEach(function (a) {
-      var raw = "";
-      try { raw = decodeURIComponent((a.getAttribute("href") || "").split("url=")[1] || ""); } catch (_) { raw = ""; }
-      var url = raw.split("&")[0];
-      if (!url || seen[url]) return;
-      seen[url] = true;
-      out.push({ url: url, title: (a.textContent || "").trim().slice(0, 120) });
-    });
-    return out;
-  }
-  function collectDigestLinksPayload() {
-    var digest = collectDigestLinks();
-    if (!digest.length) return "";
-    return digest.slice(0, 12).map(function (d, i) {
-      return (i + 1) + ". " + (d.title || d.url) + " — " + d.url;
-    }).join("\n");
-  }
-  var readerHistory = [];
-  function readerNavState() {
-    return { canBack: readerHistory.length > 0, depth: readerHistory.length + (currentArticle ? 1 : 0) };
-  }
-  function renderReaderArticle(art, opts) {
-    opts = opts || {};
-    var view = readerView();
-    if (!view) return;
-    if (opts.push !== false && currentArticle && currentArticle.url !== art.url) {
-      readerHistory.push(currentArticle);
-      if (readerHistory.length > 20) readerHistory.shift();
-    }
-    var src = readerSourceEl();
-    if (src) src.textContent = (art.title || art.url || "").slice(0, 80);
-    var ru = typeof isRU === "function" && isRU();
-    var nav = readerNavState();
-    // Article body: full markdown render like chat messages (headings, lists,
-    // quotes, code). The backend already strips nav/menus/ads; here we only
-    // drop known junk lines (cookie banners, share widgets, "read also" intros).
-    var cleanText = String(art.text || "").split("\n").filter(function (ln) {
-      var t = ln.trim();
-      if (!t) return true;
-      return !/^(cookie|cookies|subscribe|newsletter|sign up|share this|follow us|read also|advertisement|sponsored)/i.test(t);
-    }).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-    var textHtml = renderSafeMarkdown(cleanText) || (ru ? "Текст не извлечён." : "No text extracted.");
-    view.innerHTML =
-      '<div class="reader-article">' +
-        '<div class="reader-title">' + escHtml(art.title || art.url) + "</div>" +
-        (art.description ? '<div class="reader-desc muted">' + escHtml(art.description) + "</div>" : "") +
-        (art.published_at ? '<div class="reader-meta mono">' + escHtml(art.published_at) + "</div>" : "") +
-        '<div class="reader-actions">' +
-          (nav.canBack ? '<button type="button" class="btn btn-sm" data-reader-act="back">← ' + (ru ? "Назад" : "Back") + "</button>" : "") +
-          '<button type="button" class="btn btn-sm" data-reader-act="translate">' + (ru ? "Перевести" : "Translate") + "</button>" +
-          '<button type="button" class="btn btn-sm" data-reader-act="summary">' + (ru ? "Саммари" : "Summarize") + "</button>" +
-          '<button type="button" class="btn btn-sm" data-reader-act="focus">' + (ru ? "В контекст" : "To context") + "</button>" +
-          '<button type="button" class="btn btn-sm" data-reader-act="external" data-reader-url="' + escapeAttr(art.url) + '">' + (ru ? "Открыть в браузере ↗" : "Open in browser ↗") + "</button>" +
-          '<button type="button" class="btn btn-sm" data-reader-act="close">×</button>' +
-        "</div>" +
-        '<div class="reader-result" data-reader-result hidden></div>' +
-        '<div class="reader-text msg-body" data-md="1" data-md-ready="1">' + textHtml + "</div>" +
-      "</div>";
-    currentArticle = art;
-    setReaderFocus(true);
-  }
-  function renderReaderExternal(url) {
-    var view = readerView();
-    if (!view) return;
-    var ru = typeof isRU === "function" && isRU();
-    var src = readerSourceEl();
-    if (src) src.textContent = url.slice(0, 80);
-    view.innerHTML =
-      '<div class="reader-article">' +
-        '<div class="reader-title">' + escHtml(url) + "</div>" +
-        '<p class="inspector-empty">' + escHtml(ru ? "Видео и соцсети открываются только во внешнем браузере." : "Video and social pages open only in the external browser.") + "</p>" +
-        '<div class="reader-actions">' +
-          '<button type="button" class="btn btn-sm" data-reader-act="external" data-reader-url="' + escapeAttr(url) + '">' + (ru ? "Открыть в браузере ↗" : "Open in browser ↗") + "</button>" +
-          '<button type="button" class="btn btn-sm" data-reader-act="close">×</button>' +
-        "</div>" +
-      "</div>";
-    currentArticle = null;
-    setReaderFocus(false);
-  }
-  function renderReaderStatus(msg) {
-    var view = readerView();
-    if (!view) return;
-    view.innerHTML = '<p class="inspector-empty">' + escHtml(msg) + "</p>";
-    currentArticle = null;
-    setReaderFocus(false);
-  }
-  function readerPost(path, body) {
-    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
-    var csrf = (typeof csrfToken === "function") ? csrfToken() : "";
-    if (csrf) headers["X-CSRF-Token"] = csrf;
-    return fetch(path, { method: "POST", credentials: "same-origin", headers: headers, body: JSON.stringify(body) })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); });
-  }
-  function readerResultHtml(title, text) {
-    return '<div class="reader-result-title">' + escHtml(title) + "</div>" +
-      '<div class="reader-result-body">' + escHtml(text).replace(/\n/g, "<br>") + "</div>";
-  }
-  function openArticleInReader(url, label) {
-    var view = readerView();
-    var ru = typeof isRU === "function" && isRU();
-    var conv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : refreshCurrentConvId();
-    if (!view) return;
-    // External hosts never render in-panel: say so honestly with an explicit exit button.
-    if (isExternalReaderUrl(url)) {
-      renderReaderExternal(url);
-      return;
-    }
-    view.innerHTML = '<p class="inspector-empty">' + (ru ? "Загружаю статью…" : "Loading article…") + "</p>";
-    readerPost("/api/reader/fetch", { url: url, conversation_id: conv }).then(function (res) {
-      if (!res.ok || !res.data || res.data.external) {
-        renderReaderStatus((ru ? "Открывается только во внешнем браузере: " : "Opens only in the external browser: ") + url);
-        return;
-      }
-      if (!res.data.text) {
-        renderReaderStatus(ru ? "Текст не извлечён — страница требует входа или это не статья." : "No text extracted — login wall or not an article.");
-        return;
-      }
-      renderReaderArticle({ url: res.data.url || url, title: res.data.title || label || url, description: res.data.description || "", published_at: res.data.published_at || "", text: res.data.text, truncated: !!res.data.truncated }, {});
-      var insp = document.querySelector("[data-inspector-body]");
-      if (insp && typeof insp.scrollTo === "function") { try { insp.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) {} }
-      var sec = document.querySelector("[data-reader-section]");
-      if (sec && typeof sec.scrollIntoView === "function") { try { sec.scrollIntoView({ block: "start" }); } catch (_) {} }
-    }).catch(function () {
-      renderReaderStatus(ru ? "Не удалось загрузить статью." : "Failed to load the article.");
-    });
-  }
-  function initArticleReader() {
-    if (document.documentElement.dataset.readerBound) return;
-    document.documentElement.dataset.readerBound = "1";
-    var ru = typeof isRU === "function" && isRU();
-    document.addEventListener("click", function (evt) {
-      var actBtn = evt.target.closest("[data-reader-act]");
-      if (actBtn) {
-        var act = actBtn.getAttribute("data-reader-act");
-        var resultEl = document.querySelector("[data-reader-result]");
-        if (act === "close") {
-          currentArticle = null;
-          readerHistory = [];
-          setReaderFocus(false);
-          if (resultEl) { resultEl.hidden = true; resultEl.innerHTML = ""; }
-          var view = readerView();
-          if (view) view.innerHTML = '<p class="inspector-empty">' + (ru ? "Нажмите на ссылку в чате, чтобы прочитать статью здесь." : "Click a link in chat to read the article here.") + "</p>";
-          var src = readerSourceEl();
-          if (src) src.textContent = "";
-          return;
-        }
-        if (act === "back") {
-          var prev = readerHistory.pop();
-          if (prev) renderReaderArticle(prev, { push: false });
-          return;
-        }
-        if (act === "external") {
-          var extUrl = actBtn.getAttribute("data-reader-url") || (currentArticle && currentArticle.url) || "";
-          if (extUrl) {
-            // Honest native exit: real link click. In desktop WebView the
-            // opener plugin takes it to the system browser; in web it is a
-            // normal new-tab navigation.
-            var tmp = document.createElement("a");
-            tmp.href = extUrl;
-            tmp.target = "_blank";
-            tmp.rel = "noopener noreferrer";
-            document.body.appendChild(tmp);
-            tmp.click();
-            tmp.remove();
-          }
-          return;
-        }
-        if (act === "focus") {
-          if (!currentArticle) return;
-          var focusText = "Open article in reader panel:\n" + (currentArticle.title || currentArticle.url) + "\nURL: " + currentArticle.url + "\nText (truncated):\n" + String(currentArticle.text || "").slice(0, 1500);
-          try {
-            window.__akesUIFocus = focusText;
-            var ff = document.getElementById("akes-chat-form");
-            var fh = ff && ff.querySelector('input[name="ui_focus"]');
-            if (ff) {
-              if (!fh) { fh = document.createElement("input"); fh.type = "hidden"; fh.name = "ui_focus"; ff.appendChild(fh); }
-              fh.value = focusText.slice(0, 2048);
-            }
-            if (resultEl) {
-              resultEl.hidden = false;
-              resultEl.innerHTML = readerResultHtml(ru ? "В контексте" : "In context", ru ? "Статья добавлена в контекст: теперь можно просить саммари, перевод и разбор." : "Article added to context: you can now ask for summary, translation, analysis.");
-            }
-          } catch (_) {}
-          return;
-        }
-        if (!currentArticle) return;
-        var conv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : refreshCurrentConvId();
-        if (resultEl) {
-          resultEl.hidden = false;
-          resultEl.innerHTML = '<p class="inspector-empty">' + (ru ? "Думаю…" : "Working…") + "</p>";
-        }
-        if (act === "translate") {
-          readerPost("/api/reader/translate", { text: currentArticle.text, title: currentArticle.title, conversation_id: conv, target_lang: ru ? "Russian" : "English" }).then(function (res) {
-            if (resultEl) {
-              if (res.ok && res.data && res.data.translation) resultEl.innerHTML = readerResultHtml(ru ? "Перевод" : "Translation", res.data.translation);
-              else resultEl.innerHTML = '<p class="inspector-empty">' + escHtml((res.data && res.data.error) || "error") + "</p>";
-            }
-          });
-        } else if (act === "summary") {
-          readerPost("/api/reader/summarize", { text: currentArticle.text, title: currentArticle.title, conversation_id: conv, detail: "short" }).then(function (res) {
-            if (resultEl) {
-              if (res.ok && res.data && res.data.summary) resultEl.innerHTML = readerResultHtml(ru ? "Саммари" : "Summary", res.data.summary);
-              else resultEl.innerHTML = '<p class="inspector-empty">' + escHtml((res.data && res.data.error) || "error") + "</p>";
-            }
-          });
-        }
-        return;
-      }
-      // Digest actions: agent drops buttons like [data-digest-act="summary" data-digest-url="..."].
-      var digBtn = evt.target.closest("[data-digest-act]");
-      if (digBtn) {
-        evt.preventDefault();
-        var dact = digBtn.getAttribute("data-digest-act");
-        var durl = digBtn.getAttribute("data-digest-url") || "";
-        var dtitle = digBtn.getAttribute("data-digest-title") || "";
-        var dconv = (typeof currentConvId === "string" && currentConvId) ? currentConvId : refreshCurrentConvId();
-        var form = document.getElementById("akes-chat-form");
-        if (!form) return;
-        var input = document.getElementById("akes-chat-input");
-        var payload = "";
-        if (dact === "summary-all") payload = ru ? "Дай саммари по всем новостям из последней сводки." : "Summarize all news from the last digest.";
-        else if (durl) payload = (ru ? "Дай саммари по статье: " : "Summarize the article: ") + (dtitle ? dtitle + " — " : "") + durl;
-        else return;
-        if (input) { input.value = payload; try { input.focus(); } catch (_) {} }
-        try {
-          var uiFocus = "Digest request from panel button.\n" + collectDigestLinksPayload();
-          if (durl) uiFocus = "Requested article: " + (dtitle || durl) + "\nURL: " + durl + "\n" + collectDigestLinksPayload();
-          var hf = form.querySelector('input[name="ui_focus"]');
-          if (!hf) { hf = document.createElement("input"); hf.type = "hidden"; hf.name = "ui_focus"; form.appendChild(hf); }
-          hf.value = uiFocus.slice(0, 2048);
-        } catch (_) {}
-        if (typeof window.akesSubmitChat === "function") window.akesSubmitChat();
-        else if (input) { try { form.requestSubmit(); } catch (_) {} }
-        return;
-      }
-      // Article links are plain same-origin anchors (/reader?url=…):
-      // same-origin navigation is allowed everywhere (web, desktop
-      // WebView, PJAX), so no click interception is needed at all.
-    });
-  }
-
   function initPageModules() {
     groupHistoryTools();
     initSettingsTabs();
     initHistoryModal();
-    initArticleReader();
     initProviderSettingsHelpers();
     initProjectDirBrowser();
     initChatSection();

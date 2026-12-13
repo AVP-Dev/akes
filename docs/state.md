@@ -1,5 +1,9 @@
 # State Ledger — AKES
 
+## Release: v0.9.11 — External article links
+
+- Removed the web article reader: chat links open directly in a new tab (`target="_blank"`), the inspector reader section and the standalone `GET /reader` page are gone. Backend reader APIs (`POST /api/reader/fetch|translate|summarize`) remain for agent/CLI use. Core and Desktop aligned at 0.9.11.
+
 ## Release: v0.9.10 — Prompt cache hygiene
 
 - Stable prompt core ships as its own system message (byte-identical across steps), volatile per-turn context (summary, task, memory, history, skills, todo, UI focus, hints, evidence, date) as a second one: prefix caching keeps hitting the stable core. Stale tool outputs pruned unconditionally (2 newest batches intact, older head+tail with explicit marker). Skills index sorted by name for deterministic order. Core and Desktop aligned at 0.9.10.

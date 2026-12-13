@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.11] - 2026-12-13
+
+### Removed
+- Web article reader: chat links now open directly in a new tab (`target="_blank"`). The inspector reader section, standalone `GET /reader` page, and in-page article fetching are gone. Backend reader APIs (`POST /api/reader/fetch|translate|summarize`) remain for agent/CLI use.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.11.
+
 ## [0.9.10] - 2026-12-13
 
 ### Fixed
