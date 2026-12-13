@@ -2,6 +2,8 @@ package decision
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +16,33 @@ import (
 
 	"github.com/AVP-Dev/akes/internal/oscompat"
 )
+
+//go:embed julia2_requirements.txt
+var julia2Requirements string
+
+// pinnedPythonDeps are the exact versions installed by EnsurePythonRuntime.
+// Keep in sync with julia2_requirements.txt.
+var pinnedPythonDeps = map[string]string{
+	"torch":       "2.15.0+cpu",
+	"safetensors": "0.8.0",
+	"tokenizers":  "0.23.3",
+	"numpy":       "2.0.0",
+}
+
+func requirementsHaveHashes(content string) bool {
+	lines := 0
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		lines++
+		if !strings.Contains(line, "--hash=") {
+			return false
+		}
+	}
+	return lines > 0
+}
 
 // Required RAM in megabytes for text-only decision models.
 // Julia 2 INT8 consumes ~1.8-2.2 GB RAM in text-only inference.
@@ -157,7 +186,7 @@ func EnsurePythonRuntime(ctx context.Context, venvDir string) (string, error) {
 
 	// If venv already exists and passes validation, reuse it
 	if st, err := os.Stat(pyBin); err == nil && !st.IsDir() {
-		if err := validatePythonEnvironment(pyBin); err == nil {
+		if err := validatePythonEnvironment(pyBin); err == nil && verifyPinnedVersions(ctx, pyBin) == nil {
 			return pyBin, nil
 		}
 	}
@@ -186,23 +215,32 @@ func EnsurePythonRuntime(ctx context.Context, venvDir string) (string, error) {
 		pipBin = filepath.Join(venvDir, "Scripts", "pip.exe")
 	}
 
-	// 2. Install dependencies with CPU torch index
+	// 2. Install pinned dependencies with CPU torch index.
+	// julia2_requirements.txt pins exact versions; when every requirement
+	// line carries a --hash, pip is run with --require-hashes.
+	reqPath := filepath.Join(venvDir, "julia2_requirements.txt")
+	if err := os.WriteFile(reqPath, []byte(julia2Requirements), 0o600); err != nil {
+		return "", fmt.Errorf("write pinned requirements: %w", err)
+	}
 	pipArgs := []string{
 		"install",
 		"--no-cache-dir",
 		"--extra-index-url", "https://download.pytorch.org/whl/cpu",
-		"torch",
-		"safetensors",
-		"tokenizers",
-		"numpy",
+		"-r", reqPath,
+	}
+	if requirementsHaveHashes(julia2Requirements) {
+		pipArgs = append(pipArgs, "--require-hashes")
 	}
 	pipCmd := exec.CommandContext(ctx, pipBin, pipArgs...)
 	if out, err := pipCmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("install python dependencies in %q: %s (%w)", venvDir, strings.TrimSpace(string(out)), err)
 	}
 
-	// 3. Final validation
+	// 3. Final validation: imports must work and versions must match the pin.
 	if err := validatePythonEnvironment(pyBin); err != nil {
+		return "", fmt.Errorf("validate bootstrapped environment: %w", err)
+	}
+	if err := verifyPinnedVersions(ctx, pyBin); err != nil {
 		return "", fmt.Errorf("validate bootstrapped environment: %w", err)
 	}
 
@@ -217,6 +255,28 @@ func validatePythonEnvironment(pythonPath string) error {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("python environment validation failed (%s): %s", err, strings.TrimSpace(string(out)))
+	}
+	_ = ctx
+	return nil
+}
+
+func verifyPinnedVersions(parent context.Context, pythonPath string) error {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	script := "import torch,safetensors,tokenizers,numpy,json;print(json.dumps({'torch':torch.__version__,'safetensors':safetensors.__version__,'tokenizers':tokenizers.__version__,'numpy':numpy.__version__}))"
+	cmd := exec.CommandContext(ctx, pythonPath, "-c", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("read python package versions: %s (%w)", strings.TrimSpace(string(out)), err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(out, &got); err != nil {
+		return err
+	}
+	for pkg, want := range pinnedPythonDeps {
+		if got[pkg] != want {
+			return fmt.Errorf("python package %s version mismatch: got %q, want pinned %q", pkg, got[pkg], want)
+		}
 	}
 	return nil
 }

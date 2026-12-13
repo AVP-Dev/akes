@@ -70,7 +70,10 @@ func TestEnsurePythonRuntimeValidation(t *testing.T) {
 		scriptPath = filepath.Join(mockBin, "python.exe")
 	}
 
-	mockScript := "#!/bin/sh\nexit 0\n"
+	mockScript := `#!/bin/sh
+for a in "$@"; do case "$a" in *torch*safetensors*tokenizers*numpy*json*) echo '{"torch":"2.15.0+cpu","safetensors":"0.8.0","tokenizers":"0.23.3","numpy":"2.0.0"}' ;; esac; done
+exit 0
+`
 	if err := os.WriteFile(scriptPath, []byte(mockScript), 0o755); err != nil {
 		t.Fatal(err)
 	}

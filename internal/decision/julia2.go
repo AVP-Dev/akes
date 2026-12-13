@@ -175,6 +175,34 @@ func validateJulia2ModelDirectory(dir, precision string) error {
 		}
 	}
 
+	// The runner imports Python code from <model_dir>/runtime without a
+	// sandbox. Refuse a world-writable (or group-writable by other users'
+	// group) runtime directory so untrusted local users cannot plant code
+	// that the decision process would execute.
+	if err := checkModelRuntimeDirSafety(filepath.Join(dir, "runtime")); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func checkModelRuntimeDirSafety(runtimeDir string) error {
+	st, err := os.Stat(runtimeDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil // runner falls back to the embedded/default import path
+		}
+		return fmt.Errorf("inspect model runtime directory: %w", err)
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("model runtime path %q is not a directory", runtimeDir)
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("model runtime directory %q must not be a symlink", runtimeDir)
+	}
+	if perm := st.Mode().Perm(); perm&0o002 != 0 {
+		return fmt.Errorf("model runtime directory %q is world-writable (%04o); refusing to import code from it", runtimeDir, perm)
+	}
 	return nil
 }
 

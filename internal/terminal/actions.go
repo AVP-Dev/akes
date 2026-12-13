@@ -893,9 +893,8 @@ func (s *ActionStore) approveAndRun(ctx context.Context, id string, scopedRoots 
 
 // revalidateBeforeExec re-runs deterministic checks immediately before execution.
 // It returns "" when execution may proceed, or a refusal reason otherwise.
-// File-scoped approvals already passed grant/root containment at approval time and
-// keep the legacy behaviour unless a policy service is configured (then paths are
-// re-checked against hard denies); non-file commands require a policy service.
+// Fail-closed for every approval path, scoped file operations included: without
+// a configured policy service execution is refused.
 func (s *ActionStore) revalidateBeforeExec(ctx context.Context, act *PendingAction, cmdName string, argv []string, scopedRoots []string) string {
 	isScopedFile := len(scopedRoots) > 0 && scopedFileCommands[cmdName]
 	if err := security.InspectExecCommand(cmdName, argv); err != nil {
@@ -903,9 +902,6 @@ func (s *ActionStore) revalidateBeforeExec(ctx context.Context, act *PendingActi
 	}
 	pol := s.policyService()
 	if pol == nil {
-		if isScopedFile {
-			return ""
-		}
 		return "policy service is not configured"
 	}
 	impact, _ := policy.ClassifyShellCommand(cmdName, argv)

@@ -1,0 +1,10 @@
+# Pinned Julia 2 runner dependencies.
+# Versions verified against the official SupersonicLabs runtime
+# (docs/julia-decision-audit-handoff.md): torch 2.15.0+cpu, tokenizers 0.23.3,
+# safetensors 0.8.0. Exact versions are enforced by EnsurePythonRuntime.
+# Hash pinning (--require-hashes) is enabled only when every line carries
+# a --hash entry; add hashes (pip download / pip-compile) with any bump.
+torch==2.15.0+cpu
+safetensors==0.8.0
+tokenizers==0.23.3
+numpy==2.0.0
