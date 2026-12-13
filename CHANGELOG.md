@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.9.14] - 2026-12-13
+
+### Fixed
+- Security hardening pass: duplicate tool registrations now fail fast at startup (dynamic MCP discovery rejects duplicates without crashing), host filesystem tools (`fs.*`, `host.*`, `terminal_*`, `file.*`) are admin-only at execution time, hostfs/hosttools fail closed without a policy service, and `ApproveAndRun` revalidates command filter/policy/grants immediately before execution (TOCTOU) with audit on denial. The projects `fs.list` tool is renamed to `project.fs_list` to resolve the name collision with host `fs.list`.
+- Python dependencies for the Julia 2 decision runner are pinned (`julia2_requirements.txt`: torch 2.15.0+cpu, safetensors 0.8.0, tokenizers 0.23.3, numpy 2.0.0); bootstrapped environments must match the pin, and a world-writable or symlinked `<model_dir>/runtime` is refused before code import.
+
+### Removed
+- Deprecated Julia 1.5 ONNX adapter and its `onnxruntime-purego`/`hostfog/tokenizer` dependencies, julia15 model-manager branches and ONNX Runtime management endpoints. Julia 2 is the only local decision backend; unsupported adapters now fail explicitly.
+
+### Changed
+- Unified workspace path/process primitives in `internal/security` (`OpenRootNoFollow`, `ValidateWorkspaceRelPath` with git/scope/reserved-prefix options and symlink-target checks for all consumers) and removed duplicated wrappers in `execruntime` in favor of direct `oscompat` calls.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.14.
+
 ## [0.9.13] - 2026-12-13
 
 ### Added
