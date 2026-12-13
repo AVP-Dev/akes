@@ -886,7 +886,7 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v46";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v47";'),
     "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(
@@ -1236,6 +1236,23 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
   console.log("✔ Test 47: Collapsed thinking, detached-action handlers, and own-message jump rail passed");
 })();
 
+(function testLongBubbleCollapseAndRailDensity() {
+  const cssSource = fs.readFileSync(path.join(__dirname, "../web/static/app.css"), "utf-8");
+
+  assert(appJsSource.includes("function applyUserMessageCollapse(msgEl)"), "Long own messages must collapse via a shared helper");
+  assert(appJsSource.includes("USER_MSG_COLLAPSE_LINES = 9"), "Collapse threshold must bound height to ~9 lines");
+  assert(appJsSource.includes('btn.className = "msg-expand-btn";'), "Collapsed bubbles must offer an expand control");
+  assert(appJsSource.includes("applyAllUserMessageCollapses(root)"), "Server-rendered history must collapse long own messages on load");
+  assert(cssSource.includes(".msg-user.msg-collapsed .msg-body {"), "Collapsed bubble body must be height-clamped");
+  assert(cssSource.includes(".msg-expand-btn {"), "Expand button must be styled");
+  assert(cssSource.includes('.msg-jump-rail[data-density="dense"]'), "Long chats must compress jump ticks instead of overflowing");
+  assert(cssSource.includes('.msg-jump-rail[data-density="many"]'), "Medium chats must use compact jump ticks");
+  assert(cssSource.includes("var(--jump-rail-offset"), "Jump rail must offset by measured scrollbar width");
+  assert(appJsSource.includes('chatScroller.offsetWidth - chatScroller.clientWidth'), "Jump rail offset must be measured from the real scroller");
+  assert(appJsSource.includes('rail.dataset.density = "dense"'), "Rail density must step down by tick count");
+  console.log("✔ Test 48: Long-bubble collapse, jump-rail density, and scrollbar offset passed");
+})();
+
 console.log("\n========================================================");
-console.log("ALL 47 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
+console.log("ALL 48 FRONTEND AUTOMATED TESTS PASSED SUCCESSFULLY! (0 failures)");
 console.log("========================================================\n");

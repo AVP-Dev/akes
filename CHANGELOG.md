@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.17] - 2026-12-13
+
+### Added
+- Long own messages (pasted walls of text) collapse to ~9 lines with a fade and a "Show more / Show less" control, in history and for freshly sent messages alike — no more 20-screen bubbles.
+- Quick-jump rail scaling for long chats: tick density steps down (`many`/`dense`) instead of overflowing off-screen, and the rail offsets by the measured native scrollbar width so it never sits on the scroll thumb/track.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.17.
+- Aligns code and shipped artifacts: the rail/collapse fixes were previously uncommitted working-tree changes while dietpi and the `v0.9.16` release already reported a newer version. This release supersedes both with a single source of truth.
+
 ## [0.9.16] - 2026-12-13
 
 ### Fixed

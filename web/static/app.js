@@ -1899,9 +1899,46 @@
     });
   }
 
+  var USER_MSG_COLLAPSE_LINES = 9;
+  var USER_MSG_COLLAPSE_CHARS = 700;
+  function applyUserMessageCollapse(msgEl) {
+    if (!msgEl || !msgEl.classList || !msgEl.classList.contains("msg-user")) return;
+    var body = msgEl.querySelector(".msg-body");
+    if (!body || msgEl.querySelector(":scope > .msg-expand-btn")) return;
+    var text = (body.textContent || "");
+    var lines = text.split("\n").length;
+    var chars = text.length;
+    if (lines <= USER_MSG_COLLAPSE_LINES && chars <= USER_MSG_COLLAPSE_CHARS) return;
+    // Measure rendered height without layout thrash on hidden history:
+    // width drives wrapping, so compare against ~9 lines at current width.
+    var bubbleWidth = msgEl.clientWidth || 0;
+    var bodyHeight = body.scrollHeight || 0;
+    var lineHeight = parseFloat(getComputedStyle(body).lineHeight) || 24;
+    var approxLines = lineHeight > 0 ? Math.ceil(bodyHeight / lineHeight) : lines;
+    if (approxLines <= USER_MSG_COLLAPSE_LINES && chars <= USER_MSG_COLLAPSE_CHARS) return;
+    msgEl.classList.add("msg-collapsed");
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "msg-expand-btn";
+    btn.textContent = isRU() ? "Показать полностью" : "Show more";
+    btn.setAttribute("aria-expanded", "false");
+    btn.addEventListener("click", function () {
+      var nowCollapsed = msgEl.classList.toggle("msg-collapsed");
+      btn.textContent = nowCollapsed ? (isRU() ? "Показать полностью" : "Show more") : (isRU() ? "Свернуть" : "Show less");
+      btn.setAttribute("aria-expanded", nowCollapsed ? "false" : "true");
+      if (typeof scheduleJumpRailSync === "function") scheduleJumpRailSync();
+    });
+    msgEl.appendChild(btn);
+  }
+  function applyAllUserMessageCollapses(scopeRoot) {
+    var root = scopeRoot || document;
+    root.querySelectorAll(".msg-user").forEach(function (el) { applyUserMessageCollapse(el); });
+  }
+
   function groupHistoryTools(scopeRoot) {
     var root = scopeRoot || document;
     normalizeUserMessageActions(root);
+    applyAllUserMessageCollapses(root);
     root.querySelectorAll(".msg-body[data-md='1']").forEach(function (el) {
       if (el.dataset.mdReady === "1") return;
       var msgEl = el.closest ? el.closest(".msg") : null;
@@ -2704,6 +2741,12 @@
   function ensureJumpRail() {
     if (jumpRail && jumpRail.isConnected) return jumpRail;
     var host = (msgList && msgList.closest(".chat-main")) || document.querySelector(".chat-main") || document.body;
+    // Offset by the real scrollbar width so ticks never sit on the
+    // native scroll thumb (Windows classic scrollbar ~17px).
+    if (chatScroller) {
+      var gutter = Math.max(0, chatScroller.offsetWidth - chatScroller.clientWidth);
+      host.style.setProperty("--jump-rail-offset", (gutter + 6) + "px");
+    }
     jumpRail = document.createElement("nav");
     jumpRail.className = "msg-jump-rail";
     jumpRail.setAttribute("aria-label", isRU() ? "Мои сообщения" : "Jump to my messages");
@@ -2740,6 +2783,12 @@
       return;
     }
     rail.hidden = false;
+    // Density by count so very long chats compress instead of
+    // overflowing the viewport (max-height 78vh with overflow visible
+    // otherwise clips ticks at the edges).
+    if (targets.length > 42) rail.dataset.density = "dense";
+    else if (targets.length > 22) rail.dataset.density = "many";
+    else delete rail.dataset.density;
     var activeIdx = activeJumpIndex(targets);
     var needsRebuild = rail.childElementCount !== targets.length;
     if (!needsRebuild) {
@@ -5424,6 +5473,7 @@
     uBody.className = "msg-body";
     uBody.textContent = text;
     uDiv.appendChild(uBody);
+    requestAnimationFrame(function () { applyUserMessageCollapse(uDiv); });
     var turnFrag = document.createDocumentFragment();
     turnFrag.appendChild(uDiv);
 
@@ -5729,6 +5779,9 @@
               bodyEl.textContent = m.content;
             }
             div.appendChild(bodyEl);
+            if (m.role !== "assistant") {
+              requestAnimationFrame(function () { applyUserMessageCollapse(div); });
+            }
             if (m.role === "assistant") {
               foldHistoryThoughtsIntoPill(div, bodyEl, null);
             }

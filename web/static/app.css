@@ -721,6 +721,29 @@ textarea {
 .msg-wrap .msg-user { align-self: flex-end; }
 .msg-wrap.is-editing .msg-user { align-self: stretch; max-width: 100%; }
 .msg-user .msg-body { white-space: pre-wrap; }
+/* Long own messages: collapsed to ~9 lines with fade + expand button,
+   so a pasted wall of text does not become a 20-screen bubble. */
+.msg-user.msg-collapsed .msg-body {
+  max-height: calc(1.68em * 9);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, black 72%, transparent 100%);
+  mask-image: linear-gradient(to bottom, black 72%, transparent 100%);
+}
+.msg-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0.45rem;
+  padding: 0.22rem 0.55rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.msg-expand-btn:hover { color: var(--text-primary); background: var(--bg-hover); }
+.msg-edit-box { position: relative; z-index: 2; }
 .msg-assistant {
   background: transparent;
   border-color: transparent;
@@ -3644,7 +3667,10 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
 .chat-main { position: relative; }
 .msg-jump-rail {
   position: absolute;
-  right: 6px;
+  /* Sit left of the native scrollbar gutter (scrollbar-gutter: stable),
+     never on top of the scroll thumb/track. JS sets --jump-rail-offset
+     to the measured scrollbar width on wide (Windows) scrollbars. */
+  right: calc(12px + var(--jump-rail-offset, 6px) + env(safe-area-inset-right, 0px));
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -3652,11 +3678,21 @@ html[data-theme-mode="auto"] .theme-toggle-btn .theme-ico-auto { display: block;
   align-items: flex-end;
   justify-content: center;
   gap: 7px;
-  max-height: 70vh;
+  max-height: 78vh;
   overflow: visible;
   padding: 8px 2px;
   z-index: 30;
 }
+/* Long chats: ticks compress instead of overflowing off-screen.
+   Density steps down as the count grows; tooltips stay on hover. */
+.msg-jump-rail[data-density="many"] { gap: 4px; }
+.msg-jump-rail[data-density="many"] .msg-jump-tick { height: 10px; min-width: 18px; }
+.msg-jump-rail[data-density="many"] .msg-jump-tick-bar { width: 10px; height: 2px; }
+.msg-jump-rail[data-density="many"] .msg-jump-tick.is-active .msg-jump-tick-bar { width: 18px; }
+.msg-jump-rail[data-density="dense"] { gap: 2px; }
+.msg-jump-rail[data-density="dense"] .msg-jump-tick { height: 8px; min-width: 16px; }
+.msg-jump-rail[data-density="dense"] .msg-jump-tick-bar { width: 9px; height: 2px; }
+.msg-jump-rail[data-density="dense"] .msg-jump-tick.is-active .msg-jump-tick-bar { width: 16px; }
 .msg-jump-rail[hidden] { display: none !important; }
 .msg-jump-tick {
   position: relative;
