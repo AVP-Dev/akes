@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AVP-Dev/akes/internal/domain"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/security"
 	"github.com/AVP-Dev/akes/internal/storage"
 )
@@ -323,7 +324,7 @@ func (r *SandboxRunner) Run(ctx context.Context, ws Workspace, execID string, re
 		cmd.Dir = sbRes.WorkDir
 	}
 	cmd.Env = systemdUserSessionEnv(sbRes.Env, launchBin)
-	configureProcessGroup(cmd)
+	oscompat.ConfigureProcessGroupCancel(cmd)
 
 	stdoutPipe, sErr := cmd.StdoutPipe()
 	stderrPipe, eErr := cmd.StderrPipe()

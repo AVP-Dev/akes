@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"github.com/AVP-Dev/akes/internal/security"
 )
 
@@ -163,7 +164,7 @@ func verifySandboxKind(ctx context.Context, kind security.SandboxKind, opts Prob
 		cmd.Dir = sbRes.WorkDir
 	}
 	cmd.Env = sbRes.Env
-	configureProcessGroup(cmd)
+	oscompat.ConfigureProcessGroupCancel(cmd)
 	out, runErr := cmd.CombinedOutput()
 	if runErr != nil {
 		return fmt.Errorf("probe failed: %v (%s)", runErr, strings.TrimSpace(string(out)))

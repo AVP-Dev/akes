@@ -5,6 +5,8 @@ package execruntime
 import (
 	"context"
 	"os/exec"
+
+	"github.com/AVP-Dev/akes/internal/oscompat"
 )
 
 func systemdUserSessionEnv(baseEnv []string, _ string) []string {
@@ -24,5 +26,8 @@ func measureProcessTree(_ int) (int, int64) {
 }
 
 func killProcessTree(cmd *exec.Cmd) {
-	killProcessGroup(cmd)
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	_ = oscompat.AttachProcessTree(cmd).Kill()
 }

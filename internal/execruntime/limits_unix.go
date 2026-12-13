@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/AVP-Dev/akes/internal/oscompat"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -238,7 +239,7 @@ func killProcessTree(cmd *exec.Cmd) {
 		return
 	}
 	rootPID := cmd.Process.Pid
-	killProcessGroup(cmd)
+	_ = oscompat.KillProcessGroup(rootPID)
 	tree := findProcessTree(rootPID, collectProcessSamples())
 	// Kill descendants leaf-up/best-effort so sessions started by bwrap/setsid also terminate.
 	for i := len(tree) - 1; i >= 0; i-- {
