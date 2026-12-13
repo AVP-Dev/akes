@@ -971,8 +971,9 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
   );
   assert(
     releaseWorkflowSource.includes("target: aarch64-apple-darwin\n            arch: arm64") &&
-      releaseWorkflowSource.includes("target: x86_64-apple-darwin\n            arch: amd64"),
-    "macOS release must publish updater assets for both supported architectures"
+      !releaseWorkflowSource.includes("target: x86_64-apple-darwin\n            arch: amd64") &&
+      releaseWorkflowSource.includes("Intel Mac desktop (x86_64-apple-darwin) intentionally not built"),
+    "macOS desktop release must publish the arm64 updater asset only (Intel desktop intentionally excluded)"
   );
   console.log("✔ Test 38: Single-window desktop updates, visible progress/errors, and app/server separation passed");
 })();
