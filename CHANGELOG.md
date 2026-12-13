@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.16] - 2026-12-13
+
+### Fixed
+- Decision tool stripping (production incident): action turns misclassified as `intent=discuss` + `tool_required=false` previously removed every tool schema (`tools_offered=0`), so models could only narrate intent ("Проверяю…", raw `{"action":"schedule_list"}`) without acting. Authorized tools are now preserved when intent is uncertain, the request carries action markers, or the conversation already used tools.
+- Chat polish fixes: reasoning/progress collapsed by default (live, on answer start, on done, and in history); own-message actions strictly below the bubble with working hover/edit/retry/delete; neat compact message editor without an empty bubble; Gemini-style quick-jump rail over own messages.
+- Tool-call recovery: JSON action leaks (`{"action":"schedule_list"}`) are converted to real structured calls; promise-only replies force one corrective round instead of looping.
+
+### Release
+- Core and Desktop application versions are aligned at 0.9.16.
+- Supersedes the manually deployed `2ec5b0a` hotfix on dietpi (server binary was replaced without a version bump, so browser cache `?v=` and the desktop updater did not pick up the fixes).
+
 ## [0.9.15] - 2026-12-13
 
 ### Added
