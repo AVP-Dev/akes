@@ -117,6 +117,18 @@ func (a *Application) handleCreateProvider(w http.ResponseWriter, r *http.Reques
 					conn = upd
 				}
 			}
+			if ctxLim <= 0 {
+				if eff := a.Providers.EffectiveContextLimit(r.Context(), conn, conn.ModelID); eff > 0 && eff != conn.ContextLimit {
+					if upd, uErr := a.Providers.UpdateConnection(r.Context(), conn.ID, providers.UpdateConnectionInput{
+						Name:         conn.Name,
+						BaseURL:      conn.BaseURL,
+						ModelID:      conn.ModelID,
+						ContextLimit: eff,
+					}); uErr == nil {
+						conn = upd
+					}
+				}
+			}
 		}
 	}
 	if r.FormValue("make_default") == "1" || r.FormValue("make_default") == "on" {
@@ -836,13 +848,17 @@ func (a *Application) connectionLLM(ctx context.Context, conn providers.Connecti
 	if maxOutput <= 0 {
 		maxOutput = conn.MaxOutputTokens
 	}
+	ctxLimit := conn.ContextLimit
+	if a.Providers != nil {
+		ctxLimit = a.Providers.EffectiveContextLimit(ctx, conn, modelID)
+	}
 	prof := config.LLMProfile{
 		Name:                  conn.Name,
 		Provider:              conn.Protocol,
 		BaseURL:               conn.BaseURL,
 		APIKey:                apiKey,
 		ModelID:               modelID,
-		ContextLimit:          conn.ContextLimit,
+		ContextLimit:          ctxLimit,
 		MaxOutputTokens:       maxOutput,
 		Temperature:           conn.Temperature,
 		UseTemperature:        conn.UseTemperature,

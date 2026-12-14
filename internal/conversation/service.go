@@ -2315,7 +2315,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 		})
 
 		if built.BudgetExceeded {
-			bErr := errors.New("message and system context exceed model context_limit; shorten message or remove large attachments")
+			bErr := fmt.Errorf("message and system context exceed model context_limit: ~%d tokens estimated, model limit %d tokens; split the message, remove large attachments, or choose a model with a larger context window", built.EstimatedTokens, built.ContextLimit)
 			return StoredMessage{}, llm.ChatResponse{}, bErr, false
 		}
 		if promptDiagnosticsEnabled(stepCtx) {
@@ -2611,7 +2611,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			}
 			safeErr := s.redactor.Redact(stepErr.Error())
 			emitRun(StreamEvent{Type: "error", Error: safeErr})
-			if !errors.Is(stepErr, context.Canceled) && !errors.Is(stopCtx.Err(), context.Canceled) && !strings.Contains(safeErr, "exceed model context_limit") {
+			if !errors.Is(stepErr, context.Canceled) && !errors.Is(stopCtx.Err(), context.Canceled) {
 				if errMsg, aErr := s.AppendMessage(context.Background(), StoredMessage{
 					Conversation: convID,
 					Role:         "assistant",

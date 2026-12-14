@@ -729,6 +729,19 @@ textarea {
   -webkit-mask-image: linear-gradient(to bottom, black 72%, transparent 100%);
   mask-image: linear-gradient(to bottom, black 72%, transparent 100%);
 }
+/* Expanded long own message: full text stays readable inside a bounded,
+   internally scrollable body instead of stretching into a screen-high
+   canvas. ~24 lines tall, still a bubble inside the chat scroll. */
+.msg-user.msg-expanded .msg-body {
+  max-height: calc(1.68em * 24);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: 0.35rem;
+}
+.msg-user.msg-expanded {
+  max-width: min(92%, 44rem);
+}
 .msg-expand-btn {
   display: inline-flex;
   align-items: center;
@@ -850,6 +863,7 @@ textarea {
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 .msg-act-btn:hover { background: var(--muted); border-color: var(--border); color: var(--foreground); }
+.msg-act-btn.is-loading { opacity: 0.7; pointer-events: none; animation: akes-spin 0.8s linear infinite; }
 .msg-act-btn.is-copied, .copy-btn.is-copied {
   color: var(--success) !important;
   border-color: var(--success) !important;

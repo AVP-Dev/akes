@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Cross-device sync fidelity: the 3-second `/api/sync` reconcile now also removes messages deleted on another device and refreshes bodies edited elsewhere (previously sync was append-only, so stale bubbles lingered until reload). Live/optimistic bubbles without a server id are preserved; returning to a tab still triggers an immediate sync via `visibilitychange`.
+- Chat action feedback and long-message expand: "Show more" is now delegated on the message list and expanded state is kept by message id, so expanding survives cross-device sync re-renders and no longer snaps back. Expanded long own messages stay inside a bounded, internally scrollable bubble (~24 lines) instead of stretching into a screen-high canvas, with "Show less" always visible below. Regenerate now shows an immediate spinning state on the button, disables sibling actions, renders a "Regenerating…" typing indicator right away, and surfaces the server's JSON error text (e.g. conversation already running) instead of a bare HTTP status.
+- Model context limits are resolved per selected model from the provider's own catalog, for any provider and any model: `/models` parsing accepts `context_length` / `max_model_len` / `context_window` / `max_context_length`, a successful catalog check persists the window immediately, and the effective limit priority is catalog > connection value > legacy default (`ResolveContextLimit`). No per-vendor hardcoded windows. Smart history compaction (summary-based) already exists in the builder; deeper token-economy work is deferred. Context-budget failures now report estimated vs. limit tokens and are persisted in history instead of vanishing after reload.
+
 ## [0.9.17] - 2026-12-13
 
 ### Added

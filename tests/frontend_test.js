@@ -886,7 +886,7 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v47";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v50";'),
     "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(
@@ -1245,6 +1245,19 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
   assert(appJsSource.includes("applyAllUserMessageCollapses(root)"), "Server-rendered history must collapse long own messages on load");
   assert(cssSource.includes(".msg-user.msg-collapsed .msg-body {"), "Collapsed bubble body must be height-clamped");
   assert(cssSource.includes(".msg-expand-btn {"), "Expand button must be styled");
+  assert(appJsSource.includes("expandedUserMsgIDs"), "Expanded bubbles must survive DOM re-renders by message id");
+  assert(appJsSource.includes("function setMsgExpandState(msgEl, expanded)"), "Expand state must switch between collapsed and expanded classes in one place");
+  assert(cssSource.includes(".msg-user.msg-expanded .msg-body {"), "Expanded bubble body must be height-bounded");
+  assert(cssSource.includes("overflow-y: auto;"), "Expanded bubble body must scroll internally");
+  assert(appJsSource.includes('evt.target.closest(".msg-expand-btn")'), "Expand toggle must be delegated on the message list");
+  assert(!appJsSource.includes('btn.addEventListener("click", function () {\n      var nowCollapsed = msgEl.classList.toggle("msg-collapsed");'), "Expand button must not use a fragile direct listener");
+  assert(appJsSource.includes("var serverMsgIds = Object.create(null);"), "Cross-device sync must drop locally rendered messages the server no longer returns");
+  assert(appJsSource.includes('el.dataset.liveTurn === "1" || el.dataset.interruptedLive === "1" || el.dataset.errorLive === "1"'), "Cross-device prune must preserve live and optimistic bubbles");
+  assert(appJsSource.includes("plainServer !== plainLocal"), "Cross-device sync must refresh edited message bodies in place");
+  assert(appJsSource.includes('document.addEventListener("visibilitychange", onChatVisChange)'), "Returning to the tab must trigger an immediate sync");
+  assert(appJsSource.includes('retryBtn.classList.add("is-loading")'), "Retry must show loading state immediately");
+  assert(cssSource.includes(".msg-act-btn.is-loading"), "Action buttons must have a loading style");
+  assert(appJsSource.includes('createTypingIndicator(isRU() ? "Перегенерация…"'), "Regeneration must show typing indicator immediately");
   assert(cssSource.includes('.msg-jump-rail[data-density="dense"]'), "Long chats must compress jump ticks instead of overflowing");
   assert(cssSource.includes('.msg-jump-rail[data-density="many"]'), "Medium chats must use compact jump ticks");
   assert(cssSource.includes("var(--jump-rail-offset"), "Jump rail must offset by measured scrollbar width");

@@ -283,6 +283,12 @@ func TestCheckConnectionCatalogFreeAndPaid(t *testing.T) {
 	if len(persisted2) != 2 {
 		t.Fatalf("expected disappeared model removed, got %d", len(persisted2))
 	}
+	if got := ps.EffectiveContextLimit(ctx, conn, "openai/gpt-4o-mini"); got != 128000 {
+		t.Fatalf("EffectiveContextLimit(model) = %d, want catalog 128000", got)
+	}
+	if got := ps.EffectiveContextLimit(ctx, conn, "unknown-model"); got != conn.ContextLimit {
+		t.Fatalf("EffectiveContextLimit(unknown) = %d, want connection limit %d", got, conn.ContextLimit)
+	}
 
 	// Optional user rules profile defaults to disabled
 	rules, err := ps.GetUserRules(ctx)
@@ -295,5 +301,44 @@ func TestCheckConnectionCatalogFreeAndPaid(t *testing.T) {
 	rules, err = ps.GetUserRules(ctx)
 	if err != nil || !rules.Enabled || rules.RulesText != "Always run tests." || rules.PresetName != "agent-starter-kit" {
 		t.Fatalf("unexpected saved user rules: %+v err=%v", rules, err)
+	}
+}
+
+func TestCheckConnectionCatalogContextLimitAliases(t *testing.T) {
+	ps, _, u1, _ := setupProvidersTest(t)
+	ctx := domain.WithUser(context.Background(), u1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"grok-test","max_model_len":256000},
+				{"id":"win-test","context_window":131072}
+			]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	conn, err := ps.CreateConnection(ctx, CreateConnectionInput{
+		Name:                "Alias Test",
+		Kind:                "local",
+		BaseURL:             srv.URL + "/v1",
+		ModelID:             "grok-test",
+		AllowPrivateNetwork: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateConnection: %v", err)
+	}
+	_, catalog, err := ps.CheckConnectionCatalog(ctx, conn.ID)
+	if err != nil {
+		t.Fatalf("CheckConnectionCatalog: %v", err)
+	}
+	if len(catalog) != 2 || catalog[0].ContextLength != 256000 || catalog[1].ContextLength != 131072 {
+		t.Fatalf("expected alias limits 256000/131072, got %+v", catalog)
+	}
+	limit, source := ps.ResolveContextLimit(ctx, conn, "grok-test")
+	if limit != 256000 || source != ContextLimitSourceCatalog {
+		t.Fatalf("catalog check must persist limits for resolution: got %d/%s", limit, source)
 	}
 }

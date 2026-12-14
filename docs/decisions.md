@@ -1,5 +1,27 @@
 # Architecture Decision Records (ADR) — AKES
 
+## ADR-041: Effective Context Limit Resolution
+
+**Date:** 2026-12-14
+
+**Status:** Accepted
+
+### Context
+
+The context budget was derived solely from the provider connection's `context_limit`, which defaults to 32768 when empty. Modern models vary widely (128k–1M tokens), so per-connection defaults systematically under-budget long turns and reject them with an opaque context-limit error that was not persisted in history.
+
+### Decision
+
+- Resolve the effective limit per selected model — for any provider and any model — with the priority: that provider's catalog entry in `provider_models` > connection `context_limit` > legacy default. No per-vendor hardcoded windows; the source of truth is the provider's own `/models` response for the exact model id the user selected. Catalog parsing accepts `context_length`, `max_model_len`, `context_window`, and `max_context_length`; a successful catalog check persists the window immediately inside `CheckConnectionCatalog`, so resolution never depends on a caller remembering to save.
+- New connections created without a manual limit adopt the catalog value for their model after the initial catalog check; the form field remains a manual override.
+- Mandatory user text is never silently truncated by the builder. When mandatory context exceeds the effective budget, the turn fails with estimated vs. limit token counts and the error is persisted as an assistant message. Summary-based compaction of old history already exists in the builder (`NeedsSummary`); deeper token-economy optimization is deferred to a separate task.
+
+### Consequences
+
+(+) Long posts fit models with large windows; errors are honest and remain visible after reload.
+
+(-) Providers that advertise a window the endpoint does not enforce may still reject oversized requests server-side; catalog values then need a manual correction on the connection.
+
 ## ADR-040: Incremental Content Streaming with Holdback Validation
 
 **Date:** 2026-12-13

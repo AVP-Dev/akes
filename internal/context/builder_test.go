@@ -66,6 +66,9 @@ func TestBuildBudgetTrimmingAndAtomicToolGroups(t *testing.T) {
 	if !over.BudgetExceeded {
 		t.Fatal("expected BudgetExceeded=true when message exceeds model context budget")
 	}
+	if over.ContextLimit != 2048 || over.EstimatedTokens <= 2048 {
+		t.Fatalf("over-budget result must carry limit and estimate for an honest error, got limit=%d est=%d", over.ContextLimit, over.EstimatedTokens)
+	}
 }
 
 func TestBuildIncludesConfidentialityAndOptionalUserRules(t *testing.T) {

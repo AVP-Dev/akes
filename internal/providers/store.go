@@ -681,11 +681,14 @@ func (s *Store) CheckConnectionCatalog(ctx context.Context, id string) (Connecti
 
 	var parsed struct {
 		Data []struct {
-			ID            string `json:"id"`
-			Name          string `json:"name"`
-			ContextLength int    `json:"context_length"`
-			IsFree        *bool  `json:"is_free"`
-			Pricing       *struct {
+			ID               string `json:"id"`
+			Name             string `json:"name"`
+			ContextLength    int    `json:"context_length"`
+			MaxModelLen      int    `json:"max_model_len"`
+			ContextWindow    int    `json:"context_window"`
+			MaxContextLength int    `json:"max_context_length"`
+			IsFree           *bool  `json:"is_free"`
+			Pricing          *struct {
 				Prompt     json.RawMessage `json:"prompt"`
 				Completion json.RawMessage `json:"completion"`
 				Input      json.RawMessage `json:"input"`
@@ -704,10 +707,20 @@ func (s *Store) CheckConnectionCatalog(ctx context.Context, id string) (Connecti
 		if m.ID == conn.ModelID {
 			verified = true
 		}
+		ctxLen := m.ContextLength
+		if ctxLen <= 0 {
+			ctxLen = m.MaxModelLen
+		}
+		if ctxLen <= 0 {
+			ctxLen = m.ContextWindow
+		}
+		if ctxLen <= 0 {
+			ctxLen = m.MaxContextLength
+		}
 		info := ModelInfo{
 			ID:            m.ID,
 			Name:          strings.TrimSpace(m.Name),
-			ContextLength: m.ContextLength,
+			ContextLength: ctxLen,
 			Available:     true,
 		}
 		if m.IsFree != nil {
@@ -744,6 +757,9 @@ func (s *Store) CheckConnectionCatalog(ctx context.Context, id string) (Connecti
 		models = append(models, info)
 	}
 	updateStatus("available", "", verified)
+	if len(models) > 0 {
+		_ = s.SaveProviderCatalog(ctx, id, models)
+	}
 	c, _ := s.GetConnection(ctx, id)
 	return c, models, nil
 }
@@ -1055,6 +1071,47 @@ func (s *Store) ListProviderCatalog(ctx context.Context, connID string) ([]Model
 		out = append(out, m)
 	}
 	return out, updatedAt, rows.Err()
+}
+
+// ContextLimitSource identifies where an effective context limit came from.
+type ContextLimitSource string
+
+const (
+	ContextLimitSourceCatalog    ContextLimitSource = "catalog"
+	ContextLimitSourceConnection ContextLimitSource = "connection"
+	ContextLimitSourceDefault    ContextLimitSource = "default"
+)
+
+// ResolveContextLimit returns the effective context budget for the model
+// selected on a connection: the provider catalog entry for that exact model
+// wins whenever known, otherwise the connection limit, otherwise the legacy
+// default. Unlike a hardcoded per-preset value this follows whichever model
+// the user picked on whichever provider.
+func (s *Store) ResolveContextLimit(ctx context.Context, conn Connection, modelID string) (int, ContextLimitSource) {
+	if modelID != "" && conn.ID != "" {
+		var ctxLen int
+		userID := domain.UserIDFromContext(ctx)
+		var err error
+		if userID != "" {
+			err = s.db.DB().QueryRowContext(ctx, `SELECT context_length FROM provider_models WHERE connection_id = ? AND user_id = ? AND model_id = ?`, conn.ID, userID, modelID).Scan(&ctxLen)
+		} else {
+			err = s.db.DB().QueryRowContext(ctx, `SELECT context_length FROM provider_models WHERE connection_id = ? AND model_id = ?`, conn.ID, modelID).Scan(&ctxLen)
+		}
+		if err == nil && ctxLen > 0 {
+			return ctxLen, ContextLimitSourceCatalog
+		}
+	}
+	if conn.ContextLimit > 0 {
+		return conn.ContextLimit, ContextLimitSourceConnection
+	}
+	return 32768, ContextLimitSourceDefault
+}
+
+// EffectiveContextLimit returns the numeric effective context budget; see
+// ResolveContextLimit for the resolution rules and source reporting.
+func (s *Store) EffectiveContextLimit(ctx context.Context, conn Connection, modelID string) int {
+	limit, _ := s.ResolveContextLimit(ctx, conn, modelID)
+	return limit
 }
 
 // ListAllEnabledConnections returns enabled provider connections across users for background catalog sync.

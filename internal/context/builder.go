@@ -65,6 +65,7 @@ type BuildInput struct {
 type BuildResult struct {
 	Messages          []llm.Message
 	EstimatedTokens   int
+	ContextLimit      int
 	TruncatedOld      int
 	PrunedToolOutputs int
 	NeedsSummary      bool
@@ -313,6 +314,7 @@ func Build(in BuildInput) BuildResult {
 	return BuildResult{
 		Messages:          out,
 		EstimatedTokens:   used + toolTokens,
+		ContextLimit:      limit,
 		TruncatedOld:      truncated,
 		PrunedToolOutputs: prunedTools,
 		NeedsSummary:      truncated >= 4 || prunedTools >= 3,

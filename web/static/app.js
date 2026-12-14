@@ -1901,34 +1901,60 @@
 
   var USER_MSG_COLLAPSE_LINES = 9;
   var USER_MSG_COLLAPSE_CHARS = 700;
+  var expandedUserMsgIDs = new Set();
+  function userMsgCollapseKey(msgEl) {
+    return msgEl.getAttribute("data-msg-id") || msgEl.getAttribute("data-created-at") || "";
+  }
+  function syncMsgExpandBtn(msgEl, btn, collapsed) {
+    btn.textContent = collapsed ? (isRU() ? "Показать полностью" : "Show more") : (isRU() ? "Свернуть" : "Show less");
+    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  }
+  function setMsgExpandState(msgEl, expanded) {
+    msgEl.classList.toggle("msg-collapsed", !expanded);
+    msgEl.classList.toggle("msg-expanded", expanded);
+    var btn = msgEl.querySelector(":scope > .msg-expand-btn");
+    if (btn) syncMsgExpandBtn(msgEl, btn, !expanded);
+  }
   function applyUserMessageCollapse(msgEl) {
     if (!msgEl || !msgEl.classList || !msgEl.classList.contains("msg-user")) return;
     var body = msgEl.querySelector(".msg-body");
-    if (!body || msgEl.querySelector(":scope > .msg-expand-btn")) return;
+    if (!body) return;
+    var key = userMsgCollapseKey(msgEl);
+    var existingBtn = msgEl.querySelector(":scope > .msg-expand-btn");
+    if (existingBtn) {
+      setMsgExpandState(msgEl, key !== "" && expandedUserMsgIDs.has(key));
+      return;
+    }
     var text = (body.textContent || "");
     var lines = text.split("\n").length;
     var chars = text.length;
-    if (lines <= USER_MSG_COLLAPSE_LINES && chars <= USER_MSG_COLLAPSE_CHARS) return;
-    // Measure rendered height without layout thrash on hidden history:
-    // width drives wrapping, so compare against ~9 lines at current width.
-    var bubbleWidth = msgEl.clientWidth || 0;
+    if (lines <= USER_MSG_COLLAPSE_LINES && chars <= USER_MSG_COLLAPSE_CHARS) {
+      // Re-measure once layout settles: the rAF-time geometry can be wrong
+      // before fonts load, which previously collapsed short bubbles or
+      // missed the collapse entirely.
+      requestAnimationFrame(function () {
+        if (!msgEl.isConnected || msgEl.querySelector(":scope > .msg-expand-btn")) return;
+        var bodyNow = msgEl.querySelector(".msg-body");
+        if (!bodyNow) return;
+        var textNow = bodyNow.textContent || "";
+        if (textNow.split("\n").length <= USER_MSG_COLLAPSE_LINES && textNow.length <= USER_MSG_COLLAPSE_CHARS) return;
+        var lineHeightNow = parseFloat(getComputedStyle(bodyNow).lineHeight) || 24;
+        var approxNow = lineHeightNow > 0 ? Math.ceil((bodyNow.scrollHeight || 0) / lineHeightNow) : 0;
+        if (approxNow <= USER_MSG_COLLAPSE_LINES && textNow.length <= USER_MSG_COLLAPSE_CHARS) return;
+        applyUserMessageCollapse(msgEl);
+      });
+      return;
+    }
+    // Measure rendered height at current width (wrapping drives line count).
     var bodyHeight = body.scrollHeight || 0;
     var lineHeight = parseFloat(getComputedStyle(body).lineHeight) || 24;
     var approxLines = lineHeight > 0 ? Math.ceil(bodyHeight / lineHeight) : lines;
     if (approxLines <= USER_MSG_COLLAPSE_LINES && chars <= USER_MSG_COLLAPSE_CHARS) return;
-    msgEl.classList.add("msg-collapsed");
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "msg-expand-btn";
-    btn.textContent = isRU() ? "Показать полностью" : "Show more";
-    btn.setAttribute("aria-expanded", "false");
-    btn.addEventListener("click", function () {
-      var nowCollapsed = msgEl.classList.toggle("msg-collapsed");
-      btn.textContent = nowCollapsed ? (isRU() ? "Показать полностью" : "Show more") : (isRU() ? "Свернуть" : "Show less");
-      btn.setAttribute("aria-expanded", nowCollapsed ? "false" : "true");
-      if (typeof scheduleJumpRailSync === "function") scheduleJumpRailSync();
-    });
     msgEl.appendChild(btn);
+    setMsgExpandState(msgEl, key !== "" && expandedUserMsgIDs.has(key));
   }
   function applyAllUserMessageCollapses(scopeRoot) {
     var root = scopeRoot || document;
@@ -4387,6 +4413,9 @@
     aDiv.dataset.liveTurn = "1";
     aDiv.innerHTML = '<div class="msg-role"></div><div class="msg-body"></div>';
     aDiv.querySelector(".msg-role").textContent = activeModelLabel();
+    var regenTyping = createTypingIndicator(isRU() ? "Перегенерация…" : "Regenerating…");
+    regenTyping.classList.add("typing-overlay");
+    aDiv.insertBefore(regenTyping, aDiv.querySelector(".msg-body"));
     msgList.appendChild(aDiv);
     var aBody = aDiv.querySelector(".msg-body");
     resetMsgListPin();
@@ -4435,6 +4464,25 @@
 
   if (msgList && convId) {
     msgList.addEventListener("click", function (evt) {
+      var expandBtn = evt.target.closest(".msg-expand-btn");
+      if (expandBtn) {
+        var expandCard = expandBtn.closest(".msg-user");
+        if (expandCard) {
+          var expanded = !expandCard.classList.contains("msg-expanded");
+          setMsgExpandState(expandCard, expanded);
+          var expandKey = userMsgCollapseKey(expandCard);
+          if (expandKey !== "") {
+            if (expanded) {
+              expandedUserMsgIDs.add(expandKey);
+            } else {
+              expandedUserMsgIDs.delete(expandKey);
+            }
+          }
+          if (typeof scheduleJumpRailSync === "function") scheduleJumpRailSync();
+        }
+        return;
+      }
+
       var copyBtn = evt.target.closest("[data-msg-copy]");
       if (copyBtn) {
         var msgEl = msgCardFor(copyBtn);
@@ -4476,13 +4524,21 @@
         var retryId = retryBtn.getAttribute("data-msg-retry");
         var retryCard = msgCardFor(retryBtn);
         var retryRoot = msgRootFor(retryBtn);
+        var retryActions = retryCard && retryCard.querySelectorAll ? retryCard.querySelectorAll(".msg-act-btn") : [];
         retryBtn.disabled = true;
+        retryBtn.classList.add("is-loading");
+        retryBtn.setAttribute("aria-busy", "true");
+        retryActions.forEach(function (b) { if (b !== retryBtn) b.disabled = true; });
         fetch("/api/conversations/" + encodeURIComponent(convId) + "/messages/" + encodeURIComponent(retryId) + "/retry", {
           method: "POST",
           headers: { "Accept": "application/json", "X-CSRF-Token": csrfToken() },
           credentials: "same-origin",
         }).then(function (r) {
-          if (!r.ok) throw new Error("HTTP " + r.status);
+          if (!r.ok) {
+            return r.json().catch(function () { return {}; }).then(function (d) {
+              throw new Error((d && d.error) || ("HTTP " + r.status));
+            });
+          }
           var isAssistant = retryCard && retryCard.classList.contains("msg-assistant");
           var targetUserCard = isAssistant ? null : retryCard;
           if (!isAssistant && retryCard) {
@@ -4505,9 +4561,14 @@
             }
           }
           removeMessagesFrom(retryRoot || retryCard, isAssistant);
+          retryBtn.classList.remove("is-loading");
+          retryBtn.removeAttribute("aria-busy");
           startLiveAssistantReply(targetUserCard);
         }).catch(function (err) {
           retryBtn.disabled = false;
+          retryBtn.classList.remove("is-loading");
+          retryBtn.removeAttribute("aria-busy");
+          retryActions.forEach(function (b) { b.disabled = false; });
           uiToast((isRU() ? "Ошибка повтора: " : "Retry error: ") + err.message, "error");
         });
         return;
@@ -5697,6 +5758,21 @@
         if (!liveStream && msgList && convId && Array.isArray(data.messages)) {
           var nearBottom = isMsgListNearBottom(120);
           var appended = false;
+          // Cross-device deletions/edits: anything the server no longer
+          // returns must leave the DOM (except live/optimistic bubbles that
+          // have no server id yet).
+          var serverMsgIds = Object.create(null);
+          data.messages.forEach(function (sm) {
+            if (sm && sm.id && (sm.role === "user" || sm.role === "assistant")) serverMsgIds[sm.id] = true;
+          });
+          msgList.querySelectorAll(".msg[data-msg-id]").forEach(function (el) {
+            var mid = el.getAttribute("data-msg-id");
+            if (!mid || serverMsgIds[mid]) return;
+            if (el.dataset.liveTurn === "1" || el.dataset.interruptedLive === "1" || el.dataset.errorLive === "1") return;
+            var wrapEl = el.parentNode && el.parentNode.classList && el.parentNode.classList.contains("msg-wrap") ? el.parentNode : el;
+            wrapEl.remove();
+            appended = true;
+          });
           data.messages.forEach(function (m) {
             if (!m || !m.id || (m.role !== "user" && m.role !== "assistant")) return;
             if (!m.content || !m.content.trim()) return;
@@ -5730,9 +5806,29 @@
               }
             }
 
-            // 4. If message already exists in DOM, skip
+            // 4. If message already exists in DOM, refresh its body when the
+            // server copy changed underneath us (edit on another device).
             var existingMsg = msgList.querySelector('[data-msg-id="' + CSS.escape(m.id) + '"]');
             if (existingMsg) {
+              var existingBody = existingMsg.querySelector(".msg-body");
+              if (existingBody && !existingMsg.querySelector(".msg-edit-box")) {
+                var plainServer = m.content.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+                var plainLocal = (existingBody.textContent || "").trim();
+                if (plainServer !== plainLocal) {
+                  if (m.role === "assistant") {
+                    existingBody.innerHTML = m.content.trim() ? renderSafeMarkdown(m.content, m.id) : "";
+                    existingBody.dataset.mdReady = "1";
+                    foldHistoryThoughtsIntoPill(existingMsg, existingBody, null);
+                  } else {
+                    existingBody.textContent = m.content;
+                  }
+                  existingMsg.classList.remove("msg-collapsed", "msg-expanded");
+                  var staleBtnSync = existingMsg.querySelector(":scope > .msg-expand-btn");
+                  if (staleBtnSync) staleBtnSync.remove();
+                  requestAnimationFrame(function () { applyUserMessageCollapse(existingMsg); });
+                  appended = true;
+                }
+              }
               if (m.created_at && !existingMsg.hasAttribute("data-created-at")) {
                 existingMsg.setAttribute("data-created-at", m.created_at);
                 var roleElExisting = existingMsg.querySelector(".msg-role");
