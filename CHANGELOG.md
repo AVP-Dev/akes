@@ -1,11 +1,19 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.18] - 2026-12-14
 
 ### Fixed
 - Cross-device sync fidelity: the 3-second `/api/sync` reconcile now also removes messages deleted on another device and refreshes bodies edited elsewhere (previously sync was append-only, so stale bubbles lingered until reload). Live/optimistic bubbles without a server id are preserved; returning to a tab still triggers an immediate sync via `visibilitychange`.
 - Chat action feedback and long-message expand: "Show more" is now delegated on the message list and expanded state is kept by message id, so expanding survives cross-device sync re-renders and no longer snaps back. Expanded long own messages stay inside a bounded, internally scrollable bubble (~24 lines) instead of stretching into a screen-high canvas, with "Show less" always visible below. Regenerate now shows an immediate spinning state on the button, disables sibling actions, renders a "Regenerating…" typing indicator right away, and surfaces the server's JSON error text (e.g. conversation already running) instead of a bare HTTP status.
 - Model context limits are resolved per selected model from the provider's own catalog, for any provider and any model: `/models` parsing accepts `context_length` / `max_model_len` / `context_window` / `max_context_length`, a successful catalog check persists the window immediately, and the effective limit priority is catalog > connection value > legacy default (`ResolveContextLimit`). No per-vendor hardcoded windows. Smart history compaction (summary-based) already exists in the builder; deeper token-economy work is deferred. Context-budget failures now report estimated vs. limit tokens and are persisted in history instead of vanishing after reload.
+- iOS/iPadOS PWA top safe-area: the header height token now folds in the system inset (`--header-content-h: 48px`, `--header-h: calc(var(--header-content-h) + env(safe-area-inset-top))`); workspace, panel and inspector heads use border-box inset padding, the duplicated mobile `calc(48px + env(...))` and the double inset in the mobile drawer / bottom-sheet inspector were removed, and chat scroll containers get `scroll-padding-top` so anchored content is not hidden. The opaque, blur-free header contract is unchanged; real-device standalone/Safari verification on iOS 26/27 remains pending.
+- Agent loop anti-stall: promise-only corrective steering and honest wrap-up now also apply after tools have been used (previously gated by `!usedTools`), so post-approval "doing it myself" narration with no tool call or final answer is nudged once and then wrapped up instead of ending the run unfulfilled; added RU/EN action-promise markers. Read/search and `code_execute`/`exec.run` loop state is invalidated after successful file mutations so edit→rerun cycles are not blocked, while identical write/action loops stay guarded.
+- Native executor reliability: context compaction (`compactNativeMessages`) now keeps each assistant `tool_calls` message paired with its `role=tool` results instead of truncating mid-batch, fixing provider HTTP 400 `No function call found for function call output with call_id ...` that failed delegated tasks with zero workspace changes.
+- `web.search` zero-result handling: long verbose queries are retried once with shortened keywords and every empty result returns explicit guidance (shorten further, check spelling/merged words, do not guess URLs); additive `fallback_used` / `fallback_query` / `guidance` fields preserve the existing `query` / `count` / `results` contract.
+
+### Release
+- Core and Desktop application versions aligned at 0.9.18.
+- Verified with `scripts/verify-project.sh`: 8 required checks passed, 0 warnings (gofmt, vet, unit tests, race tests, secret scan, linux amd64/arm64 builds).
 
 ## [0.9.17] - 2026-12-13
 

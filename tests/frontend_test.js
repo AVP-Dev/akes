@@ -891,7 +891,7 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
     "Mobile must expose the unified sidebar as an off-canvas drawer"
   );
   assert(
-    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v50";'),
+    serviceWorkerSource.includes('const CACHE_NAME = "akes-static-v51";'),
     "Static PWA cache must be versioned for the latest composer and sidebar fixes"
   );
   assert(
