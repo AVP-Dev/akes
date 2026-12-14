@@ -2630,7 +2630,7 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 			// action leaks) and finish without any call or real answer.
 			// Force one corrective round; if it still only promises, wrap
 			// up with an honest tool-free final answer instead of looping.
-			if len(toolDefs) > 0 && !usedTools && looksLikePromiseOnly(resp.Content) {
+			if len(toolDefs) > 0 && looksLikePromiseOnly(resp.Content) {
 				promiseOnlyRounds++
 				if promiseOnlyRounds == 1 {
 					emitRun(StreamEvent{Type: "replace", Content: ""})
@@ -2764,8 +2764,8 @@ func (s *Service) runTurnInternal(ctx context.Context, convID, userText string, 
 				}
 			}
 			guard.observe(sig, outContent, toolOK, readTools[tc.Function.Name])
-			if res.OK && (tc.Function.Name == "file_write" || tc.Function.Name == "workspace_create") {
-				guard.invalidateWorkspaceReads()
+			if res.OK && isMutationTool(tc.Function.Name) {
+				guard.invalidateAfterMutation()
 			}
 			emitRun(StreamEvent{
 				Type:       "tool_result",
@@ -2935,8 +2935,14 @@ func looksLikePromiseOnly(content string) bool {
 		"запускаю проверку", "запускаю поиск", "ищу сейчас",
 		"сверяю", "обновляю промпт", "применяю", "выполняю проверку",
 		"отправляю запрос", "делаю запрос", "сейчас вызову",
+		"делаю сам", "делаю сама", "вношу правки", "внесу правки",
+		"вношу изменения", "приступаю", "начинаю правки", "сейчас внесу",
+		"создаю задачу", "запускаю исполнение", "перезапускаю",
+		"повторно запускаю", "берусь за",
 		"i'll check", "i will check", "let me check", "calling the tool",
-		"now calling", "checking now",
+		"now calling", "checking now", "i'll do it myself", "doing it directly",
+		"applying the fix", "making the edit", "let me apply",
+		"starting the implementation",
 	}
 	hits := 0
 	for _, m := range promiseMarkers {

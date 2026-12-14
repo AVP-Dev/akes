@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/AVP-Dev/akes/internal/domain"
@@ -395,12 +396,42 @@ func truncateUTF8(s string, maxBytes int) string {
 	return s[:maxBytes]
 }
 
-// Search queries DuckDuckGo HTML search and returns structured results.
+// Search queries DuckDuckGo HTML search and returns structured results. A
+// long zero-result query is retried once with shortened keywords, and every
+// empty result carries explicit guidance so agents do not guess URLs.
 func (c *Client) Search(ctx context.Context, query string, limit int) (map[string]any, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, errors.New("query is required")
 	}
+	results, err := c.ddgSearch(ctx, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"query":   query,
+		"count":   len(results),
+		"results": results,
+	}
+	if len(results) > 0 {
+		return out, nil
+	}
+
+	if short := shortenSearchQuery(query); short != "" {
+		if retry, rErr := c.ddgSearch(ctx, short, limit); rErr == nil && len(retry) > 0 {
+			out["results"] = retry
+			out["count"] = len(retry)
+			out["fallback_used"] = true
+			out["fallback_query"] = short
+			out["guidance"] = "No results for the full query; retried with shortened keywords. If results are still poor, shorten further, check spelling or merged words, and do not guess URLs; use web.search with fewer keywords or web.sitemap."
+			return out, nil
+		}
+	}
+	out["guidance"] = "No results. Shorten the query to a few core keywords, check spelling or merged words, and do not guess URLs; use web.sitemap or fetch a known documentation index."
+	return out, nil
+}
+
+func (c *Client) ddgSearch(ctx context.Context, query string, limit int) ([]SearchResult, error) {
 	target := c.searchURL + "?q=" + url.QueryEscape(query)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -422,12 +453,47 @@ func (c *Client) Search(ctx context.Context, query string, limit int) (map[strin
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("search HTTP %d", resp.StatusCode)
 	}
-	results := parseDDGResults(string(body), limit)
-	return map[string]any{
-		"query":   query,
-		"count":   len(results),
-		"results": results,
-	}, nil
+	return parseDDGResults(string(body), limit), nil
+}
+
+var searchStopwords = map[string]bool{
+	"a": true, "an": true, "the": true, "and": true, "or": true, "of": true,
+	"for": true, "to": true, "in": true, "on": true, "with": true, "from": true,
+	"by": true, "is": true, "are": true, "how": true, "what": true, "why": true,
+	"does": true, "do": true, "can": true, "i": true, "my": true, "me": true,
+	"it": true, "this": true, "that": true, "via": true, "over": true, "under": true,
+	"и": true, "в": true, "во": true, "не": true, "что": true, "он": true, "на": true,
+	"я": true, "с": true, "со": true, "как": true, "а": true, "то": true, "все": true,
+	"она": true, "так": true, "его": true, "но": true, "да": true, "ты": true, "к": true,
+	"у": true, "же": true, "вы": true, "за": true, "бы": true, "по": true, "ее": true,
+	"это": true, "от": true, "из": true, "или": true, "для": true, "при": true, "через": true,
+}
+
+// shortenSearchQuery reduces a verbose natural-language query to its
+// significant keywords. It returns "" when the query is already short or
+// contains no removable words, so callers never issue a pointless retry.
+func shortenSearchQuery(query string) string {
+	fields := strings.FieldsFunc(strings.ToLower(query), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	kept := make([]string, 0, 6)
+	for _, f := range fields {
+		if len(f) < 2 || searchStopwords[f] {
+			continue
+		}
+		kept = append(kept, f)
+		if len(kept) >= 6 {
+			break
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	short := strings.Join(kept, " ")
+	if short == strings.ToLower(strings.TrimSpace(query)) {
+		return ""
+	}
+	return short
 }
 
 var (

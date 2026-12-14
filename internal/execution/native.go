@@ -261,13 +261,41 @@ func compactNativeMessages(msgs []llm.Message, maxEstTokens int) []llm.Message {
 	if len(msgs)-keepTail <= 2 {
 		return msgs
 	}
-	compacted := make([]llm.Message, 0, 3+keepTail)
+	start := alignNativeTailStart(msgs, len(msgs)-keepTail)
+	if start <= 2 {
+		return msgs
+	}
+	compacted := make([]llm.Message, 0, 3+len(msgs)-start)
 	compacted = append(compacted, msgs[0], msgs[1], llm.Message{
 		Role:    "system",
-		Content: fmt.Sprintf("[Context compacted: %d earlier intermediate tool turns omitted to stay within context window while preserving immutable task specification.]", len(msgs)-2-keepTail),
+		Content: fmt.Sprintf("[Context compacted: %d earlier intermediate tool turns omitted to stay within context window while preserving immutable task specification.]", start-2),
 	})
-	compacted = append(compacted, msgs[len(msgs)-keepTail:]...)
+	compacted = append(compacted, msgs[start:]...)
 	return compacted
+}
+
+// alignNativeTailStart moves the compaction cut so the retained tail never
+// opens with orphaned role=tool result messages. Every tool result must follow
+// an assistant message that declared the matching tool_calls; dropping that
+// assistant makes the provider reject the request with HTTP 400 ("No function
+// call found for function call output"). Prefer pulling the cut back to the
+// owning assistant; when it was fully removed, drop the leading orphan tool
+// run instead.
+func alignNativeTailStart(msgs []llm.Message, start int) int {
+	if start <= 2 || start >= len(msgs) || msgs[start].Role != "tool" {
+		return start
+	}
+	a := start - 1
+	for a > 2 && msgs[a].Role != "assistant" {
+		a--
+	}
+	if a >= 2 && msgs[a].Role == "assistant" && len(msgs[a].ToolCalls) > 0 {
+		return a
+	}
+	for start < len(msgs) && msgs[start].Role == "tool" {
+		start++
+	}
+	return start
 }
 
 func truncateString(s string, max int) string {

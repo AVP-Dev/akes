@@ -9,6 +9,7 @@ import (
 type callProgress struct {
 	attempts int
 	stable   int
+	readOnly bool
 	last     [32]byte
 }
 
@@ -61,6 +62,7 @@ func (g *progressGuard) observe(sig, output string, ok, readOnly bool) {
 	}
 	state.attempts++
 	state.last = result
+	state.readOnly = readOnly
 	g.calls[sig] = state
 
 	// Failed calls do not establish progress even if their arguments vary.
@@ -75,12 +77,31 @@ func (g *progressGuard) observe(sig, output string, ok, readOnly bool) {
 	}
 }
 
-func (g *progressGuard) invalidateWorkspaceReads() {
-	for key := range g.calls {
-		if strings.HasPrefix(key, "code_execute:") || strings.HasPrefix(key, "file_read:") {
+// invalidateAfterMutation clears loop state that becomes stale after a
+// successful file/workspace mutation: read/search results and command
+// reruns. Re-running the same build/test command after an edit is expected, so
+// code_execute/exec.run repeat counters are reset too. Other mutating action
+// counters are preserved so genuinely identical write loops stay blocked.
+func (g *progressGuard) invalidateAfterMutation() {
+	for key, st := range g.calls {
+		if st.readOnly ||
+			strings.HasPrefix(key, "code_execute:") ||
+			strings.HasPrefix(key, "exec.run:") {
 			delete(g.calls, key)
 		}
 	}
+}
+
+// isMutationTool reports tools whose successful execution may change file
+// contents, invalidating prior read and command-execution loop state.
+func isMutationTool(name string) bool {
+	switch name {
+	case "file_write", "workspace_create", "file_create", "file_delete",
+		"fs.write", "fs.create", "fs.apply_patch", "fs.delete", "fs.move",
+		"fs.mkdir", "fs.copy":
+		return true
+	}
+	return false
 }
 
 func (g *progressGuard) endBatch(blocked bool) bool {
