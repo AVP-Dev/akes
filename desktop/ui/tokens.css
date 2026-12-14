@@ -299,7 +299,8 @@
   --rail-w: 52px;
   --panel-w: 252px;
   --inspector-w: 352px;
-  --header-h: 48px;
+  --header-content-h: 48px;
+  --header-h: calc(var(--header-content-h) + env(safe-area-inset-top, 0px));
   --reading-w: 768px;
 
   /* 4px spacing grid */

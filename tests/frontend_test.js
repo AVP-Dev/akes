@@ -373,6 +373,11 @@ const { escapeHTML, escapeAttr, tryRenderAdaptiveComponent, renderMarkdownSegmen
   assert(appCssSource.includes(".workspace-header {") && appCssSource.includes("height: var(--header-h);"), "Chat must use the single-row workspace header instead of a second topbar");
   const headerRule = appCssSource.match(/\.workspace-header\s*\{[^}]*\}/);
   assert(headerRule && headerRule[0].includes("background: var(--bg-canvas);") && !/backdrop-filter\s*:/.test(headerRule[0]), "Workspace header must use an opaque background without backdrop blur");
+  assert(tokensCssSource.includes("--header-content-h: 48px;") && tokensCssSource.includes("--header-h: calc(var(--header-content-h) + env(safe-area-inset-top, 0px));"), "Header token must fold the top safe-area inset into the single header height");
+  assert(headerRule && headerRule[0].includes("box-sizing: border-box;") && headerRule[0].includes("padding: env(safe-area-inset-top, 0px)"), "Workspace header must place its content row below the top safe-area inset");
+  assert(!appCssSource.includes("height: calc(48px + env(safe-area-inset-top));"), "Mobile header must not duplicate the safe-area height outside the token");
+  assert(appCssSource.includes("scroll-padding-top: var(--header-h);"), "Chat scroll container must keep anchored content below the header");
+  assert(appCssSource.includes(".panel-head {") && appCssSource.includes("padding: env(safe-area-inset-top, 0px) var(--gutter-md) 0;") && appCssSource.includes(".inspector-head {\n  display: flex;"), "Panel and inspector heads must share the header inset geometry");
   assert(layoutSource.includes('{{template "workspace_header" .}}') && !layoutSource.includes('class="chat-topbar"'), "Header markup must live once in layout.html");
   console.log("✔ Test 17: Chat page pinned controls passed");
 })();
