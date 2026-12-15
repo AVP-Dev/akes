@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.19] - 2026-12-15
+
+### Fixed
+- iOS/iPadOS PWA sidebar backdrop lifecycle: the backdrop is hidden when the drawer is closed, becomes visible before opening, and is hidden only after the 240 ms opacity transition completes. Reopening cancels pending hide operations; drawer gestures and sidebar positioning are unchanged.
+
+### Release
+- Core and Desktop application versions aligned at 0.9.19.
+
 ## [0.9.18] - 2026-12-14
 
 ### Fixed
