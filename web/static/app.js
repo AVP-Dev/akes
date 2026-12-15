@@ -429,8 +429,47 @@
     var sb = document.getElementById("akes-sidebar");
     var bd = document.getElementById("akes-sidebar-backdrop");
     if (!sb) return;
+
     sb.classList.toggle("open", open);
-    if (bd) bd.classList.toggle("open", open);
+    if (bd) {
+      if (open) {
+        if (bd._akesBackdropHideTimer) {
+          window.clearTimeout(bd._akesBackdropHideTimer);
+          bd._akesBackdropHideTimer = null;
+        }
+        if (bd._akesBackdropTransitionEnd) {
+          bd.removeEventListener("transitionend", bd._akesBackdropTransitionEnd);
+          bd._akesBackdropTransitionEnd = null;
+        }
+        bd.hidden = false;
+        // Commit the visible, transparent state before starting the opacity transition.
+        void bd.offsetWidth;
+        bd.classList.add("open");
+      } else {
+        var wasOpen = bd.classList.contains("open");
+        bd.classList.remove("open");
+        if (wasOpen) {
+          var finishBackdropClose = function (event) {
+            if (event && (event.target !== bd || event.propertyName !== "opacity")) return;
+            if (bd.classList.contains("open")) return;
+            if (bd._akesBackdropHideTimer) {
+              window.clearTimeout(bd._akesBackdropHideTimer);
+              bd._akesBackdropHideTimer = null;
+            }
+            bd.removeEventListener("transitionend", finishBackdropClose);
+            bd._akesBackdropTransitionEnd = null;
+            bd.hidden = true;
+          };
+          bd._akesBackdropTransitionEnd = finishBackdropClose;
+          bd.addEventListener("transitionend", finishBackdropClose);
+          // Fallback for browsers that do not dispatch transitionend (or when transitions are disabled).
+          bd._akesBackdropHideTimer = window.setTimeout(finishBackdropClose, 280);
+        } else if (!bd._akesBackdropHideTimer) {
+          bd.hidden = true;
+        }
+      }
+    }
+
     document.body.classList.toggle("sidebar-open", open);
     var toggle = document.getElementById("akes-sidebar-toggle");
     if (toggle) {
