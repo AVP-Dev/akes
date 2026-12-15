@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "akes-desktop"
-version = "0.9.9"
+version = "0.9.19"
 dependencies = [
  "serde",
  "serde_json",
