@@ -623,7 +623,7 @@
 <body>
 {{template "icon_sprite"}}
 <div class="app-shell" data-active-nav="{{.ActiveNav}}">
-  <div id="akes-sidebar-backdrop" class="sidebar-backdrop" onclick="akesCloseSidebar()" aria-hidden="true"></div>
+  <div id="akes-sidebar-backdrop" class="sidebar-backdrop" onclick="akesCloseSidebar()" aria-hidden="true" hidden></div>
   <aside id="akes-sidebar" class="sidebar context-panel" data-sidebar-collapsed="false" aria-label="{{if eq .Lang "ru"}}Основная навигация{{else}}Primary navigation{{end}}">
     <div class="panel-head">
       <a href="/" class="sidebar-brand" title="{{.AppName}} v{{.Version}}" aria-label="{{.AppName}}">
