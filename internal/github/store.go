@@ -376,9 +376,34 @@ func (s *Store) AccessToken(ctx context.Context, accountID string) (string, erro
 				return s.vault.Open(freshSec.tokenNonce, freshSec.tokenCiphertext, userID+":"+a.ID)
 			}
 			defer s.endRefresh(a.ID)
-			refreshed, rErr := s.refreshAccount(ctx, a, sec)
+
+			// A caller may have read the old token before another goroutine completed
+			// its refresh, but only acquire the refresh lock after that refresh ended.
+			// Re-read under the lock so this late caller reuses the rotated token
+			// instead of consuming the same refresh token a second time.
+			latest, latestSec, latestErr := s.getRaw(ctx, "id = ?", accountID)
+			if latestErr != nil {
+				return "", latestErr
+			}
+			if latest.Status == "revoked" {
+				return "", ErrAccountNotFound
+			}
+			if latest.Status == "reauth_required" {
+				return "", ErrAccountReauth
+			}
+			latestToken, openErr := s.vault.Open(latestSec.tokenNonce, latestSec.tokenCiphertext, userID+":"+latest.ID)
+			if openErr != nil {
+				return "", openErr
+			}
+			if latest.TokenExpiresAt != "" {
+				if latestExpiry, parseErr := time.Parse(time.RFC3339Nano, latest.TokenExpiresAt); parseErr == nil && !time.Now().After(latestExpiry.Add(-2*time.Minute)) {
+					return latestToken, nil
+				}
+			}
+
+			refreshed, rErr := s.refreshAccount(ctx, latest, latestSec)
 			if rErr != nil {
-				_ = s.MarkStatus(ctx, a.ID, "reauth_required", rErr.Error())
+				_ = s.MarkStatus(ctx, latest.ID, "reauth_required", rErr.Error())
 				return "", ErrAccountReauth
 			}
 			return refreshed, nil
