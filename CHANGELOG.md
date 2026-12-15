@@ -4,6 +4,7 @@
 
 ### Fixed
 - iOS/iPadOS PWA sidebar backdrop lifecycle: the backdrop is hidden when the drawer is closed, becomes visible before opening, and is hidden only after the 240 ms opacity transition completes. Reopening cancels pending hide operations; drawer gestures and sidebar positioning are unchanged.
+- GitHub OAuth refresh single-flight: callers that reach the refresh lock after another refresh has completed now re-read the persisted token expiry and rotated credentials before deciding to refresh, preventing a second exchange with an already-consumed refresh token.
 
 ### Release
 - Core and Desktop application versions aligned at 0.9.19.
